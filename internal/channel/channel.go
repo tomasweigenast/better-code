@@ -1,0 +1,27 @@
+// Package channel defines how remote front-ends (Telegram, later others)
+// drive the daemon. The daemon implements Control; channels consume it.
+package channel
+
+import (
+	"context"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/session"
+)
+
+// Control is the daemon surface available to channels.
+type Control interface {
+	Sessions() []session.Info
+	// Send pastes text into a session, optionally pressing Enter.
+	Send(id, text string, enter bool) error
+	// Raw writes raw bytes (e.g. Esc) into a session's PTY.
+	Raw(id string, b []byte) error
+	Kill(id string) error
+	Subscribe() (<-chan events.Event, func())
+}
+
+// Channel is a remote front-end. Run blocks until ctx is cancelled.
+type Channel interface {
+	Name() string
+	Run(ctx context.Context, ctl Control) error
+}

@@ -1,0 +1,11 @@
+# better-code
+
+Go orchestrator for Claude Code: a daemon (`bc daemon`) owns Claude sessions in PTYs; `bc` CLI, Telegram and hooks drive them. Plan: see README roadmap.
+
+## Rules
+- Before finishing: `gofmt -l .`, `go vet ./...`, `go test ./...`.
+- Conventional Commits, no AI attribution/trailers. Never push/tag/merge without explicit OK.
+- Test with fake commands (`cat`, `sh -c`) instead of a real `claude` session.
+
+## Layout
+- `cmd/bc` CLI entrypoint; `internal/session` PTY + ring buffer; `internal/ipc` wire protocol (JSON line + binary frames); `internal/daemon` server; `internal/client` CLI side + terminal attach; `internal/channel` Control/Channel interfaces, `internal/channel/telegram` bot (config: `BC_TELEGRAM_TOKEN` + `BC_TELEGRAM_USERS`, or `~/.better-code/telegram.json`).

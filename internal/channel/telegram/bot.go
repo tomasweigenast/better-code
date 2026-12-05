@@ -1,0 +1,349 @@
+// Package telegram is a Channel that mirrors sessions to a Telegram bot and
+// injects messages back into them. Only allowlisted user IDs are served.
+package telegram
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/channel"
+	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/ipc"
+)
+
+type Config struct {
+	Token string  `json:"token"`
+	Users []int64 `json:"users"` // allowed Telegram user IDs; private chat id == user id
+}
+
+// LoadConfig reads BC_TELEGRAM_TOKEN / BC_TELEGRAM_USERS (comma separated),
+// falling back to ~/.better-code/telegram.json. ok=false means not configured.
+func LoadConfig() (cfg Config, ok bool, err error) {
+	cfg.Token = os.Getenv("BC_TELEGRAM_TOKEN")
+	for _, f := range strings.Split(os.Getenv("BC_TELEGRAM_USERS"), ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			id, e := strconv.ParseInt(f, 10, 64)
+			if e != nil {
+				return cfg, false, fmt.Errorf("BC_TELEGRAM_USERS: %q is not a user id", f)
+			}
+			cfg.Users = append(cfg.Users, id)
+		}
+	}
+	if cfg.Token == "" {
+		b, e := os.ReadFile(filepath.Join(ipc.Home(), "telegram.json"))
+		if e != nil {
+			return cfg, false, nil
+		}
+		if e := json.Unmarshal(b, &cfg); e != nil {
+			return cfg, false, fmt.Errorf("telegram.json: %w", e)
+		}
+	}
+	if cfg.Token == "" {
+		return cfg, false, nil
+	}
+	if len(cfg.Users) == 0 {
+		return cfg, false, fmt.Errorf("telegram token set but no allowed users (BC_TELEGRAM_USERS)")
+	}
+	return cfg, true, nil
+}
+
+type Bot struct {
+	cfg Config
+	api *api
+	log *slog.Logger
+
+	mu     sync.Mutex
+	active map[int64]string // chat -> session id
+}
+
+func New(cfg Config, log *slog.Logger) *Bot {
+	return &Bot{
+		cfg: cfg, log: log, active: map[int64]string{},
+		api: &api{base: "https://api.telegram.org/bot" + cfg.Token, http: defaultHTTP},
+	}
+}
+
+func (b *Bot) Name() string { return "telegram" }
+
+func (b *Bot) allowed(id int64) bool {
+	for _, u := range b.cfg.Users {
+		if u == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Bot) Run(ctx context.Context, ctl channel.Control) error {
+	go b.mirror(ctx, ctl)
+	offset := 0
+	for ctx.Err() == nil {
+		us, err := b.api.updates(ctx, offset)
+		if err != nil {
+			if ctx.Err() == nil {
+				b.log.Warn("telegram poll", "err", err)
+				select {
+				case <-ctx.Done():
+				case <-time.After(3 * time.Second):
+				}
+			}
+			continue
+		}
+		for _, u := range us {
+			offset = u.ID + 1
+			b.handle(ctx, ctl, u)
+		}
+	}
+	return nil
+}
+
+// mirror forwards hook events to every allowed user.
+func (b *Bot) mirror(ctx context.Context, ctl channel.Control) {
+	ch, cancel := ctl.Subscribe()
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			text, btns := render(e)
+			if text == "" {
+				continue
+			}
+			for _, u := range b.cfg.Users {
+				b.setActiveIfNone(u, e.SessionID)
+				if err := b.api.sendText(ctx, u, text, btns); err != nil {
+					b.log.Warn("telegram send", "err", err)
+				}
+			}
+		}
+	}
+}
+
+// render turns a hook event into a message, or "" to skip it.
+func render(e events.Event) (string, [][]button) {
+	tag := "[" + e.SessionID + "] "
+	switch e.Name {
+	case "Stop":
+		msg := e.Field("last_assistant_message")
+		if msg == "" {
+			if p := e.Field("transcript_path"); p != "" {
+				msg = lastText(p)
+			}
+		}
+		return tag + "✅ turno terminado\n\n" + msg, [][]button{{
+			{"Continuar", "k:" + e.SessionID + ":continue"},
+			{"/clear", "k:" + e.SessionID + ":clear"},
+			{"Esc", "k:" + e.SessionID + ":esc"},
+		}}
+	case "Notification":
+		return tag + "🔔 " + e.Field("message"), [][]button{{
+			{"Sí (Enter)", "k:" + e.SessionID + ":enter"},
+			{"No (Esc)", "k:" + e.SessionID + ":esc"},
+		}}
+	case "SessionStart":
+		return tag + "▶️ sesión iniciada", nil
+	case "SessionEnd":
+		return tag + "⏹ sesión terminada", nil
+	}
+	return "", nil
+}
+
+func (b *Bot) setActiveIfNone(chat int64, id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active[chat] == "" {
+		b.active[chat] = id
+	}
+}
+
+func (b *Bot) session(chat int64, ctl channel.Control) string {
+	b.mu.Lock()
+	id := b.active[chat]
+	b.mu.Unlock()
+	if id != "" {
+		return id
+	}
+	var last string
+	for _, s := range ctl.Sessions() {
+		if s.Running {
+			last = s.ID
+		}
+	}
+	return last
+}
+
+func (b *Bot) handle(ctx context.Context, ctl channel.Control, u update) {
+	switch {
+	case u.Message != nil && u.Message.From != nil:
+		if !b.allowed(u.Message.From.ID) {
+			b.log.Warn("telegram: rejected user", "id", u.Message.From.ID)
+			return
+		}
+		chat := u.Message.Chat.ID
+		reply := b.command(ctx, ctl, chat, strings.TrimSpace(u.Message.Text))
+		if reply != "" {
+			_ = b.api.sendText(ctx, chat, reply, nil)
+		}
+	case u.Callback != nil:
+		if !b.allowed(u.Callback.From.ID) {
+			return
+		}
+		b.api.answer(ctx, u.Callback.ID, b.callback(ctl, u.Callback.Data))
+	}
+}
+
+func (b *Bot) callback(ctl channel.Control, data string) string {
+	p := strings.Split(data, ":")
+	if len(p) != 3 || p[0] != "k" {
+		return "?"
+	}
+	id, act := p[1], p[2]
+	var err error
+	switch act {
+	case "continue":
+		err = ctl.Send(id, "continuá", true)
+	case "clear":
+		err = ctl.Send(id, "/clear", true)
+	case "esc":
+		err = ctl.Raw(id, []byte{0x1b})
+	case "enter":
+		err = ctl.Raw(id, []byte{'\r'})
+	default:
+		return "?"
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "ok"
+}
+
+const help = `/sessions — listar sesiones
+/attach <id> — elegir sesión activa
+/send <texto> — enviar a la sesión activa
+/slash <cmd> — enviar /<cmd> (ej: /slash clear)
+/status — estado de la sesión activa
+/diff — git diff --stat en su directorio
+/stop — Esc (interrumpir)
+/kill <id> — matar sesión
+Texto libre se envía a la sesión activa.`
+
+func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text string) string {
+	if text == "" {
+		return ""
+	}
+	if !strings.HasPrefix(text, "/") {
+		return b.send(ctl, chat, text)
+	}
+	cmd, arg, _ := strings.Cut(text, " ")
+	cmd = strings.TrimPrefix(cmd, "/")
+	if i := strings.IndexByte(cmd, '@'); i >= 0 { // /cmd@botname
+		cmd = cmd[:i]
+	}
+	arg = strings.TrimSpace(arg)
+	switch cmd {
+	case "start", "help":
+		return help
+	case "sessions", "ls":
+		var sb strings.Builder
+		cur := b.session(chat, ctl)
+		for _, s := range ctl.Sessions() {
+			st := "running"
+			if !s.Running {
+				st = fmt.Sprintf("exited(%d)", s.Exit)
+			}
+			mark := " "
+			if s.ID == cur {
+				mark = "*"
+			}
+			fmt.Fprintf(&sb, "%s %s  %s  %s\n", mark, s.ID, st, s.Dir)
+		}
+		if sb.Len() == 0 {
+			return "no hay sesiones (bc run en una terminal)"
+		}
+		return sb.String()
+	case "attach":
+		for _, s := range ctl.Sessions() {
+			if s.ID == arg {
+				b.mu.Lock()
+				b.active[chat] = arg
+				b.mu.Unlock()
+				return "sesión activa: " + arg
+			}
+		}
+		return "no existe la sesión " + strconv.Quote(arg)
+	case "send":
+		return b.send(ctl, chat, arg)
+	case "slash":
+		return b.send(ctl, chat, "/"+strings.TrimPrefix(arg, "/"))
+	case "stop":
+		id := b.session(chat, ctl)
+		if id == "" {
+			return "sin sesión activa"
+		}
+		if err := ctl.Raw(id, []byte{0x1b}); err != nil {
+			return err.Error()
+		}
+		return "Esc enviado"
+	case "kill":
+		if err := ctl.Kill(arg); err != nil {
+			return err.Error()
+		}
+		return "killed " + arg
+	case "status":
+		id := b.session(chat, ctl)
+		for _, s := range ctl.Sessions() {
+			if s.ID == id {
+				st := "running"
+				if !s.Running {
+					st = fmt.Sprintf("exited(%d)", s.Exit)
+				}
+				return fmt.Sprintf("%s  %s  %s  hace %s", s.ID, st, s.Dir, time.Since(s.Started).Round(time.Second))
+			}
+		}
+		return "sin sesión activa"
+	case "diff":
+		id := b.session(chat, ctl)
+		for _, s := range ctl.Sessions() {
+			if s.ID == id {
+				out, err := exec.CommandContext(ctx, "git", "-C", s.Dir, "diff", "--stat").CombinedOutput()
+				if err != nil {
+					return "git diff: " + err.Error() + "\n" + string(out)
+				}
+				if len(out) == 0 {
+					return "sin cambios"
+				}
+				return string(out)
+			}
+		}
+		return "sin sesión activa"
+	}
+	// Unknown /command: treat as a Claude slash command (e.g. /compact).
+	return b.send(ctl, chat, text)
+}
+
+func (b *Bot) send(ctl channel.Control, chat int64, text string) string {
+	if text == "" {
+		return "uso: /send <texto>"
+	}
+	id := b.session(chat, ctl)
+	if id == "" {
+		return "sin sesión activa (bc run en una terminal)"
+	}
+	if err := ctl.Send(id, text, true); err != nil {
+		return err.Error()
+	}
+	return ""
+}

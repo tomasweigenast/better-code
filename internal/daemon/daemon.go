@@ -1,0 +1,296 @@
+// Package daemon runs the background process that owns all sessions.
+package daemon
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/hooks"
+	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/session"
+)
+
+type Daemon struct {
+	mu       sync.Mutex
+	sessions map[string]*session.Session
+	log      *slog.Logger
+	Bus      *events.Bus
+	BCPath   string // path to the bc binary, used to build hook commands
+}
+
+func New(log *slog.Logger) *Daemon {
+	exe, _ := os.Executable()
+	return &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
+}
+
+// Serve listens on the unix socket until ln is closed.
+func (d *Daemon) Serve(ln net.Listener) error {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go d.handle(c)
+	}
+}
+
+// Listen creates the unix socket, replacing a stale one but refusing to
+// replace a live daemon.
+func Listen(path string) (net.Listener, error) {
+	if err := os.MkdirAll(ipc.Home(), 0o700); err != nil {
+		return nil, err
+	}
+	if c, err := net.Dial("unix", path); err == nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("daemon already running (%s)", path)
+	}
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	return ln, os.Chmod(path, 0o600)
+}
+
+func newID() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (d *Daemon) get(id string) (*session.Session, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s, ok := d.sessions[id]
+	if !ok {
+		return nil, fmt.Errorf("no such session %q", id)
+	}
+	return s, nil
+}
+
+// Sessions lists sessions, oldest first.
+func (d *Daemon) Sessions() []session.Info {
+	d.mu.Lock()
+	infos := make([]session.Info, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		infos = append(infos, s.Info())
+	}
+	d.mu.Unlock()
+	sort.Slice(infos, func(i, j int) bool { return infos[i].Started.Before(infos[j].Started) })
+	return infos
+}
+
+func (d *Daemon) Send(id, text string, enter bool) error {
+	s, err := d.get(id)
+	if err != nil {
+		return err
+	}
+	return s.Paste(text, enter)
+}
+
+func (d *Daemon) Raw(id string, b []byte) error {
+	s, err := d.get(id)
+	if err != nil {
+		return err
+	}
+	_, err = s.Write(b)
+	return err
+}
+
+func (d *Daemon) Kill(id string) error {
+	s, err := d.get(id)
+	if err != nil {
+		return err
+	}
+	s.Kill()
+	return nil
+}
+
+func (d *Daemon) Subscribe() (<-chan events.Event, func()) { return d.Bus.Subscribe() }
+
+func reply(c net.Conn, r ipc.Response) {
+	b, _ := json.Marshal(r)
+	_, _ = c.Write(append(b, '\n'))
+}
+
+func fail(c net.Conn, err error) { reply(c, ipc.Response{Error: err.Error()}) }
+
+func (d *Daemon) handle(c net.Conn) {
+	defer c.Close()
+	br := bufio.NewReader(c)
+	line, err := br.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var req ipc.Request
+	if err := json.Unmarshal(line, &req); err != nil {
+		fail(c, err)
+		return
+	}
+	switch req.Op {
+	case ipc.OpLs:
+		d.mu.Lock()
+		infos := make([]session.Info, 0, len(d.sessions))
+		for _, s := range d.sessions {
+			infos = append(infos, s.Info())
+		}
+		d.mu.Unlock()
+		sort.Slice(infos, func(i, j int) bool { return infos[i].Started.Before(infos[j].Started) })
+		reply(c, ipc.Response{OK: true, Sessions: infos})
+	case ipc.OpNew:
+		cmd := req.Command
+		if len(cmd) == 0 {
+			// Default: claude with bc's hooks injected (additive to user settings).
+			cmd = []string{"claude", "--settings", hooks.SettingsJSON(d.BCPath)}
+		}
+		id := newID()
+		s, err := session.Start(id, req.Dir, cmd, nil, req.Rows, req.Cols)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		d.mu.Lock()
+		d.sessions[id] = s
+		d.mu.Unlock()
+		d.log.Info("session started", "id", id, "dir", req.Dir, "cmd", cmd)
+		go func() { <-s.Done(); d.log.Info("session exited", "id", id, "exit", s.Info().Exit) }()
+		reply(c, ipc.Response{OK: true, ID: id})
+	case ipc.OpKill:
+		s, err := d.get(req.ID)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		s.Kill()
+		reply(c, ipc.Response{OK: true})
+	case ipc.OpSend:
+		s, err := d.get(req.ID)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		if err := s.Paste(req.Text, req.Enter); err != nil {
+			fail(c, err)
+			return
+		}
+		reply(c, ipc.Response{OK: true})
+	case ipc.OpHook:
+		d.onHook(req)
+		reply(c, ipc.Response{OK: true})
+	case ipc.OpEvents:
+		d.streamEvents(c)
+	case ipc.OpAttach:
+		s, err := d.get(req.ID)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		reply(c, ipc.Response{OK: true, ID: s.ID})
+		d.attach(c, br, s, req)
+	default:
+		fail(c, fmt.Errorf("unknown op %q", req.Op))
+	}
+}
+
+func (d *Daemon) attach(c net.Conn, br *bufio.Reader, s *session.Session, req ipc.Request) {
+	if req.Rows > 0 && req.Cols > 0 {
+		_ = s.Resize(req.Rows, req.Cols)
+	}
+	backlog, out, cancel := s.Subscribe()
+	defer cancel()
+	if len(backlog) > 0 {
+		if err := ipc.WriteFrame(c, ipc.FrameData, backlog); err != nil {
+			return
+		}
+	}
+	// client -> pty
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		for {
+			typ, p, err := ipc.ReadFrame(br)
+			if err != nil {
+				return
+			}
+			switch typ {
+			case ipc.FrameData:
+				if _, err := s.Write(p); err != nil && !errors.Is(err, io.EOF) {
+					return
+				}
+			case ipc.FrameResize:
+				if r, cl, ok := ipc.ParseResize(p); ok {
+					_ = s.Resize(r, cl)
+				}
+			}
+		}
+	}()
+	// pty -> client
+	for {
+		select {
+		case chunk, ok := <-out:
+			if !ok {
+				_ = ipc.WriteFrame(c, ipc.FrameExit, nil)
+				return
+			}
+			if err := ipc.WriteFrame(c, ipc.FrameData, chunk); err != nil {
+				return
+			}
+		case <-gone:
+			return
+		}
+	}
+}
+
+// onHook records and publishes an event reported by a Claude hook. Phase 2
+// only observes; later phases return decisions in Response.Output.
+func (d *Daemon) onHook(req ipc.Request) {
+	e := events.Event{Time: time.Now(), SessionID: req.ID, Name: req.Event, Payload: req.Payload}
+	d.log.Info("hook", "session", req.ID, "event", req.Event)
+	d.appendLog(e)
+	d.Bus.Publish(e)
+}
+
+func (d *Daemon) appendLog(e events.Event) {
+	f, err := os.OpenFile(filepath.Join(ipc.Home(), "events.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	b, _ := json.Marshal(e)
+	_, _ = f.Write(append(b, '\n'))
+}
+
+func (d *Daemon) streamEvents(c net.Conn) {
+	reply(c, ipc.Response{OK: true})
+	ch, cancel := d.Bus.Subscribe()
+	defer cancel()
+	gone := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, c); close(gone) }()
+	enc := json.NewEncoder(c)
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok || enc.Encode(e) != nil {
+				return
+			}
+		case <-gone:
+			return
+		}
+	}
+}
