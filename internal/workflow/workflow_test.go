@@ -195,9 +195,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func TestEngineEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	cfg := "pipeline: [review]\non_done: ask\n"
-	_ = os.WriteFile(filepath.Join(dir, ConfigFile), []byte(cfg), 0o644)
-	q := Queue{Dir: filepath.Join(dir, ".better-code", "queue")}
+	st := Store{Home: t.TempDir()}
+	cfg := Default()
+	cfg.Pipeline = []string{"review"}
+	if err := st.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	q := st.Queue(dir)
 	_, _ = q.Add("prompt uno")
 	_, _ = q.Add("prompt dos")
 
@@ -208,7 +212,7 @@ func TestEngineEndToEnd(t *testing.T) {
 		}
 		return "SIN HALLAZGOS", nil
 	}
-	e := NewEngine(h, del, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	e := NewEngine(h, del, st, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	e.ClearTimeout, e.Settle = time.Hour, 0
 
 	if _, err := e.Start("s1", dir); err != nil {
@@ -242,5 +246,39 @@ func TestEngineEndToEnd(t *testing.T) {
 	e.Handle(ev("SessionEnd", `{"reason":"other"}`))
 	if !strings.Contains(e.Status("s1"), "no armado") {
 		t.Fatal("session end must disarm")
+	}
+}
+
+func TestStore(t *testing.T) {
+	st := Store{Home: t.TempDir()}
+	a, b := t.TempDir(), t.TempDir()
+	if st.ProjectDir(a) == st.ProjectDir(b) || st.ProjectDir(a) != st.ProjectDir(a) {
+		t.Fatal("project dirs must be stable and unique per path")
+	}
+	if st.Exists(a) {
+		t.Fatal("fresh project")
+	}
+	if c, err := st.Load(a); err != nil || c.OnDone != OnDoneAsk {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	cfg := Default()
+	cfg.OnDone, cfg.Pipeline, cfg.CommitPrompt = OnDoneAuto, []string{"tests"}, "commit ya"
+	if err := st.Save(a, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load(a)
+	if err != nil || got.OnDone != OnDoneAuto || len(got.Pipeline) != 1 || got.CommitPrompt != "commit ya" || !st.Exists(a) {
+		t.Fatalf("roundtrip: %+v %v", got, err)
+	}
+	if ents, _ := os.ReadDir(a); len(ents) != 0 {
+		t.Fatal("nothing may be written in the project", ents)
+	}
+	bad := Default()
+	bad.OnDone = "x"
+	if st.Save(a, bad) == nil {
+		t.Fatal("invalid config must not save")
+	}
+	if ps, _ := st.Projects(); len(ps) != 1 {
+		t.Fatal(ps)
 	}
 }

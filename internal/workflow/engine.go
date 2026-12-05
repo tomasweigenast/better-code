@@ -43,6 +43,7 @@ type run struct {
 type Engine struct {
 	host     Host
 	delegate DelegateFunc
+	store    Store
 	log      *slog.Logger
 
 	// ClearTimeout is how long to wait for SessionStart(clear) before assuming
@@ -55,9 +56,9 @@ type Engine struct {
 	ctx  context.Context
 }
 
-func NewEngine(host Host, delegate DelegateFunc, log *slog.Logger) *Engine {
+func NewEngine(host Host, delegate DelegateFunc, store Store, log *slog.Logger) *Engine {
 	return &Engine{
-		host: host, delegate: delegate, log: log,
+		host: host, delegate: delegate, store: store, log: log,
 		ClearTimeout: 8 * time.Second, Settle: time.Second,
 		runs: map[string]*run{}, ctx: context.Background(),
 	}
@@ -83,9 +84,9 @@ func (e *Engine) Run(ctx context.Context) {
 	}
 }
 
-// Arm enables the workflow for a session using <dir>/.better-code.yml.
+// Arm enables the workflow for a session using the project's stored config.
 func (e *Engine) Arm(id, dir string) error {
-	cfg, err := Load(dir)
+	cfg, err := e.store.Load(dir)
 	if err != nil {
 		return err
 	}
@@ -94,7 +95,7 @@ func (e *Engine) Arm(id, dir string) error {
 	if _, ok := e.runs[id]; ok {
 		return fmt.Errorf("%w for %s", errArmed, id)
 	}
-	e.runs[id] = &run{id: id, dir: dir, q: Queue{Dir: cfg.QueueDir(dir)}, m: NewMachine(cfg)}
+	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(dir), m: NewMachine(cfg)}
 	return nil
 }
 

@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"golang.org/x/term"
+	"gopkg.in/yaml.v3"
 
 	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/channel/telegram"
 	"github.com/tomasweigenast/better-code/internal/client"
+	"github.com/tomasweigenast/better-code/internal/configui"
 	"github.com/tomasweigenast/better-code/internal/daemon"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -37,6 +39,7 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc kill <id>                    kill a session
   bc events                       stream hook events (JSON lines)
   bc delegate <role> [flags]      run a subagent (review|tests|explore) and print its answer
+  bc config [dir] [--show|--path|--list]   configure a project (interactive; stored in ~/.better-code)
   bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
   bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
   bc install-skills [dir|--global]  install the bc-* skills for Claude
@@ -76,6 +79,8 @@ func main() {
 		err = streamEvents()
 	case "delegate":
 		err = delegate(os.Args[2:])
+	case "config":
+		err = configCmd(os.Args[2:])
 	case "queue":
 		err = queueCmd(os.Args[2:])
 	case "workflow":
@@ -146,6 +151,7 @@ func runSession(args []string) error {
 	if err != nil {
 		return err
 	}
+	ensureConfig(abs)
 	if err := client.EnsureDaemon(); err != nil {
 		return err
 	}
@@ -328,11 +334,7 @@ func queueCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := workflow.Load(abs)
-	if err != nil {
-		return err
-	}
-	q := workflow.Queue{Dir: cfg.QueueDir(abs)}
+	q := store().Queue(abs)
 	switch sub {
 	case "add":
 		text := strings.Join(fs.Args(), " ")
@@ -370,6 +372,15 @@ func workflowCmd(args []string) error {
 	default:
 		return fmt.Errorf("unknown workflow command %q", args[0])
 	}
+	if args[0] == "start" {
+		if ls, err := client.Do(ipc.Request{Op: ipc.OpLs}); err == nil {
+			for _, si := range ls.Sessions {
+				if si.ID == args[1] {
+					ensureConfig(si.Dir)
+				}
+			}
+		}
+	}
 	resp, err := client.Do(ipc.Request{Op: ipc.OpWorkflow, Action: args[0], ID: args[1], Text: strings.Join(args[2:], " ")})
 	if err != nil {
 		return err
@@ -378,4 +389,81 @@ func workflowCmd(args []string) error {
 		fmt.Println(resp.Message)
 	}
 	return nil
+}
+
+func store() workflow.Store { return workflow.Store{Home: ipc.Home()} }
+
+// ensureConfig runs the wizard the first time a project is used from a
+// terminal. Without a terminal (or if cancelled) nothing is saved and the
+// defaults apply.
+func ensureConfig(dir string) {
+	if store().Exists(dir) || !configui.Interactive() {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "Primera vez en %s: configuremos el workflow (se puede cambiar con `bc config`).\n\n", dir)
+	if err := editConfig(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "bc: config:", err)
+	}
+}
+
+func editConfig(dir string) error {
+	st := store()
+	cur, err := st.Load(dir)
+	if err != nil {
+		return err
+	}
+	cfg, saved, err := configui.Run(os.Stdin, os.Stderr, cur)
+	if err != nil || !saved {
+		return err
+	}
+	if err := st.Save(dir, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "guardado en", st.ConfigPath(dir))
+	return nil
+}
+
+func configCmd(args []string) error {
+	fs := flag.NewFlagSet("config", flag.ContinueOnError)
+	show := fs.Bool("show", false, "print the stored config")
+	path := fs.Bool("path", false, "print the config file path")
+	list := fs.Bool("list", false, "list configured projects")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	st := store()
+	if *list {
+		ps, err := st.Projects()
+		for _, p := range ps {
+			fmt.Println(p)
+		}
+		return err
+	}
+	dir := "."
+	if fs.NArg() > 0 {
+		dir = fs.Arg(0)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	switch {
+	case *path:
+		fmt.Println(st.ConfigPath(abs))
+		return nil
+	case *show:
+		cfg, err := st.Load(abs)
+		if err != nil {
+			return err
+		}
+		b, err := yaml.Marshal(cfg)
+		if err == nil {
+			fmt.Print(string(b))
+		}
+		return err
+	}
+	if !configui.Interactive() {
+		return fmt.Errorf("bc config needs a terminal (use --show or --path)")
+	}
+	return editConfig(abs)
 }

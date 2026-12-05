@@ -34,12 +34,14 @@ type Daemon struct {
 	Bus      *events.Bus
 	BCPath   string // path to the bc binary, used to build hook commands
 	Engine   *workflow.Engine
+	Store    workflow.Store
 }
 
 func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
 	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
-	d.Engine = workflow.NewEngine(d, delegateAgent, log)
+	d.Store = workflow.Store{Home: ipc.Home()}
+	d.Engine = workflow.NewEngine(d, delegateAgent, d.Store, log)
 	return d
 }
 
@@ -74,11 +76,7 @@ func (d *Daemon) queue(id string) (workflow.Queue, error) {
 	if err != nil {
 		return workflow.Queue{}, err
 	}
-	cfg, err := workflow.Load(dir)
-	if err != nil {
-		return workflow.Queue{}, err
-	}
-	return workflow.Queue{Dir: cfg.QueueDir(dir)}, nil
+	return d.Store.Queue(dir), nil
 }
 
 func (d *Daemon) WorkflowStart(id string) (string, error) {

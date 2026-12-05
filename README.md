@@ -70,7 +70,17 @@ polling, so no port is exposed.
 
 ## Workflow
 
-Per-project automation, configured in `.better-code.yml` at the project root (all keys optional, defaults shown):
+Per-project automation. Nothing is ever written inside your repositories: the config and the prompt queue live in `~/.better-code/projects/<folder>-<hash>/` (`config.yml`, `queue/`).
+
+The first time you use `bc run` or `bc workflow start` in a folder from a terminal, an interactive wizard asks for the options (↑/↓, space, Enter, ← back, Esc cancel). Without a terminal (Telegram, daemon) the defaults apply and nothing is saved. Edit any time:
+
+```
+bc config [dir]            # interactive editor
+bc config --show|--path    # print the stored config / its file path
+bc config --list           # configured projects
+```
+
+Options (defaults shown):
 
 ```yaml
 pipeline: [review, tests]               # run via `bc delegate` after every Stop
@@ -78,7 +88,6 @@ on_done: ask                            # auto | ask (wait for your OK)
 after_approval: [commit, clear, next]   # commit prompt, /clear, next queued prompt
 hold: [push, tag, merge]                # told to Claude in the commit prompt; never automatic
 limits: {max_review_rounds: 2}          # fix rounds before handing the result to you
-queue: .better-code/queue               # prompt files (*.md), consumed in name order
 # commit_prompt: "..."                  # overrides the default commit prompt
 ```
 
@@ -104,5 +113,5 @@ protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 - [x] Hooks and events
 - [x] Telegram
 - [x] `bc delegate` + hook denying native subagents + skills
-- [x] Per-project workflow (`.better-code.yml`): queue, review/tests, approve, commit, `/clear`, next
-- [ ] Codex backend, next-prompt generator, launchd
+- [x] Per-project workflow (`bc config`): queue, review/tests, approve, commit, `/clear`, next
+- [ ] Next-prompt generator, launchd
