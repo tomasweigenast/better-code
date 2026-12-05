@@ -18,6 +18,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/channel"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 type Config struct {
@@ -153,6 +154,18 @@ func render(e events.Event) (string, [][]button) {
 			{"Sí (Enter)", "k:" + e.SessionID + ":enter"},
 			{"No (Esc)", "k:" + e.SessionID + ":esc"},
 		}}
+	case workflow.EventName:
+		var n workflow.Notice
+		if json.Unmarshal(e.Payload, &n) != nil || n.Text == "" {
+			return "", nil
+		}
+		if n.Ask {
+			return tag + n.Text, [][]button{{
+				{"Aprobar", "k:" + e.SessionID + ":approve"},
+				{"Rechazar", "k:" + e.SessionID + ":reject"},
+			}}
+		}
+		return tag + n.Text, nil
 	case "SessionStart":
 		return tag + "▶️ sesión iniciada", nil
 	case "SessionEnd":
@@ -221,6 +234,16 @@ func (b *Bot) callback(ctl channel.Control, data string) string {
 		err = ctl.Raw(id, []byte{0x1b})
 	case "enter":
 		err = ctl.Raw(id, []byte{'\r'})
+	case "approve", "reject":
+		wf, ok := ctl.(channel.Workflow)
+		if !ok {
+			return "workflow no disponible"
+		}
+		if act == "approve" {
+			err = wf.Approve(id)
+		} else {
+			err = wf.Reject(id, "")
+		}
 	default:
 		return "?"
 	}
@@ -234,6 +257,11 @@ const help = `/sessions — listar sesiones
 /attach <id> — elegir sesión activa
 /send <texto> — enviar a la sesión activa
 /slash <cmd> — enviar /<cmd> (ej: /slash clear)
+/run — arrancar el workflow (primer prompt de la cola)
+/queue [add <prompt>] — ver o agregar prompts a la cola
+/approve — aprobar el resultado pendiente
+/reject <feedback> — rechazar y mandar feedback a Claude
+/wf — estado del workflow
 /status — estado de la sesión activa
 /diff — git diff --stat en su directorio
 /stop — Esc (interrumpir)
@@ -284,6 +312,8 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 			}
 		}
 		return "no existe la sesión " + strconv.Quote(arg)
+	case "run", "approve", "reject", "queue", "wf":
+		return b.workflow(ctl, chat, cmd, arg)
 	case "send":
 		return b.send(ctl, chat, arg)
 	case "slash":
@@ -332,6 +362,51 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 	}
 	// Unknown /command: treat as a Claude slash command (e.g. /compact).
 	return b.send(ctl, chat, text)
+}
+
+func (b *Bot) workflow(ctl channel.Control, chat int64, cmd, arg string) string {
+	wf, ok := ctl.(channel.Workflow)
+	if !ok {
+		return "workflow no disponible"
+	}
+	id := b.session(chat, ctl)
+	if id == "" {
+		return "sin sesión activa (bc run en una terminal)"
+	}
+	var err error
+	switch cmd {
+	case "run":
+		var msg string
+		if msg, err = wf.WorkflowStart(id); err == nil {
+			return msg
+		}
+	case "approve":
+		if err = wf.Approve(id); err == nil {
+			return "aprobado"
+		}
+	case "reject":
+		if err = wf.Reject(id, arg); err == nil {
+			return "rechazado, feedback enviado"
+		}
+	case "wf":
+		return wf.WorkflowStatus(id)
+	case "queue":
+		if sub, rest, _ := strings.Cut(arg, " "); sub == "add" {
+			var name string
+			if name, err = wf.QueueAdd(id, rest); err == nil {
+				return "en cola: " + name
+			}
+			break
+		}
+		var names []string
+		if names, err = wf.QueueList(id); err == nil {
+			if len(names) == 0 {
+				return "cola vacía"
+			}
+			return strings.Join(names, "\n")
+		}
+	}
+	return err.Error()
 }
 
 func (b *Bot) send(ctl channel.Control, chat int64, text string) string {

@@ -1,0 +1,246 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+)
+
+func kinds(as []Action) []ActionKind {
+	var k []ActionKind
+	for _, a := range as {
+		k = append(k, a.Kind)
+	}
+	return k
+}
+
+func TestConfigDefaultsAndOverride(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil || c.OnDone != OnDoneAsk || len(c.Pipeline) != 2 || c.Limits.MaxReviewRounds != 2 {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	c, err = Parse([]byte("pipeline: [review]\non_done: auto\nlimits: {max_review_rounds: 1}\n"))
+	if err != nil || c.OnDone != OnDoneAuto || len(c.Pipeline) != 1 || len(c.AfterApproval) != 3 {
+		t.Fatalf("override: %+v %v", c, err)
+	}
+	for _, bad := range []string{"pipeline: [lint]", "on_done: maybe", "after_approval: [push]", "nope: 1"} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q should fail", bad)
+		}
+	}
+	if !strings.Contains(Default().Commit(), "push, tag, merge") {
+		t.Error("commit prompt should mention hold")
+	}
+}
+
+func TestParseFindings(t *testing.T) {
+	r, n, i := ParseFindings("- RISK a.go:3 bug\n* **NIT** x\nINFO y\ntexto RISK no cuenta")
+	if r != 1 || n != 1 || i != 1 {
+		t.Fatalf("%d %d %d", r, n, i)
+	}
+	if r, _, _ := ParseFindings("SIN HALLAZGOS"); r != 0 {
+		t.Fatal("clean answer")
+	}
+	if !testsFailed("x\nRESULTADO: FALLA") || testsFailed("RESULTADO: OK") || testsFailed("nada") {
+		t.Fatal("testsFailed")
+	}
+}
+
+func TestMachineAskFlow(t *testing.T) {
+	m := NewMachine(Default())
+	if k := kinds(m.Begin("hacé X")); len(k) != 1 || k[0] != Inject {
+		t.Fatal(k)
+	}
+	acts := m.Stop("listo")
+	if m.State != Checking || acts[1].Kind != Delegate || acts[1].Role != "review" {
+		t.Fatalf("%v %+v", m.State, acts)
+	}
+	m.Result("review", "SIN HALLAZGOS", nil)
+	if m.State != Checking {
+		t.Fatal("tests stage expected", m.State)
+	}
+	acts = m.Result("tests", "RESULTADO: OK", nil)
+	if m.State != AwaitingApproval || !acts[0].Ask {
+		t.Fatalf("%v %+v", m.State, acts)
+	}
+	acts = m.Approve()
+	if m.State != Committing || acts[1].Kind != Inject {
+		t.Fatalf("%v %+v", m.State, acts)
+	}
+	if acts = m.Stop("commiteado"); m.State != Clearing || acts[0].Kind != ClearCtx {
+		t.Fatalf("%v %+v", m.State, acts)
+	}
+	if acts = m.Cleared(); m.State != Idle || acts[0].Kind != Next {
+		t.Fatalf("%v %+v", m.State, acts)
+	}
+	if acts = m.NextPrompt("", false); m.State != Idle || acts[0].Kind != Notify {
+		t.Fatal("empty queue")
+	}
+}
+
+func TestMachineAutoApprovesOnlyWithoutRisk(t *testing.T) {
+	cfg := Default()
+	cfg.OnDone, cfg.Pipeline, cfg.Limits.MaxReviewRounds = OnDoneAuto, []string{"review"}, 1
+	m := NewMachine(cfg)
+	m.Begin("p")
+	m.Stop("ok")
+	acts := m.Result("review", "NIT a.go:1 feo", nil)
+	if m.State != Committing {
+		t.Fatalf("auto-approve with only NIT: %v %+v", m.State, acts)
+	}
+
+	m = NewMachine(cfg)
+	m.Begin("p")
+	m.Stop("ok")
+	acts = m.Result("review", "RISK a.go:1 bug", nil)
+	if m.State != Fixing || acts[len(acts)-1].Kind != Inject {
+		t.Fatalf("fix round: %v %+v", m.State, acts)
+	}
+	m.Stop("arreglado")
+	acts = m.Result("review", "RISK a.go:1 sigue", nil)
+	if m.State != AwaitingApproval || !acts[len(acts)-1].Ask {
+		t.Fatalf("RISK must block auto-approval: %v %+v", m.State, acts)
+	}
+	if acts = m.Reject("hacelo distinto"); m.State != Fixing || !strings.Contains(acts[0].Text, "distinto") {
+		t.Fatalf("%v %+v", m.State, acts)
+	}
+}
+
+func TestMachineIgnoresOutOfState(t *testing.T) {
+	m := NewMachine(Default())
+	if m.Stop("x") != nil || m.Approve() != nil || m.Cleared() != nil || m.Result("review", "", nil) != nil {
+		t.Fatal("idle machine must ignore inputs")
+	}
+	m.Begin("p")
+	m.Stop("x")
+	if m.Result("tests", "", nil) != nil {
+		t.Fatal("stale result for another stage must be ignored")
+	}
+	if acts := m.Result("review", "", errors.New("boom")); m.State != AwaitingApproval || !acts[0].Ask {
+		t.Fatal("delegate error must ask")
+	}
+}
+
+func TestQueue(t *testing.T) {
+	q := Queue{Dir: filepath.Join(t.TempDir(), "q")}
+	if _, _, ok, err := q.Pop(); ok || err != nil {
+		t.Fatal("empty pop")
+	}
+	a, _ := q.Add("primero\ncuerpo")
+	time.Sleep(2 * time.Millisecond)
+	b, _ := q.Add("segundo")
+	if _, err := q.Add("  "); err == nil {
+		t.Fatal("empty add")
+	}
+	names, _ := q.List()
+	if len(names) != 2 || names[0] != a || names[1] != b {
+		t.Fatal(names)
+	}
+	name, text, ok, _ := q.Pop()
+	if !ok || name != a || text != "primero\ncuerpo" {
+		t.Fatal(name, text)
+	}
+	if _, err := os.Stat(filepath.Join(q.Dir, "done", a)); err != nil {
+		t.Fatal("consumed prompt should move to done/")
+	}
+	if names, _ = q.List(); len(names) != 1 {
+		t.Fatal(names)
+	}
+}
+
+type fakeHost struct {
+	mu    sync.Mutex
+	sent  []string
+	pub   []events.Event
+	notes chan Notice
+}
+
+func (h *fakeHost) Send(id, text string, enter bool) error {
+	h.mu.Lock()
+	h.sent = append(h.sent, text)
+	h.mu.Unlock()
+	return nil
+}
+func (h *fakeHost) Publish(e events.Event) {
+	var n Notice
+	_ = json.Unmarshal(e.Payload, &n)
+	h.notes <- n
+}
+func (h *fakeHost) Subscribe() (<-chan events.Event, func()) { return nil, func() {} }
+func (h *fakeHost) Sent() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.sent...)
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timeout waiting for", what)
+}
+
+func TestEngineEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	cfg := "pipeline: [review]\non_done: ask\n"
+	_ = os.WriteFile(filepath.Join(dir, ConfigFile), []byte(cfg), 0o644)
+	q := Queue{Dir: filepath.Join(dir, ".better-code", "queue")}
+	_, _ = q.Add("prompt uno")
+	_, _ = q.Add("prompt dos")
+
+	h := &fakeHost{notes: make(chan Notice, 64)}
+	del := func(ctx context.Context, role, brief, d string) (string, error) {
+		if !strings.Contains(brief, "prompt uno") && !strings.Contains(brief, "prompt dos") {
+			t.Errorf("brief should carry the prompt: %q", brief)
+		}
+		return "SIN HALLAZGOS", nil
+	}
+	e := NewEngine(h, del, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	e.ClearTimeout, e.Settle = time.Hour, 0
+
+	if _, err := e.Start("s1", dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Sent(); len(got) != 1 || got[0] != "prompt uno" {
+		t.Fatal(got)
+	}
+	ev := func(name, payload string) events.Event {
+		return events.Event{SessionID: "s1", Name: name, Payload: json.RawMessage(payload)}
+	}
+	e.Handle(ev("Stop", `{"last_assistant_message":"hecho"}`))
+	waitFor(t, "approval request", func() bool { return strings.HasPrefix(e.Status("s1"), "workflow: awaiting_approval") })
+	if err := e.Approve("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Sent(); len(got) != 2 || !strings.Contains(got[1], "Conventional Commits") {
+		t.Fatal(got)
+	}
+	e.Handle(ev("Stop", `{}`)) // commit finished -> /clear
+	if got := h.Sent(); got[len(got)-1] != "/clear" {
+		t.Fatal(got)
+	}
+	e.Handle(ev("SessionStart", `{"source":"clear"}`)) // -> next prompt
+	if got := h.Sent(); got[len(got)-1] != "prompt dos" {
+		t.Fatal(got)
+	}
+	if err := e.Approve("s1"); err == nil {
+		t.Fatal("approve while running must fail")
+	}
+	e.Handle(ev("SessionEnd", `{"reason":"other"}`))
+	if !strings.Contains(e.Status("s1"), "no armado") {
+		t.Fatal("session end must disarm")
+	}
+}

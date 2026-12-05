@@ -68,6 +68,30 @@ polling, so no port is exposed.
   `/diff`, `/stop`, `/kill <id>`. Free text and unknown `/commands` go to the
   active session.
 
+## Workflow
+
+Per-project automation, configured in `.better-code.yml` at the project root (all keys optional, defaults shown):
+
+```yaml
+pipeline: [review, tests]               # run via `bc delegate` after every Stop
+on_done: ask                            # auto | ask (wait for your OK)
+after_approval: [commit, clear, next]   # commit prompt, /clear, next queued prompt
+hold: [push, tag, merge]                # told to Claude in the commit prompt; never automatic
+limits: {max_review_rounds: 2}          # fix rounds before handing the result to you
+queue: .better-code/queue               # prompt files (*.md), consumed in name order
+# commit_prompt: "..."                  # overrides the default commit prompt
+```
+
+```
+bc queue add "prompt" | -f prompt.md    # add to the queue (or pipe via stdin); `bc queue ls`
+bc workflow start <id>                  # arm the session and send the first queued prompt
+bc workflow approve|reject <id> [text]  # answer a pending approval (Telegram: buttons, /approve, /reject)
+bc workflow status <id>
+```
+
+Loop: `running -> (Stop) -> checking (review, tests) -> fixing (RISK or failing tests, up to max_review_rounds) -> awaiting_approval | auto-approved -> committing -> clearing -> next`.
+A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the queue is empty the session goes idle; a prompt you type yourself while armed also triggers the pipeline. Telegram: `/run`, `/queue [add ...]`, `/approve`, `/reject <feedback>`, `/wf`.
+
 ## Layout
 
 `cmd/bc` CLI · `internal/session` PTY + ring buffer · `internal/ipc` wire
@@ -80,5 +104,5 @@ protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 - [x] Hooks and events
 - [x] Telegram
 - [x] `bc delegate` + hook denying native subagents + skills
-- [ ] Per-project workflow (`.better-code.yml`): queue, review/tests, approve, commit, `/clear`, next
+- [x] Per-project workflow (`.better-code.yml`): queue, review/tests, approve, commit, `/clear`, next
 - [ ] Codex backend, next-prompt generator, launchd

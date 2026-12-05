@@ -1,0 +1,292 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+)
+
+var errArmed = errors.New("workflow already armed")
+
+// EventName is the bus event the engine publishes for the user.
+const EventName = "bc.workflow"
+
+// Notice is the payload of an EventName event.
+type Notice struct {
+	Text string `json:"text"`
+	Ask  bool   `json:"ask,omitempty"` // needs approve/reject
+}
+
+// Host is what the engine needs from the daemon.
+type Host interface {
+	Send(id, text string, enter bool) error
+	Publish(e events.Event)
+	Subscribe() (<-chan events.Event, func())
+}
+
+// DelegateFunc runs a delegated agent (review, tests) and returns its answer.
+type DelegateFunc func(ctx context.Context, role, brief, dir string) (string, error)
+
+type run struct {
+	id, dir string
+	q       Queue
+	m       *Machine
+}
+
+// Engine drives armed sessions from hook events.
+type Engine struct {
+	host     Host
+	delegate DelegateFunc
+	log      *slog.Logger
+
+	// ClearTimeout is how long to wait for SessionStart(clear) before assuming
+	// /clear finished. Settle is the pause before pasting after /clear.
+	ClearTimeout time.Duration
+	Settle       time.Duration
+
+	mu   sync.Mutex
+	runs map[string]*run
+	ctx  context.Context
+}
+
+func NewEngine(host Host, delegate DelegateFunc, log *slog.Logger) *Engine {
+	return &Engine{
+		host: host, delegate: delegate, log: log,
+		ClearTimeout: 8 * time.Second, Settle: time.Second,
+		runs: map[string]*run{}, ctx: context.Background(),
+	}
+}
+
+// Run consumes hook events until ctx is done.
+func (e *Engine) Run(ctx context.Context) {
+	e.mu.Lock()
+	e.ctx = ctx
+	e.mu.Unlock()
+	ch, cancel := e.host.Subscribe()
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			e.Handle(ev)
+		}
+	}
+}
+
+// Arm enables the workflow for a session using <dir>/.better-code.yml.
+func (e *Engine) Arm(id, dir string) error {
+	cfg, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.runs[id]; ok {
+		return fmt.Errorf("%w for %s", errArmed, id)
+	}
+	e.runs[id] = &run{id: id, dir: dir, q: Queue{Dir: cfg.QueueDir(dir)}, m: NewMachine(cfg)}
+	return nil
+}
+
+// Start arms the session if needed and begins the first queued prompt.
+func (e *Engine) Start(id, dir string) (string, error) {
+	if err := e.Arm(id, dir); err != nil && !errors.Is(err, errArmed) {
+		return "", err
+	}
+	r := e.get(id)
+	if r == nil {
+		return "", fmt.Errorf("workflow not armed for %s", id)
+	}
+	e.mu.Lock()
+	idle := r.m.State == Idle
+	e.mu.Unlock()
+	if !idle {
+		return "", fmt.Errorf("session %s is %s, not idle", id, e.state(r))
+	}
+	e.exec(r, []Action{{Kind: Next}})
+	return e.Status(id), nil
+}
+
+// Disarm disarms a session.
+func (e *Engine) Disarm(id string) {
+	e.mu.Lock()
+	delete(e.runs, id)
+	e.mu.Unlock()
+}
+
+func (e *Engine) get(id string) *run {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.runs[id]
+}
+
+func (e *Engine) state(r *run) State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return r.m.State
+}
+
+// Status describes the workflow of a session.
+func (e *Engine) Status(id string) string {
+	r := e.get(id)
+	if r == nil {
+		return "workflow no armado"
+	}
+	pending, _ := r.q.List()
+	return fmt.Sprintf("workflow: %s, %d en cola", e.state(r), len(pending))
+}
+
+// Approve is the user's OK.
+func (e *Engine) Approve(id string) error {
+	return e.decide(id, func(m *Machine) []Action { return m.Approve() })
+}
+
+// Reject sends feedback back to Claude.
+func (e *Engine) Reject(id, feedback string) error {
+	return e.decide(id, func(m *Machine) []Action { return m.Reject(feedback) })
+}
+
+func (e *Engine) decide(id string, f func(*Machine) []Action) error {
+	r := e.get(id)
+	if r == nil {
+		return fmt.Errorf("workflow not armed for %s", id)
+	}
+	e.mu.Lock()
+	if r.m.State != AwaitingApproval {
+		st := r.m.State
+		e.mu.Unlock()
+		return fmt.Errorf("nothing to decide: workflow is %s", st)
+	}
+	acts := f(r.m)
+	e.mu.Unlock()
+	e.exec(r, acts)
+	return nil
+}
+
+// Handle reacts to one hook event.
+func (e *Engine) Handle(ev events.Event) {
+	if ev.Name == EventName {
+		return
+	}
+	r := e.get(ev.SessionID)
+	if r == nil {
+		return
+	}
+	var acts []Action
+	settle := false
+	e.mu.Lock()
+	switch ev.Name {
+	case "UserPromptSubmit":
+		r.m.Observe()
+	case "Stop":
+		acts = r.m.Stop(ev.Field("last_assistant_message"))
+	case "SessionStart":
+		if ev.Field("source") == "clear" {
+			acts = e.cleared(r)
+			settle = true
+		}
+	case "SessionEnd":
+		if ev.Field("reason") != "clear" {
+			delete(e.runs, ev.SessionID)
+		}
+	}
+	e.mu.Unlock()
+	if settle {
+		e.settleAndExec(r, acts)
+		return
+	}
+	e.exec(r, acts)
+}
+
+// cleared must be called with e.mu held.
+func (e *Engine) cleared(r *run) []Action {
+	if r.m.State != Clearing {
+		return nil
+	}
+	return r.m.Cleared()
+}
+
+func (e *Engine) notify(r *run, text string, ask bool) {
+	b, _ := json.Marshal(Notice{Text: text, Ask: ask})
+	e.host.Publish(events.Event{Time: time.Now(), SessionID: r.id, Name: EventName, Payload: b})
+}
+
+func (e *Engine) exec(r *run, acts []Action) {
+	for len(acts) > 0 {
+		a := acts[0]
+		acts = acts[1:]
+		switch a.Kind {
+		case Inject:
+			if err := e.host.Send(r.id, a.Text, true); err != nil {
+				e.fail(r, err)
+				return
+			}
+		case Notify:
+			e.notify(r, a.Text, a.Ask)
+		case Delegate:
+			go e.runDelegate(r, a.Role, a.Text)
+		case ClearCtx:
+			if err := e.host.Send(r.id, "/clear", true); err != nil {
+				e.fail(r, err)
+				return
+			}
+			time.AfterFunc(e.ClearTimeout, func() {
+				e.mu.Lock()
+				next := e.cleared(r)
+				e.mu.Unlock()
+				e.settleAndExec(r, next)
+			})
+		case Next:
+			name, text, ok, err := r.q.Pop()
+			if err != nil {
+				e.fail(r, err)
+				return
+			}
+			e.mu.Lock()
+			next := r.m.NextPrompt(text, ok)
+			e.mu.Unlock()
+			if ok {
+				e.notify(r, "▶️ siguiente prompt: "+name, false)
+			}
+			acts = append(next, acts...)
+		}
+	}
+}
+
+func (e *Engine) settleAndExec(r *run, acts []Action) {
+	if len(acts) == 0 {
+		return
+	}
+	time.Sleep(e.Settle)
+	e.exec(r, acts)
+}
+
+func (e *Engine) runDelegate(r *run, role, brief string) {
+	e.mu.Lock()
+	ctx := e.ctx
+	e.mu.Unlock()
+	out, err := e.delegate(ctx, role, brief, r.dir)
+	e.mu.Lock()
+	acts := r.m.Result(role, out, err)
+	e.mu.Unlock()
+	e.exec(r, acts)
+}
+
+// fail parks the session as idle instead of looping.
+func (e *Engine) fail(r *run, err error) {
+	e.log.Warn("workflow", "session", r.id, "err", err)
+	e.mu.Lock()
+	r.m.State = Idle
+	e.mu.Unlock()
+	e.notify(r, fmt.Sprintf("⚠️ workflow detenido: %v", err), false)
+}

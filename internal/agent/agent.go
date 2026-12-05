@@ -43,7 +43,8 @@ var Roles = map[string]Role{
 		Allowed: append([]string{"Edit", "Write", "Bash"}, readOnly...),
 		System: "Sos un ingeniero de tests. Escribí y ejecutá tests para lo descrito en el brief, siguiendo las convenciones " +
 			"del repo. No modifiques código de producción salvo que el brief lo pida; si encontrás un bug, reportalo. " +
-			"Terminá con: tests agregados, resultado de la corrida (comando y salida resumida) y bugs encontrados (RISK/NIT/INFO).",
+			"Terminá con: tests agregados, resultado de la corrida (comando y salida resumida) y bugs encontrados (RISK/NIT/INFO). " +
+			"La última línea debe ser exactamente `RESULTADO: OK` si todos los tests pasan o `RESULTADO: FALLA` si alguno falla.",
 	},
 	"explore": {
 		Name: "explore", Model: "sonnet", Effort: "low", Allowed: readOnly,

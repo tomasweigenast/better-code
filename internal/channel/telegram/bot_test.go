@@ -160,3 +160,15 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatalf("cfg=%+v ok=%v err=%v", cfg, ok, err)
 	}
 }
+
+func TestRenderWorkflowNotice(t *testing.T) {
+	e := events.Event{SessionID: "s1", Name: "bc.workflow", Payload: []byte(`{"text":"listo para tu OK","ask":true}`)}
+	text, btns := render(e)
+	if text != "[s1] listo para tu OK" || len(btns) != 1 || len(btns[0]) != 2 || btns[0][0].Data != "k:s1:approve" {
+		t.Fatalf("%q %+v", text, btns)
+	}
+	e.Payload = []byte(`{"text":"info"}`)
+	if _, btns := render(e); btns != nil {
+		t.Fatal("informational notices have no buttons")
+	}
+}

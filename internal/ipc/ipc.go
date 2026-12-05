@@ -24,6 +24,9 @@ const (
 	OpSend   = "send"
 	OpHook   = "hook"   // a Claude hook reporting an event
 	OpEvents = "events" // stream events as JSON lines
+	// OpWorkflow drives the per-project workflow; Request.Action is one of
+	// start, approve, reject, status, queue-add, queue-ls.
+	OpWorkflow = "workflow"
 )
 
 type Request struct {
@@ -34,6 +37,7 @@ type Request struct {
 	Text    string          `json:"text,omitempty"`
 	Enter   bool            `json:"enter,omitempty"`
 	Event   string          `json:"event,omitempty"`
+	Action  string          `json:"action,omitempty"`
 	Payload json.RawMessage `json:"payload,omitempty"`
 	Rows    uint16          `json:"rows,omitempty"`
 	Cols    uint16          `json:"cols,omitempty"`
@@ -44,6 +48,8 @@ type Response struct {
 	Error    string         `json:"error,omitempty"`
 	ID       string         `json:"id,omitempty"`
 	Sessions []session.Info `json:"sessions,omitempty"`
+	// Message is human-readable output of workflow operations.
+	Message string `json:"message,omitempty"`
 	// Output is printed to stdout by `bc hook` (a hook decision), if set.
 	Output json.RawMessage `json:"output,omitempty"`
 }

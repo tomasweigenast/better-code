@@ -24,6 +24,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/daemon"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 	"github.com/tomasweigenast/better-code/skills"
 )
 
@@ -36,6 +37,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc kill <id>                    kill a session
   bc events                       stream hook events (JSON lines)
   bc delegate <role> [flags]      run a subagent (review|tests|explore) and print its answer
+  bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
+  bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
   bc install-skills [dir|--global]  install the bc-* skills for Claude
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
   bc hook <Event>                 (internal) called by Claude hooks
@@ -73,6 +76,10 @@ func main() {
 		err = streamEvents()
 	case "delegate":
 		err = delegate(os.Args[2:])
+	case "queue":
+		err = queueCmd(os.Args[2:])
+	case "workflow":
+		err = workflowCmd(os.Args[2:])
 	case "install-skills":
 		err = installSkills(os.Args[2:])
 	case "install-hooks":
@@ -117,6 +124,7 @@ func runDaemon() error {
 		log.Info("telegram enabled", "users", len(cfg.Users))
 		go func() { _ = telegram.New(cfg, log).Run(ctx, d) }()
 	}
+	go d.Run(ctx)
 	log.Info("daemon listening", "socket", ipc.SocketPath())
 	return d.Serve(ln)
 }
@@ -302,4 +310,72 @@ func installSkills(args []string) error {
 		fmt.Println("installed", strings.Join(names, ", "), "in", root)
 	}
 	return err
+}
+
+// queueCmd manages the queue files directly: no daemon is needed.
+func queueCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: bc queue add|ls [-f file | text...] [--dir d]")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("queue", flag.ContinueOnError)
+	file := fs.String("f", "", "read the prompt from a file")
+	dir := fs.String("dir", ".", "project directory")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	cfg, err := workflow.Load(abs)
+	if err != nil {
+		return err
+	}
+	q := workflow.Queue{Dir: cfg.QueueDir(abs)}
+	switch sub {
+	case "add":
+		text := strings.Join(fs.Args(), " ")
+		if *file != "" {
+			b, err := os.ReadFile(*file)
+			if err != nil {
+				return err
+			}
+			text = string(b)
+		} else if text == "" && !term.IsTerminal(int(os.Stdin.Fd())) {
+			b, _ := io.ReadAll(os.Stdin)
+			text = string(b)
+		}
+		name, err := q.Add(text)
+		if err == nil {
+			fmt.Println("queued", name)
+		}
+		return err
+	case "ls":
+		names, err := q.List()
+		for _, n := range names {
+			fmt.Println(n)
+		}
+		return err
+	}
+	return fmt.Errorf("unknown queue command %q (add, ls)", sub)
+}
+
+func workflowCmd(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: bc workflow start|approve|reject|status <id> [feedback]")
+	}
+	switch args[0] {
+	case "start", "approve", "reject", "status":
+	default:
+		return fmt.Errorf("unknown workflow command %q", args[0])
+	}
+	resp, err := client.Do(ipc.Request{Op: ipc.OpWorkflow, Action: args[0], ID: args[1], Text: strings.Join(args[2:], " ")})
+	if err != nil {
+		return err
+	}
+	if resp.Message != "" {
+		fmt.Println(resp.Message)
+	}
+	return nil
 }

@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,13 +15,16 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/session"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 type Daemon struct {
@@ -29,11 +33,110 @@ type Daemon struct {
 	log      *slog.Logger
 	Bus      *events.Bus
 	BCPath   string // path to the bc binary, used to build hook commands
+	Engine   *workflow.Engine
 }
 
 func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
-	return &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
+	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
+	d.Engine = workflow.NewEngine(d, delegateAgent, log)
+	return d
+}
+
+// delegateAgent runs a workflow stage (review, tests) on the claude backend.
+func delegateAgent(ctx context.Context, role, brief, dir string) (string, error) {
+	r, ok := agent.Roles[role]
+	if !ok {
+		return "", fmt.Errorf("unknown role %q", role)
+	}
+	return agent.Claude{}.Run(ctx, agent.Request{Role: r, Brief: brief, Dir: dir})
+}
+
+// Run starts the background workflow engine; it returns when ctx is done.
+func (d *Daemon) Run(ctx context.Context) { d.Engine.Run(ctx) }
+
+// Publish records and broadcasts an event (workflow notices).
+func (d *Daemon) Publish(e events.Event) {
+	d.appendLog(e)
+	d.Bus.Publish(e)
+}
+
+func (d *Daemon) sessionDir(id string) (string, error) {
+	s, err := d.get(id)
+	if err != nil {
+		return "", err
+	}
+	return s.Dir, nil
+}
+
+func (d *Daemon) queue(id string) (workflow.Queue, error) {
+	dir, err := d.sessionDir(id)
+	if err != nil {
+		return workflow.Queue{}, err
+	}
+	cfg, err := workflow.Load(dir)
+	if err != nil {
+		return workflow.Queue{}, err
+	}
+	return workflow.Queue{Dir: cfg.QueueDir(dir)}, nil
+}
+
+func (d *Daemon) WorkflowStart(id string) (string, error) {
+	dir, err := d.sessionDir(id)
+	if err != nil {
+		return "", err
+	}
+	return d.Engine.Start(id, dir)
+}
+
+func (d *Daemon) WorkflowStatus(id string) string { return d.Engine.Status(id) }
+func (d *Daemon) Approve(id string) error         { return d.Engine.Approve(id) }
+func (d *Daemon) Reject(id, fb string) error      { return d.Engine.Reject(id, fb) }
+
+func (d *Daemon) QueueAdd(id, text string) (string, error) {
+	q, err := d.queue(id)
+	if err != nil {
+		return "", err
+	}
+	return q.Add(text)
+}
+
+func (d *Daemon) QueueList(id string) ([]string, error) {
+	q, err := d.queue(id)
+	if err != nil {
+		return nil, err
+	}
+	return q.List()
+}
+
+func (d *Daemon) workflowOp(req ipc.Request) ipc.Response {
+	var msg string
+	var err error
+	switch req.Action {
+	case "start":
+		msg, err = d.WorkflowStart(req.ID)
+	case "approve":
+		err = d.Approve(req.ID)
+		msg = "aprobado"
+	case "reject":
+		err = d.Reject(req.ID, req.Text)
+		msg = "rechazado"
+	case "status":
+		msg = d.WorkflowStatus(req.ID)
+	case "queue-add":
+		msg, err = d.QueueAdd(req.ID, req.Text)
+	case "queue-ls":
+		var names []string
+		if names, err = d.QueueList(req.ID); err == nil {
+			msg = strings.Join(names, "\n")
+		}
+	default:
+		err = fmt.Errorf("unknown workflow action %q", req.Action)
+	}
+	if err != nil {
+		return ipc.Response{Error: err.Error()}
+	}
+	return ipc.Response{OK: true, Message: msg}
 }
 
 // Serve listens on the unix socket until ln is closed.
@@ -193,6 +296,8 @@ func (d *Daemon) handle(c net.Conn) {
 	case ipc.OpHook:
 		d.onHook(req)
 		reply(c, ipc.Response{OK: true})
+	case ipc.OpWorkflow:
+		reply(c, d.workflowOp(req))
 	case ipc.OpEvents:
 		d.streamEvents(c)
 	case ipc.OpAttach:

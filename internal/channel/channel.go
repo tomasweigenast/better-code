@@ -20,6 +20,17 @@ type Control interface {
 	Subscribe() (<-chan events.Event, func())
 }
 
+// Workflow is the optional workflow surface; the daemon implements it and
+// channels discover it with a type assertion.
+type Workflow interface {
+	WorkflowStart(id string) (string, error)
+	WorkflowStatus(id string) string
+	Approve(id string) error
+	Reject(id, feedback string) error
+	QueueAdd(id, text string) (string, error)
+	QueueList(id string) ([]string, error)
+}
+
 // Channel is a remote front-end. Run blocks until ctx is cancelled.
 type Channel interface {
 	Name() string
