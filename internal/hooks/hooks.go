@@ -8,17 +8,30 @@ import (
 	"path/filepath"
 )
 
-// Events bc listens to. PreToolUse/PermissionRequest are added in later phases.
+// Events bc observes. PreToolUse (subagent denial) is added by Settings only.
 var Events = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}
 
-func hookEntry(bcPath, event string) any {
-	return []any{map[string]any{
+func hookEntry(bcPath, event string) any { return matcherEntry(bcPath, event, "") }
+
+func matcherEntry(bcPath, event, matcher string) any {
+	g := map[string]any{
 		"hooks": []any{map[string]any{
 			"type":    "command",
 			"command": fmt.Sprintf("%q hook %s", bcPath, event),
 		}},
-	}}
+	}
+	if matcher != "" {
+		g["matcher"] = matcher
+	}
+	return []any{g}
 }
+
+// SubagentTool is the name of Claude Code's native subagent tool.
+const SubagentTool = "Agent"
+
+// DenyNativeAgent is the PreToolUse decision that blocks a native subagent and
+// points the model at `bc delegate`.
+const DenyNativeAgent = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief \"...\" (roles: review, tests, explore). It blocks and prints the result. See the bc-delegate skill."}}`
 
 // Settings returns a settings object containing only bc's hooks.
 func Settings(bcPath string) map[string]any {
@@ -26,6 +39,9 @@ func Settings(bcPath string) map[string]any {
 	for _, e := range Events {
 		h[e] = hookEntry(bcPath, e)
 	}
+	// Only bc-managed sessions deny native subagents (bc hook is a no-op
+	// elsewhere), so this is not part of Install.
+	h["PreToolUse"] = matcherEntry(bcPath, "PreToolUse", SubagentTool)
 	return map[string]any{"hooks": h}
 }
 

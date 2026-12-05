@@ -9,3 +9,4 @@ Go orchestrator for Claude Code: a daemon (`bc daemon`) owns Claude sessions in 
 
 ## Layout
 - `cmd/bc` CLI entrypoint; `internal/session` PTY + ring buffer; `internal/ipc` wire protocol (JSON line + binary frames); `internal/daemon` server; `internal/client` CLI side + terminal attach; `internal/channel` Control/Channel interfaces, `internal/channel/telegram` bot (config: `BC_TELEGRAM_TOKEN` + `BC_TELEGRAM_USERS`, or `~/.better-code/telegram.json`).
+- `internal/agent` delegate roles + `claude -p` backend; `skills/` embedded SKILL.md files installed by `bc install-skills`; `internal/hooks` also builds the PreToolUse (matcher `Agent`) denial.

@@ -4,23 +4,27 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"golang.org/x/term"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/channel/telegram"
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/daemon"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/skills"
 )
 
 const usage = `bc — drive Claude Code sessions from anywhere
@@ -31,6 +35,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc send <id> <text>             paste text into a session and press Enter
   bc kill <id>                    kill a session
   bc events                       stream hook events (JSON lines)
+  bc delegate <role> [flags]      run a subagent (review|tests|explore) and print its answer
+  bc install-skills [dir|--global]  install the bc-* skills for Claude
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
   bc hook <Event>                 (internal) called by Claude hooks
   bc daemon                       run the daemon in the foreground
@@ -65,6 +71,10 @@ func main() {
 		err = need(2, func() error { return runHook(os.Args[2]) })
 	case "events":
 		err = streamEvents()
+	case "delegate":
+		err = delegate(os.Args[2:])
+	case "install-skills":
+		err = installSkills(os.Args[2:])
 	case "install-hooks":
 		err = installHooks(os.Args[2:])
 	case "-h", "--help", "help":
@@ -167,6 +177,14 @@ func runHook(event string) error {
 	if id == "" {
 		return nil
 	}
+	if event == "PreToolUse" {
+		// Deterministic and local: must not depend on the daemon being up.
+		if os.Getenv("BC_ALLOW_NATIVE_AGENTS") == "" {
+			_, err := io.WriteString(os.Stdout, hooks.DenyNativeAgent)
+			return err
+		}
+		return nil
+	}
 	payload, _ := io.ReadAll(os.Stdin)
 	if !json.Valid(payload) {
 		payload = nil
@@ -205,6 +223,83 @@ func installHooks(args []string) error {
 	path, err := hooks.Install(abs, exe)
 	if err == nil {
 		fmt.Println("hooks installed in", path)
+	}
+	return err
+}
+
+func delegate(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: bc delegate <role> [--brief text | -f file] [--model m] [--effort e] [--backend b] [--dir d] [--timeout 20m]")
+	}
+	roleName := args[0]
+	fs := flag.NewFlagSet("delegate", flag.ContinueOnError)
+	brief := fs.String("brief", "", "brief text")
+	file := fs.String("f", "", "read brief from file")
+	model := fs.String("model", "", "model override")
+	effort := fs.String("effort", "", "effort override")
+	backend := fs.String("backend", "claude", "backend")
+	dir := fs.String("dir", ".", "working directory")
+	timeout := fs.Duration("timeout", 20*time.Minute, "timeout")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	role, ok := agent.Roles[roleName]
+	if !ok {
+		return fmt.Errorf("unknown role %q (review, tests, explore)", roleName)
+	}
+	text := *brief
+	if *file != "" {
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	} else if text == "" && !term.IsTerminal(int(os.Stdin.Fd())) {
+		b, _ := io.ReadAll(os.Stdin)
+		text = string(b)
+	}
+	if strings.TrimSpace(text) == "" {
+		return fmt.Errorf("empty brief: use --brief, -f or stdin")
+	}
+	be, err := agent.Backends(*backend)
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	out, err := be.Run(ctx, agent.Request{Role: role, Brief: text, Dir: abs, Model: *model, Effort: *effort})
+	if out != "" {
+		fmt.Println(out)
+	}
+	return err
+}
+
+func installSkills(args []string) error {
+	root := ""
+	if len(args) > 0 && args[0] == "--global" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		root = filepath.Join(h, ".claude", "skills")
+	} else {
+		dir := "."
+		if len(args) > 0 {
+			dir = args[0]
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		root = filepath.Join(abs, ".claude", "skills")
+	}
+	names, err := skills.Install(root)
+	if err == nil {
+		fmt.Println("installed", strings.Join(names, ", "), "in", root)
 	}
 	return err
 }

@@ -31,3 +31,17 @@ func TestInstallMergesAndIsIdempotent(t *testing.T) {
 		t.Fatal("lost existing hook")
 	}
 }
+
+func TestSettingsDeniesNativeAgents(t *testing.T) {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(SettingsJSON("/bin/bc")), &m); err != nil {
+		t.Fatal(err)
+	}
+	pre := m["hooks"].(map[string]any)["PreToolUse"].([]any)[0].(map[string]any)
+	if pre["matcher"] != SubagentTool {
+		t.Fatalf("matcher = %v", pre["matcher"])
+	}
+	if !json.Valid([]byte(DenyNativeAgent)) {
+		t.Fatal("deny output is not valid JSON")
+	}
+}
