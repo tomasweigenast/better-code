@@ -326,3 +326,24 @@ stages:
 		t.Fatal(string(b))
 	}
 }
+
+func TestSnapshotIsACopy(t *testing.T) {
+	var active, peak int32
+	e, _, _, repo := setup(t, fakeDelegate(&active, &peak))
+	p := mustParse(t, `name: snap
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a}
+`)
+	if _, err := e.Submit(repo, p, "", false); err != nil {
+		t.Fatal(err)
+	}
+	snap := e.Snapshot()
+	if len(snap) != 1 || snap[0].ID != "snap" || snap[0].Stages["A"].Status != Pending {
+		t.Fatalf("%+v", snap)
+	}
+	snap[0].Stages["A"].Status = Failed
+	if s, _ := e.Get("snap"); s.Stages["A"].Status != Pending {
+		t.Fatal("snapshot must not alias engine state")
+	}
+}

@@ -1,0 +1,221 @@
+package dashboard
+
+import (
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/plan"
+	"github.com/tomasweigenast/better-code/internal/session"
+	"github.com/tomasweigenast/better-code/internal/workflow"
+)
+
+// Agent kinds.
+const (
+	KindSession  = "session"  // a PTY session started by the user
+	KindStage    = "stage"    // a PTY session running a plan stage
+	KindHeadless = "headless" // a headless plan stage (backend run, no PTY)
+)
+
+// Agent is one running (or finished) agent in a project.
+type Agent struct {
+	ID       string    `json:"id"`
+	Kind     string    `json:"kind"`
+	Dir      string    `json:"dir"`
+	Command  []string  `json:"command,omitempty"`
+	Started  time.Time `json:"started"`
+	Running  bool      `json:"running"`
+	Exit     int       `json:"exit"`
+	Rows     uint16    `json:"rows,omitempty"`
+	Cols     uint16    `json:"cols,omitempty"`
+	Output   uint64    `json:"output"`             // bytes of output so far (activity traces)
+	Workflow string    `json:"workflow,omitempty"` // workflow machine state
+	Plan     string    `json:"plan,omitempty"`
+	Stage    string    `json:"stage,omitempty"`
+	Title    string    `json:"title,omitempty"`
+	Status   string    `json:"status,omitempty"` // plan stage status
+	Phase    string    `json:"phase,omitempty"`
+	Backend  string    `json:"backend,omitempty"`
+	Model    string    `json:"model,omitempty"`
+}
+
+// StageView is a plan stage for the pipeline view.
+type StageView struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title,omitempty"`
+	Kind      string    `json:"kind"`
+	Executor  string    `json:"executor"`
+	Backend   string    `json:"backend,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	DependsOn []string  `json:"depends_on,omitempty"`
+	Status    string    `json:"status"`
+	Phase     string    `json:"phase,omitempty"`
+	Session   string    `json:"session,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	Started   time.Time `json:"started,omitzero"`
+	Ended     time.Time `json:"ended,omitzero"`
+	Attempts  int       `json:"attempts,omitempty"`
+}
+
+// PlanView is a plan and its stages.
+type PlanView struct {
+	ID       string      `json:"id"`
+	Created  time.Time   `json:"created"`
+	Started  bool        `json:"started"`
+	Complete bool        `json:"complete"`
+	Active   bool        `json:"active"`
+	Summary  string      `json:"summary"`
+	Base     string      `json:"base"`
+	Stages   []StageView `json:"stages"`
+}
+
+// Project groups the agents and plans of one repository.
+type Project struct {
+	Root   string     `json:"root"`
+	Name   string     `json:"name"`
+	Active bool       `json:"active"`
+	Agents []Agent    `json:"agents"`
+	Plans  []PlanView `json:"plans"`
+}
+
+// Snapshot is the whole dashboard state.
+type Snapshot struct {
+	Time     time.Time `json:"time"`
+	Projects []Project `json:"projects"`
+}
+
+// rootFinder maps a directory to its repository root (cached).
+type rootFinder struct {
+	mu    sync.Mutex
+	cache map[string]string
+	find  func(dir string) string
+}
+
+func newRootFinder(find func(string) string) *rootFinder {
+	if find == nil {
+		find = gitRoot
+	}
+	return &rootFinder{cache: map[string]string{}, find: find}
+}
+
+func (r *rootFinder) root(dir string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if v, ok := r.cache[dir]; ok {
+		return v
+	}
+	v := r.find(dir)
+	r.cache[dir] = v
+	return v
+}
+
+// gitRoot is the repository root of dir, or dir itself outside a repo.
+func gitRoot(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return filepath.Clean(dir)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// build groups sessions, plans and workflow states by project.
+func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64) Snapshot {
+	projects := map[string]*Project{}
+	get := func(r string) *Project {
+		p, ok := projects[r]
+		if !ok {
+			p = &Project{Root: r, Name: filepath.Base(r), Agents: []Agent{}, Plans: []PlanView{}}
+			projects[r] = p
+		}
+		return p
+	}
+	type stageRef struct {
+		plan  *plan.State
+		stage plan.Stage
+		st    *plan.StageState
+	}
+	bySession := map[string]stageRef{}
+	for i := range plans {
+		s := &plans[i]
+		pv := PlanView{ID: s.ID, Created: s.Created, Started: s.Started, Complete: s.Complete(),
+			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}}
+		pv.Active = s.Started && !pv.Complete
+		for _, raw := range s.Plan.Stages {
+			st := s.Plan.Resolve(raw)
+			ss := s.Stages[st.ID]
+			if ss == nil {
+				continue
+			}
+			kind := st.Kind
+			if kind == "" {
+				kind = plan.KindTask
+			}
+			pv.Stages = append(pv.Stages, StageView{ID: st.ID, Title: st.Title, Kind: kind, Executor: st.Executor,
+				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
+				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts})
+			if ss.Session != "" {
+				bySession[ss.Session] = stageRef{plan: s, stage: st, st: ss}
+			}
+		}
+		p := get(s.Project)
+		p.Plans = append(p.Plans, pv)
+		p.Active = p.Active || pv.Active
+	}
+	seen := map[string]bool{}
+	for _, si := range sessions {
+		seen[si.ID] = true
+		a := Agent{ID: si.ID, Kind: KindSession, Dir: si.Dir, Command: si.Command, Started: si.Started,
+			Running: si.Running, Exit: si.Exit, Rows: si.Rows, Cols: si.Cols, Output: si.Output, Workflow: string(wf[si.ID])}
+		r := ""
+		if ref, ok := bySession[si.ID]; ok {
+			a.Kind = KindStage
+			fillStage(&a, ref.plan, ref.stage, ref.st)
+			r = ref.plan.Project
+		} else {
+			r = root(si.Dir)
+		}
+		p := get(r)
+		p.Agents = append(p.Agents, a)
+		p.Active = p.Active || a.Running
+	}
+	// Headless stages have a pseudo-session id and no PTY.
+	for id, ref := range bySession {
+		if seen[id] {
+			continue
+		}
+		if ref.stage.Executor != plan.ExecHeadless && ref.stage.Kind != plan.KindCheckpoint {
+			continue // a session stage whose PTY is gone (daemon restarted)
+		}
+		a := Agent{ID: id, Kind: KindHeadless, Dir: ref.st.Worktree, Started: ref.st.Started,
+			Running: ref.st.Status == plan.Running, Output: headlessOut(ref.plan.ID, ref.stage.ID)}
+		if ref.st.Status == plan.Failed {
+			a.Exit = 1
+		}
+		fillStage(&a, ref.plan, ref.stage, ref.st)
+		p := get(ref.plan.Project)
+		p.Agents = append(p.Agents, a)
+		p.Active = p.Active || a.Running
+	}
+	snap := Snapshot{Time: time.Now(), Projects: make([]Project, 0, len(projects))}
+	for _, p := range projects {
+		sort.Slice(p.Agents, func(i, j int) bool { return p.Agents[i].Started.Before(p.Agents[j].Started) })
+		snap.Projects = append(snap.Projects, *p)
+	}
+	sort.Slice(snap.Projects, func(i, j int) bool {
+		a, b := snap.Projects[i], snap.Projects[j]
+		if a.Active != b.Active {
+			return a.Active
+		}
+		return a.Name < b.Name
+	})
+	return snap
+}
+
+func fillStage(a *Agent, s *plan.State, st plan.Stage, ss *plan.StageState) {
+	a.Plan, a.Stage, a.Title = s.ID, st.ID, st.Title
+	a.Status, a.Phase = string(ss.Status), ss.Phase
+	a.Backend, a.Model = st.Backend, st.Model
+}

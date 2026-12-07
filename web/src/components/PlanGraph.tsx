@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { api } from "../api";
+import type { Agent, PlanView, StageView } from "../types";
+import { humanize } from "../format";
+
+const NODE_W = 216;
+const NODE_H = 78;
+const COL_GAP = 52;
+const ROW_GAP = 14;
+
+// waves assigns each stage a column: one more than its deepest dependency.
+function layout(stages: StageView[]) {
+  const depth: Record<string, number> = {};
+  const byId = Object.fromEntries(stages.map((s) => [s.id, s]));
+  const visit = (id: string, seen: Set<string>): number => {
+    if (depth[id] !== undefined) return depth[id];
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    const deps = byId[id]?.depends_on ?? [];
+    depth[id] = deps.length ? Math.max(...deps.map((d) => visit(d, seen) + 1)) : 0;
+    return depth[id];
+  };
+  stages.forEach((s) => visit(s.id, new Set()));
+  const cols: string[][] = [];
+  stages.forEach((s) => (cols[depth[s.id]] ??= []).push(s.id));
+  const pos: Record<string, { x: number; y: number }> = {};
+  cols.forEach((col, c) => col.forEach((id, r) => (pos[id] = { x: c * (NODE_W + COL_GAP), y: r * (NODE_H + ROW_GAP) })));
+  const rows = Math.max(1, ...cols.map((c) => c.length));
+  return { pos, width: cols.length * (NODE_W + COL_GAP) - COL_GAP, height: rows * (NODE_H + ROW_GAP) - ROW_GAP };
+}
+
+function tone(s: StageView): string {
+  if (s.phase === "awaiting_approval") return "waiting";
+  switch (s.status) {
+    case "running": return "working";
+    case "done": return "done";
+    case "failed": case "blocked": return "failed";
+    case "interrupted": case "cancelled": return "stopped";
+    default: return "pending";
+  }
+}
+
+export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
+  plan: PlanView; agents: Agent[]; selected: string | null; onSelect: (id: string) => void; onChanged: () => void;
+}) {
+  const [err, setErr] = useState<string | null>(null);
+  const { pos, width, height } = layout(plan.stages);
+  const live = new Set(agents.map((a) => a.id));
+  const act = async (action: string, stage = "", text = "") => {
+    setErr(null);
+    try {
+      await api.plan(plan.id, action, stage, text);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="plan">
+      <div className="plan-head">
+        <div>
+          <h3>{plan.id}</h3>
+          <p className="muted">
+            {plan.complete ? "Finished" : plan.started ? "Running" : "Stopped"}, {plan.summary}
+          </p>
+        </div>
+        <div className="plan-actions">
+          {!plan.started && !plan.complete && <button className="btn" onClick={() => act("start")}>Start plan</button>}
+          {plan.active && <button className="btn danger-ghost" onClick={() => act("cancel")}>Cancel plan</button>}
+        </div>
+      </div>
+      {err && <p className="error">{err}</p>}
+      <div className="graph-scroll">
+        <div className="graph" style={{ width, height }}>
+          <svg className="edges" width={width} height={height} aria-hidden>
+            {plan.stages.flatMap((s) =>
+              (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
+                const a = pos[d], b = pos[s.id];
+                const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
+                const mx = (x1 + x2) / 2;
+                return <path key={`${d}-${s.id}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} className={`edge e-${tone(s)}`} />;
+              }),
+            )}
+          </svg>
+          {plan.stages.map((s) => {
+            const t = tone(s);
+            const p = pos[s.id];
+            const canOpen = !!s.session && live.has(s.session);
+            return (
+              <div key={s.id} className={`node n-${t} ${s.session && s.session === selected ? "selected" : ""}`}
+                style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}>
+                <button className="node-main" disabled={!canOpen} onClick={() => canOpen && onSelect(s.session!)}
+                  title={s.error || s.title || s.id}>
+                  <span className="node-name">{s.title || s.id}</span>
+                  <span className="node-sub">
+                    {s.kind === "checkpoint" ? "checkpoint" : s.executor}
+                    {s.backend ? `, ${s.backend}` : ""}
+                  </span>
+                  <span className="node-status">{humanize(s.phase && s.status === "running" ? s.phase : s.status)}</span>
+                </button>
+                {t === "waiting" && (
+                  <span className="node-acts">
+                    <button className="mini ok icon" onClick={() => act("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>
+                    <button className="mini icon" onClick={() => act("reject", s.id)} title="Reject this stage" aria-label={`Reject ${s.id}`}>✕</button>
+                  </span>
+                )}
+                {(t === "failed" || t === "stopped") && (
+                  <span className="node-acts">
+                    <button className="mini" onClick={() => act("retry", s.id)}>Retry</button>
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

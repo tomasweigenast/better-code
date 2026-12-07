@@ -864,3 +864,31 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	w.e.host.Broadcast(events.Event{Time: time.Now(), Name: OutputEvent, Payload: b})
 	return n, err
 }
+
+// Snapshot returns a copy of every plan's state, newest first. Session stages
+// that are running report their workflow state as the phase.
+func (e *Engine) Snapshot() []State {
+	e.mu.Lock()
+	out := make([]State, 0, len(e.plans))
+	for _, s := range e.plans {
+		c := *s
+		c.Stages = make(map[string]*StageState, len(s.Stages))
+		for id, st := range s.Stages {
+			cp := *st
+			c.Stages[id] = &cp
+		}
+		out = append(out, c)
+	}
+	e.mu.Unlock()
+	for _, s := range out {
+		for _, st := range s.Stages {
+			if st.Status == Running && st.Session != "" {
+				if wst := e.wf.State(st.Session); wst != "" {
+					st.Phase = string(wst)
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	return out
+}

@@ -101,6 +101,8 @@ type Model struct {
 	done      bool
 	cancelled bool
 	base      workflow.Config
+	// check validates the answers before the summary can be saved.
+	check func() error
 }
 
 func set(vals []string) map[string]bool {
@@ -122,7 +124,13 @@ func indexOf(opts []string, v string) int {
 
 // NewModel starts the wizard from the current config.
 func NewModel(cur workflow.Config) *Model {
-	return &Model{base: cur, fields: []*field{
+	m := &Model{base: cur, fields: workflowFields(cur)}
+	m.check = func() error { _, err := m.Config(); return err }
+	return m
+}
+
+func workflowFields(cur workflow.Config) []*field {
+	return []*field{
 		{title: "Etapas que corren tras cada turno de Claude (vía bc delegate)", kind: multi,
 			options: []string{"review", "tests"},
 			hints:   []string{"revisión de código por otro agente (RISK/NIT/INFO)", "escribe y corre tests"},
@@ -140,7 +148,7 @@ func NewModel(cur workflow.Config) *Model {
 		{title: "Rondas máximas de fix antes de pasarte el resultado", kind: number,
 			input: strconv.Itoa(cur.Limits.MaxReviewRounds)},
 		{title: "Prompt de commit propio (vacío = el de por defecto)", kind: text, input: cur.CommitPrompt},
-	}}
+	}
 }
 
 // Done reports that the wizard finished; Cancelled that it ended without saving.
@@ -193,7 +201,7 @@ func (m *Model) Key(k Key) {
 	}
 	if m.idx == len(m.fields) { // summary
 		if k.Kind == KEnter {
-			if _, err := m.Config(); err != nil {
+			if err := m.check(); err != nil {
 				m.err = err.Error()
 				return
 			}

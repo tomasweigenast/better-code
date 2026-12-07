@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/creack/pty"
@@ -21,6 +22,9 @@ type Info struct {
 	Started time.Time `json:"started"`
 	Running bool      `json:"running"`
 	Exit    int       `json:"exit"`
+	Rows    uint16    `json:"rows"`
+	Cols    uint16    `json:"cols"`
+	Output  uint64    `json:"output"` // total bytes of output so far
 }
 
 // Session is a process attached to a PTY with fan-out of its output.
@@ -40,6 +44,9 @@ type Session struct {
 	done    chan struct{}
 	exit    int
 	running bool
+	rows    uint16
+	cols    uint16
+	output  atomic.Uint64
 }
 
 // Start spawns command in dir under a new PTY. Output is also copied to tee,
@@ -63,6 +70,7 @@ func Start(id, dir string, command []string, env []string, rows, cols uint16, te
 		ID: id, Dir: dir, Command: command, Started: time.Now(),
 		cmd: cmd, ptmx: ptmx, ring: NewRing(ringSize),
 		subs: map[chan []byte]struct{}{}, done: make(chan struct{}), running: true,
+		rows: rows, cols: cols,
 	}
 	if len(tee) > 0 {
 		s.tee = tee[0]
@@ -77,6 +85,7 @@ func (s *Session) pump() {
 		n, err := s.ptmx.Read(buf)
 		if n > 0 {
 			chunk := append([]byte(nil), buf[:n]...)
+			s.output.Add(uint64(n))
 			s.ring.Write(chunk)
 			if s.tee != nil {
 				_, _ = s.tee.Write(chunk)
@@ -152,7 +161,13 @@ func (s *Session) Paste(text string, enter bool) error {
 }
 
 func (s *Session) Resize(rows, cols uint16) error {
-	return pty.Setsize(s.ptmx, &pty.Winsize{Rows: rows, Cols: cols})
+	if err := pty.Setsize(s.ptmx, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.rows, s.cols = rows, cols
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Session) Kill() {
@@ -166,5 +181,6 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 func (s *Session) Info() Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Info{ID: s.ID, Dir: s.Dir, Command: s.Command, Started: s.Started, Running: s.running, Exit: s.exit}
+	return Info{ID: s.ID, Dir: s.Dir, Command: s.Command, Started: s.Started, Running: s.running, Exit: s.exit,
+		Rows: s.rows, Cols: s.cols, Output: s.output.Load()}
 }

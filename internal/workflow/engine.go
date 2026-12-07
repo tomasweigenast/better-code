@@ -361,3 +361,14 @@ func (e *Engine) fail(r *run, err error) {
 	e.mu.Unlock()
 	e.notify(r, fmt.Sprintf("⚠️ workflow detenido: %v", err), false)
 }
+
+// States returns the machine state of every armed session.
+func (e *Engine) States() map[string]State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(map[string]State, len(e.runs))
+	for id, r := range e.runs {
+		out[id] = r.m.State
+	}
+	return out
+}

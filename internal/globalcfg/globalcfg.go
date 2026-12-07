@@ -1,0 +1,118 @@
+// Package globalcfg is bc's machine-wide configuration
+// (~/.better-code/config.yml), chosen with `bc setup` on first use.
+package globalcfg
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/tomasweigenast/better-code/internal/ipc"
+)
+
+// Dashboard configures the local web dashboard served by the daemon.
+type Dashboard struct {
+	Enabled bool   `yaml:"enabled"`
+	Port    int    `yaml:"port"`
+	Bind    string `yaml:"bind"`
+}
+
+// Addr is the listen address.
+func (d Dashboard) Addr() string { return net.JoinHostPort(d.Bind, strconv.Itoa(d.Port)) }
+
+// URL is the address to open in a browser.
+func (d Dashboard) URL() string {
+	host := d.Bind
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "127.0.0.1" {
+		host = "localhost"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(d.Port)) + "/"
+}
+
+// Config is the global configuration.
+type Config struct {
+	Dashboard Dashboard `yaml:"dashboard"`
+}
+
+// DefaultPort is the dashboard's default port.
+const DefaultPort = 7777
+
+func Default() Config {
+	return Config{Dashboard: Dashboard{Enabled: true, Port: DefaultPort, Bind: "127.0.0.1"}}
+}
+
+// Path is the config file.
+func Path() string { return filepath.Join(ipc.Home(), "config.yml") }
+
+// Exists reports whether the global config has been written.
+func Exists() bool {
+	_, err := os.Stat(Path())
+	return err == nil
+}
+
+// Parse decodes and validates a config over the defaults.
+func Parse(b []byte) (Config, error) {
+	cfg := Default()
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return cfg, fmt.Errorf("config: %w", err)
+	}
+	return cfg, cfg.Validate()
+}
+
+// Load returns the stored config (defaults when missing), with
+// $BC_DASHBOARD_PORT overriding the port.
+func Load() (Config, error) {
+	cfg := Default()
+	b, err := os.ReadFile(Path())
+	switch {
+	case err == nil:
+		if cfg, err = Parse(b); err != nil {
+			return cfg, err
+		}
+	case !os.IsNotExist(err):
+		return cfg, err
+	}
+	if v := os.Getenv("BC_DASHBOARD_PORT"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil {
+			return cfg, fmt.Errorf("BC_DASHBOARD_PORT: %q is not a number", v)
+		}
+		cfg.Dashboard.Port = p
+	}
+	return cfg, cfg.Validate()
+}
+
+// Save validates and writes the config.
+func Save(cfg Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(ipc.Home(), 0o700); err != nil {
+		return err
+	}
+	b, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(Path(), b, 0o600)
+}
+
+// Validate checks the values.
+func (c Config) Validate() error {
+	if c.Dashboard.Port < 1 || c.Dashboard.Port > 65535 {
+		return fmt.Errorf("dashboard.port: %d out of range (1-65535)", c.Dashboard.Port)
+	}
+	if c.Dashboard.Bind == "" {
+		return fmt.Errorf("dashboard.bind must not be empty")
+	}
+	return nil
+}

@@ -1,0 +1,224 @@
+import { useEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { api } from "../api";
+import type { Agent } from "../types";
+import { agentName, agentRole, agentState, humanize, stateLabel } from "../format";
+
+const theme = {
+  background: "#0f1424",
+  foreground: "#dfe3f0",
+  cursor: "#ffb547",
+  selectionBackground: "#34406a",
+  black: "#1b2236", red: "#ff6b81", green: "#4fd1c5", yellow: "#ffb547",
+  blue: "#7d9bff", magenta: "#c79bff", cyan: "#62d6e8", white: "#dfe3f0",
+  brightBlack: "#5d6788", brightRed: "#ff8fa0", brightGreen: "#7fe3d8", brightYellow: "#ffc978",
+  brightBlue: "#a3b8ff", brightMagenta: "#dcbcff", brightCyan: "#91e6f2", brightWhite: "#ffffff",
+};
+
+function decode(b64: string): Uint8Array {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+export function Console({ agent, onClose, onChanged }: { agent: Agent; onClose: () => void; onChanged: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const [ended, setEnded] = useState(!agent.running);
+  const [text, setText] = useState("");
+  const [enter, setEnter] = useState(true);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [armKill, setArmKill] = useState(false);
+  const headless = agent.kind === "headless";
+  const interactive = !headless && agent.running;
+  const st = agentState(agent);
+
+  // Terminal + output stream. Keyed by agent id in the parent, so this runs once per agent.
+  useEffect(() => {
+    const term = new Terminal({
+      fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
+      fontSize: 12.5,
+      lineHeight: 1.15,
+      theme,
+      convertEol: headless,
+      scrollback: 5000,
+      cursorBlink: interactive,
+      disableStdin: !interactive,
+      cols: agent.cols || 120,
+      rows: agent.rows || 40,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(box.current!);
+    termRef.current = term;
+    fitRef.current = fit;
+    if (headless) fit.fit();
+
+    // Keystrokes go straight to the PTY, batched per frame.
+    let pending = "";
+    let flush: number | undefined;
+    const sub = term.onData((d) => {
+      if (!interactive) return;
+      pending += d;
+      if (flush === undefined) {
+        flush = window.setTimeout(() => {
+          const data = pending;
+          pending = "";
+          flush = undefined;
+          api.input(agent.id, data).catch(() => {});
+        }, 8);
+      }
+    });
+
+    let es: EventSource | null = null;
+    let retry: number | undefined;
+    let done = false;
+    const open = () => {
+      term.reset();
+      es = new EventSource(`/api/sessions/${agent.id}/stream`);
+      es.addEventListener("data", (m) => term.write(decode((m as MessageEvent).data)));
+      es.addEventListener("exit", () => {
+        done = true;
+        setEnded(true);
+        es?.close();
+      });
+      es.onerror = () => {
+        es?.close();
+        if (!done) retry = window.setTimeout(open, 2000);
+      };
+    };
+    open();
+
+    const onResize = () => headless && fit.fit();
+    window.addEventListener("resize", onResize);
+    return () => {
+      done = true;
+      es?.close();
+      window.clearTimeout(retry);
+      window.clearTimeout(flush);
+      window.removeEventListener("resize", onResize);
+      sub.dispose();
+      term.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Follow size changes made elsewhere (bc attach resizes the PTY).
+  useEffect(() => {
+    const t = termRef.current;
+    if (!t || headless || !agent.cols || !agent.rows) return;
+    if (t.cols !== agent.cols || t.rows !== agent.rows) t.resize(agent.cols, agent.rows);
+  }, [agent.cols, agent.rows, headless]);
+
+  const run = async (f: () => Promise<{ message?: string }>, okText?: string) => {
+    setMsg(null);
+    try {
+      const r = await f();
+      if (okText || r.message) setMsg({ ok: true, text: okText ?? r.message! });
+      onChanged();
+      return true;
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  };
+
+  const send = async () => {
+    if (!text.trim()) return;
+    if (await run(() => api.send(agent.id, text, enter))) setText("");
+    termRef.current?.focus();
+  };
+
+  const fitPty = () => {
+    const dims = fitRef.current?.proposeDimensions();
+    if (!dims || !dims.cols || !dims.rows) return;
+    termRef.current?.resize(dims.cols, dims.rows);
+    run(() => api.resize(agent.id, dims.rows, dims.cols), `Resized to ${dims.cols}×${dims.rows}`);
+  };
+
+  const waiting = st === "waiting";
+  return (
+    <section className="console" aria-label={`Agent ${agent.id}`}>
+      <header className="console-head">
+        <div className="console-title">
+          <span className={`badge s-${st}`}>{stateLabel[st]}</span>
+          <h2 title={(agent.command ?? []).join(" ")}>{agentName(agent)}</h2>
+          <p className="muted">
+            {agentRole(agent)}{agent.workflow || agent.phase ? `, ${humanize(agent.workflow || agent.phase)}` : ""}
+          </p>
+          <p className="console-dir mono" title={agent.dir}>{agent.id} in {agent.dir}</p>
+        </div>
+        <button className="icon-btn" onClick={onClose} aria-label="Close console">×</button>
+      </header>
+
+      {waiting && (
+        <div className="decide">
+          <p>This agent finished its checks and is waiting for your decision. Feedback in the box below goes along with a rejection.</p>
+          <div className="row">
+            <button className="btn ok" onClick={() => run(() => api.workflow(agent.id, "approve"), "Approved")}>Approve</button>
+            <button className="btn" onClick={() => run(() => api.workflow(agent.id, "reject", text), "Rejected").then((ok) => ok && setText(""))}>
+              Reject with feedback
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className={`term-wrap ${ended ? "ended" : ""}`} onClick={() => termRef.current?.focus()}>
+        <div ref={box} className="term" />
+        {ended && <div className="term-ended">{headless ? "Stage finished" : `Process exited (${agent.exit})`}</div>}
+      </div>
+
+      {interactive ? (
+        <div className="composer">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder="Message this agent. Enter sends, Shift+Enter adds a line."
+            rows={3}
+          />
+          <div className="composer-bar">
+            <label className="toggle">
+              <input type="checkbox" checked={enter} onChange={(e) => setEnter(e.target.checked)} />
+              <span>Press Enter after pasting</span>
+            </label>
+            <div className="row">
+              <button className="btn primary" onClick={send} disabled={!text.trim()}>Send</button>
+            </div>
+          </div>
+          <div className="tools">
+            <button className="mini" onClick={() => api.input(agent.id, "\x1b")} title="Send Escape (interrupts Claude)">Esc</button>
+            <button className="mini" onClick={() => api.input(agent.id, "\x03")} title="Send Ctrl-C">Ctrl-C</button>
+            <button className="mini" onClick={() => run(() => api.workflow(agent.id, "queue-add", text), "Added to the queue").then((ok) => ok && setText(""))}
+              disabled={!text.trim()} title="Add the message to the project's prompt queue">Queue it</button>
+            {!agent.workflow && agent.kind === "session" && (
+              <button className="mini" onClick={() => run(() => api.workflow(agent.id, "start"))} title="Arm the workflow and run the next queued prompt">
+                Start workflow
+              </button>
+            )}
+            <button className="mini" onClick={fitPty} title="Resize the terminal to this panel (affects attached terminals too)">Fit to panel</button>
+            <span className="spacer" />
+            <button className={`mini danger ${armKill ? "armed" : ""}`}
+              onClick={() => (armKill ? run(() => api.kill(agent.id), "Killed") : setArmKill(true))}
+              onBlur={() => setArmKill(false)}>
+              {armKill ? "Click again to kill" : "Kill"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p className="console-note muted">
+          {headless ? "Headless stages run without a terminal; their output is shown read-only." : "This session has ended."}
+        </p>
+      )}
+      {msg && <p className={msg.ok ? "flash" : "error"} role="status">{msg.text}</p>}
+    </section>
+  );
+}

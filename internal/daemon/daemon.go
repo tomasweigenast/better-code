@@ -136,7 +136,12 @@ func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee i
 	d.sessions[id] = s
 	d.mu.Unlock()
 	d.log.Info("session started", "id", id, "dir", dir, "cmd", cmd[0])
-	go func() { <-s.Done(); d.log.Info("session exited", "id", id, "exit", s.Info().Exit) }()
+	d.publishSession("start", s)
+	go func() {
+		<-s.Done()
+		d.log.Info("session exited", "id", id, "exit", s.Info().Exit)
+		d.publishSession("exit", s)
+	}()
 	return s, nil
 }
 
@@ -347,25 +352,14 @@ func (d *Daemon) handle(c net.Conn) {
 	}
 	switch req.Op {
 	case ipc.OpLs:
-		d.mu.Lock()
-		infos := make([]session.Info, 0, len(d.sessions))
-		for _, s := range d.sessions {
-			infos = append(infos, s.Info())
-		}
-		d.mu.Unlock()
-		sort.Slice(infos, func(i, j int) bool { return infos[i].Started.Before(infos[j].Started) })
-		reply(c, ipc.Response{OK: true, Sessions: infos})
+		reply(c, ipc.Response{OK: true, Sessions: d.Sessions()})
 	case ipc.OpNew:
-		cmd := req.Command
-		if len(cmd) == 0 {
-			cmd = d.claudeCommand(plan.SessionOpts{})
-		}
-		s, err := d.startSession(req.Dir, cmd, req.Rows, req.Cols, nil)
+		id, err := d.NewSession(req.Dir, req.Command, req.Rows, req.Cols)
 		if err != nil {
 			fail(c, err)
 			return
 		}
-		reply(c, ipc.Response{OK: true, ID: s.ID})
+		reply(c, ipc.Response{OK: true, ID: id})
 	case ipc.OpKill:
 		s, err := d.get(req.ID)
 		if err != nil {

@@ -23,6 +23,8 @@ import (
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/configui"
 	"github.com/tomasweigenast/better-code/internal/daemon"
+	"github.com/tomasweigenast/better-code/internal/dashboard"
+	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -43,6 +45,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc delegate <role> [flags]      run a subagent (review|tests|explore|read|analyze|implement) and print its answer
   bc backends ls | test <name>    list / smoke-test delegate backends (~/.better-code/backends.yml)
   bc config [dir] [--show|--path|--list]   configure a project (interactive; stored in ~/.better-code)
+  bc setup [--show|--defaults]    global settings: web dashboard on/off and port (alias: bc config --global)
+  bc dashboard [--no-open]        open the local web dashboard (starts the daemon if needed)
   bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
   bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
   bc plan validate|submit|ls|status|logs|approve|reject|retry|cancel|clean ...   multi-stage plans (bc plan for help)
@@ -59,6 +63,7 @@ func main() {
 		fmt.Print(usage)
 		os.Exit(2)
 	}
+	firstRun(os.Args[1])
 	var err error
 	switch os.Args[1] {
 	case "daemon":
@@ -89,6 +94,10 @@ func main() {
 		err = backendsCmd(os.Args[2:])
 	case "config":
 		err = configCmd(os.Args[2:])
+	case "setup":
+		err = setupCmd(os.Args[2:])
+	case "dashboard":
+		err = dashboardCmd(os.Args[2:])
 	case "queue":
 		err = queueCmd(os.Args[2:])
 	case "workflow":
@@ -142,6 +151,16 @@ func runDaemon() error {
 	if ok {
 		log.Info("telegram enabled", "users", len(cfg.Users))
 		go func() { _ = telegram.New(cfg, log).Run(ctx, d) }()
+	}
+	gcfg, err := globalcfg.Load()
+	if err != nil {
+		log.Warn("global config", "err", err)
+	} else if gcfg.Dashboard.Enabled {
+		go func() {
+			if err := dashboard.New(d, gcfg.Dashboard, log).Run(ctx); err != nil {
+				log.Error("dashboard disabled", "err", err)
+			}
+		}()
 	}
 	go d.Run(ctx)
 	log.Info("daemon listening", "socket", ipc.SocketPath())
@@ -419,8 +438,16 @@ func configCmd(args []string) error {
 	show := fs.Bool("show", false, "print the stored config")
 	path := fs.Bool("path", false, "print the config file path")
 	list := fs.Bool("list", false, "list configured projects")
+	global := fs.Bool("global", false, "edit the global settings (same as bc setup)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *global {
+		var rest []string
+		if *show {
+			rest = append(rest, "--show")
+		}
+		return setupCmd(rest)
 	}
 	st := store()
 	if *list {

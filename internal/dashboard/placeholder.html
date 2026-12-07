@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bc dashboard</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0d10; color: #d6dae0;
+         font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  main { max-width: 560px; padding: 32px; border: 1px solid #23272e; border-radius: 12px; background: #11141a; }
+  h1 { font-size: 18px; margin: 0 0 12px; color: #f4b860; }
+  code { display: block; margin: 12px 0; padding: 12px; background: #0b0d10; border-radius: 8px; color: #8fd6a8; }
+</style>
+</head>
+<body>
+<main>
+  <h1>bc dashboard — web app not built</h1>
+  <p>This binary was built without the dashboard frontend. The API is up; build the app and rebuild bc:</p>
+  <code>npm --prefix web ci &amp;&amp; npm --prefix web run build<br>go build ./cmd/bc</code>
+  <p>Release binaries (npm / GitHub releases) include it.</p>
+</main>
+</body>
+</html>

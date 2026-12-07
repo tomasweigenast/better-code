@@ -1,0 +1,106 @@
+import { useEffect, useState } from "react";
+import type { Agent, BusEvent, Project } from "../types";
+import type { Traces } from "../live";
+import { ago, agentName, agentRole, agentState, humanize, stateLabel } from "../format";
+import { Trace } from "./Trace";
+import { PlanGraph } from "./PlanGraph";
+import { Activity } from "./Activity";
+
+interface Props {
+  project: Project;
+  projects: Project[];
+  feed: BusEvent[];
+  traces: Traces;
+  selected: string | null;
+  showAll: boolean;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onChanged: () => void;
+}
+
+function useNow(ms = 1000) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(id);
+  }, [ms]);
+  return now;
+}
+
+export function ProjectView({ project, projects, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
+  const now = useNow();
+  const agents = showAll ? project.agents : project.agents.filter((a) => a.running || a.plan);
+  const plans = showAll ? project.plans : project.plans.filter((p) => p.active || !p.complete);
+  const running = project.agents.filter((a) => a.running).length;
+  const waiting = project.agents.filter((a) => agentState(a) === "waiting").length;
+
+  return (
+    <div className="project-view">
+      <header className="phead">
+        <div>
+          <h1>{project.name}</h1>
+          <p className="ppath">{project.root}</p>
+        </div>
+        <div className="phead-side">
+          <p className="pstats">
+            {running} running{waiting > 0 && <span className="pwait">, {waiting} waiting for you</span>}
+          </p>
+          <button className="btn primary" onClick={onNew}>New session</button>
+        </div>
+      </header>
+
+      <section className="block">
+        <h2 className="block-title">Agents</h2>
+        {agents.length === 0 ? (
+          <p className="muted">No agents in this project. Finished ones appear with "Show finished".</p>
+        ) : (
+          <ul className="lanes">
+            {agents.map((a) => (
+              <Lane key={a.id} agent={a} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {plans.length > 0 && (
+        <section className="block">
+          <h2 className="block-title">Plans</h2>
+          {plans.map((p) => (
+            <PlanGraph key={p.id} plan={p} agents={project.agents} selected={selected} onSelect={onSelect} onChanged={onChanged} />
+          ))}
+        </section>
+      )}
+
+      <section className="block">
+        <h2 className="block-title">Activity</h2>
+        <Activity feed={feed} project={project} projects={projects} onSelect={onSelect} />
+      </section>
+    </div>
+  );
+}
+
+function Lane({ agent: a, trace, now, selected, onSelect }: {
+  agent: Agent; trace: number[] | undefined; now: number; selected: boolean; onSelect: (id: string) => void;
+}) {
+  const st = agentState(a);
+  const phase = humanize(a.workflow || a.phase);
+  return (
+    <li>
+      <button className={`lane s-${st} ${selected ? "selected" : ""}`} onClick={() => onSelect(a.id)} aria-pressed={selected}>
+        <span className="lane-state">
+          <span className="sdot" />
+          <span>{stateLabel[st]}</span>
+        </span>
+        <span className="lane-main">
+          <span className="lane-name" title={(a.command ?? []).join(" ")}>{agentName(a)}</span>
+          <span className="lane-role">{agentRole(a)}{phase && st !== "waiting" ? `, ${phase}` : ""}</span>
+        </span>
+        <Trace data={trace} state={st} />
+        <span className="lane-meta">
+          <span className="mono">{a.id}</span>
+          <span>{ago(a.started, now)}</span>
+        </span>
+      </button>
+    </li>
+  );
+}

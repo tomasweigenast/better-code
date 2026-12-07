@@ -1,0 +1,81 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/plan"
+	"github.com/tomasweigenast/better-code/internal/session"
+	"github.com/tomasweigenast/better-code/internal/workflow"
+)
+
+// SessionEvent is published on the bus when a session starts or exits.
+const SessionEvent = "bc.session"
+
+// SessionNotice is the payload of SessionEvent.
+type SessionNotice struct {
+	Action string       `json:"action"` // start | exit
+	Info   session.Info `json:"info"`
+}
+
+func (d *Daemon) publishSession(action string, s *session.Session) {
+	b, _ := json.Marshal(SessionNotice{Action: action, Info: s.Info()})
+	d.Publish(events.Event{Time: time.Now(), SessionID: s.ID, Name: SessionEvent, Payload: b})
+}
+
+// NewSession starts a session; an empty cmd runs claude with bc's hooks.
+func (d *Daemon) NewSession(dir string, cmd []string, rows, cols uint16) (string, error) {
+	if len(cmd) == 0 {
+		cmd = d.claudeCommand(plan.SessionOpts{})
+	}
+	s, err := d.startSession(dir, cmd, rows, cols, nil)
+	if err != nil {
+		return "", err
+	}
+	return s.ID, nil
+}
+
+// Attach subscribes to a session's output (backlog first).
+func (d *Daemon) Attach(id string) (backlog []byte, out <-chan []byte, cancel func(), err error) {
+	s, err := d.get(id)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	backlog, out, cancel = s.Subscribe()
+	return backlog, out, cancel, nil
+}
+
+// Resize changes a session's terminal size.
+func (d *Daemon) Resize(id string, rows, cols uint16) error {
+	s, err := d.get(id)
+	if err != nil {
+		return err
+	}
+	return s.Resize(rows, cols)
+}
+
+// PlanStates returns a copy of every plan's state.
+func (d *Daemon) PlanStates() []plan.State { return d.Plans.Snapshot() }
+
+// WorkflowStates returns the workflow state of every armed session.
+func (d *Daemon) WorkflowStates() map[string]workflow.State { return d.Engine.States() }
+
+// WorkflowAction runs a workflow action (start, approve, reject, queue-add...).
+func (d *Daemon) WorkflowAction(id, action, text string) (string, error) {
+	return result(d.workflowOp(ipc.Request{ID: id, Action: action, Text: text}))
+}
+
+// PlanAction runs a plan action (start, approve, reject, retry, cancel...).
+func (d *Daemon) PlanAction(id, action, stage, text string) (string, error) {
+	return result(d.planOp(ipc.Request{ID: id, Action: action, Stage: stage, Text: text}))
+}
+
+func result(r ipc.Response) (string, error) {
+	if !r.OK {
+		return "", errors.New(r.Error)
+	}
+	return r.Message, nil
+}

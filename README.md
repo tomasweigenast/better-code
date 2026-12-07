@@ -23,8 +23,16 @@ No Go toolchain needed: npm installs a prebuilt binary for your platform
 From source:
 
 ```sh
-go build -o bc ./cmd/bc   # put it on your PATH
+npm --prefix web ci && npm --prefix web run build   # optional: embeds the web dashboard
+go build -o bc ./cmd/bc                              # put it on your PATH
 ```
+
+Without the web build, `bc` still works; the dashboard serves a page that
+explains how to build it.
+
+The first time you run `bc` from a terminal it asks for the global settings
+(web dashboard on/off and its port) and saves them to `~/.better-code/config.yml`.
+Change them later with `bc setup`.
 
 ### Releasing
 
@@ -35,7 +43,7 @@ pre-release suffix (`v0.2.0-rc.1`) publish under the npm `next` tag.
 Local dry run: `node scripts/release.mjs 0.1.0 --publish --dry-run`.
 
 State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
-`daemon.log`, `events.jsonl`, optional `telegram.json`.
+`daemon.log`, `events.jsonl`, `config.yml` (global settings), optional `telegram.json`.
 
 ## Usage
 
@@ -53,6 +61,8 @@ State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
 | `bc suggested [dir\|--global] [--dry-run] [--uninstall]` | Install the recommended token-saving setup (see [Suggested setup](#suggested-setup)). |
 | `bc plan ...` | Multi-stage plans (see [Plans](#plans)). |
 | `bc install-skills [dir\|--global]` | Install every `bc-*` skill into `.claude/skills`. |
+| `bc dashboard [--no-open]` | Open the local web dashboard (see [Dashboard](#dashboard)). |
+| `bc setup [--show\|--defaults]` | Global settings: dashboard on/off and port (alias `bc config --global`). |
 | `bc daemon` | Run the daemon in the foreground. |
 
 `bc hook` is called by Claude Code, never by hand. It does nothing unless
@@ -177,6 +187,30 @@ polling, so no port is exposed.
   `/diff`, `/stop`, `/kill <id>`. Free text and unknown `/commands` go to the
   active session.
 
+## Dashboard
+
+The daemon serves a web dashboard on `http://localhost:7777` (port set in
+`bc setup` or `$BC_DASHBOARD_PORT`). `bc dashboard` starts the daemon if needed
+and opens the dashboard.
+
+- Projects with running agents, grouped by repository. Plan stages are grouped
+  under the plan's repository.
+- One row per agent (session, session stage or headless stage) showing its state
+  and a live trace of how much output it is writing.
+- Plans drawn as a dependency graph, with approve / reject / retry on stages.
+- A live activity feed with prompts, replies, notifications, workflow decisions
+  and plan changes.
+- A console per agent: a live terminal you can type into, a message box (bracketed
+  paste), Esc / Ctrl-C, approve / reject, queue a prompt, start the workflow,
+  resize, and kill.
+
+It only listens on `127.0.0.1`. Requests with a non-loopback `Host` are refused,
+to block DNS rebinding. Writes need an `X-BC` header, which other websites cannot
+send. Changing the settings takes effect when the daemon restarts.
+
+Frontend development: run `npm --prefix web run dev` (Vite, proxies `/api` to the
+daemon), then `npm --prefix web run build` to embed it.
+
 ## Workflow
 
 Per-project automation. Nothing is ever written inside your repositories: the config and the prompt queue live in `~/.better-code/projects/<folder>-<hash>/` (`config.yml`, `queue/`).
@@ -218,6 +252,7 @@ A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the 
 protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 `internal/hooks` (hook settings, read guard) · `internal/agent` (delegate backends/roles) ·
 `internal/workflow` (per-project loop) · `internal/plan` (multi-stage plans) · `skills` (embedded) ·
+`internal/dashboard` (web dashboard server, embeds `web/` build) · `internal/globalcfg` (`bc setup`) ·
 `internal/transcript` · `internal/channel[/telegram]`.
 
 ## Roadmap
@@ -229,5 +264,5 @@ protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 - [x] Per-project workflow (`bc config`): queue, review/tests, approve, commit, `/clear`, next
 - [x] Configurable backends (opencode, cmd, codex, gemini), read guard, `bc suggested`
 - [x] Multi-stage plans (`bc plan`): worktrees, parallel waves, per-stage model/backend, checkpoints, final merge
-- [ ] Local web UI per project (plans, sessions, live output)
+- [x] Local web dashboard (projects, agents, plans, live output, commands)
 - [ ] Next-prompt generator, launchd

@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
-func press(m *Model, keys ...Key) {
+func press(m wizard, keys ...Key) {
 	for _, k := range keys {
 		m.Key(k)
 	}
@@ -103,5 +104,33 @@ func TestView(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "Resumen") {
 		t.Fatal("summary view")
+	}
+}
+
+func TestGlobalWizard(t *testing.T) {
+	m := NewGlobalModel(globalcfg.Default())
+	press(m, enter) // dashboard: yes
+	for range 4 {
+		press(m, Key{Kind: KBackspace})
+	}
+	press(m, Key{Kind: KRune, Rune: '9'}, Key{Kind: KRune, Rune: '0'}, enter)
+	press(m, enter) // summary
+	if !m.Done() || m.Cancelled() {
+		t.Fatal("should be done")
+	}
+	got, err := m.Config()
+	if err != nil || !got.Dashboard.Enabled || got.Dashboard.Port != 90 {
+		t.Fatalf("%+v %v", got, err)
+	}
+
+	m = NewGlobalModel(globalcfg.Default())
+	press(m, down, enter)
+	press(m, Key{Kind: KBackspace}, Key{Kind: KBackspace}, Key{Kind: KBackspace}, Key{Kind: KBackspace})
+	press(m, Key{Kind: KRune, Rune: '0'}, enter, enter) // port 0 is invalid
+	if m.Done() {
+		t.Fatal("port 0 must not save")
+	}
+	if got, _ := m.Config(); got.Dashboard.Enabled {
+		t.Fatal("dashboard should be off")
 	}
 }

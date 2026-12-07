@@ -53,6 +53,16 @@ const common = {
   homepage: mainSrc.homepage,
 };
 
+// The dashboard frontend is embedded with go:embed, so build it first.
+console.log("build web dashboard (web/ -> internal/dashboard/dist)");
+const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+run(npmCmd, ["ci"], { cwd: path.join(root, "web") });
+run(npmCmd, ["run", "build"], { cwd: path.join(root, "web") });
+if (!fs.existsSync(path.join(root, "internal", "dashboard", "dist", "index.html"))) {
+  console.error("web build did not produce internal/dashboard/dist/index.html");
+  process.exit(1);
+}
+
 const optionalDependencies = {};
 const checksums = [];
 
