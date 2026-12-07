@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/channel"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -182,16 +183,14 @@ func render(e events.Event) (string, [][]button) {
 		return label + "] " + n.Text, nil
 	case askEvent:
 		var n struct {
-			Action   string `json:"action"`
-			Question struct {
-				ID, Plan, Text string
-			} `json:"question"`
+			Action   string       `json:"action"`
+			Question ask.Question `json:"question"`
 		}
 		// Plan questions already arrive as plan notices.
 		if json.Unmarshal(e.Payload, &n) != nil || n.Action != "asked" || n.Question.Plan != "" {
 			return "", nil
 		}
-		return tag + "❓ " + n.Question.Text + "\n\nRespondé con: /answer " + n.Question.ID + " <respuesta>", nil
+		return tag + n.Question.Summary("/answer "+n.Question.ID), nil
 	case "SessionStart":
 		return tag + "▶️ sesión iniciada", nil
 	case "SessionEnd":

@@ -21,6 +21,20 @@ bc ask "¿Mergeo calc.py quedándome con las dos funciones, o mul reemplaza a su
 - Any other non-zero exit (e.g. the daemon is down): say so in your reply and stop at that
   decision rather than guessing.
 
+## Three kinds of question
+- **Free text**, when the answer can't be listed: `bc ask "¿Qué nombre le pongo al comando?"`
+- **One of several** (`--single`): list the options with `-o`, one per flag, and always mark the one you
+  recommend with `--recommended` (its 1-based number or its text):
+  ```sh
+  bc ask "¿Qué hace mod con b == 0?" --single \
+    -o "Lanzar ZeroDivisionError, como div" -o "Devolver None" --recommended 1
+  ```
+- **Several at once** (`--multi`): same flags, the user may pick more than one.
+
+The user can always answer something else instead ("other") and add notes to any option; the
+answer you get spells it out, e.g. `Respuesta: Lanzar ZeroDivisionError, como div (la recomendada)`
+plus `Nota sobre ...` lines. Follow the notes too.
+
 ## When to ask
 - A decision only the user can make: two valid designs, unclear requirements, merging
   changes that conflict in intent, deleting or overwriting something not obviously yours.

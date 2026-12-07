@@ -29,8 +29,15 @@ type Question struct {
 	Dir     string `json:"dir,omitempty"`
 	Project string `json:"project,omitempty"`
 
-	Text     string    `json:"text"`
+	Text string `json:"text"`
+	// Kind is input (default), single or multi. Choice questions list
+	// Options and the index of the one the agent recommends.
+	Kind        string   `json:"kind,omitempty"`
+	Options     []string `json:"options,omitempty"`
+	Recommended int      `json:"recommended"`
+
 	Asked    time.Time `json:"asked"`
+	Reply    *Reply    `json:"reply,omitempty"`
 	Answer   string    `json:"answer,omitempty"`
 	Answered time.Time `json:"answered,omitempty"`
 	// Cancelled is set when the asker went away (stage cancelled, session
@@ -101,12 +108,17 @@ func (r *Registry) Wait(ctx context.Context, id string) (string, error) {
 	return q.Answer, nil
 }
 
-// Answer answers a pending question.
+// Answer answers a pending question with plain text (see ParseReply).
 func (r *Registry) Answer(id, text string) (Question, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return Question{}, errors.New("respuesta vacía")
+	q, ok := r.Get(id)
+	if !ok {
+		return Question{}, fmt.Errorf("no hay pregunta %q", id)
 	}
+	return r.Reply(id, q.ParseReply(text))
+}
+
+// Reply answers a pending question with a structured reply.
+func (r *Registry) Reply(id string, rep Reply) (Question, error) {
 	r.mu.Lock()
 	e, ok := r.qs[id]
 	if !ok {
@@ -117,7 +129,12 @@ func (r *Registry) Answer(id, text string) (Question, error) {
 		r.mu.Unlock()
 		return e.q, fmt.Errorf("la pregunta %s ya no espera respuesta", id)
 	}
-	e.q.Answer, e.q.Answered = text, r.now()
+	text, err := e.q.Render(rep)
+	if err != nil {
+		r.mu.Unlock()
+		return e.q, err
+	}
+	e.q.Answer, e.q.Answered, e.q.Reply = text, r.now(), &rep
 	close(e.done)
 	q := e.q
 	r.prune()

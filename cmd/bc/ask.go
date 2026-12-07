@@ -1,22 +1,28 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 )
 
 const askUsage = `usage:
   bc ask "<question>" [--timeout 9m]   ask the user (dashboard, Telegram, bc answer) and print the answer
+  bc ask "<question>" --single|--multi -o "<option>" -o "<option>"... --recommended <n|option>
+                                       offer options (single: pick one; multi: one or more); the user
+                                       can always write another answer and add notes to options
   bc ask --wait <id> [--timeout 9m]    keep waiting for a question asked before
-  bc answer <id> <text...>             answer a pending question
+  bc answer <id> <text...>             answer a pending question ("2" or "1,3" pick options)
   bc questions                         list pending questions
 
 bc ask waits up to --timeout (default 9m, under Claude Code's 10-minute Bash
@@ -30,6 +36,11 @@ func askCmd(args []string) error {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 	wait := fs.String("wait", "", "question id to keep waiting for")
 	timeout := fs.Duration("timeout", 9*time.Minute, "how long to wait for the answer")
+	single := fs.Bool("single", false, "options, the user picks one")
+	multi := fs.Bool("multi", false, "options, the user picks one or more")
+	recommended := fs.String("recommended", "", "the option you recommend: 1-based number or its text")
+	var options []string
+	fs.Func("o", "an option (repeat)", func(v string) error { options = append(options, v); return nil })
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, askUsage) }
 	var text []string
 	for len(args) > 0 { // flags before or after the question
@@ -48,9 +59,23 @@ func askCmd(args []string) error {
 		if q == "" {
 			return fmt.Errorf("%s", askUsage)
 		}
+		var payload []byte
+		if *single || *multi || len(options) > 0 {
+			kind := ask.KindSingle
+			if *multi {
+				kind = ask.KindMulti
+			}
+			rec := -1
+			for i, o := range options {
+				if o == *recommended || strconv.Itoa(i+1) == *recommended {
+					rec = i
+				}
+			}
+			payload, _ = json.Marshal(map[string]any{"kind": kind, "options": options, "recommended": rec})
+		}
 		cwd, _ := os.Getwd()
 		resp, err := client.DoTimeout(ipc.Request{Op: ipc.OpAsk, Action: "ask", Text: q, ID: os.Getenv("BC_SESSION_ID"),
-			Dir: cwd, Stage: os.Getenv("BC_ROLE")}, 5*time.Second)
+			Dir: cwd, Stage: os.Getenv("BC_ROLE"), Payload: payload}, 5*time.Second)
 		if err != nil {
 			return fmt.Errorf("bc ask needs the bc daemon: %w", err)
 		}

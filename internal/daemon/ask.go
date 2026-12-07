@@ -43,10 +43,21 @@ func (d *Daemon) publishAsk(q ask.Question) {
 func (d *Daemon) askOp(c net.Conn, br *bufio.Reader, req ipc.Request) ipc.Response {
 	switch req.Action {
 	case "ask":
-		if strings.TrimSpace(req.Text) == "" {
-			return ipc.Response{Error: "pregunta vacía"}
-		}
 		q := ask.Question{Session: req.ID, Dir: req.Dir, Role: req.Stage, Text: req.Text}
+		if len(req.Payload) > 0 {
+			var c struct {
+				Kind        string   `json:"kind"`
+				Options     []string `json:"options"`
+				Recommended int      `json:"recommended"`
+			}
+			if err := json.Unmarshal(req.Payload, &c); err != nil {
+				return ipc.Response{Error: err.Error()}
+			}
+			q.Kind, q.Options, q.Recommended = c.Kind, c.Options, c.Recommended
+		}
+		if err := q.Validate(); err != nil {
+			return ipc.Response{Error: err.Error()}
+		}
 		if p, st, proj, ok := d.Plans.StageAt(req.Dir, req.ID); ok {
 			q.Plan, q.Stage, q.Project = p, st, proj
 		}
@@ -70,7 +81,16 @@ func (d *Daemon) askOp(c net.Conn, br *bufio.Reader, req ipc.Request) ipc.Respon
 		}
 		return ipc.Response{OK: true, ID: req.ID, Message: a}
 	case "answer":
-		if _, err := d.Questions.Answer(req.ID, req.Text); err != nil {
+		var err error
+		if len(req.Payload) > 0 {
+			var r ask.Reply
+			if err = json.Unmarshal(req.Payload, &r); err == nil {
+				_, err = d.Questions.Reply(req.ID, r)
+			}
+		} else {
+			_, err = d.Questions.Answer(req.ID, req.Text)
+		}
+		if err != nil {
 			return ipc.Response{Error: err.Error()}
 		}
 		return ipc.Response{OK: true, Message: "respuesta enviada"}
@@ -106,6 +126,12 @@ func askerLabel(q ask.Question) string {
 
 // Questions lists pending questions (dashboard, Telegram).
 func (d *Daemon) QuestionList() []ask.Question { return d.Questions.Pending() }
+
+// ReplyQuestion answers a question with a structured reply (dashboard).
+func (d *Daemon) ReplyQuestion(id string, r ask.Reply) error {
+	_, err := d.Questions.Reply(id, r)
+	return err
+}
 
 // AnswerQuestion answers a question by id (dashboard, Telegram).
 func (d *Daemon) AnswerQuestion(id, text string) error {
