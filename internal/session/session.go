@@ -153,7 +153,8 @@ func (s *Session) Paste(text string, enter bool) error {
 		return err
 	}
 	if enter {
-		time.Sleep(150 * time.Millisecond)
+		// Give the TUI time to ingest the paste; longer pastes need longer.
+		time.Sleep(min(150*time.Millisecond+time.Duration(len(text)/20)*time.Millisecond, time.Second))
 		_, err := io.WriteString(s.ptmx, "\r")
 		return err
 	}

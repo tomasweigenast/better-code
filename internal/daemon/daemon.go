@@ -40,12 +40,19 @@ type Daemon struct {
 	Store    workflow.Store
 	// Delegations tracks `bc delegate` runs reported over IPC.
 	Delegations *delegation.Registry
+	// SubmitRetry is how long Send waits for the UserPromptSubmit hook after
+	// pressing Enter before pressing it again (a TUI still busy with a long
+	// paste can drop the first Enter). 0 disables the retry.
+	SubmitRetry time.Duration
 }
+
+// submitTries is how many extra Enters Send presses at most.
+const submitTries = 3
 
 func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
 	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe,
-		Delegations: delegation.NewRegistry()}
+		Delegations: delegation.NewRegistry(), SubmitRetry: 3 * time.Second}
 	d.Store = workflow.Store{Home: ipc.Home()}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
@@ -312,7 +319,48 @@ func (d *Daemon) Send(id, text string, enter bool) error {
 	if err != nil {
 		return err
 	}
-	return s.Paste(text, enter)
+	if !enter || d.SubmitRetry <= 0 {
+		return s.Paste(text, enter)
+	}
+	ch, cancel := d.Bus.Subscribe() // before pasting, so the hook is not missed
+	if err := s.Paste(text, true); err != nil {
+		cancel()
+		return err
+	}
+	go d.confirmSubmit(id, s, ch, cancel)
+	return nil
+}
+
+// confirmSubmit presses Enter again while the session has not reported
+// UserPromptSubmit. An extra Enter on an empty prompt is harmless.
+func (d *Daemon) confirmSubmit(id string, s *session.Session, ch <-chan events.Event, cancel func()) {
+	defer cancel()
+	t := time.NewTimer(d.SubmitRetry)
+	defer t.Stop()
+	for tries := 0; ; {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if ev.SessionID == id && ev.Name == "UserPromptSubmit" {
+				return
+			}
+		case <-s.Done():
+			return
+		case <-t.C:
+			if tries == submitTries {
+				d.log.Warn("prompt not submitted", "session", id)
+				return
+			}
+			tries++
+			d.log.Info("prompt not submitted yet, pressing Enter again", "session", id, "try", tries)
+			if _, err := s.Write([]byte("\r")); err != nil {
+				return
+			}
+			t.Reset(d.SubmitRetry)
+		}
+	}
 }
 
 func (d *Daemon) Raw(id string, b []byte) error {
