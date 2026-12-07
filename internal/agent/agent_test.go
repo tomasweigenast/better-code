@@ -37,3 +37,26 @@ func TestRunWithFakeClaude(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestRenderStream(t *testing.T) {
+	in := strings.Join([]string{
+		`{"type":"system","subtype":"init"}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Reviso calc.py."},{"type":"tool_use","name":"Read","input":{"file_path":"/r/calc.py"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 -m   unittest -v"}}]}}`,
+		`{"type":"result","subtype":"success","result":"RISK calc.py:5 sin tope","is_error":false}`,
+	}, "\n")
+	var live strings.Builder
+	ans, failed, err := renderStream(strings.NewReader(in), &live)
+	if err != nil || failed || ans != "RISK calc.py:5 sin tope" {
+		t.Fatal(ans, failed, err)
+	}
+	for _, want := range []string{"Reviso calc.py.", "→ Read: /r/calc.py", "→ Bash: python3 -m unittest -v"} {
+		if !strings.Contains(live.String(), want) {
+			t.Errorf("live log misses %q:\n%s", want, live.String())
+		}
+	}
+	if ans, _, _ := renderStream(strings.NewReader("plain\ntext\n"), nil); ans != "plain\ntext" {
+		t.Fatal("plain output must pass through:", ans)
+	}
+}

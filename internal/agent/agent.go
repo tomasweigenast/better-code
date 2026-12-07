@@ -90,7 +90,9 @@ func (c Claude) Args(r Request) []string {
 	if r.Effort != "" {
 		effort = r.Effort
 	}
-	args := []string{"-p", "--output-format", "text", "--no-session-persistence",
+	// stream-json (needs --verbose with -p) lets bc show progress live
+	// instead of a silent log until the run ends.
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
 		"--append-system-prompt", r.Role.Prompt(),
 		// a delegated agent must not spawn further agents, and asks through
 		// bc ask (nobody answers AskUserQuestion in -p mode)
@@ -119,11 +121,29 @@ func (c Claude) Run(ctx context.Context, r Request) (string, error) {
 	cmd.Dir = r.Dir
 	cmd.Stdin = strings.NewReader(r.Brief)
 	cmd.Env = append(childEnv(os.Environ()), "BC_DELEGATED=1")
-	out, err := runCmd(cmd, r.Out)
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return out, fmt.Errorf("%s: %w", bin, err)
+		return "", err
 	}
-	return strings.TrimSpace(out), nil
+	var errb strings.Builder
+	cmd.Stderr = &errb
+	if r.Out != nil {
+		cmd.Stderr = io.MultiWriter(&errb, r.Out)
+	}
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("%s: %w", bin, err)
+	}
+	ans, failed, rerr := renderStream(stdout, r.Out)
+	if err := cmd.Wait(); err != nil {
+		return ans, fmt.Errorf("%s: %w: %s", bin, err, strings.TrimSpace(errb.String()))
+	}
+	if rerr != nil {
+		return ans, fmt.Errorf("%s: reading output: %w", bin, rerr)
+	}
+	if failed {
+		return ans, fmt.Errorf("%s: the run ended with an error: %s", bin, ans)
+	}
+	return ans, nil
 }
 
 // childEnv drops BC_SESSION_ID so the child's hooks don't report as the
