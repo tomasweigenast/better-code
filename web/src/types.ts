@@ -1,4 +1,4 @@
-export type AgentKind = "session" | "stage" | "headless";
+export type AgentKind = "session" | "stage" | "headless" | "delegate";
 
 export interface Agent {
   id: string;
@@ -19,6 +19,14 @@ export interface Agent {
   phase?: string;
   backend?: string;
   model?: string;
+  // delegations (kind "delegate")
+  parent?: string;
+  role?: string;
+  effort?: string;
+  brief?: string;
+  answer?: string;
+  error?: string;
+  ended?: string;
 }
 
 export interface StageView {

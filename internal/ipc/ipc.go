@@ -31,6 +31,9 @@ const (
 	// start, ls, status, approve, reject, retry, cancel, clean, log.
 	// ID is the plan id (the main session for submit), Stage the stage.
 	OpPlan = "plan"
+	// OpDelegate reports a `bc delegate` run (Event bc.delegate or
+	// bc.delegate.output, ID the parent session, Payload the notice).
+	OpDelegate = "delegate"
 )
 
 type Request struct {

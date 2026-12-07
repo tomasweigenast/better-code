@@ -46,7 +46,8 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
   const [enter, setEnter] = useState(true);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [armKill, setArmKill] = useState(false);
-  const headless = agent.kind === "headless";
+  const delegate = agent.kind === "delegate";
+  const headless = agent.kind === "headless" || delegate; // no PTY: read-only output
   const interactive = !headless && agent.running;
   const st = agentState(agent);
 
@@ -172,6 +173,14 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         <button className="icon-btn" onClick={onClose} aria-label="Close console">×</button>
       </header>
 
+      {delegate && (agent.brief || agent.answer || agent.error) && (
+        <div className="delegate-info">
+          {agent.brief && <p><span className="muted">Brief</span> {agent.brief}</p>}
+          {agent.error && <p className="error">{agent.error}</p>}
+          {agent.answer && <p><span className="muted">Answer</span> {agent.answer}</p>}
+        </div>
+      )}
+
       {waiting && (
         <div className="decide">
           <p>This agent finished its checks and is waiting for your decision. Feedback in the box below goes along with a rejection.</p>
@@ -186,7 +195,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
 
       <div className={`term-wrap ${ended ? "ended" : ""}`} onClick={() => termRef.current?.focus()}>
         <div ref={box} className="term" />
-        {ended && <div className="term-ended">{headless ? "Stage finished" : `Process exited (${agent.exit})`}</div>}
+        {ended && <div className="term-ended">{delegate ? "Delegation finished" : headless ? "Stage finished" : `Process exited (${agent.exit})`}</div>}
       </div>
 
       {interactive ? (
@@ -233,7 +242,9 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </div>
       ) : (
         <p className="console-note muted">
-          {headless ? "Headless stages run without a terminal; their output is shown read-only." : "This session has ended."}
+          {delegate
+            ? "Delegated agents run outside bc's control; their output is shown read-only."
+            : headless ? "Headless stages run without a terminal; their output is shown read-only." : "This session has ended."}
         </p>
       )}
       {msg && <p className={msg.ok ? "flash" : "error"} role="status">{msg.text}</p>}

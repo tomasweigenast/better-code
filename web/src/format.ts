@@ -42,6 +42,7 @@ export const stateLabel: Record<State, string> = {
 };
 
 export function agentName(a: Agent): string {
+  if (a.kind === "delegate") return `↳ ${a.role || "agent"}`;
   if (a.stage) return a.title || a.stage;
   const cmd = a.command ?? [];
   if (cmd[0] === "claude") return "Claude";
@@ -49,6 +50,10 @@ export function agentName(a: Agent): string {
 }
 
 export function agentRole(a: Agent): string {
+  if (a.kind === "delegate") {
+    const via = [a.backend, a.model].filter(Boolean).join("/");
+    return `Delegated agent${via ? `, ${via}` : ""}${a.parent ? ` of ${a.parent}` : ""}`;
+  }
   if (a.kind === "headless") return `Headless stage of ${a.plan}${a.backend ? `, ${a.backend}` : ""}`;
   if (a.kind === "stage") return `Session stage of ${a.plan}`;
   return a.workflow ? "Session with workflow" : "Interactive session";
@@ -64,6 +69,7 @@ export function projectOf(e: BusEvent, projects: Project[]): string | null {
   const p = e.payload ?? {};
   for (const pr of projects) {
     if (e.session_id && pr.agents.some((a) => a.id === e.session_id)) return pr.root;
+    if (e.name === "bc.delegate" && typeof p.id === "string" && pr.agents.some((a) => a.id === p.id)) return pr.root;
     if (typeof p.plan === "string" && pr.plans.some((pl) => pl.id === p.plan)) return pr.root;
   }
   return null;
@@ -107,6 +113,16 @@ export function describe(e: BusEvent): FeedLine | null {
         title: `Plan ${str(p.plan)}${p.stage ? ` / ${str(p.stage)}` : ""}${p.status ? `: ${humanize(str(p.status))}` : ""}`,
         body: clip(str(p.text), 600) || humanize(str(p.phase)),
       };
+    case "bc.delegate": {
+      const via = [str(p.backend), str(p.model)].filter(Boolean).join("/");
+      const role = str(p.role) || "agent";
+      if (p.action === "start") {
+        return { tone: "info", title: `Delegated ${role} → ${via || "agent"}`, body: clip(str(p.brief)) };
+      }
+      return p.ok
+        ? { tone: "reply", title: `Delegated ${role} finished`, body: clip(str(p.answer)) }
+        : { tone: "warn", title: `Delegated ${role} failed`, body: clip(str(p.error)) };
+    }
     case "bc.session": {
       const info = (p.info ?? {}) as { command?: string[]; exit?: number };
       const cmd = (info.command ?? []).slice(0, 2).join(" ");

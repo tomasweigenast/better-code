@@ -69,6 +69,21 @@ func Do(req ipc.Request) (*ipc.Response, error) {
 	return ipc.ReadResponse(bufio.NewReader(c))
 }
 
+// DoTimeout is Do with a deadline for connecting and for the whole exchange. It
+// never starts the daemon; callers treat failure as "daemon not available".
+func DoTimeout(req ipc.Request, timeout time.Duration) (*ipc.Response, error) {
+	c, err := net.DialTimeout("unix", ipc.SocketPath(), timeout)
+	if err != nil {
+		return nil, fmt.Errorf("daemon not running: %w", err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(timeout))
+	if err := send(c, req); err != nil {
+		return nil, err
+	}
+	return ipc.ReadResponse(bufio.NewReader(c))
+}
+
 func send(c net.Conn, req ipc.Request) error {
 	b, _ := json.Marshal(req)
 	_, err := c.Write(append(b, '\n'))

@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/plan"
 )
@@ -123,7 +124,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if e.Name == plan.OutputEvent {
+			if e.Name == plan.OutputEvent || e.Name == delegation.OutputEvent {
 				continue
 			}
 			b, _ := json.Marshal(e)
@@ -141,8 +142,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	backlog, live, cancel, err := s.b.Attach(id)
 	if err != nil {
-		s.streamHeadless(w, r, id)
-		return
+		backlog, live, cancel, err = s.b.AttachDelegation(id)
+		if err != nil {
+			s.streamHeadless(w, r, id)
+			return
+		}
 	}
 	defer cancel()
 	out, ok := startSSE(w)

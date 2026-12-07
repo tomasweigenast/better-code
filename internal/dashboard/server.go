@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -36,6 +37,8 @@ type Backend interface {
 	Raw(id string, b []byte) error
 	Resize(id string, rows, cols uint16) error
 	Kill(id string) error
+	DelegationList() []delegation.Info
+	AttachDelegation(id string) (backlog []byte, out <-chan []byte, cancel func(), err error)
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
 }
@@ -161,7 +164,7 @@ func reply(w http.ResponseWriter, msg string, err error) {
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput))
+	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList()))
 }
 
 // countOutput tallies headless stage output so their activity can be drawn.

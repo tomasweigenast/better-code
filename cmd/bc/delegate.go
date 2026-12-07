@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/tomasweigenast/better-code/internal/agent"
+	"github.com/tomasweigenast/better-code/internal/delegation"
 )
 
 type multiFlag []string
@@ -108,7 +109,10 @@ func delegate(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	out, err := be.Run(ctx, agent.Request{Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort})
+	rep := newDelegateReporter(delegation.Info{Role: roleName, Backend: *backend, Model: *model, Effort: *effort,
+		Brief: text, Dir: abs, Parent: os.Getenv("BC_SESSION_ID")})
+	out, err := be.Run(ctx, agent.Request{Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort, Out: rep})
+	rep.Finish(out, err)
 	if out != "" {
 		fmt.Println(out)
 	}

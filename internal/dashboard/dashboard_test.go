@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/plan"
@@ -35,6 +36,8 @@ type fake struct {
 	raw      []byte
 	killed   string
 	actions  []string
+	delegs   []delegation.Info
+	delegOut chan []byte
 }
 
 func newFake() *fake {
@@ -52,6 +55,15 @@ func (f *fake) Attach(id string) ([]byte, <-chan []byte, func(), error) {
 		}
 	}
 	return nil, nil, nil, errors.New("no such session")
+}
+func (f *fake) DelegationList() []delegation.Info { return f.delegs }
+func (f *fake) AttachDelegation(id string) ([]byte, <-chan []byte, func(), error) {
+	for _, d := range f.delegs {
+		if d.ID == id {
+			return []byte("dback"), f.delegOut, func() {}, nil
+		}
+	}
+	return nil, nil, nil, errors.New("no such delegation")
 }
 func (f *fake) NewSession(dir string, cmd []string, rows, cols uint16) (string, error) {
 	return "new1", nil
@@ -325,5 +337,71 @@ func TestStaticFallback(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("api 404: %d", resp.StatusCode)
+	}
+}
+
+func TestDelegateInSnapshotAndStream(t *testing.T) {
+	f := newFake()
+	now := time.Now()
+	f.sessions = []session.Info{{ID: "s1", Dir: "/repo/sub", Started: now, Running: true}}
+	f.delegs = []delegation.Info{
+		{ID: "d1", Role: "explore", Backend: "opencode", Model: "m", Parent: "s1", Dir: "/elsewhere", Started: now, Running: true},
+		{ID: "d2", Role: "review", Backend: "claude", Dir: "/orphan/sub", Started: now, Error: "boom"},
+	}
+	f.delegOut = make(chan []byte, 4)
+	ts := newServer(t, f)
+	resp, err := http.Get(ts.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap Snapshot
+	err = json.NewDecoder(resp.Body).Decode(&snap)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repo, orphan *Project
+	for i := range snap.Projects {
+		switch snap.Projects[i].Root {
+		case "/repo":
+			repo = &snap.Projects[i]
+		case "/orphan":
+			orphan = &snap.Projects[i]
+		}
+	}
+	if repo == nil || orphan == nil {
+		t.Fatalf("projects %+v", snap.Projects)
+	}
+	var d1 Agent
+	for _, a := range repo.Agents {
+		if a.ID == "d1" {
+			d1 = a
+		}
+	}
+	if d1.Kind != KindDelegate || d1.Parent != "s1" || d1.Role != "explore" || d1.Backend != "opencode" || !d1.Running {
+		t.Fatalf("d1 %+v", d1)
+	}
+	if len(orphan.Agents) != 1 || orphan.Agents[0].Kind != KindDelegate || orphan.Agents[0].Exit != 1 {
+		t.Fatalf("orphan %+v", orphan.Agents)
+	}
+
+	sr, err := http.Get(ts.URL + "/api/sessions/d1/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sr.Body.Close()
+	br := bufio.NewReader(sr.Body)
+	name, data := readEvent(t, br)
+	if b, _ := base64.StdEncoding.DecodeString(data); name != "data" || string(b) != "dback" {
+		t.Fatalf("backlog %s %q", name, data)
+	}
+	f.delegOut <- []byte("more")
+	name, data = readEvent(t, br)
+	if b, _ := base64.StdEncoding.DecodeString(data); name != "data" || string(b) != "more" {
+		t.Fatalf("live %s %q", name, data)
+	}
+	close(f.delegOut)
+	if name, _ := readEvent(t, br); name != "exit" {
+		t.Fatal(name)
 	}
 }

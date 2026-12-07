@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -18,6 +19,7 @@ const (
 	KindSession  = "session"  // a PTY session started by the user
 	KindStage    = "stage"    // a PTY session running a plan stage
 	KindHeadless = "headless" // a headless plan stage (backend run, no PTY)
+	KindDelegate = "delegate" // a `bc delegate` run launched from a session
 )
 
 // Agent is one running (or finished) agent in a project.
@@ -40,6 +42,14 @@ type Agent struct {
 	Phase    string    `json:"phase,omitempty"`
 	Backend  string    `json:"backend,omitempty"`
 	Model    string    `json:"model,omitempty"`
+	// Delegations only (kind "delegate").
+	Parent string    `json:"parent,omitempty"` // session that launched it
+	Role   string    `json:"role,omitempty"`
+	Effort string    `json:"effort,omitempty"`
+	Brief  string    `json:"brief,omitempty"`
+	Answer string    `json:"answer,omitempty"`
+	Error  string    `json:"error,omitempty"`
+	Ended  time.Time `json:"ended,omitzero"`
 }
 
 // StageView is a plan stage for the pipeline view.
@@ -122,7 +132,7 @@ func gitRoot(dir string) string {
 }
 
 // build groups sessions, plans and workflow states by project.
-func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64) Snapshot {
+func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64, delegations []delegation.Info) Snapshot {
 	projects := map[string]*Project{}
 	get := func(r string) *Project {
 		p, ok := projects[r]
@@ -165,6 +175,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		p.Active = p.Active || pv.Active
 	}
 	seen := map[string]bool{}
+	sessionRoot := map[string]string{}
 	for _, si := range sessions {
 		seen[si.ID] = true
 		a := Agent{ID: si.ID, Kind: KindSession, Dir: si.Dir, Command: si.Command, Started: si.Started,
@@ -176,6 +187,23 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			r = ref.plan.Project
 		} else {
 			r = root(si.Dir)
+		}
+		sessionRoot[si.ID] = r
+		p := get(r)
+		p.Agents = append(p.Agents, a)
+		p.Active = p.Active || a.Running
+	}
+	// Delegations sit in their parent session's project (else the dir's repo).
+	for _, d := range delegations {
+		r, ok := sessionRoot[d.Parent]
+		if !ok {
+			r = root(d.Dir)
+		}
+		a := Agent{ID: d.ID, Kind: KindDelegate, Dir: d.Dir, Started: d.Started, Running: d.Running, Output: d.Output,
+			Backend: d.Backend, Model: d.Model, Parent: d.Parent, Role: d.Role, Effort: d.Effort, Brief: d.Brief,
+			Answer: d.Answer, Error: d.Error, Ended: d.Ended}
+		if !d.Running && !d.OK {
+			a.Exit = 1
 		}
 		p := get(r)
 		p.Agents = append(p.Agents, a)
