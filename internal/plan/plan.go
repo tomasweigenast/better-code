@@ -246,8 +246,12 @@ func (p *Plan) Resolve(s Stage) Stage {
 	} else {
 		s.Backend = pick(s.Backend, d.Backend, "claude")
 	}
-	s.Model = pick(s.Model, d.Model, "")
-	s.Effort = pick(s.Effort, d.Effort, "")
+	// Default model/effort only apply to stages on the default backend: a
+	// claude alias like "sonnet" means nothing to opencode.
+	if s.Backend == pick(d.Backend, "", "claude") {
+		s.Model = pick(s.Model, d.Model, "")
+		s.Effort = pick(s.Effort, d.Effort, "")
+	}
 	s.OnDone = pick(s.OnDone, d.OnDone, workflow.OnDoneAuto)
 	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, "")
 	if s.Checks == nil {

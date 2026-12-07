@@ -48,12 +48,102 @@ State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
 | `bc kill <id>` | Kill a session. |
 | `bc events` | Stream hook events as JSON lines. |
 | `bc install-hooks [dir]` | Merge bc hooks into `<dir>/.claude/settings.local.json` (idempotent) for sessions you start yourself. Those can be observed, not injected into. |
-| `bc delegate <role> [--brief t \| -f file] [--model m] [--effort e] [--timeout d]` | Run a headless subagent (`claude -p`) and print its answer. Roles: `review` (read-only, RISK/NIT/INFO findings), `tests` (writes and runs tests), `explore` (read-only). Brief can also come from stdin. |
-| `bc install-skills [dir\|--global]` | Install the `bc-delegate`, `bc-review`, `bc-tests` skills into `.claude/skills`. |
+| `bc delegate <role> [--brief t \| -f file] [--path p]... [--backend b] [--model m] [--effort e] [--timeout d]` | Run a headless subagent and print its answer. Roles: `review` (read-only, RISK/NIT/INFO findings), `tests` (writes and runs tests), `explore` (read-only), `read` (question about the `--path` files), `analyze` (project-wide question on a read-only snapshot of the git-visible files), `implement` (edits files). Brief can also come from stdin. |
+| `bc backends ls \| test <name>` | List / smoke-test the delegate backends (see [Backends](#backends)). |
+| `bc suggested [dir\|--global] [--dry-run] [--uninstall]` | Install the recommended token-saving setup (see [Suggested setup](#suggested-setup)). |
+| `bc plan ...` | Multi-stage plans (see [Plans](#plans)). |
+| `bc install-skills [dir\|--global]` | Install every `bc-*` skill into `.claude/skills`. |
 | `bc daemon` | Run the daemon in the foreground. |
 
 `bc hook` is called by Claude Code, never by hand. It does nothing unless
 `BC_SESSION_ID` is set and the daemon is up, so it cannot break normal sessions.
+The only exception is the read guard (`PreToolUse` on `Read|Bash`), which is
+local and lets every call through on any doubt.
+
+## Suggested setup
+
+`bc suggested` installs what better-code recommends to keep Claude's context
+(and bill) small. It is idempotent, `--dry-run` shows the changes and
+`--uninstall` removes only what bc installed and you didn't edit.
+
+- **Skills** (`.claude/skills`): `bc-delegate`, `bc-review`, `bc-tests`,
+  `bc-read` (locate with `rg`/`fd`, bounded reads, then `bc delegate read|analyze`)
+  and `bc-plan` (multi-stage plans).
+- **Read guard hook** (`PreToolUse`, matcher `Read|Bash`): denies `Read` without a
+  small `limit` and `cat`/`less`/`head -n N`/`tail -n N` on project files over
+  `read_guard.min_lines` (default 350), pointing Claude to bounded reads or
+  `bc delegate read`. Pipes and other shell syntax are never blocked. Opt out per
+  project in `bc config` (`read_guard.enabled: false`) or with `BC_ALLOW_BIG_READS=1`.
+- **Backends** (`~/.better-code/backends.yml`): an example with `opencode` and
+  `cmd` enabled and `codex`/`gemini` commented out.
+
+Project scope writes `<dir>/.claude/{skills,settings.local.json}`; `--global` writes
+`~/.claude/{skills,settings.json}`.
+
+## Backends
+
+Delegated agents (and workflow checks, and headless plan stages) can run on any
+headless CLI. `claude` (`claude -p`) is built in; others are declared in
+`~/.better-code/backends.yml` and optionally overridden per project in
+`~/.better-code/projects/<folder>-<hash>/backends.yml`:
+
+```yaml
+backends:
+  opencode:
+    command: opencode
+    args: [run, --model, "{model}", "{prompt}"]   # {model} {effort} {dir} {prompt}; "" drops the flag before it
+    edit_args: [--auto]                           # appended for roles that edit files
+    input: argument                               # stdin (default) | argument
+    model: opencode-go/deepseek-v4-pro            # when the caller sets none (claude aliases are not passed)
+    models: {opus: anthropic/claude-opus-5-5}     # optional alias mapping
+    timeout: 30m
+    env: {inherit: [PATH, HOME], values: {}}      # default: inherit everything
+    response: {format: text}                      # json/jsonl + pointer (+ match, take: last|concat)
+    fallback: [claude]                            # tried in order when it fails
+```
+
+Children get `BC_DELEGATED=1` (no nested delegation, no read guard) and never
+`BC_SESSION_ID`. Choose the backend of the workflow checks in the project config:
+
+```yaml
+checks:
+  review: {backend: claude, model: sonnet, effort: high}
+  tests:  {backend: opencode}
+```
+
+## Plans
+
+When Claude plans a milestone and splits it into sub-stages (skill `bc-plan`), it
+writes `.plan/<name>/plan.yml` plus one self-contained prompt per stage. `bc plan`
+runs it:
+
+```
+bc plan validate .plan/m9/plan.yml          # check it and print waves, agents, checks, merge order
+bc plan submit .plan/m9/plan.yml --start    # send it to the daemon (--session: who merges; default $BC_SESSION_ID)
+bc plan ls | status <plan>
+bc plan logs <plan> <stage> [-f]            # live output of a stage
+bc plan approve|reject <plan> <stage> [feedback]
+bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
+```
+
+- Each stage runs in its own worktree (`~/.better-code/projects/.../worktrees/<plan>/<stage>`)
+  on branch `bc/<plan>/<stage>`, started from the plan base or from its dependencies
+  (the first one's branch with the others merged in). Up to `max_parallel` stages run at once.
+- `executor: session` stages are interactive `claude` sessions (`bc attach <id>`), with the
+  stage's model/effort, driven by the workflow engine: prompt → checks → fixes → approval →
+  commit. `executor: headless` stages run the `implement` role on any backend
+  (`opencode`, `cmd`, `claude -p`...), with the same check/fix/approval loop, and bc commits.
+- `checks` run per stage; a `kind: checkpoint` stage runs them once over the merge of its
+  dependencies instead. `check_agents` picks the backend/model of each check.
+- `on_done: auto` continues when checks pass (a surviving RISK always asks);
+  `ask` waits for `bc plan approve` / Telegram buttons.
+- A failure blocks its dependents only; the rest continues. State is persisted in
+  `~/.better-code/projects/.../plans/<plan>/state.json`; after a daemon restart running stages
+  are `interrupted` and resume with `bc plan retry`.
+- When every stage is done, the session that submitted the plan is asked to merge the
+  branches in `merge.order`, resolve conflicts, run the tests, and `bc plan clean`.
+- Everything is observable: per-stage `output.log`, `bc.plan` events (state changes) and
+  `bc.plan.output` events (live output) on `bc events`, and Telegram notices (`/plan [id]`).
 
 ## Forced delegation
 
@@ -108,6 +198,8 @@ after_approval: [commit, clear, next]   # commit prompt, /clear, next queued pro
 hold: [push, tag, merge]                # told to Claude in the commit prompt; never automatic
 limits: {max_review_rounds: 2}          # fix rounds before handing the result to you
 # commit_prompt: "..."                  # overrides the default commit prompt
+# checks: {review: {backend: claude, model: sonnet}}   # backend/model per check
+read_guard: {enabled: true, min_lines: 350}            # see Suggested setup
 ```
 
 ```
@@ -124,7 +216,9 @@ A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the 
 
 `cmd/bc` CLI · `internal/session` PTY + ring buffer · `internal/ipc` wire
 protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
-`internal/hooks` · `internal/agent` (delegate backends/roles) · `skills` (embedded) · `internal/transcript` · `internal/channel[/telegram]`.
+`internal/hooks` (hook settings, read guard) · `internal/agent` (delegate backends/roles) ·
+`internal/workflow` (per-project loop) · `internal/plan` (multi-stage plans) · `skills` (embedded) ·
+`internal/transcript` · `internal/channel[/telegram]`.
 
 ## Roadmap
 
@@ -133,4 +227,7 @@ protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 - [x] Telegram
 - [x] `bc delegate` + hook denying native subagents + skills
 - [x] Per-project workflow (`bc config`): queue, review/tests, approve, commit, `/clear`, next
+- [x] Configurable backends (opencode, cmd, codex, gemini), read guard, `bc suggested`
+- [x] Multi-stage plans (`bc plan`): worktrees, parallel waves, per-stage model/backend, checkpoints, final merge
+- [ ] Local web UI per project (plans, sessions, live output)
 - [ ] Next-prompt generator, launchd

@@ -49,6 +49,23 @@ func TestLoadAndResolve(t *testing.T) {
 	if s2.Executor != ExecHeadless || s2.Backend != "opencode" || strings.Join(*s2.Checks, ",") != "review" || s2.OnDone != "auto" || *s2.MaxRounds != 2 {
 		t.Fatalf("defaults not applied: %+v", s2)
 	}
+	p.Defaults.Model = "sonnet"
+	if s2, _ := p.Stage("M9.2"); s2.Model != "sonnet" {
+		t.Fatal("same backend as defaults inherits the model:", s2.Model)
+	}
+	if s1, _ := p.Stage("M9.1"); s1.Model != "opus" {
+		t.Fatal(s1.Model)
+	}
+	p.Defaults.Backend = "" // claude
+	if s2, _ := p.Stage("M9.2"); s2.Model != "sonnet" || s2.Backend != "claude" {
+		t.Fatal(s2)
+	}
+	p.Stages[2].Backend = "cmd"
+	if s3, _ := p.Stage("M9.3"); s3.Model != "" {
+		t.Fatal("a claude default model must not leak to another backend:", s3.Model)
+	}
+	p.Stages[2].Backend = ""
+	p.Defaults.Backend = "opencode"
 	if s3, _ := p.Stage("M9.3"); len(*s3.Checks) != 0 {
 		t.Fatal("explicit empty checks must stay empty")
 	}

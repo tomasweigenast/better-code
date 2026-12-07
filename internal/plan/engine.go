@@ -273,6 +273,7 @@ func (e *Engine) schedule(s *State) {
 	if complete {
 		s.MergeSent = true
 	}
+	summary := s.Summary()
 	_ = s.Save()
 	e.mu.Unlock()
 	for _, r := range runs {
@@ -281,7 +282,7 @@ func (e *Engine) schedule(s *State) {
 	if complete {
 		e.finish(s)
 	} else if idle {
-		e.publish(s, "", "⏸ plan detenido: "+s.Summary()+". Usá bc plan retry "+s.ID+" <etapa>.")
+		e.publish(s, "", "⏸ plan detenido: "+summary+". Usá bc plan retry "+s.ID+" <etapa>.")
 	}
 }
 
@@ -338,7 +339,10 @@ func (e *Engine) execStage(ctx context.Context, r *stageRun, st Stage) error {
 	}
 	defer f.Close()
 	out := &logWriter{f: f, e: e, plan: s.ID, stage: st.ID}
-	fmt.Fprintf(out, "\n[bc] ═══ %s %s (%s, %s) intento %d ═══\n", st.ID, st.Title, st.Executor, st.Kind, s.Stages[st.ID].Attempts)
+	e.mu.Lock()
+	attempt := s.Stages[st.ID].Attempts
+	e.mu.Unlock()
+	fmt.Fprintf(out, "\n[bc] ═══ %s %s (%s, %s) intento %d ═══\n", st.ID, st.Title, st.Executor, st.Kind, attempt)
 
 	e.setPhase(r, "worktree")
 	wt := e.worktree(s, st.ID)
