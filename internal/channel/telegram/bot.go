@@ -21,6 +21,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/live"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
@@ -231,19 +232,73 @@ func render(e events.Event, managed bool) (string, [][]button) {
 				msg = lastText(p)
 			}
 		}
-		if managed {
-			return tag + "✅ turno terminado\n\n" + msg, nil
+		head := tag + "✅ turno terminado"
+		if d := diffLine(e); d != "" {
+			head += " · " + d
 		}
-		return tag + "✅ turno terminado\n\n" + msg, [][]button{{
+		if managed {
+			return head + "\n\n" + msg, nil
+		}
+		return head + "\n\n" + msg, [][]button{{
 			{"Continuar", "k:" + e.SessionID + ":continue"},
 			{"/clear", "k:" + e.SessionID + ":clear"},
 			{"Esc", "k:" + e.SessionID + ":esc"},
 		}}
 	case "Notification":
+		switch {
+		case flag(e, "bc_duplicate"):
+			return "", nil // the PermissionRequest message already asked
+		case flag(e, "bc_api_error"):
+			return tag + "⚠️ error de API: " + e.Field("message"), nil
+		case flag(e, "bc_waiting"):
+			text := tag + "⏳ Esperando tu respuesta"
+			if p := e.Field("transcript_path"); p != "" {
+				if last := lastText(p); last != "" {
+					text += "\n\n" + delegation.Truncate(last, 1500)
+				}
+			}
+			return text, nil
+		}
 		return tag + "🔔 " + e.Field("message"), [][]button{{
 			{"Sí (Enter)", "k:" + e.SessionID + ":enter"},
 			{"No (Esc)", "k:" + e.SessionID + ":esc"},
 		}}
+	case "PermissionRequest":
+		var p struct {
+			Tool        string          `json:"tool_name"`
+			Input       json.RawMessage `json:"tool_input"`
+			Suggestions json.RawMessage `json:"permission_suggestions"`
+		}
+		_ = json.Unmarshal(e.Payload, &p)
+		text := tag + "🔐 Claude pide permiso: " + p.Tool
+		if s := live.Summary(p.Tool, p.Input); s != "" {
+			text += " `" + s + "`"
+		}
+		btns := []button{{"Sí (Enter)", "k:" + e.SessionID + ":enter"}}
+		if s := strings.TrimSpace(string(p.Suggestions)); s != "" && s != "null" && s != "[]" {
+			btns = append(btns, button{"Sí, no preguntar más", "k:" + e.SessionID + ":always"})
+		}
+		btns = append(btns, button{"No (Esc)", "k:" + e.SessionID + ":esc"})
+		return text, [][]button{btns}
+	case "PreCompact":
+		return tag + "🗜 compactando contexto", nil
+	case live.AlertEvent:
+		var a live.Alert
+		if json.Unmarshal(e.Payload, &a) != nil {
+			return "", nil
+		}
+		switch a.Kind {
+		case "context":
+			return tag + "🧠 " + a.Text + ": considerá /compact o /clear", nil
+		case "stuck":
+			return tag + "🐢 sesión trabada: " + a.Text, [][]button{{
+				{"Esc", "k:" + e.SessionID + ":esc"},
+				{"Continuar", "k:" + e.SessionID + ":continue"},
+			}}
+		case "plan_summary":
+			return "🏁 " + a.Text, nil
+		}
+		return tag + a.Text, nil
 	case workflow.EventName:
 		var n workflow.Notice
 		if json.Unmarshal(e.Payload, &n) != nil || n.Text == "" {
@@ -312,6 +367,27 @@ func render(e events.Event, managed bool) (string, [][]button) {
 		return tag + "⏹ sesión terminada", nil
 	}
 	return "", nil
+}
+
+// flag reports whether a boolean field bc added to the payload is true.
+func flag(e events.Event, key string) bool {
+	var m map[string]any
+	if json.Unmarshal(e.Payload, &m) != nil {
+		return false
+	}
+	v, _ := m[key].(bool)
+	return v
+}
+
+// diffLine summarizes the diff bc attached to a Stop event ("3 archivos +10 −2").
+func diffLine(e events.Event) string {
+	var p struct {
+		Diff *live.Diff `json:"bc_diff"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil || p.Diff == nil || p.Diff.Files == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d archivos +%d −%d", p.Diff.Files, p.Diff.Added, p.Diff.Removed)
 }
 
 func (b *Bot) setActiveIfNone(chat int64, id string) {
@@ -415,6 +491,9 @@ func (b *Bot) callback(ctl channel.Control, data string) (string, bool) {
 		err = ctl.Raw(id, []byte{0x1b})
 	case "enter":
 		err = ctl.Raw(id, []byte{'\r'})
+	case "always":
+		// The permission dialog's 2nd option: yes, and don't ask again.
+		err = ctl.Raw(id, []byte{'2'})
 	case "approve", "reject":
 		wf, ok := ctl.(channel.Workflow)
 		if !ok {

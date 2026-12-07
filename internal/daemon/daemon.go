@@ -25,6 +25,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/live"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -48,6 +49,9 @@ type Daemon struct {
 	// pressing Enter before pressing it again (a TUI still busy with a long
 	// paste can drop the first Enter). 0 disables the retry.
 	SubmitRetry time.Duration
+	// Live is what each session is doing right now (hooks, status line,
+	// transcript, PTY activity).
+	Live *live.Tracker
 }
 
 // submitTries is how many extra Enters Send presses at most.
@@ -56,7 +60,7 @@ const submitTries = 3
 func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
 	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe,
-		Delegations: delegation.NewRegistry(), SubmitRetry: 3 * time.Second}
+		Delegations: delegation.NewRegistry(), SubmitRetry: 3 * time.Second, Live: live.New(nil)}
 	d.Store = workflow.Store{Home: ipc.Home()}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
@@ -146,6 +150,7 @@ func (d *Daemon) Run(ctx context.Context) {
 		d.log.Warn("plans", "err", err)
 	}
 	go d.Plans.Run(ctx)
+	go d.watchLive(ctx)
 	d.Engine.Run(ctx)
 }
 
@@ -435,6 +440,9 @@ func (d *Daemon) Raw(id string, b []byte) error {
 		return err
 	}
 	_, err = s.Write(b)
+	if err == nil {
+		d.keySent(id, b)
+	}
 	return err
 }
 
@@ -581,7 +589,11 @@ func (d *Daemon) attach(c net.Conn, br *bufio.Reader, s *session.Session, req ip
 // onHook records and publishes an event reported by a Claude hook. Phase 2
 // only observes; later phases return decisions in Response.Output.
 func (d *Daemon) onHook(req ipc.Request) {
-	e := events.Event{Time: time.Now(), SessionID: req.ID, Name: req.Event, Payload: req.Payload}
+	payload, publish := d.applyLive(req)
+	if !publish {
+		return
+	}
+	e := events.Event{Time: time.Now(), SessionID: req.ID, Name: req.Event, Payload: payload}
 	d.log.Info("hook", "session", req.ID, "event", req.Event)
 	d.appendLog(e)
 	d.Bus.Publish(e)

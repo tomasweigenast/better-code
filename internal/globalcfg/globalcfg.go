@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -43,6 +44,20 @@ type Config struct {
 	// command that takes a directory, e.g. "code", "cursor", "zed",
 	// "idea". Empty: VS Code if installed, else the system default.
 	Editor string `yaml:"editor,omitempty" json:"editor"`
+	// StuckMinutes: a working session with no hook events and no output for
+	// this long is reported stuck (0: default 10, negative: never).
+	StuckMinutes int `yaml:"stuck_minutes,omitempty" json:"stuck_minutes"`
+}
+
+// StuckAfter is StuckMinutes as a duration (0 when disabled).
+func (c Config) StuckAfter() time.Duration {
+	switch {
+	case c.StuckMinutes < 0:
+		return 0
+	case c.StuckMinutes == 0:
+		return 10 * time.Minute
+	}
+	return time.Duration(c.StuckMinutes) * time.Minute
 }
 
 // DefaultPort is the dashboard's default port.

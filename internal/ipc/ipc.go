@@ -41,6 +41,10 @@ const (
 	OpAsk = "ask"
 )
 
+// EventStatusLine is the OpHook event `bc statusline` reports (Payload is
+// Claude Code's statusLine JSON). It only feeds live state.
+const EventStatusLine = "bc.statusline"
+
 type Request struct {
 	Op      string          `json:"op"`
 	ID      string          `json:"id,omitempty"`

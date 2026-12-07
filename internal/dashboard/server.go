@@ -22,6 +22,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/live"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -50,6 +51,8 @@ type Backend interface {
 	QuestionList() []ask.Question
 	ReplyQuestion(id string, r ask.Reply) error
 	OpenInEditor(dir string) (string, error)
+	// LiveStates is what each session is doing right now.
+	LiveStates() map[string]live.Session
 	Settings
 }
 
@@ -180,7 +183,7 @@ func reply(w http.ResponseWriter, msg string, err error) {
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList(), s.b.QuestionList()))
+	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList(), s.b.QuestionList(), s.b.LiveStates()))
 }
 
 // countOutput tallies headless stage output so their activity can be drawn.

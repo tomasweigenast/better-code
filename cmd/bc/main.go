@@ -59,6 +59,7 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc install-skills [dir|--global]  install the bc-* skills for Claude
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
   bc hook <Event>                 (internal) called by Claude hooks
+  bc statusline                   (internal) status line of bc sessions (reports context and cost)
   bc daemon                       run the daemon in the foreground
   bc version                      print the bc version
 `
@@ -93,6 +94,8 @@ func main() {
 		})
 	case "hook":
 		err = need(2, func() error { return runHook(os.Args[2]) })
+	case "statusline":
+		err = statusLine(os.Stdin, os.Stdout)
 	case "events":
 		err = streamEvents()
 	case "delegate":
@@ -255,10 +258,27 @@ func runHook(event string) error {
 	if event == "PreToolUse" {
 		// Deterministic and local: must not depend on the daemon being up.
 		payload, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-		_, err := io.WriteString(os.Stdout, preToolUse(id, payload))
+		out := preToolUse(id, payload)
+		if out == "" && id != "" && json.Valid(payload) {
+			// Live activity only: best-effort, never slows the tool down much.
+			_, _ = client.DoTimeout(ipc.Request{Op: ipc.OpHook, ID: id, Event: event, Payload: payload}, liveTimeout)
+		}
+		_, err := io.WriteString(os.Stdout, out)
 		return err
 	}
 	if id == "" {
+		return nil
+	}
+	if event == "PostToolUse" {
+		// The tool's response can be huge and live state does not need it.
+		var p struct {
+			ToolName       string `json:"tool_name"`
+			TranscriptPath string `json:"transcript_path"`
+			Cwd            string `json:"cwd"`
+		}
+		_ = json.NewDecoder(os.Stdin).Decode(&p)
+		payload, _ := json.Marshal(p)
+		_, _ = client.DoTimeout(ipc.Request{Op: ipc.OpHook, ID: id, Event: event, Payload: payload}, liveTimeout)
 		return nil
 	}
 	payload, _ := io.ReadAll(os.Stdin)

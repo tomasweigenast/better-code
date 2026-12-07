@@ -10,6 +10,7 @@ import (
 
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
+	"github.com/tomasweigenast/better-code/internal/live"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -58,6 +59,9 @@ type Agent struct {
 	Prompt string `json:"prompt,omitempty"`
 	// Ask is a pending `bc ask` from this agent.
 	Ask *ask.Question `json:"ask,omitempty"`
+	// Live is what the session is doing right now (state, current tool,
+	// pending permission, context, cost, todos, diff).
+	Live *live.Session `json:"live,omitempty"`
 }
 
 // StageView is a plan stage for the pipeline view.
@@ -89,6 +93,8 @@ type StageView struct {
 	Steps     []workflow.Group `json:"steps"`
 	OnDone    string           `json:"on_done,omitempty"`
 	MaxRounds int              `json:"max_rounds"`
+	// Live is the stage session's live state.
+	Live *live.Session `json:"live,omitempty"`
 }
 
 // PlanView is a plan and its stages.
@@ -105,6 +111,8 @@ type PlanView struct {
 	Summary  string      `json:"summary"`
 	Base     string      `json:"base"`
 	Stages   []StageView `json:"stages"`
+	// Cost is the sum of the stage sessions' costs (USD) bc knows of.
+	Cost float64 `json:"cost,omitempty"`
 }
 
 // Project groups the agents and plans of one repository.
@@ -160,7 +168,13 @@ func gitRoot(dir string) string {
 }
 
 // build groups sessions, plans and workflow states by project.
-func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64, delegations []delegation.Info, questions []ask.Question) Snapshot {
+func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64, delegations []delegation.Info, questions []ask.Question, lives map[string]live.Session) Snapshot {
+	liveOf := func(id string) *live.Session {
+		if l, ok := lives[id]; ok && id != "" {
+			return &l
+		}
+		return nil
+	}
 	projects := map[string]*Project{}
 	get := func(r string) *Project {
 		p, ok := projects[r]
@@ -195,7 +209,10 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
 				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps),
-				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds)})
+				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Live: liveOf(ss.Session)})
+			if l := liveOf(ss.Session); l != nil {
+				pv.Cost += l.Cost
+			}
 			if ss.Session != "" {
 				bySession[ss.Session] = stageRef{plan: s, stage: st, st: ss}
 			} else if ss.Status == plan.Running {
@@ -214,7 +231,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		seen[si.ID] = true
 		a := Agent{ID: si.ID, Kind: KindSession, Dir: si.Dir, Command: si.Command, Started: si.Started,
 			Running: si.Running, Exit: si.Exit, Rows: si.Rows, Cols: si.Cols, Output: si.Output, Workflow: string(wf[si.ID]),
-			Attached: si.Attached}
+			Attached: si.Attached, Live: liveOf(si.ID)}
 		r := ""
 		if ref, ok := bySession[si.ID]; ok {
 			a.Kind = KindStage

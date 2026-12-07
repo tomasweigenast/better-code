@@ -38,11 +38,27 @@ func TestSettingsDeniesNativeAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	pre := m["hooks"].(map[string]any)["PreToolUse"].([]any)[0].(map[string]any)
-	if pre["matcher"] != SubagentTool {
+	if pre["matcher"] != AllTools {
 		t.Fatalf("matcher = %v", pre["matcher"])
 	}
 	if !json.Valid([]byte(DenyNativeAgent())) {
 		t.Fatal("deny output is not valid JSON")
+	}
+}
+
+func TestSettingsLiveHooks(t *testing.T) {
+	m := Settings("/bin/bc")
+	h := m["hooks"].(map[string]any)
+	for _, ev := range []string{"PermissionRequest", "PostToolUse", "PreCompact"} {
+		if h[ev] == nil {
+			t.Fatalf("missing %s", ev)
+		}
+	}
+	if post := h["PostToolUse"].([]any)[0].(map[string]any); post["matcher"] != AllTools {
+		t.Fatal(post)
+	}
+	if sl, _ := m["statusLine"].(map[string]any); !strings.Contains(sl["command"].(string), "statusline") {
+		t.Fatal(m["statusLine"])
 	}
 }
 

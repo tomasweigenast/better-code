@@ -1,11 +1,12 @@
 import { QuestionBox } from "./QuestionBox";
+import { LiveInfo, PermissionBanner } from "./LivePanel";
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { api } from "../api";
 import type { Agent } from "../types";
 import type { Theme } from "../theme";
-import { agentName, agentRole, agentState, humanize, stateLabel } from "../format";
+import { agentName, agentRole, agentState, badgeLabel, humanize } from "../format";
 
 const darkTheme = {
   background: "#0f1424",
@@ -193,7 +194,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     <section className="console" aria-label={`Agent ${agent.id}`}>
       <header className="console-head">
         <div className="console-title">
-          <span className={`badge s-${st}`}>{agent.ask ? "Needs your answer" : stateLabel[st]}</span>
+          <span className={`badge s-${st}`}>{badgeLabel(agent)}</span>
           <h2 title={(agent.command ?? []).join(" ")}>{agentName(agent)}</h2>
           <p className="muted">
             {agentRole(agent)}{agent.workflow || agent.phase ? `, ${humanize(agent.workflow || agent.phase)}` : ""}
@@ -216,6 +217,9 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </div>
       )}
 
+      {agent.running && <PermissionBanner id={agent.id} live={agent.live} onChanged={onChanged} />}
+      {agent.running && <LiveInfo live={agent.live} />}
+
       {agent.ask && (
         <QuestionBox key={agent.ask.id} who={agentName(agent)} q={agent.ask} onReply={(r) => api.answer(agent.ask!.id, r).then(onChanged)} />
       )}
@@ -227,7 +231,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </details>
       )}
 
-      {waiting && !agent.ask && (
+      {waiting && !agent.ask && !agent.live?.permission && (
         <div className="decide">
           <p>This agent finished its checks and is waiting for your decision. Feedback in the box below goes along with a rejection.</p>
           <div className="row">

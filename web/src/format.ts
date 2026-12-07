@@ -1,4 +1,4 @@
-import type { Agent, BusEvent, Project } from "./types";
+import type { Agent, BusEvent, LiveSession, Project } from "./types";
 
 export function ago(iso: string | undefined, now = Date.now()): string {
   if (!iso) return "";
@@ -23,7 +23,7 @@ export type State = "waiting" | "working" | "idle" | "failed" | "done" | "exited
 
 export function agentState(a: Agent): State {
   const phase = a.workflow || a.phase || "";
-  if (a.ask || phase === "awaiting_approval") return "waiting";
+  if (a.ask || phase === "awaiting_approval" || a.live?.permission) return "waiting";
   if (!a.running) {
     // Plan stages: the stage status is the truth (bc kills a stage's session
     // once it is done, so its exit code says nothing).
@@ -43,6 +43,49 @@ export const stateLabel: Record<State, string> = {
   done: "Done",
   exited: "Exited",
 };
+
+// badgeLabel is the state badge text, refined by the session's live state.
+export function badgeLabel(a: Agent): string {
+  if (a.ask) return "Needs your answer";
+  const st = agentState(a);
+  if (a.running) {
+    const l = liveLabel(a.live);
+    if (l) return l;
+  }
+  return stateLabel[st];
+}
+
+// liveLabel names live states worth a badge of their own.
+export function liveLabel(l: LiveSession | undefined): string {
+  if (!l) return "";
+  if (l.permission) return "Needs permission";
+  switch (l.state) {
+    case "waiting_input":
+      return "Waiting for input";
+    case "compacting":
+      return "Compacting";
+    case "stuck":
+      return "Stuck";
+  }
+  return "";
+}
+
+// liveLine summarizes live data: "Bash: go test ./... · 42s · ctx 42% · $0.12 · 3/5 todos".
+export function liveLine(l: LiveSession | undefined, now = Date.now()): string {
+  if (!l) return "";
+  const parts: string[] = [];
+  if (l.activity && (l.state === "working" || l.state === "compacting" || l.state === "stuck")) {
+    parts.push(l.activity + (l.activity_since ? ` · ${ago(l.activity_since, now)}` : ""));
+  }
+  if (l.context) parts.push(`ctx ${Math.round(l.context)}%`);
+  if (l.cost) parts.push(money(l.cost));
+  if (l.todos && l.todos.total) parts.push(`${l.todos.done}/${l.todos.total} todos`);
+  return parts.join(" · ");
+}
+
+export function money(usd: number): string {
+  return `$${usd.toFixed(2)}`;
+}
 
 export function agentName(a: Agent): string {
   if (a.kind === "delegate") return `↳ ${a.role || "agent"}`;
@@ -100,9 +143,28 @@ export function describe(e: BusEvent): FeedLine | null {
     case "UserPromptSubmit":
       return { tone: "prompt", title: "Prompt sent", body: clip(str(p.prompt)) };
     case "Stop":
-      return { tone: "reply", title: "Finished a turn", body: clip(str(p.last_assistant_message)) };
+    {
+      const d = p.bc_diff as { files?: number; added?: number; removed?: number } | undefined;
+      const diff = d && d.files ? `, ${d.files} files +${d.added ?? 0} −${d.removed ?? 0}` : "";
+      return { tone: "reply", title: `Finished a turn${diff}`, body: clip(str(p.last_assistant_message)) };
+    }
     case "Notification":
+      if (p.bc_duplicate) return null; // the PermissionRequest line already shows it
+      if (p.bc_api_error) return { tone: "warn", title: "API error", body: clip(str(p.message)) };
+      if (p.bc_waiting) return { tone: "ask", title: "Waiting for your input", body: clip(str(p.message)) };
       return { tone: "ask", title: "Asking for attention", body: clip(str(p.message)) };
+    case "PermissionRequest": {
+      const input = (p.tool_input ?? {}) as Record<string, unknown>;
+      const summary = str(input.command) || str(input.file_path) || str(input.url) || (Object.keys(input).length ? JSON.stringify(input) : "");
+      return { tone: "ask", title: `Needs permission: ${str(p.tool_name) || "tool"}`, body: clip(summary) };
+    }
+    case "PreCompact":
+      return { tone: "info", title: "Compacting context" };
+    case "bc.alert": {
+      const kind = str(p.kind);
+      const title = kind === "stuck" ? "Looks stuck" : kind === "context" ? "Context almost full" : kind === "plan_summary" ? "Plan finished" : "Alert";
+      return { tone: kind === "plan_summary" ? "plan" : "warn", title, body: clip(str(p.text), 600) };
+    }
     case "SessionStart":
       return { tone: "life", title: str(p.source) === "clear" ? "Context cleared" : "Claude started" };
     case "SessionEnd":
