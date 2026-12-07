@@ -45,6 +45,7 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc config [dir] [--show|--path|--list]   configure a project (interactive; stored in ~/.better-code)
   bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
   bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
+  bc suggested [dir|--global] [--dry-run] [--uninstall]   install recommended token-saving skills + hooks
   bc install-skills [dir|--global]  install the bc-* skills for Claude
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
   bc hook <Event>                 (internal) called by Claude hooks
@@ -91,6 +92,8 @@ func main() {
 		err = queueCmd(os.Args[2:])
 	case "workflow":
 		err = workflowCmd(os.Args[2:])
+	case "suggested":
+		err = suggestedCmd(os.Args[2:])
 	case "install-skills":
 		err = installSkills(os.Args[2:])
 	case "install-hooks":

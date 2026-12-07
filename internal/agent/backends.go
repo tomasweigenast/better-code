@@ -408,10 +408,11 @@ const Example = `# Backends for bc delegate / workflow checks / plan stages.
 backends:
   opencode:
     command: opencode
-    args: [run, --model, "{model}", --variant, "{effort}", "{prompt}"]
+    # add --variant, "{effort}" if the model supports reasoning variants
+    args: [run, --model, "{model}", "{prompt}"]
     edit_args: [--auto]
     input: argument
-    model: opencode/deepseek-v4-pro
+    model: opencode-go/deepseek-v4-pro
     timeout: 30m
   cmd:
     command: cmd

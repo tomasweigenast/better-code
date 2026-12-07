@@ -214,6 +214,9 @@ func Unmerge(path string, entries []Entry) (removed int, err error) {
 	if len(hooks) == 0 {
 		delete(cur, "hooks")
 	}
+	if len(cur) == 0 {
+		return removed, os.Remove(path)
+	}
 	return removed, write(path, cur, mode)
 }
 
