@@ -194,12 +194,25 @@ func runSession(args []string) error {
 			break
 		}
 	}
-	if len(args) > 0 {
+	if len(args) > 1 {
+		return fmt.Errorf("usage: bc run [dir] [-- command...]")
+	}
+	if len(args) == 1 {
+		switch a := args[0]; {
+		case a == "-h" || a == "--help":
+			fmt.Print(usage)
+			return nil
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown flag %q (usage: bc run [dir] [-- command...])", a)
+		}
 		dir = args[0]
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return err
+	}
+	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", abs)
 	}
 	ensureConfig(abs)
 	updateSkills(abs)

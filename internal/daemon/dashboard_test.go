@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,5 +61,14 @@ func TestSessionLifecycleEvents(t *testing.T) {
 	}
 	if s := d.Sessions(); len(s) != 1 || s[0].Rows != 24 || s[0].Cols != 80 {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func TestNewSessionMissingDir(t *testing.T) {
+	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dir := filepath.Join(t.TempDir(), "--help")
+	_, err := d.NewSession(dir, []string{"cat"}, 24, 80)
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("err = %v, want a not-a-directory error", err)
 	}
 }
