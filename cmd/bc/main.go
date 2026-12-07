@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -188,6 +189,7 @@ func runSession(args []string) error {
 		return err
 	}
 	ensureConfig(abs)
+	updateSkills(abs)
 	if err := client.EnsureDaemon(); err != nil {
 		return err
 	}
@@ -303,6 +305,28 @@ func installHooks(args []string) error {
 		fmt.Println("hooks installed in", path)
 	}
 	return err
+}
+
+// updateSkills refreshes the bc skills installed in the project and globally
+// that are copies of an older bc version (never edited), so upgrading bc also
+// upgrades them. Edited skills are left alone.
+func updateSkills(project string) {
+	roots := []string{filepath.Join(project, ".claude", "skills")}
+	if out, err := exec.Command("git", "-C", project, "rev-parse", "--show-toplevel").Output(); err == nil {
+		if top := strings.TrimSpace(string(out)); top != "" && top != project {
+			roots = append(roots, filepath.Join(top, ".claude", "skills"))
+		}
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		roots = append(roots, filepath.Join(h, ".claude", "skills"))
+	}
+	for _, r := range roots {
+		if up, err := skills.Update(r); err != nil {
+			fmt.Fprintf(os.Stderr, "bc: actualizando skills en %s: %v\n", r, err)
+		} else if len(up) > 0 {
+			fmt.Fprintf(os.Stderr, "bc: skills actualizadas a esta versión de bc (%s) en %s\n", strings.Join(up, ", "), r)
+		}
+	}
 }
 
 func installSkills(args []string) error {

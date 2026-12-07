@@ -2,16 +2,43 @@
 package skills
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 //go:embed bc-*/SKILL.md
 var files embed.FS
+
+// known.txt lists "<skill> <sha256>" for every SKILL.md version bc has ever
+// shipped. An installed copy matching one of them was never edited by the
+// user, so bc may replace it with the current version. Never remove lines;
+// add one whenever a SKILL.md changes (TestKnownHasCurrent prints it).
+//
+//go:embed known.txt
+var knownTxt string
+
+func hash(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func known(name, sum string) bool {
+	sc := bufio.NewScanner(strings.NewReader(knownTxt))
+	for sc.Scan() {
+		if f := strings.Fields(sc.Text()); len(f) == 2 && f[0] == name && f[1] == sum {
+			return true
+		}
+	}
+	return false
+}
 
 // Names lists the embedded skills.
 func Names() []string {
@@ -55,38 +82,65 @@ func Install(root string, only ...string) ([]string, error) {
 	return names, nil
 }
 
-// Status reports, per skill, "missing", "current" or "modified" under root.
+// Skill statuses reported by Status.
+const (
+	Missing  = "missing"  // not installed
+	Current  = "current"  // same as this bc version
+	Outdated = "outdated" // an older bc version, never edited: safe to update
+	Modified = "modified" // edited by the user
+)
+
+// Status reports whether a skill under root is Missing, Current, Outdated or
+// Modified.
 func Status(root, name string) string {
 	want, err := content(name)
 	if err != nil {
-		return "missing"
+		return Missing
 	}
 	got, err := os.ReadFile(filepath.Join(root, name, "SKILL.md"))
 	switch {
 	case err != nil:
-		return "missing"
+		return Missing
 	case bytes.Equal(got, want):
-		return "current"
+		return Current
+	case known(name, hash(got)):
+		return Outdated
 	}
-	return "modified"
+	return Modified
 }
 
-// Uninstall removes the given skills (all when none) whose SKILL.md is
-// unchanged. Edited skills are kept and reported in skipped.
+// Update replaces every Outdated skill under root with the current version
+// and returns the updated names. Missing and edited skills are left alone.
+func Update(root string) ([]string, error) {
+	var out []string
+	for _, n := range Names() {
+		if Status(root, n) != Outdated {
+			continue
+		}
+		if _, err := Install(root, n); err != nil {
+			return out, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// Uninstall removes the given skills (all when none) that the user never
+// edited. Edited skills are kept and reported in skipped.
 func Uninstall(root string, only ...string) (removed, skipped []string, err error) {
 	if len(only) == 0 {
 		only = Names()
 	}
 	for _, name := range only {
 		switch Status(root, name) {
-		case "current":
+		case Current, Outdated:
 			dir := filepath.Join(root, name)
 			if err := os.Remove(filepath.Join(dir, "SKILL.md")); err != nil {
 				return removed, skipped, err
 			}
 			_ = os.Remove(dir) // only if empty
 			removed = append(removed, name)
-		case "modified":
+		case Modified:
 			skipped = append(skipped, name)
 		}
 	}

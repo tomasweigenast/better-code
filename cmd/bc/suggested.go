@@ -113,10 +113,10 @@ func (s suggested) install(item string) ([]string, error) {
 		for _, n := range skills.Names() {
 			st := skills.Status(s.skillsRoot, n)
 			switch {
-			case st == "current":
+			case st == skills.Current:
 				out = append(out, "= skill "+n+" (al día)")
 				continue
-			case st == "modified" && !s.force:
+			case st == skills.Modified && !s.force:
 				out = append(out, "! skill "+n+" editada: no se pisa (usá --force)")
 				continue
 			}
@@ -125,7 +125,11 @@ func (s suggested) install(item string) ([]string, error) {
 					return out, err
 				}
 			}
-			out = append(out, "+ skill "+n+" → "+filepath.Join(s.skillsRoot, n))
+			mark := "+ skill "
+			if st == skills.Outdated {
+				mark = "↑ skill (actualizada) "
+			}
+			out = append(out, mark+n+" → "+filepath.Join(s.skillsRoot, n))
 		}
 	case "hooks":
 		e := hooks.ReadGuardEntry(s.bcPath)
@@ -165,7 +169,7 @@ func (s suggested) remove(item string) ([]string, error) {
 	case "skills":
 		if s.dry {
 			for _, n := range skills.Names() {
-				if st := skills.Status(s.skillsRoot, n); st != "missing" {
+				if st := skills.Status(s.skillsRoot, n); st != skills.Missing {
 					out = append(out, fmt.Sprintf("- skill %s (%s)", n, st))
 				}
 			}

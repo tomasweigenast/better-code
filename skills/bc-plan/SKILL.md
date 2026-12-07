@@ -23,6 +23,8 @@ answer so nothing blocks; the final gate confirms them with the user.
 
 ```yaml
 name: m9                        # letters, digits, . _ -  (branches: bc/<name>/<stage>)
+title: Public API v1            # short human name (shown in the dashboard)
+description: Router, health endpoint, landing copy and URL tests.   # one or two lines
 base: origin/main               # optional git ref; default HEAD
 max_parallel: 3                 # stages running at once
 defaults:
@@ -33,7 +35,8 @@ defaults:
   checks: [review, tests]       # run after each stage; [] = none
   on_done: auto                 # auto: continue when checks pass | ask: wait for the user's OK
   max_rounds: 2                 # fix rounds when a check finds RISK / failing tests
-  permission_mode: acceptEdits  # session stages only (claude --permission-mode)
+  permission_mode: auto         # session stages only (claude --permission-mode); default auto,
+                                # so unattended stages don't block on permission prompts
 conflict_agent: {backend: claude, model: sonnet}   # optional: resolves conflicts merging a stage's deps
 check_agents:                   # who runs the checks
   review: {backend: claude, model: sonnet, effort: high}
@@ -43,13 +46,12 @@ stages:
     title: API base
     prompt_file: M9.1-api-base.md
     model: opus
-    commit:                     # bc commits this after approval (see below)
+    commit:                     # bc commits the stage's changes after approval (see below)
       message: "feat(api): base router and health endpoint"
-      files: [internal/api/, cmd/server/main.go]
   - id: M9.2
     prompt_file: M9.2-copy.md
     depends_on: [M9.1]
-    commit: {message: "feat(copy): landing copy"}   # no files: bc adds every change
+    commit: {message: "feat(copy): landing copy"}
   - id: M9.5
     prompt_file: M9.5-url-tests.md
     depends_on: [M9.1]
@@ -73,11 +75,15 @@ merge:
 ```
 
 ### Commits
-Propose a `commit` for every task stage whenever you can: a Conventional Commits `message`
-(no AI attribution) and, when you know them, the `files` the stage creates or edits (paths
-relative to the repo; a directory covers everything under it). After the stage is approved,
-bc makes that commit itself. If changes remain outside `files`, or a stage has no `commit`,
-bc asks the stage's agent to commit them. Checkpoints need no `commit`.
+Give every task stage a `commit` with a Conventional Commits `message` (no AI attribution).
+Do **not** list files: each stage runs in its own worktree, so bc commits everything the
+stage changed (including files the executing agent added that you could not foresee) with
+that message after the stage is approved. A stage without `commit` is committed by its own
+agent. Checkpoints need no `commit`.
+
+If a stage is too big for one commit message to describe, split the stage, not the commit.
+When a stage legitimately spans several concerns, use a multi-line message (`message: |`)
+with a summary line and a short body.
 
 ## 3. Choosing the split
 - **Waves without shared files**: stages in the same wave must not edit the same files, or
@@ -94,13 +100,18 @@ bc asks the stage's agent to commit them. Checkpoints need no `commit`.
 - **Gate**: end with a stage (or checkpoint) that verifies the whole milestone and confirms
   the provisional decisions with the user (`on_done: ask`).
 
-## 4. Validate and hand off
-Run `bc plan validate .plan/<name>/plan.yml` and show the user its table (waves, agents,
-checks, merge order). Fix any error it reports.
-
-Only when the user asks to run it:
+## 4. Validate, register and hand off
+Run `bc plan validate .plan/<name>/plan.yml` and fix any error it reports. Then register it
+with better-code, **without starting it**, so it shows up in the dashboard and `bc plan ls`:
 ```sh
-bc plan submit .plan/<name>/plan.yml --start
+bc plan submit .plan/<name>/plan.yml
+```
+Show the user the validate table (waves, agents, checks, merge order). If you revise the plan
+before it starts, run `bc plan submit` again: it replaces the registered plan.
+
+Only when the user asks to run it (or they press "Start plan" in the dashboard):
+```sh
+bc plan start <name>
 ```
 The current session (`$BC_SESSION_ID`) receives the merge request when every stage is done.
 Follow progress with `bc plan status <plan>`, `bc plan logs <plan> <stage> -f`, and
