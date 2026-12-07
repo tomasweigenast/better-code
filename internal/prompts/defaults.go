@@ -79,7 +79,9 @@ func init() {
 		"Prompt", "Text")
 	add("plan.checkpoint", "Brief of a checkpoint stage's checks.",
 		"Checkpoint {{.Stage}}: integración de {{.Deps}}. Los cambios ya están commiteados: revisá `git diff {{.Base}}..HEAD` "+
-			"(no hay cambios sin commitear).", "Stage", "Deps", "Base")
+			"(no hay cambios sin commitear) contra lo que se pidió en cada etapa."+
+			"{{if .Plan}}\n\nPlan: {{.Plan}}{{end}}"+
+			"{{if .Stages}}\n\nLo que se pidió en cada etapa integrada:\n\n{{.Stages}}{{end}}", "Stage", "Deps", "Base", "Plan", "Stages")
 	add("plan.merge", "Sent to the main session when every stage is done, to merge the branches.",
 		"El plan {{.Plan}} terminó: todas sus etapas pasaron. Mergeá en la branch actual, en este orden, las branches:\n\n{{.Branches}}\n\n"+
 			"Usá `git merge --no-ff` una por una; si hay conflictos resolvelos respetando la intención de cada etapa. "+
@@ -103,9 +105,11 @@ func init() {
 	add("agent.ask", "Appended to every agent bc runs unattended (plan stages, merge resolver): how to ask the user.",
 		"Cómo hablar con el usuario: corrés sin nadie mirando tu terminal. Si necesitás una decisión del usuario, o un comando "+
 			"que no podés ejecutar por permisos, preguntá con `bc ask \"<pregunta concreta>\"` (por Bash, con timeout de 600000 ms): "+
-			"espera la respuesta del usuario y la imprime. Si sale con código 3 todavía no hay respuesta: volvé a esperar con "+
-			"`bc ask --wait <id>` (el id está en su salida). Nunca uses otra herramienta para preguntar ni termines con una "+
-			"pregunta en el texto: nadie la va a leer.")
+			"espera la respuesta del usuario y la imprime. Si hay alternativas concretas, ofrecelas: "+
+			"`bc ask \"<pregunta>\" --single -o \"<opción>\" -o \"<opción>\" --recommended <n>` (una sola) o `--multi` (varias); "+
+			"recomendá siempre una. El usuario puede elegir otra respuesta y agregar notas. Si sale con código 3 todavía no hay "+
+			"respuesta: volvé a esperar con `bc ask --wait <id>` (el id está en su salida). Nunca uses otra herramienta para "+
+			"preguntar ni termines con una pregunta en el texto: nadie la va a leer.")
 
 	// Hooks.
 	add("hooks.deny_agent", "Reason shown to Claude when a native subagent is blocked (forced delegation).",
@@ -113,8 +117,9 @@ func init() {
 			"(roles: review, tests, explore, read, analyze). It blocks and prints the result. See the bc-delegate skill.")
 	add("hooks.deny_ask", "Reason shown to Claude when AskUserQuestion is blocked in a bc session (questions go through bc ask).",
 		"En las sesiones de better-code el usuario no necesariamente está mirando esta terminal: preguntá con "+
-			"`bc ask \"<pregunta concreta>\"` por Bash (timeout 600000 ms). Le llega por el dashboard y Telegram, espera la "+
-			"respuesta y la imprime; si sale con código 3, seguí esperando con `bc ask --wait <id>`. Ver la skill bc-ask.")
+			"`bc ask \"<pregunta concreta>\"` por Bash (timeout 600000 ms); con alternativas, `--single` o `--multi` con "+
+			"`-o \"<opción>\"` por opción y `--recommended <n>`. Le llega por el dashboard y Telegram, espera la respuesta y la "+
+			"imprime; si sale con código 3, seguí esperando con `bc ask --wait <id>`. Ver la skill bc-ask.")
 	add("hooks.read_guard", "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
 		"Archivo grande ({{.File}}, más de {{.MinLines}} líneas). No lo leas entero: usá Read con offset/limit, "+
 			"`rg -n -C 3 <patrón> <archivo>` o `sed -n 'A,Bp'`. Si necesitás entenderlo completo, delegá: "+

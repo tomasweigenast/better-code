@@ -539,3 +539,49 @@ func TestEngineResubmitReplacesUnstarted(t *testing.T) {
 		t.Fatalf("plan.yml not rewritten: %v %s", err, b)
 	}
 }
+
+func TestEngineEditAndDelete(t *testing.T) {
+	e, _, _, repo := setup(t, nil)
+	s, err := e.Submit(repo, mustParse(t, "name: ed\nstages:\n- {id: A, prompt: a}\n- {id: B, prompt: b, depends_on: [A]}\n"), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headless, opencode, high := ExecHeadless, "opencode", "high"
+	if err := e.EditStage(s.ID, "B", StageEdit{Executor: &headless, Backend: &opencode, Effort: &high}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := e.Get(s.ID)
+	st, _ := got.Plan.Stage("B")
+	if st.Executor != ExecHeadless || st.Backend != "opencode" || st.Effort != "high" {
+		t.Fatalf("%+v", st.Opts)
+	}
+	bad := "bogus"
+	if err := e.EditStage(s.ID, "B", StageEdit{Executor: &bad}, nil); err == nil {
+		t.Fatal("invalid edit must fail")
+	}
+	if st, _ := got.Plan.Stage("B"); st.Executor != ExecHeadless {
+		t.Fatal("a failed edit must not change the plan")
+	}
+	got.Stages["A"].Status = Done
+	if err := e.EditStage(s.ID, "A", StageEdit{Effort: &high}, nil); err == nil {
+		t.Fatal("only pending stages can be edited")
+	}
+	ask := workflow.OnDoneAsk
+	if err := e.EditStage(s.ID, "", StageEdit{OnDone: &ask}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = e.Get(s.ID)
+	if st, _ := got.Plan.Stage("B"); got.Plan.Resolve(st).OnDone != workflow.OnDoneAsk {
+		t.Fatal("plan default on_done must reach pending stages")
+	}
+	dir := filepath.Dir(got.path)
+	if err := e.Delete(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Get(s.ID); err == nil {
+		t.Fatal("deleted plan still listed")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("state dir must be removed")
+	}
+}

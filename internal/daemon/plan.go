@@ -75,6 +75,18 @@ func (d *Daemon) planOp(req ipc.Request) ipc.Response {
 	case "cancel":
 		err = e.Cancel(req.ID)
 		msg = "cancelado"
+	case "edit":
+		var ed plan.StageEdit
+		if err = json.Unmarshal(req.Payload, &ed); err == nil {
+			err = e.EditStage(req.ID, req.Stage, ed, d.checkBackends)
+			msg = "etapa " + req.Stage + " actualizada"
+			if req.Stage == "" {
+				msg = "opciones del plan actualizadas"
+			}
+		}
+	case "delete":
+		err = e.Delete(req.ID)
+		msg = "plan " + req.ID + " borrado (las branches bc/" + req.ID + "/* quedan)"
 	case "clean":
 		err = e.Clean(req.ID)
 		msg = "worktrees borrados (las branches bc/" + req.ID + "/* quedan)"

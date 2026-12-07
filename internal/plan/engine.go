@@ -440,7 +440,7 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 			"Stage": st.ID, "Branch": branch, "Files": "- " + strings.Join(files, "\n- "), "Prompt": st.Prompt,
 			"Remaining": remaining, "Ask": prompts.Render("agent.ask", nil),
 		})
-		_, err := e.delegate(ctx, workflow.Delegation{Role: "merge", Brief: brief, Dir: wt, Project: s.Project,
+		_, err := e.run(ctx, out, workflow.Delegation{Role: "merge", Brief: brief, Dir: wt, Project: s.Project,
 			Agent: s.Plan.ConflictAgent, Out: out})
 		if ctx.Err() != nil {
 			return errCancelled
@@ -462,6 +462,58 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 		}
 		remaining = strings.Join(left, ", ")
 	}
+}
+
+// run delegates d after writing its brief to the stage log, so the log (and
+// the dashboard) shows what every headless agent was asked.
+func (e *Engine) run(ctx context.Context, out io.Writer, d workflow.Delegation) (string, error) {
+	fmt.Fprintf(out, "\n[bc] brief (%s):\n%s\n[bc] ─────\n", d.Role, indent(d.Brief))
+	return e.delegate(ctx, d)
+}
+
+func indent(s string) string {
+	return "  │ " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n  │ ")
+}
+
+// CheckpointBrief is what a checkpoint stage's checks are asked to verify.
+// It carries the prompts of every stage it integrates (transitively), so the
+// checks can tell a deviation from the brief.
+func CheckpointBrief(s *State, st Stage) string {
+	var parts []string
+	seen := map[string]bool{}
+	var walk func(ids []string)
+	walk = func(ids []string) {
+		for _, id := range ids {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			d, ok := s.Plan.Stage(id)
+			if !ok {
+				continue
+			}
+			walk(d.DependsOn)
+			if d.Kind == KindCheckpoint || strings.TrimSpace(d.Prompt) == "" {
+				continue
+			}
+			p := strings.TrimSpace(d.Prompt)
+			if len(p) > 4000 {
+				p = p[:4000] + "\n[...]"
+			}
+			name := d.ID
+			if d.Title != "" {
+				name += " (" + d.Title + ")"
+			}
+			parts = append(parts, "### "+name+"\n"+p)
+		}
+	}
+	walk(st.DependsOn)
+	title := s.Plan.Title
+	if s.Plan.Description != "" {
+		title = strings.TrimSpace(title + ": " + s.Plan.Description)
+	}
+	return prompts.Render("plan.checkpoint", map[string]any{"Stage": st.ID, "Deps": strings.Join(st.DependsOn, ", "), "Base": s.Base,
+		"Plan": title, "Stages": strings.Join(parts, "\n\n")})
 }
 
 // stagePrompt is what a stage agent receives: its task plus how to ask the
@@ -511,7 +563,7 @@ func (e *Engine) QuestionChanged(q ask.Question) {
 	_ = s.Save()
 	e.mu.Unlock()
 	if q.Pending() {
-		e.publish(s, q.Stage, fmt.Sprintf("❓ %s\n\nRespondé con: bc answer %s <respuesta>", q.Text, q.ID))
+		e.publish(s, q.Stage, q.Summary("bc answer "+q.ID+" (Telegram: /answer "+q.ID+")"))
 	} else {
 		e.event(s, q.Stage, "")
 	}
@@ -643,7 +695,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 	var acts []workflow.Action
 	if st.Kind == KindCheckpoint {
 		m.Begin("")
-		acts = m.Stop(prompts.Render("plan.checkpoint", map[string]any{"Stage": st.ID, "Deps": strings.Join(st.DependsOn, ", "), "Base": s.Base}))
+		acts = m.Stop(CheckpointBrief(s, st))
 	} else {
 		acts = m.Begin(stagePrompt(st))
 	}
@@ -665,7 +717,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 					}
 					if !handled {
 						fmt.Fprintf(out, "\n[bc] ── commit (%s) ──\n", st.Backend)
-						if _, err := e.delegate(ctx, workflow.Delegation{Role: "commit", Brief: prompt, Dir: wt,
+						if _, err := e.run(ctx, out, workflow.Delegation{Role: "commit", Brief: prompt, Dir: wt,
 							Project: s.Project, Agent: agentSpec, Out: out}); err != nil {
 							if ctx.Err() != nil {
 								return errCancelled
@@ -692,7 +744,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				first = false
 				e.setPhase(r, phase)
 				fmt.Fprintf(out, "\n[bc] ── %s (%s) ──\n", phase, st.Backend)
-				ans, err := e.delegate(ctx, workflow.Delegation{Role: "implement", Brief: brief, Dir: wt,
+				ans, err := e.run(ctx, out, workflow.Delegation{Role: "implement", Brief: brief, Dir: wt,
 					Project: s.Project, Agent: agentSpec, Out: out})
 				if err != nil {
 					return fmt.Errorf("implement: %w", err)
@@ -701,7 +753,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 			case workflow.Delegate:
 				e.setPhase(r, a.Role)
 				fmt.Fprintf(out, "\n[bc] ── %s ──\n", a.Role)
-				ans, err := e.delegate(ctx, workflow.Delegation{Role: a.Role, Brief: a.Text, Dir: wt,
+				ans, err := e.run(ctx, out, workflow.Delegation{Role: a.Role, Brief: a.Text, Dir: wt,
 					Project: s.Project, Agent: s.Plan.CheckAgents[a.Role], Out: out})
 				if ctx.Err() != nil {
 					return errCancelled
@@ -832,6 +884,135 @@ func (e *Engine) Retry(planID, stage string) error {
 		return err
 	}
 	e.schedule(s)
+	return nil
+}
+
+// StageEdit changes a stage's options before it runs. Nil fields are kept;
+// an empty string clears the option (the plan default applies again).
+type StageEdit struct {
+	Executor       *string   `json:"executor,omitempty"`
+	Backend        *string   `json:"backend,omitempty"`
+	Model          *string   `json:"model,omitempty"`
+	Effort         *string   `json:"effort,omitempty"`
+	PermissionMode *string   `json:"permission_mode,omitempty"`
+	OnDone         *string   `json:"on_done,omitempty"`
+	Checks         *[]string `json:"checks,omitempty"`
+	MaxRounds      *int      `json:"max_rounds,omitempty"`
+}
+
+func (ed StageEdit) apply(o *Opts) {
+	set := func(dst *string, v *string) {
+		if v != nil {
+			*dst = strings.TrimSpace(*v)
+		}
+	}
+	set(&o.Executor, ed.Executor)
+	set(&o.Backend, ed.Backend)
+	set(&o.Model, ed.Model)
+	set(&o.Effort, ed.Effort)
+	set(&o.PermissionMode, ed.PermissionMode)
+	set(&o.OnDone, ed.OnDone)
+	if ed.Checks != nil {
+		c := append([]string{}, (*ed.Checks)...)
+		o.Checks = &c
+	}
+	if ed.MaxRounds != nil {
+		n := *ed.MaxRounds
+		o.MaxRounds = &n
+	}
+}
+
+// EditStage changes the options of a stage that has not started yet, or,
+// with stage "", the plan defaults (they apply to the stages not started
+// yet, e.g. on_done: ask to confirm before every stage). check, if set,
+// validates the edited plan further (e.g. that backends exist).
+func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(project string, p *Plan) error) error {
+	e.mu.Lock()
+	s, ok := e.plans[planID]
+	if !ok {
+		e.mu.Unlock()
+		return fmt.Errorf("no plan %q", planID)
+	}
+	if stage == "" {
+		if s.Complete() {
+			e.mu.Unlock()
+			return fmt.Errorf("plan %s already finished", planID)
+		}
+	} else if ss := s.Stages[stage]; ss == nil {
+		e.mu.Unlock()
+		return fmt.Errorf("no stage %q in %s", stage, planID)
+	} else if ss.Status != Pending {
+		e.mu.Unlock()
+		return fmt.Errorf("stage %s already ran (%s): only pending stages can be edited", stage, ss.Status)
+	}
+	// Edit a copy and swap it in only when valid.
+	b, _ := json.Marshal(s.Plan)
+	var p Plan
+	_ = json.Unmarshal(b, &p)
+	project := s.Project
+	e.mu.Unlock()
+	found := stage == ""
+	if found {
+		ed.apply(&p.Defaults)
+	}
+	for i := range p.Stages {
+		if stage != "" && p.Stages[i].ID == stage {
+			ed.apply(&p.Stages[i].Opts)
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("no stage %q in %s", stage, planID)
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(project, &p); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	if stage != "" && s.Stages[stage].Status != Pending {
+		e.mu.Unlock()
+		return fmt.Errorf("stage %s started meanwhile", stage)
+	}
+	s.Plan = &p
+	err := s.Save()
+	e.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if b, err := yaml.Marshal(&p); err == nil {
+		_ = os.WriteFile(filepath.Join(filepath.Dir(s.path), "plan.yml"), b, 0o600)
+	}
+	e.event(s, stage, "")
+	return nil
+}
+
+// Delete removes a plan from the history: its worktrees and its state (logs
+// included). The stage branches (bc/<plan>/*) are kept, since they may hold
+// work not merged yet. Running plans must be cancelled first.
+func (e *Engine) Delete(planID string) error {
+	if err := e.Clean(planID); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	s, ok := e.plans[planID]
+	if !ok {
+		e.mu.Unlock()
+		return fmt.Errorf("no plan %q", planID)
+	}
+	delete(e.plans, planID)
+	dir := filepath.Dir(s.path)
+	e.mu.Unlock()
+	if s.path != "" {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	e.Questions.Cancel(func(q ask.Question) bool { return q.Plan == planID })
+	e.event(s, "", "")
 	return nil
 }
 

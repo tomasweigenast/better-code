@@ -23,6 +23,7 @@ const planUsage = `usage:
                                                   default $BC_SESSION_ID)
   bc plan ls                                      list plans
   bc plan start|status|cancel|clean <plan>
+  bc plan rm <plan>                               delete a finished/stopped plan from the history (branches stay)
   bc plan approve <plan> <stage>
   bc plan reject <plan> <stage> [feedback...]
   bc plan answer <plan> <stage> <text...>         answer a stage's pending question (merge conflicts)
@@ -39,7 +40,10 @@ func planCmd(args []string) error {
 		return planFile(sub, rest)
 	case "ls":
 		return planOp(ipc.Request{Action: "ls"})
-	case "start", "status", "cancel", "clean":
+	case "start", "status", "cancel", "clean", "rm":
+		if sub == "rm" {
+			sub = "delete"
+		}
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: bc plan %s <plan>", sub)
 		}
