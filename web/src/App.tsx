@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLive } from "./live";
+import { useTheme } from "./theme";
 import { Sidebar } from "./components/Sidebar";
 import { ProjectView } from "./components/ProjectView";
 import { Console } from "./components/Console";
@@ -13,6 +14,7 @@ function readHash(): { project: string | null; agent: string | null } {
 
 export function App() {
   const live = useLive();
+  const th = useTheme();
   const [showAll, setShowAll] = useState(() => localStorage.getItem("bc.showAll") === "1");
   const [sel, setSel] = useState(readHash);
   const [creating, setCreating] = useState(false);
@@ -49,6 +51,8 @@ export function App() {
         onShowAll={setShowAll}
         onSelect={(root) => go(root, null)}
         onNew={() => setCreating(true)}
+        themePref={th.pref}
+        onThemePref={th.setPref}
       />
       <main className="main">
         {live.error && !live.snap ? (
@@ -79,7 +83,7 @@ export function App() {
         )}
       </main>
       {agent && project && (
-        <Console key={agent.id} agent={agent} onClose={() => go(project.root, null)} onChanged={live.refresh} />
+        <Console key={agent.id} agent={agent} theme={th.theme} onClose={() => go(project.root, null)} onChanged={live.refresh} />
       )}
       {creating && (
         <NewSession

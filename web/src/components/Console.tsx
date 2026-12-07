@@ -3,9 +3,10 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { api } from "../api";
 import type { Agent } from "../types";
+import type { Theme } from "../theme";
 import { agentName, agentRole, agentState, humanize, stateLabel } from "../format";
 
-const theme = {
+const darkTheme = {
   background: "#0f1424",
   foreground: "#dfe3f0",
   cursor: "#ffb547",
@@ -16,6 +17,19 @@ const theme = {
   brightBlue: "#a3b8ff", brightMagenta: "#dcbcff", brightCyan: "#91e6f2", brightWhite: "#ffffff",
 };
 
+const lightTheme = {
+  background: "#fbfcfe",
+  foreground: "#1f2745",
+  cursor: "#b86e00",
+  selectionBackground: "#cdd6f2",
+  black: "#1f2745", red: "#c8233f", green: "#0b7f75", yellow: "#9a5d00",
+  blue: "#2f55d4", magenta: "#8a3fc7", cyan: "#0a7d94", white: "#c9cfdf",
+  brightBlack: "#6b7493", brightRed: "#e0445f", brightGreen: "#109c90", brightYellow: "#b86e00",
+  brightBlue: "#4a6ef0", brightMagenta: "#a35ce0", brightCyan: "#1597b0", brightWhite: "#8d95b0",
+};
+
+const termTheme = (t: Theme) => (t === "light" ? lightTheme : darkTheme);
+
 function decode(b64: string): Uint8Array {
   const s = atob(b64);
   const out = new Uint8Array(s.length);
@@ -23,7 +37,7 @@ function decode(b64: string): Uint8Array {
   return out;
 }
 
-export function Console({ agent, onClose, onChanged }: { agent: Agent; onClose: () => void; onChanged: () => void }) {
+export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; theme: Theme; onClose: () => void; onChanged: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -42,7 +56,7 @@ export function Console({ agent, onClose, onChanged }: { agent: Agent; onClose: 
       fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
       fontSize: 12.5,
       lineHeight: 1.15,
-      theme,
+      theme: termTheme(theme),
       convertEol: headless,
       scrollback: 5000,
       cursorBlink: interactive,
@@ -105,6 +119,10 @@ export function Console({ agent, onClose, onChanged }: { agent: Agent; onClose: 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = termTheme(theme);
+  }, [theme]);
 
   // Follow size changes made elsewhere (bc attach resizes the PTY).
   useEffect(() => {

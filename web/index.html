@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231a2140'/><path d='M7 20h4l3-9 4 13 3-7h4' stroke='%23ffb547' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
     <title>bc dashboard</title>
+    <script>
+      (function () {
+        var p = localStorage.getItem("bc.theme");
+        if (p !== "light" && p !== "dark") p = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.dataset.theme = p;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

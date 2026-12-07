@@ -1,5 +1,6 @@
 import type { Project } from "../types";
 import { agentState } from "../format";
+import type { ThemePref } from "../theme";
 
 interface Props {
   projects: Project[];
@@ -9,9 +10,11 @@ interface Props {
   onShowAll: (v: boolean) => void;
   onSelect: (root: string) => void;
   onNew: () => void;
+  themePref: ThemePref;
+  onThemePref: (p: ThemePref) => void;
 }
 
-export function Sidebar({ projects, current, connected, showAll, onShowAll, onSelect, onNew }: Props) {
+export function Sidebar({ projects, current, connected, showAll, onShowAll, onSelect, onNew, themePref, onThemePref }: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -52,6 +55,19 @@ export function Sidebar({ projects, current, connected, showAll, onShowAll, onSe
           <span>Show finished</span>
         </label>
         <button className="btn ghost wide" onClick={onNew}>New session</button>
+        <div className="seg" role="radiogroup" aria-label="Theme">
+          {(["system", "light", "dark"] as const).map((p) => (
+            <button
+              key={p}
+              role="radio"
+              aria-checked={themePref === p}
+              className={themePref === p ? "on" : ""}
+              onClick={() => onThemePref(p)}
+            >
+              {p === "system" ? "System" : p === "light" ? "Light" : "Dark"}
+            </button>
+          ))}
+        </div>
       </div>
     </aside>
   );
