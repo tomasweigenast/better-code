@@ -88,6 +88,15 @@ func (d *Daemon) PlanAction(id, action, stage, text string) (string, error) {
 	return result(d.planOp(ipc.Request{ID: id, Action: action, Stage: stage, Text: text}))
 }
 
+// PlanEditStage changes a pending stage's options (dashboard).
+func (d *Daemon) PlanEditStage(id, stage string, ed plan.StageEdit) (string, error) {
+	b, err := json.Marshal(ed)
+	if err != nil {
+		return "", err
+	}
+	return result(d.planOp(ipc.Request{ID: id, Action: "edit", Stage: stage, Payload: b}))
+}
+
 func result(r ipc.Response) (string, error) {
 	if !r.OK {
 		return "", errors.New(r.Error)

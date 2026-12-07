@@ -25,14 +25,17 @@ type Info struct {
 	Rows    uint16    `json:"rows"`
 	Cols    uint16    `json:"cols"`
 	Output  uint64    `json:"output"` // total bytes of output so far
+	// Attached counts terminal clients (bc attach) connected right now.
+	Attached int `json:"attached"`
 }
 
 // Session is a process attached to a PTY with fan-out of its output.
 type Session struct {
-	ID      string
-	Dir     string
-	Command []string
-	Started time.Time
+	attached atomic.Int32
+	ID       string
+	Dir      string
+	Command  []string
+	Started  time.Time
 
 	cmd  *exec.Cmd
 	ptmx *os.File
@@ -183,5 +186,8 @@ func (s *Session) Info() Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Info{ID: s.ID, Dir: s.Dir, Command: s.Command, Started: s.Started, Running: s.running, Exit: s.exit,
-		Rows: s.rows, Cols: s.cols, Output: s.output.Load()}
+		Rows: s.rows, Cols: s.cols, Output: s.output.Load(), Attached: int(s.attached.Load())}
 }
+
+// AddAttached tracks terminal clients (bc attach) connecting and leaving.
+func (s *Session) AddAttached(delta int32) { s.attached.Add(delta) }

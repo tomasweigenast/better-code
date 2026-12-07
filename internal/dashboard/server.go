@@ -42,8 +42,10 @@ type Backend interface {
 	AttachDelegation(id string) (backlog []byte, out <-chan []byte, cancel func(), err error)
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
+	PlanEditStage(id, stage string, ed plan.StageEdit) (string, error)
 	QuestionList() []ask.Question
-	AnswerQuestion(id, text string) error
+	ReplyQuestion(id string, r ask.Reply) error
+	OpenInEditor(dir string) (string, error)
 	Settings
 }
 
@@ -105,6 +107,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/workflow", s.workflow)
 	mux.HandleFunc("POST /api/plans/{id}/{action}", s.planAction)
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.answerQuestion)
+	mux.HandleFunc("POST /api/plans/{id}/stages/{stage}", s.editStage)
+	mux.HandleFunc("POST /api/plans/{id}/defaults", s.editStage)
+	mux.HandleFunc("POST /api/open", s.openEditor)
 	s.settingsRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpError(w, http.StatusNotFound, "not found") })
 	mux.Handle("/", static())
@@ -285,21 +290,41 @@ func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
 	reply(w, msg, err)
 }
 
-func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
+func (s *Server) editStage(w http.ResponseWriter, r *http.Request) {
+	var ed plan.StageEdit
+	if err := decode(r, &ed); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	msg, err := s.b.PlanEditStage(r.PathValue("id"), r.PathValue("stage"), ed)
+	reply(w, msg, err)
+}
+
+func (s *Server) openEditor(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Text string `json:"text"`
+		Dir string `json:"dir"`
 	}
 	if err := decode(r, &req); err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	reply(w, "respuesta enviada", s.b.AnswerQuestion(r.PathValue("id"), req.Text))
+	msg, err := s.b.OpenInEditor(req.Dir)
+	reply(w, msg, err)
+}
+
+func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
+	var rep ask.Reply
+	if err := decode(r, &rep); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, "respuesta enviada", s.b.ReplyQuestion(r.PathValue("id"), rep))
 }
 
 func (s *Server) planAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	switch action {
-	case "start", "approve", "reject", "retry", "cancel", "answer":
+	case "start", "approve", "reject", "retry", "cancel", "answer", "delete":
 	default:
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown plan action %q", action))
 		return

@@ -1,4 +1,4 @@
-import type { FileSettings, GlobalSettings, ProjectSettings, PromptSetting, Snapshot, TelegramSettings } from "./types";
+import type { FileSettings, GlobalSettings, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings } from "./types";
 
 async function post(path: string, body?: unknown, raw = false): Promise<{ message?: string; id?: string }> {
   const res = await fetch(path, {
@@ -55,5 +55,8 @@ export const api = {
   kill: (id: string) => post(`/api/sessions/${id}/kill`),
   workflow: (id: string, action: string, text = "") => post(`/api/sessions/${id}/workflow`, { action, text }),
   plan: (id: string, action: string, stage = "", text = "") => post(`/api/plans/${id}/${action}`, { stage, text }),
-  answer: (id: string, text: string) => post(`/api/questions/${id}/answer`, { text }),
+  answer: (id: string, reply: Reply) => post(`/api/questions/${id}/answer`, reply),
+  editStage: (plan: string, stage: string, ed: StageEdit) => post(`/api/plans/${plan}/stages/${encodeURIComponent(stage)}`, ed),
+  editDefaults: (plan: string, ed: StageEdit) => post(`/api/plans/${plan}/defaults`, ed),
+  open: (dir: string) => post("/api/open", { dir }),
 };

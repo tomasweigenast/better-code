@@ -39,6 +39,10 @@ func (d Dashboard) URL() string {
 // Config is the global configuration.
 type Config struct {
 	Dashboard Dashboard `yaml:"dashboard" json:"dashboard"`
+	// Editor opens a stage's worktree from the dashboard ("Open in..."): a
+	// command that takes a directory, e.g. "code", "cursor", "zed",
+	// "idea". Empty: VS Code if installed, else the system default.
+	Editor string `yaml:"editor,omitempty" json:"editor"`
 }
 
 // DefaultPort is the dashboard's default port.

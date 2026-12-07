@@ -149,11 +149,21 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   stage's model/effort, driven by the workflow engine: prompt → checks → fixes → approval →
   commit. `executor: headless` stages run the `implement` role on any backend
   (`opencode`, `cmd`, `claude -p`...), with the same check/fix/approval loop, and bc commits.
-- Plans have a `title` and a short `description`, shown in the dashboard.
+- Plans have a `title` and a short `description`. In the dashboard the running plan is on top as a
+  big board (stage elapsed time and activity); clicking a stage shows its prompt (checkpoints: what
+  their checks are asked, including the prompts of the stages they integrate), lets you change a
+  stage that has not started (executor, backend, model, effort, permissions, checks, fix rounds,
+  after-checks), and opens its worktree in your editor (`editor` in `~/.better-code/config.yml`,
+  default VS Code). "Confirm each stage" sets the plan default `on_done: ask`. Finished plans can be
+  deleted (`bc plan rm <plan>`; their branches stay).
+- Headless `claude -p` agents stream their progress (text and one line per tool call) to the stage
+  log and the dashboard, and every headless brief is written to the log.
 - When merging a stage's dependencies conflicts, a resolver agent (role `merge`, `conflict_agent`
   in plan.yml picks backend/model) fixes the conflict. It is told not to assume anything: when the
   right merge is unclear it asks you with `bc ask` and continues with your answer. bc then checks
   that no conflict markers remain (up to 3 runs) and commits the merge.
+- bc sessions run Claude with its fullscreen TUI, and the dashboard fits the PTY to its panel while
+  no `bc attach` terminal is connected.
 - Session stages run with `permission_mode: auto` by default, so they don't block on permission
   prompts nobody sees; every stage agent is told to ask with `bc ask` instead.
 - Commits: a stage's `commit: {message}` (proposed by the `bc-plan` skill) is committed by bc after
@@ -178,9 +188,11 @@ run a command can ask, and the question reaches you wherever you are:
 
 ```
 bc ask "¿A o B?"            # run by the agent: blocks, prints your answer (exit 3 after --timeout, default 9m)
+bc ask "¿Qué hace mod con b == 0?" --single -o "ZeroDivisionError" -o "None" --recommended 1
+                            # one option (--multi: several); the user can also answer "other" and add notes
 bc ask --wait q3            # keep waiting for a question asked before
 bc questions                # pending questions
-bc answer q3 "B"            # or the dashboard answer box, or Telegram /answer q3 B
+bc answer q3 "B"            # "2" or "1,3" pick options; or the dashboard (radios/checkboxes), or Telegram /answer q3 2
 ```
 
 bc knows who asks from `BC_SESSION_ID` or from the agent's working directory (a plan stage's

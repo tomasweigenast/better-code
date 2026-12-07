@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -61,10 +62,22 @@ func (f *fake) Attach(id string) ([]byte, <-chan []byte, func(), error) {
 }
 func (f *fake) DelegationList() []delegation.Info { return f.delegs }
 func (f *fake) QuestionList() []ask.Question      { return f.questions }
-func (f *fake) AnswerQuestion(id, text string) error {
+func (f *fake) OpenInEditor(dir string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.actions = append(f.actions, "answer:"+id+":"+text)
+	f.actions = append(f.actions, "open:"+dir)
+	return "ok", nil
+}
+func (f *fake) PlanEditStage(id, stage string, ed plan.StageEdit) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions = append(f.actions, "edit:"+id+":"+stage+":"+*ed.Effort)
+	return "ok", nil
+}
+func (f *fake) ReplyQuestion(id string, r ask.Reply) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions = append(f.actions, fmt.Sprintf("answer:%s:%s:%v:%s", id, r.Text, r.Selected, r.Notes[1]))
 	return nil
 }
 func (f *fake) AttachDelegation(id string) ([]byte, <-chan []byte, func(), error) {
@@ -204,27 +217,30 @@ func TestQuestions(t *testing.T) {
 	s := testPlan()
 	qs := []ask.Question{
 		{ID: "q1", Session: "s1", Text: "¿A o B?"},
-		{ID: "q2", Plan: "p", Stage: "b", Text: "¿borro el pyc?"},
+		{ID: "q2", Plan: "p", Stage: "b", Project: "/repo", Text: "¿borro el pyc?"},
 	}
 	sessions := []session.Info{{ID: "s1", Dir: "/repo", Running: true}}
 	snap := build(sessions, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, qs)
 	p := snap.Projects[0]
-	if len(p.Questions) != 1 || p.Questions[0].ID != "q1" {
+	if len(p.Questions) != 2 {
 		t.Fatalf("project questions %+v", p.Questions)
+	}
+	if p.Plans[0].Stages[1].Ask == nil || p.Plans[0].Stages[1].Ask.ID != "q2" {
+		t.Fatalf("stage ask %+v", p.Plans[0].Stages[1])
 	}
 	byID := map[string]Agent{}
 	for _, a := range p.Agents {
 		byID[a.ID] = a
 	}
-	if byID["s1"].QuestionID != "q1" || byID["hdead"].QuestionID != "q2" {
+	if byID["s1"].Ask == nil || byID["s1"].Ask.ID != "q1" || byID["hdead"].Ask == nil || byID["hdead"].Ask.ID != "q2" {
 		t.Fatalf("agents %+v", p.Agents)
 	}
 	f := newFake()
 	ts := newServer(t, f)
-	if r := post(t, ts.URL+"/api/questions/q1/answer", `{"text":"A"}`); r.StatusCode != 200 {
+	if r := post(t, ts.URL+"/api/questions/q1/answer", `{"text":"A","selected":[1],"notes":{"1":"ojo"}}`); r.StatusCode != 200 {
 		t.Fatal(r.StatusCode)
 	}
-	if f.actions[len(f.actions)-1] != "answer:q1:A" {
+	if f.actions[len(f.actions)-1] != "answer:q1:A:[1]:ojo" {
 		t.Fatal(f.actions)
 	}
 }

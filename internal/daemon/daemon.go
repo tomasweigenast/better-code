@@ -112,7 +112,12 @@ func (d *Daemon) Broadcast(e events.Event) { d.Bus.Publish(e) }
 // claudeCommand is the default session command: claude with bc's hooks
 // injected (additive to the user's settings).
 func (d *Daemon) claudeCommand(o plan.SessionOpts) []string {
-	cmd := []string{"claude", "--settings", hooks.SettingsJSON(d.BCPath),
+	settings := hooks.Settings(d.BCPath)
+	// Fullscreen TUI (alternate screen): draws exactly the PTY size, so it
+	// renders cleanly in the dashboard's terminal and in bc attach.
+	settings["tui"] = "fullscreen"
+	sj, _ := json.Marshal(settings)
+	cmd := []string{"claude", "--settings", string(sj),
 		// asking the user never needs a permission prompt
 		"--allowedTools", "Bash(bc ask:*)"}
 	if o.Model != "" {
@@ -478,6 +483,8 @@ func (d *Daemon) attach(c net.Conn, br *bufio.Reader, s *session.Session, req ip
 	if req.Rows > 0 && req.Cols > 0 {
 		_ = s.Resize(req.Rows, req.Cols)
 	}
+	s.AddAttached(1)
+	defer s.AddAttached(-1)
 	backlog, out, cancel := s.Subscribe()
 	defer cancel()
 	if len(backlog) > 0 {

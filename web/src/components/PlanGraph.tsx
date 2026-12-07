@@ -1,15 +1,17 @@
+import { useEffect, useState } from "react";
 import { QuestionBox } from "./QuestionBox";
-import { useState } from "react";
+import { Trace } from "./Trace";
 import { api } from "../api";
-import type { Agent, PlanView, StageView } from "../types";
-import { humanize } from "../format";
+import type { Agent, PlanView, StageEdit, StageView } from "../types";
+import type { Traces } from "../live";
+import { ago, humanize } from "../format";
 
-const NODE_W = 216;
-const NODE_H = 78;
-const COL_GAP = 52;
-const ROW_GAP = 14;
+const NODE_W = 248;
+const NODE_H = 104;
+const COL_GAP = 56;
+const ROW_GAP = 16;
 
-// waves assigns each stage a column: one more than its deepest dependency.
+// layout assigns each stage a column: one more than its deepest dependency.
 function layout(stages: StageView[]) {
   const depth: Record<string, number> = {};
   const byId = Object.fromEntries(stages.map((s) => [s.id, s]));
@@ -31,7 +33,7 @@ function layout(stages: StageView[]) {
 }
 
 function tone(s: StageView): string {
-  if (s.phase === "awaiting_approval" || s.question) return "waiting";
+  if (s.phase === "awaiting_approval" || s.ask || s.question) return "waiting";
   switch (s.status) {
     case "running": return "working";
     case "done": return "done";
@@ -41,40 +43,70 @@ function tone(s: StageView): string {
   }
 }
 
-export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
-  plan: PlanView; agents: Agent[]; selected: string | null; onSelect: (id: string) => void; onChanged: () => void;
+function elapsed(s: StageView, now: number): string {
+  if (!s.started) return "";
+  const end = s.ended ? Date.parse(s.ended) : now;
+  const secs = Math.max(0, Math.round((end - Date.parse(s.started)) / 1000));
+  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+}
+
+export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onChanged, big = false }: {
+  plan: PlanView; agents: Agent[]; traces: Traces; now: number; selected: string | null;
+  onSelect: (id: string) => void; onChanged: () => void; big?: boolean;
 }) {
   const [err, setErr] = useState<string | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const [armDelete, setArmDelete] = useState(false);
   const { pos, width, height } = layout(plan.stages);
   const live = new Set(agents.map((a) => a.id));
-  const act = async (action: string, stage = "", text = "") => {
+  const act = async (fn: () => Promise<unknown>) => {
     setErr(null);
     try {
-      await api.plan(plan.id, action, stage, text);
+      await fn();
       onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
   };
+  const plain = (action: string, stage = "", text = "") => act(() => api.plan(plan.id, action, stage, text));
+  const focused = plan.stages.find((s) => s.id === focus);
+  const confirmEach = plan.on_done === "ask";
+  const running = plan.stages.filter((s) => s.status === "running").length;
 
   return (
-    <div className="plan">
+    <div className={`plan ${big ? "plan-big" : ""}`}>
       <div className="plan-head">
         <div>
           <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
           {plan.description && <p className="plan-desc">{plan.description}</p>}
           <p className="muted">
-            {plan.complete ? "Finished" : plan.started ? "Running" : "Not started"}, {plan.summary}
+            {plan.complete ? "Finished" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}
           </p>
         </div>
         <div className="plan-actions">
-          {!plan.started && !plan.complete && <button className="btn" onClick={() => act("start")}>Start plan</button>}
-          {plan.active && <button className="btn danger-ghost" onClick={() => act("cancel")}>Cancel plan</button>}
+          {!plan.complete && (
+            <label className="toggle" title="Wait for your OK after every stage before moving on (stages not started yet)">
+              <input type="checkbox" checked={confirmEach}
+                onChange={() => act(() => api.editDefaults(plan.id, { on_done: confirmEach ? "auto" : "ask" }))} />
+              Confirm each stage
+            </label>
+          )}
+          {!plan.started && !plan.complete && <button className="btn primary" onClick={() => plain("start")}>Start plan</button>}
+          {plan.active && <button className="btn danger-ghost" onClick={() => plain("cancel")}>Cancel plan</button>}
+          {!plan.active && (armDelete ? (
+            <>
+              <button className="btn danger" onClick={() => act(() => api.plan(plan.id, "delete"))}>Delete for good</button>
+              <button className="btn" onClick={() => setArmDelete(false)}>Keep</button>
+            </>
+          ) : (
+            <button className="btn danger-ghost" onClick={() => setArmDelete(true)}
+              title="Removes the plan, its logs and worktrees. The bc/<plan>/* branches stay.">Delete</button>
+          ))}
         </div>
       </div>
       {err && <p className="error">{err}</p>}
-      {plan.stages.filter((s) => s.question).map((s) => (
-        <QuestionBox key={s.id} who={s.title || s.id} question={s.question ?? ""} onAnswer={(text) => act("answer", s.id, text)} />
+      {plan.stages.filter((s) => s.ask).map((s) => (
+        <QuestionBox key={s.ask!.id} who={s.title || s.id} q={s.ask!} onReply={(r) => act(() => api.answer(s.ask!.id, r))} />
       ))}
       <div className="graph-scroll">
         <div className="graph" style={{ width, height }}>
@@ -91,28 +123,35 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
           {plan.stages.map((s) => {
             const t = tone(s);
             const p = pos[s.id];
-            const canOpen = !!s.session && live.has(s.session);
+            const hasLive = !!s.session && live.has(s.session);
+            const isSel = focus === s.id || (!!s.session && s.session === selected);
             return (
-              <div key={s.id} className={`node n-${t} ${s.session && s.session === selected ? "selected" : ""}`}
+              <div key={s.id} className={`node n-${t} ${isSel ? "selected" : ""}`}
                 style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}>
-                <button className="node-main" disabled={!canOpen} onClick={() => canOpen && onSelect(s.session!)}
-                  title={s.error || s.title || s.id}>
+                <button className="node-main" onClick={() => {
+                  setFocus(focus === s.id ? null : s.id);
+                  if (hasLive) onSelect(s.session!);
+                }} title={s.error || s.title || s.id} aria-expanded={focus === s.id}>
                   <span className="node-name">{s.title || s.id}</span>
                   <span className="node-sub">
                     {s.kind === "checkpoint" ? "checkpoint" : s.executor}
-                    {s.backend ? `, ${s.backend}` : ""}
+                    {s.backend ? `, ${s.backend}` : ""}{s.model ? `/${s.model}` : ""}{s.effort ? ` ${s.effort}` : ""}
                   </span>
-                  <span className="node-status">{s.question ? "Needs your answer" : humanize(s.phase && s.status === "running" ? s.phase : s.status)}</span>
+                  <span className="node-status">
+                    {s.ask ? "Needs your answer" : humanize(s.phase && s.status === "running" ? s.phase : s.status)}
+                    {s.started && <span className="node-time"> · {elapsed(s, now)}</span>}
+                  </span>
+                  {s.status === "running" && s.session && <Trace data={traces[s.session]} state={t === "waiting" ? "waiting" : "working"} />}
                 </button>
                 {s.phase === "awaiting_approval" && (
                   <span className="node-acts">
-                    <button className="mini ok icon" onClick={() => act("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>
-                    <button className="mini icon" onClick={() => act("reject", s.id)} title="Reject this stage" aria-label={`Reject ${s.id}`}>✕</button>
+                    <button className="mini ok icon" onClick={() => plain("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>
+                    <button className="mini icon" onClick={() => plain("reject", s.id)} title="Reject this stage" aria-label={`Reject ${s.id}`}>✕</button>
                   </span>
                 )}
                 {(t === "failed" || t === "stopped") && (
                   <span className="node-acts">
-                    <button className="mini" onClick={() => act("retry", s.id)}>Retry</button>
+                    <button className="mini" onClick={() => plain("retry", s.id)}>Retry</button>
                   </span>
                 )}
               </div>
@@ -120,6 +159,122 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
           })}
         </div>
       </div>
+      {focused && (
+        <StagePanel key={focused.id} plan={plan} stage={focused} now={now} live={!!focused.session && live.has(focused.session)}
+          onOutput={() => focused.session && onSelect(focused.session)} onClose={() => setFocus(null)} act={act} />
+      )}
     </div>
+  );
+}
+
+const CHECKS = ["review", "tests"];
+
+// StagePanel shows a stage's prompt and options; pending stages can be edited.
+function StagePanel({ plan, stage: s, now, live, onOutput, onClose, act }: {
+  plan: PlanView; stage: StageView; now: number; live: boolean;
+  onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
+}) {
+  const editable = s.status === "pending" && !plan.complete;
+  const initial = (): StageEdit => ({
+    executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
+    permission_mode: s.permission_mode ?? "", on_done: s.on_done ?? "", checks: s.checks ?? [], max_rounds: s.max_rounds,
+  });
+  const [ed, setEd] = useState<StageEdit>(initial);
+  const key = JSON.stringify(initial());
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setEd(initial()), [key]);
+  const dirty = JSON.stringify(ed) !== key;
+  const set = (k: keyof StageEdit, v: unknown) => setEd({ ...ed, [k]: v });
+  const checkpoint = s.kind === "checkpoint";
+
+  return (
+    <section className="stage-panel" aria-label={`Stage ${s.id}`}>
+      <header className="stage-panel-head">
+        <div>
+          <h4>{s.title || s.id}</h4>
+          <p className="muted">
+            {checkpoint ? "Checkpoint" : "Task"}, {humanize(s.status)}{s.started ? `, started ${ago(s.started, now)}` : ""}
+            {s.attempts && s.attempts > 1 ? `, attempt ${s.attempts}` : ""}
+          </p>
+          {s.error && <p className="error">{s.error}</p>}
+        </div>
+        <div className="row">
+          {live && <button className="btn" onClick={onOutput}>Show output</button>}
+          {s.worktree && <button className="btn" onClick={() => act(() => api.open(s.worktree!))}
+            title={`Open ${s.worktree} in your editor (Settings, General)`}>Open in editor</button>}
+          <button className="icon-btn" onClick={onClose} aria-label="Close stage">×</button>
+        </div>
+      </header>
+
+      <div className="stage-opts">
+        {!checkpoint && (
+          <label>Runs as
+            <select disabled={!editable} value={ed.executor} onChange={(e) => set("executor", e.target.value)}>
+              <option value="session">Interactive Claude session</option>
+              <option value="headless">Headless backend</option>
+            </select>
+          </label>
+        )}
+        {(ed.executor === "headless" || checkpoint) && (
+          <label>Backend
+            <input disabled={!editable} list="bc-backends" value={ed.backend} placeholder="claude" onChange={(e) => set("backend", e.target.value)} />
+          </label>
+        )}
+        <label>Model
+          <input disabled={!editable} list="bc-models" value={ed.model} placeholder="plan default" onChange={(e) => set("model", e.target.value)} />
+        </label>
+        <label>Effort
+          <select disabled={!editable} value={ed.effort} onChange={(e) => set("effort", e.target.value)}>
+            <option value="">plan default</option>
+            {["low", "medium", "high", "xhigh", "max"].map((x) => <option key={x}>{x}</option>)}
+          </select>
+        </label>
+        {ed.executor === "session" && !checkpoint && (
+          <label>Permissions
+            <select disabled={!editable} value={ed.permission_mode} onChange={(e) => set("permission_mode", e.target.value)}>
+              <option value="">plan default (auto)</option>
+              {["auto", "acceptEdits", "dontAsk", "bypassPermissions", "manual"].map((x) => <option key={x}>{x}</option>)}
+            </select>
+          </label>
+        )}
+        <label>After checks
+          <select disabled={!editable} value={ed.on_done} onChange={(e) => set("on_done", e.target.value)}>
+            <option value="">plan default</option>
+            <option value="auto">Continue</option>
+            <option value="ask">Wait for my OK</option>
+          </select>
+        </label>
+        <fieldset className="checks" disabled={!editable}>
+          <legend>Checks</legend>
+          {CHECKS.map((c) => (
+            <label key={c}>
+              <input type="checkbox" checked={(ed.checks ?? []).includes(c)}
+                onChange={() => set("checks", (ed.checks ?? []).includes(c) ? (ed.checks ?? []).filter((x) => x !== c) : [...(ed.checks ?? []), c])} />
+              {c}
+            </label>
+          ))}
+        </fieldset>
+        <label>Fix rounds
+          <input disabled={!editable} type="number" min={0} max={10} value={ed.max_rounds ?? 0} onChange={(e) => set("max_rounds", Number(e.target.value))} />
+        </label>
+      </div>
+      {editable ? (
+        <div className="set-actions">
+          <button className="btn primary" disabled={!dirty} onClick={() => act(() => api.editStage(plan.id, s.id, ed))}>Save stage</button>
+          {dirty && <button className="btn" onClick={() => setEd(initial())}>Undo</button>}
+        </div>
+      ) : (
+        <p className="muted small">Only stages that have not started can be changed.</p>
+      )}
+      <datalist id="bc-backends">{["claude", "opencode", "cmd", "codex", "gemini"].map((b) => <option key={b} value={b} />)}</datalist>
+      <datalist id="bc-models">{["opus", "sonnet", "haiku"].map((m) => <option key={m} value={m} />)}</datalist>
+
+      {s.prompt && (
+        <details className="stage-prompt" open={editable}>
+          <summary>{checkpoint ? "What the checks are asked" : "Prompt"}</summary>
+          <pre>{s.prompt}</pre>
+        </details>
+      )}
+    </section>
   );
 }

@@ -31,10 +31,18 @@ function useNow(ms = 1000) {
 
 export function ProjectView({ project, projects, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
   const now = useNow();
+  const [armClear, setArmClear] = useState(false);
   const { live, finished } = splitAgents(project.agents, showAll);
-  const plans = showAll ? project.plans : project.plans.filter((p) => p.active || !p.complete);
+  const current = project.plans.filter((p) => p.active || !p.complete);
+  const done = project.plans.filter((p) => !p.active && p.complete);
+  const loose = (project.questions ?? []).filter((q) => !q.plan);
   const running = project.agents.filter((a) => a.running).length;
-  const waiting = project.agents.filter((a) => agentState(a) === "waiting").length + (project.questions ?? []).filter((q) => !q.session).length;
+  const waiting = project.agents.filter((a) => agentState(a) === "waiting").length + loose.filter((q) => !q.session).length;
+  const clearFinished = async () => {
+    for (const p of done) await api.plan(p.id, "delete").catch(() => {});
+    setArmClear(false);
+    onChanged();
+  };
 
   return (
     <div className="project-view">
@@ -51,14 +59,21 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
         </div>
       </header>
 
-      {(project.questions ?? []).length > 0 && (
+      {loose.length > 0 && (
         <section className="block">
           <h2 className="block-title">Questions</h2>
-          {project.questions.map((q) => (
-            <QuestionBox key={q.id} who={q.session ? `Session ${q.session}` : q.dir || q.id} question={q.text} onAnswer={async (t) => { await api.answer(q.id, t); onChanged(); }} />
+          {loose.map((q) => (
+            <QuestionBox key={q.id} who={q.session ? `Session ${q.session}` : q.dir || q.id} q={q}
+              onReply={async (r) => { await api.answer(q.id, r); onChanged(); }} />
           ))}
         </section>
       )}
+
+      {current.map((p) => (
+        <section key={p.id} className="block">
+          <PlanGraph plan={p} agents={project.agents} traces={traces} now={now} selected={selected} onSelect={onSelect} onChanged={onChanged} big />
+        </section>
+      ))}
 
       <section className="block">
         <h2 className="block-title">Agents</h2>
@@ -83,19 +98,32 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
         )}
       </section>
 
-      {plans.length > 0 && (
-        <section className="block">
-          <h2 className="block-title">Plans</h2>
-          {plans.map((p) => (
-            <PlanGraph key={p.id} plan={p} agents={project.agents} selected={selected} onSelect={onSelect} onChanged={onChanged} />
-          ))}
-        </section>
-      )}
-
       <section className="block">
         <h2 className="block-title">Activity</h2>
         <Activity feed={feed} project={project} projects={projects} onSelect={onSelect} />
       </section>
+
+      {done.length > 0 && (
+        <section className="block">
+          <details className="finished">
+            <summary>Finished plans ({done.length})</summary>
+            <div className="row clear-row">
+              {armClear ? (
+                <>
+                  <button className="btn danger" onClick={clearFinished}>Delete {done.length} finished plans</button>
+                  <button className="btn" onClick={() => setArmClear(false)}>Keep</button>
+                </>
+              ) : (
+                <button className="btn danger-ghost" onClick={() => setArmClear(true)}
+                  title="Removes their logs and worktrees; the bc/<plan>/* branches stay">Clear plan history</button>
+              )}
+            </div>
+            {done.map((p) => (
+              <PlanGraph key={p.id} plan={p} agents={project.agents} traces={traces} now={now} selected={selected} onSelect={onSelect} onChanged={onChanged} />
+            ))}
+          </details>
+        </section>
+      )}
     </div>
   );
 }
@@ -143,7 +171,7 @@ function Lane({ agent: a, trace, now, selected, onSelect }: {
       <button className={`lane s-${st} ${selected ? "selected" : ""} ${a.kind === "delegate" ? "child" : ""}`} onClick={() => onSelect(a.id)} aria-pressed={selected}>
         <span className="lane-state">
           <span className="sdot" />
-          <span>{a.question ? "Needs your answer" : stateLabel[st]}</span>
+          <span>{a.ask ? "Needs your answer" : stateLabel[st]}</span>
         </span>
         <span className="lane-main">
           <span className="lane-name" title={(a.command ?? []).join(" ")}>{agentName(a)}</span>

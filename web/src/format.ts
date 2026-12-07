@@ -23,7 +23,7 @@ export type State = "waiting" | "working" | "idle" | "failed" | "done" | "exited
 
 export function agentState(a: Agent): State {
   const phase = a.workflow || a.phase || "";
-  if (a.question || phase === "awaiting_approval") return "waiting";
+  if (a.ask || phase === "awaiting_approval") return "waiting";
   if (!a.running) {
     // Plan stages: the stage status is the truth (bc kills a stage's session
     // once it is done, so its exit code says nothing).

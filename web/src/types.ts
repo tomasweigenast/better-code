@@ -27,9 +27,10 @@ export interface Agent {
   answer?: string;
   error?: string;
   ended?: string;
+  attached?: number;
+  prompt?: string;
   // pending bc ask question
-  question?: string;
-  question_id?: string;
+  ask?: Question;
 }
 
 export interface Question {
@@ -40,7 +41,28 @@ export interface Question {
   role?: string;
   dir?: string;
   text: string;
+  kind?: "input" | "single" | "multi";
+  options?: string[];
+  recommended?: number;
   asked: string;
+}
+
+export interface Reply {
+  selected?: number[];
+  other?: string;
+  notes?: Record<number, string>;
+  text?: string;
+}
+
+export interface StageEdit {
+  executor?: string;
+  backend?: string;
+  model?: string;
+  effort?: string;
+  permission_mode?: string;
+  on_done?: string;
+  checks?: string[];
+  max_rounds?: number;
 }
 
 export interface StageView {
@@ -59,12 +81,21 @@ export interface StageView {
   ended?: string;
   attempts?: number;
   question?: string;
+  ask?: Question;
+  prompt?: string;
+  worktree?: string;
+  effort?: string;
+  permission_mode?: string;
+  checks: string[];
+  on_done?: string;
+  max_rounds: number;
 }
 
 export interface PlanView {
   id: string;
   title?: string;
   description?: string;
+  on_done?: string;
   created: string;
   started: boolean;
   complete: boolean;

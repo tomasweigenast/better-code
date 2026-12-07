@@ -51,42 +51,58 @@ type Agent struct {
 	Answer string    `json:"answer,omitempty"`
 	Error  string    `json:"error,omitempty"`
 	Ended  time.Time `json:"ended,omitzero"`
-	// Question is a pending `bc ask` from this agent.
-	Question   string `json:"question,omitempty"`
-	QuestionID string `json:"question_id,omitempty"`
+	// Attached counts bc attach terminals; the dashboard only resizes the
+	// PTY to its panel when there are none.
+	Attached int `json:"attached,omitempty"`
+	// Prompt is what a plan stage's agent was asked.
+	Prompt string `json:"prompt,omitempty"`
+	// Ask is a pending `bc ask` from this agent.
+	Ask *ask.Question `json:"ask,omitempty"`
 }
 
 // StageView is a plan stage for the pipeline view.
 type StageView struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title,omitempty"`
-	Kind      string    `json:"kind"`
-	Executor  string    `json:"executor"`
-	Backend   string    `json:"backend,omitempty"`
-	Model     string    `json:"model,omitempty"`
-	DependsOn []string  `json:"depends_on,omitempty"`
-	Status    string    `json:"status"`
-	Phase     string    `json:"phase,omitempty"`
-	Session   string    `json:"session,omitempty"`
-	Error     string    `json:"error,omitempty"`
-	Started   time.Time `json:"started,omitzero"`
-	Ended     time.Time `json:"ended,omitzero"`
-	Attempts  int       `json:"attempts,omitempty"`
-	Question  string    `json:"question,omitempty"` // pending question for the user
+	ID        string        `json:"id"`
+	Title     string        `json:"title,omitempty"`
+	Kind      string        `json:"kind"`
+	Executor  string        `json:"executor"`
+	Backend   string        `json:"backend,omitempty"`
+	Model     string        `json:"model,omitempty"`
+	DependsOn []string      `json:"depends_on,omitempty"`
+	Status    string        `json:"status"`
+	Phase     string        `json:"phase,omitempty"`
+	Session   string        `json:"session,omitempty"`
+	Error     string        `json:"error,omitempty"`
+	Started   time.Time     `json:"started,omitzero"`
+	Ended     time.Time     `json:"ended,omitzero"`
+	Attempts  int           `json:"attempts,omitempty"`
+	Question  string        `json:"question,omitempty"` // pending question for the user
+	Ask       *ask.Question `json:"ask,omitempty"`      // the full pending question (options)
+	// What the stage's agent is asked (the checkpoint brief for checkpoints)
+	// and its editable options (resolved against the plan defaults).
+	Prompt         string   `json:"prompt,omitempty"`
+	Worktree       string   `json:"worktree,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	PermissionMode string   `json:"permission_mode,omitempty"`
+	Checks         []string `json:"checks"`
+	OnDone         string   `json:"on_done,omitempty"`
+	MaxRounds      int      `json:"max_rounds"`
 }
 
 // PlanView is a plan and its stages.
 type PlanView struct {
-	ID          string      `json:"id"`
-	Title       string      `json:"title,omitempty"`
-	Description string      `json:"description,omitempty"`
-	Created     time.Time   `json:"created"`
-	Started     bool        `json:"started"`
-	Complete    bool        `json:"complete"`
-	Active      bool        `json:"active"`
-	Summary     string      `json:"summary"`
-	Base        string      `json:"base"`
-	Stages      []StageView `json:"stages"`
+	ID          string `json:"id"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	// OnDone is the plan default (ask: confirm before moving on from every stage).
+	OnDone   string      `json:"on_done,omitempty"`
+	Created  time.Time   `json:"created"`
+	Started  bool        `json:"started"`
+	Complete bool        `json:"complete"`
+	Active   bool        `json:"active"`
+	Summary  string      `json:"summary"`
+	Base     string      `json:"base"`
+	Stages   []StageView `json:"stages"`
 }
 
 // Project groups the agents and plans of one repository.
@@ -96,8 +112,8 @@ type Project struct {
 	Active bool       `json:"active"`
 	Agents []Agent    `json:"agents"`
 	Plans  []PlanView `json:"plans"`
-	// Questions are pending `bc ask` questions not tied to a plan stage
-	// (plan questions show on their stage).
+	// Questions are the project's pending `bc ask` questions (plan stage
+	// questions also show on their stage).
 	Questions []ask.Question `json:"questions"`
 }
 
@@ -160,7 +176,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	bySession := map[string]stageRef{}
 	for i := range plans {
 		s := &plans[i]
-		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, Created: s.Created, Started: s.Started, Complete: s.Complete(),
+		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, OnDone: s.Plan.Defaults.OnDone, Created: s.Created, Started: s.Started, Complete: s.Complete(),
 			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}}
 		pv.Active = s.Started && !pv.Complete
 		for _, raw := range s.Plan.Stages {
@@ -175,7 +191,9 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			}
 			pv.Stages = append(pv.Stages, StageView{ID: st.ID, Title: st.Title, Kind: kind, Executor: st.Executor,
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
-				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question})
+				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
+				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks),
+				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds)})
 			if ss.Session != "" {
 				bySession[ss.Session] = stageRef{plan: s, stage: st, st: ss}
 			} else if ss.Status == plan.Running {
@@ -193,7 +211,8 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	for _, si := range sessions {
 		seen[si.ID] = true
 		a := Agent{ID: si.ID, Kind: KindSession, Dir: si.Dir, Command: si.Command, Started: si.Started,
-			Running: si.Running, Exit: si.Exit, Rows: si.Rows, Cols: si.Cols, Output: si.Output, Workflow: string(wf[si.ID])}
+			Running: si.Running, Exit: si.Exit, Rows: si.Rows, Cols: si.Cols, Output: si.Output, Workflow: string(wf[si.ID]),
+			Attached: si.Attached}
 		r := ""
 		if ref, ok := bySession[si.ID]; ok {
 			a.Kind = KindStage
@@ -244,21 +263,32 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	// Questions: on their agent (session, or plan stage), and the ones not
 	// tied to a stage listed on their project.
 	for _, q := range questions {
+		q := q
 		for _, p := range projects {
 			for i := range p.Agents {
 				a := &p.Agents[i]
-				if a.Question != "" {
+				if a.Ask != nil {
 					continue
 				}
 				if (q.Plan != "" && a.Plan == q.Plan && a.Stage == q.Stage) || (q.Plan == "" && q.Session != "" && a.ID == q.Session) {
-					a.Question, a.QuestionID = q.Text, q.ID
+					a.Ask = &q
+				}
+			}
+			for j := range p.Plans {
+				if p.Plans[j].ID != q.Plan {
+					continue
+				}
+				for k := range p.Plans[j].Stages {
+					if sv := &p.Plans[j].Stages[k]; sv.ID == q.Stage && sv.Ask == nil {
+						sv.Ask, sv.Question = &q, q.Text
+					}
 				}
 			}
 		}
-		if q.Plan != "" {
-			continue
-		}
 		r, ok := sessionRoot[q.Session]
+		if q.Project != "" {
+			r, ok = q.Project, true
+		}
 		if !ok {
 			r = root(q.Dir)
 		}
@@ -284,8 +314,30 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 // PrepID is the agent id of a stage that has no session yet.
 func PrepID(planID, stage string) string { return planID + ":" + stage }
 
+func stagePrompt(s *plan.State, st plan.Stage) string {
+	if st.Kind == plan.KindCheckpoint {
+		return plan.CheckpointBrief(s, st)
+	}
+	return st.Prompt
+}
+
+func derefStrings(p *[]string) []string {
+	if p == nil {
+		return []string{}
+	}
+	return *p
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 func fillStage(a *Agent, s *plan.State, st plan.Stage, ss *plan.StageState) {
 	a.Plan, a.Stage, a.Title = s.ID, st.ID, st.Title
+	a.Prompt = stagePrompt(s, st)
 	a.Status, a.Phase = string(ss.Status), ss.Phase
 	a.Backend, a.Model = st.Backend, st.Model
 }

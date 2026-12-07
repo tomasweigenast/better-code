@@ -327,3 +327,43 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .finished[open] > summary { margin-bottom: 10px; }
 .plan-id { margin-left: 10px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .plan-desc { margin: 2px 0 4px; max-width: 70ch; color: var(--text); }
+
+/* ---------- running plan: big board ---------- */
+.plan-big { padding: 20px 22px 22px; border-color: var(--line); }
+.plan-big .plan-head h3 { font-size: 20px; }
+.plan-big .plan-desc { font-size: 14.5px; }
+.plan-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.btn.danger { background: var(--fail); border-color: var(--fail); color: var(--on-fail); }
+.node-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.node-main .trace { height: 18px; margin-top: 2px; }
+.node.n-pending .node-main { cursor: pointer; }
+.clear-row { margin: 4px 0 12px; }
+
+/* ---------- stage panel ---------- */
+.stage-panel { margin-top: 16px; border-top: 1px solid var(--line-soft); padding-top: 14px; display: grid; gap: 12px; }
+.stage-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.stage-panel-head h4 { font-size: 15px; font-weight: 600; }
+.stage-panel-head .muted { font-size: 13px; }
+.stage-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; align-items: end; }
+.stage-opts label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.stage-opts input, .stage-opts select { font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+.stage-opts input:disabled, .stage-opts select:disabled { opacity: .7; }
+.stage-opts .checks { border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px 6px; display: flex; gap: 14px; margin: 0; }
+.stage-opts .checks legend { font-size: 12.5px; color: var(--muted); padding: 0 4px; }
+.stage-opts .checks label { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 13.5px; }
+.stage-prompt > summary { cursor: pointer; font-size: 13px; color: var(--muted); width: fit-content; }
+.stage-prompt > summary:hover { color: var(--text); }
+.stage-prompt pre { margin-top: 8px; max-height: 360px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
+.console-prompt { padding: 0 18px 10px; }
+
+/* ---------- question choices ---------- */
+.choices { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+.choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 7px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--panel); }
+.choice.on { border-color: color-mix(in srgb, var(--wait) 60%, transparent); }
+.choice label { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.choice input[type="radio"], .choice input[type="checkbox"] { accent-color: var(--wait); }
+.choice .rec { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--work) 18%, transparent); color: var(--work); }
+.choice .choice-note { grid-column: 1 / -1; font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.link { border: 0; background: none; color: var(--muted); font-size: 12.5px; padding: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link:hover { color: var(--text); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

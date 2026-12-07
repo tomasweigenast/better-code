@@ -126,6 +126,35 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     if (termRef.current) termRef.current.options.theme = termTheme(theme);
   }, [theme]);
 
+  // With no bc attach terminal connected, the PTY follows this panel's size,
+  // so the TUI fits without scrollbars. With one, the terminal wins and
+  // "Fit to panel" stays manual.
+  const autoFit = useRef(false);
+  autoFit.current = interactive && !agent.attached;
+  useEffect(() => {
+    if (headless || !box.current) return;
+    let t: number | undefined;
+    const fitNow = () => {
+      if (!autoFit.current) return;
+      const dims = fitRef.current?.proposeDimensions();
+      const term = termRef.current;
+      if (!dims || !term || !dims.cols || !dims.rows) return;
+      if (dims.cols === term.cols && dims.rows === term.rows) return;
+      term.resize(dims.cols, dims.rows);
+      api.resize(agent.id, dims.rows, dims.cols).catch(() => {});
+    };
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(t);
+      t = window.setTimeout(fitNow, 200);
+    });
+    ro.observe(box.current);
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [headless, agent.id]);
+
   // Follow size changes made elsewhere (bc attach resizes the PTY).
   useEffect(() => {
     const t = termRef.current;
@@ -164,14 +193,19 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     <section className="console" aria-label={`Agent ${agent.id}`}>
       <header className="console-head">
         <div className="console-title">
-          <span className={`badge s-${st}`}>{agent.question ? "Needs your answer" : stateLabel[st]}</span>
+          <span className={`badge s-${st}`}>{agent.ask ? "Needs your answer" : stateLabel[st]}</span>
           <h2 title={(agent.command ?? []).join(" ")}>{agentName(agent)}</h2>
           <p className="muted">
             {agentRole(agent)}{agent.workflow || agent.phase ? `, ${humanize(agent.workflow || agent.phase)}` : ""}
           </p>
           <p className="console-dir mono" title={agent.dir}>{agent.id} in {agent.dir}</p>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Close console">×</button>
+        <div className="row">
+          {agent.plan && agent.dir && (
+            <button className="btn" onClick={() => run(() => api.open(agent.dir), "Opened in editor")} title={`Open ${agent.dir} in your editor`}>Open in editor</button>
+          )}
+          <button className="icon-btn" onClick={onClose} aria-label="Close console">×</button>
+        </div>
       </header>
 
       {delegate && (agent.brief || agent.answer || agent.error) && (
@@ -182,11 +216,18 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </div>
       )}
 
-      {agent.question && agent.question_id && (
-        <QuestionBox who={agentName(agent)} question={agent.question} onAnswer={(t) => api.answer(agent.question_id!, t)} />
+      {agent.ask && (
+        <QuestionBox key={agent.ask.id} who={agentName(agent)} q={agent.ask} onReply={(r) => api.answer(agent.ask!.id, r).then(onChanged)} />
       )}
 
-      {waiting && !agent.question && (
+      {agent.prompt && (
+        <details className="stage-prompt console-prompt">
+          <summary>Prompt</summary>
+          <pre>{agent.prompt}</pre>
+        </details>
+      )}
+
+      {waiting && !agent.ask && (
         <div className="decide">
           <p>This agent finished its checks and is waiting for your decision. Feedback in the box below goes along with a rejection.</p>
           <div className="row">
