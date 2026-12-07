@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/channel"
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/plan"
@@ -121,12 +123,15 @@ func (b *Bot) mirror(ctx context.Context, ctl channel.Control) {
 			if !ok {
 				return
 			}
-			text, btns := render(e)
+			text, btns := render(e, managed(ctl, e.SessionID))
 			if text == "" {
 				continue
 			}
+			real := isSession(ctl, e.SessionID)
 			for _, u := range b.cfg.Users {
-				b.setActiveIfNone(u, e.SessionID)
+				if real {
+					b.setActiveIfNone(u, e.SessionID)
+				}
 				if err := b.api.sendText(ctx, u, text, btns); err != nil {
 					b.log.Warn("telegram send", "err", err)
 				}
@@ -135,8 +140,85 @@ func (b *Bot) mirror(ctx context.Context, ctl channel.Control) {
 	}
 }
 
-// render turns a hook event into a message, or "" to skip it.
-func render(e events.Event) (string, [][]button) {
+// isSession reports whether id is a PTY session (not a headless stage's
+// pseudo-id), so it can become a chat's active session.
+func isSession(ctl channel.Control, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, s := range ctl.Sessions() {
+		if s.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// managed reports whether a workflow or plan drives session id: its turns
+// are followed up by the engine, so Continue/clear buttons would interfere.
+func managed(ctl channel.Control, id string) bool {
+	if id == "" {
+		return false
+	}
+	if wf, ok := ctl.(channel.Workflow); ok {
+		if _, ok := wf.WorkflowStates()[id]; ok {
+			return true
+		}
+	}
+	if pl, ok := ctl.(channel.Plans); ok {
+		for _, s := range pl.PlanStates() {
+			for _, st := range s.Stages {
+				if st.Session == id {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// cb builds a callback button, dropping it when the data exceeds Telegram's
+// 64-byte limit (long plan/stage ids): the command still works by hand.
+func cb(text string, parts ...string) []button {
+	d := strings.Join(parts, ":")
+	if len(d) > 64 {
+		return nil
+	}
+	return []button{{text, d}}
+}
+
+func row(bs ...[]button) [][]button {
+	var r []button
+	for _, b := range bs {
+		r = append(r, b...)
+	}
+	if len(r) == 0 {
+		return nil
+	}
+	return [][]button{r}
+}
+
+// questionButtons offers one button per option plus a free-text reply.
+func questionButtons(q ask.Question) [][]button {
+	var rows [][]button
+	for i, o := range q.Options {
+		label := fmt.Sprintf("%d. %s", i+1, o)
+		if r := []rune(label); len(r) > 40 {
+			label = string(r[:39]) + "…"
+		}
+		if b := cb(label, "q", q.ID, strconv.Itoa(i+1)); b != nil {
+			rows = append(rows, b)
+		}
+	}
+	return append(rows, row(cb("✍️ Responder", "r", q.ID))...)
+}
+
+// replyMarker tags the force-reply prompt; a reply to it answers question id.
+const replyMarker = "↩️ Respuesta a "
+
+// render turns a hook event into a message, or "" to skip it. managed
+// sessions (workflow/plan) get no Continue/clear/Esc buttons on Stop.
+func render(e events.Event, managed bool) (string, [][]button) {
 	tag := ""
 	if e.SessionID != "" {
 		tag = "[" + e.SessionID + "] "
@@ -148,6 +230,9 @@ func render(e events.Event) (string, [][]button) {
 			if p := e.Field("transcript_path"); p != "" {
 				msg = lastText(p)
 			}
+		}
+		if managed {
+			return tag + "✅ turno terminado\n\n" + msg, nil
 		}
 		return tag + "✅ turno terminado\n\n" + msg, [][]button{{
 			{"Continuar", "k:" + e.SessionID + ":continue"},
@@ -173,24 +258,54 @@ func render(e events.Event) (string, [][]button) {
 		return tag + n.Text, nil
 	case plan.EventName:
 		var n plan.Notice
-		if json.Unmarshal(e.Payload, &n) != nil || n.Text == "" || n.Echo {
+		// Questions arrive (with buttons) as bc.ask events.
+		if json.Unmarshal(e.Payload, &n) != nil || n.Text == "" || n.Echo || strings.HasPrefix(n.Text, "❓") {
 			return "", nil
 		}
 		label := "[plan " + n.Plan
 		if n.Stage != "" {
 			label += "/" + n.Stage
 		}
-		return label + "] " + n.Text, nil
+		var btns [][]button
+		switch n.Status {
+		case plan.Failed, plan.Blocked, plan.Interrupted:
+			if n.Stage != "" {
+				btns = row(cb("🔁 Reintentar", "p", n.Plan, n.Stage, "retry"), cb("✖️ Cancelar plan", "p", n.Plan, "", "cancel"))
+			}
+		}
+		return label + "] " + n.Text, btns
+	case delegation.EventName:
+		var n delegation.Notice
+		if json.Unmarshal(e.Payload, &n) != nil {
+			return "", nil
+		}
+		who := "🤖 " + n.Role
+		if n.Backend != "" {
+			who += " (" + n.Backend + ")"
+		}
+		switch n.Action {
+		case "start":
+			return tag + who + " delegado: " + delegation.Truncate(firstLine(n.Brief), 200), nil
+		case "end":
+			if !n.OK {
+				return tag + "⚠️ " + who + " falló: " + n.Error, nil
+			}
+			return tag + "✔️ " + who + " terminó\n\n" + delegation.Truncate(n.Answer, 1500), nil
+		}
+		return "", nil
 	case askEvent:
 		var n struct {
 			Action   string       `json:"action"`
 			Question ask.Question `json:"question"`
 		}
-		// Plan questions already arrive as plan notices.
-		if json.Unmarshal(e.Payload, &n) != nil || n.Action != "asked" || n.Question.Plan != "" {
+		if json.Unmarshal(e.Payload, &n) != nil || n.Action != "asked" {
 			return "", nil
 		}
-		return tag + n.Question.Summary("/answer "+n.Question.ID), nil
+		q := n.Question
+		if q.Plan != "" {
+			tag = "[plan " + q.Plan + "/" + q.Stage + "] "
+		}
+		return tag + q.Summary("/answer "+q.ID), questionButtons(q)
 	case "SessionStart":
 		return tag + "▶️ sesión iniciada", nil
 	case "SessionEnd":
@@ -231,7 +346,12 @@ func (b *Bot) handle(ctx context.Context, ctl channel.Control, u update) {
 			return
 		}
 		chat := u.Message.Chat.ID
-		reply := b.command(ctx, ctl, chat, strings.TrimSpace(u.Message.Text))
+		text := strings.TrimSpace(u.Message.Text)
+		if r := u.Message.ReplyTo; r != nil && strings.HasPrefix(r.Text, replyMarker) && !strings.HasPrefix(text, "/") {
+			id, _, _ := strings.Cut(strings.TrimPrefix(r.Text, replyMarker), ":")
+			text = "/answer " + strings.TrimSpace(id) + " " + text
+		}
+		reply := b.command(ctx, ctl, chat, text)
 		if reply != "" {
 			_ = b.api.sendText(ctx, chat, reply, nil)
 		}
@@ -239,14 +359,50 @@ func (b *Bot) handle(ctx context.Context, ctl channel.Control, u update) {
 		if !b.allowed(u.Callback.From.ID) {
 			return
 		}
-		b.api.answer(ctx, u.Callback.ID, b.callback(ctl, u.Callback.Data))
+		c := u.Callback
+		if id, ok := strings.CutPrefix(c.Data, "r:"); ok && c.Message != nil {
+			// Free-text answer: prompt a reply that handle() maps back.
+			b.api.answer(ctx, c.ID, "")
+			_ = b.api.forceReply(ctx, c.Message.Chat.ID, replyMarker+id+": escribí tu respuesta")
+			return
+		}
+		res, final := b.callback(ctl, c.Data)
+		b.api.answer(ctx, c.ID, res)
+		if final && c.Message != nil {
+			b.api.done(ctx, c.Message.Chat.ID, c.Message.ID, c.Message.Text, "→ "+res)
+		}
 	}
 }
 
-func (b *Bot) callback(ctl channel.Control, data string) string {
+// callback runs a button; final means the message's buttons are spent
+// (approved, answered, retried...) and get replaced by the outcome.
+func (b *Bot) callback(ctl channel.Control, data string) (string, bool) {
 	p := strings.Split(data, ":")
-	if len(p) != 3 || p[0] != "k" {
-		return "?"
+	switch {
+	case len(p) == 3 && p[0] == "q":
+		qs, ok := ctl.(channel.Questions)
+		if !ok {
+			return "preguntas no disponibles", false
+		}
+		if err := qs.AnswerQuestion(p[1], p[2]); err != nil {
+			return err.Error(), false
+		}
+		return "respondido: " + p[2], true
+	case len(p) == 4 && p[0] == "p":
+		pl, ok := ctl.(channel.Plans)
+		if !ok {
+			return "planes no disponibles", false
+		}
+		msg, err := pl.PlanAction(p[1], p[3], p[2], "")
+		if err != nil {
+			return err.Error(), false
+		}
+		if msg == "" {
+			msg = p[3] + " ok"
+		}
+		return firstLine(msg), true
+	case len(p) != 3 || p[0] != "k":
+		return "?", false
 	}
 	id, act := p[1], p[2]
 	var err error
@@ -262,20 +418,147 @@ func (b *Bot) callback(ctl channel.Control, data string) string {
 	case "approve", "reject":
 		wf, ok := ctl.(channel.Workflow)
 		if !ok {
-			return "workflow no disponible"
+			return "workflow no disponible", false
 		}
 		if act == "approve" {
 			err = wf.Approve(id)
 		} else {
 			err = wf.Reject(id, "")
 		}
+		if err == nil {
+			return map[string]string{"approve": "aprobado", "reject": "rechazado"}[act], true
+		}
 	default:
-		return "?"
+		return "?", false
 	}
 	if err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
-	return "ok"
+	return "ok", false
+}
+
+func (b *Bot) reply(ctx context.Context, chat int64, text string, btns [][]button) {
+	if err := b.api.sendText(ctx, chat, text, btns); err != nil {
+		b.log.Warn("telegram send", "err", err)
+	}
+}
+
+// planAction runs `/plan <id> <action> [stage] [text]`.
+func planAction(pl channel.Plans, f []string) string {
+	id, act := f[0], f[1]
+	stage, text := "", ""
+	switch act {
+	case "start", "cancel", "clean":
+	case "retry", "approve", "reject":
+		if len(f) < 3 {
+			return "uso: /plan " + id + " " + act + " <etapa>"
+		}
+		stage, text = f[2], strings.Join(f[3:], " ")
+	default:
+		return "acción desconocida " + strconv.Quote(act) + " (start, cancel, clean, retry, approve, reject)"
+	}
+	msg, err := pl.PlanAction(id, act, stage, text)
+	if err != nil {
+		return "⚠️ " + err.Error()
+	}
+	if msg == "" {
+		msg = act + " ok"
+	}
+	return msg
+}
+
+// planButtons offers what makes sense for a plan's current state.
+func planButtons(pl channel.Plans, id string) [][]button {
+	for _, s := range pl.PlanStates() {
+		if s.ID != id {
+			continue
+		}
+		var rows [][]button
+		live := false
+		for _, st := range s.Plan.Stages {
+			ss := s.Stages[st.ID]
+			if ss == nil {
+				continue
+			}
+			switch ss.Status {
+			case plan.Pending, plan.Running:
+				live = true
+			case plan.Failed, plan.Blocked, plan.Interrupted:
+				rows = append(rows, row(cb("🔁 Reintentar "+st.ID, "p", id, st.ID, "retry"))...)
+			}
+		}
+		switch {
+		case !s.Started:
+			rows = append(rows, row(cb("▶️ Start", "p", id, "", "start"))...)
+		case live:
+			rows = append(rows, row(cb("✖️ Cancelar", "p", id, "", "cancel"))...)
+		default:
+			rows = append(rows, row(cb("🧹 Clean", "p", id, "", "clean"))...)
+		}
+		return rows
+	}
+	return nil
+}
+
+type item struct {
+	text string
+	btns [][]button
+}
+
+// pending lists what waits on the user: workflow/stage approvals and open
+// questions, each with its buttons.
+func pending(ctl channel.Control) []item {
+	var items []item
+	if wf, ok := ctl.(channel.Workflow); ok {
+		where := map[string]string{} // session -> plan/stage
+		if pl, ok := ctl.(channel.Plans); ok {
+			for _, s := range pl.PlanStates() {
+				for sid, st := range s.Stages {
+					if st.Session != "" {
+						where[st.Session] = "plan " + s.ID + "/" + sid
+					}
+				}
+			}
+		}
+		states := wf.WorkflowStates()
+		ids := make([]string, 0, len(states))
+		for id := range states {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			if states[id] != workflow.AwaitingApproval {
+				continue
+			}
+			label := id
+			if w := where[id]; w != "" {
+				label = w
+			}
+			items = append(items, item{"⏸ [" + label + "] espera aprobación",
+				row(cb("Aprobar", "k", id, "approve"), cb("Rechazar", "k", id, "reject"))})
+		}
+	}
+	if qs, ok := ctl.(channel.Questions); ok {
+		for _, q := range qs.QuestionList() {
+			tag := ""
+			switch {
+			case q.Plan != "":
+				tag = "[plan " + q.Plan + "/" + q.Stage + "] "
+			case q.Session != "":
+				tag = "[" + q.Session + "] "
+			}
+			items = append(items, item{tag + q.Summary("/answer "+q.ID), questionButtons(q)})
+		}
+	}
+	return items
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 const help = `/sessions — listar sesiones
@@ -287,7 +570,11 @@ const help = `/sessions — listar sesiones
 /approve — aprobar el resultado pendiente
 /reject <feedback> — rechazar y mandar feedback a Claude
 /wf — estado del workflow
-/plan [id] — planes multi-etapa (sin id: lista)
+/plan [id] — planes multi-etapa (sin id: lista; con id: estado y botones)
+/plan <id> start|cancel|clean — manejar un plan
+/plan <id> retry|approve <etapa> — reintentar/aprobar una etapa
+/plan <id> reject <etapa> <feedback> — rechazar una etapa
+/pending — todo lo que espera tu respuesta (aprobaciones y preguntas)
 /answer <id> <texto> — responder la pregunta de un agente (bc ask); también /answer <plan> <etapa> <texto>
 /status — estado de la sesión activa
 /diff — git diff --stat en su directorio
@@ -347,11 +634,26 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 		if arg == "" {
 			return pl.PlanList()
 		}
-		st, err := pl.PlanStatus(arg)
-		if err != nil {
-			return "⚠️ " + err.Error()
+		f := strings.Fields(arg)
+		if len(f) == 1 {
+			st, err := pl.PlanStatus(arg)
+			if err != nil {
+				return "⚠️ " + err.Error()
+			}
+			b.reply(ctx, chat, st, planButtons(pl, arg))
+			return ""
 		}
-		return st
+		return planAction(pl, f)
+	case "pending", "inbox":
+		items := pending(ctl)
+		if len(items) == 0 {
+			return "nada pendiente"
+		}
+		// One message per item so each keeps its own buttons.
+		for _, it := range items {
+			b.reply(ctx, chat, it.text, it.btns)
+		}
+		return ""
 	case "answer":
 		f := strings.SplitN(arg, " ", 3)
 		if len(f) >= 2 && isQuestionID(f[0]) {

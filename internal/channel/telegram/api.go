@@ -25,7 +25,10 @@ type update struct {
 		Chat struct {
 			ID int64 `json:"id"`
 		} `json:"chat"`
-		Text string `json:"text"`
+		Text    string `json:"text"`
+		ReplyTo *struct {
+			Text string `json:"text"`
+		} `json:"reply_to_message"`
 	} `json:"message"`
 	Callback *struct {
 		ID   string `json:"id"`
@@ -34,9 +37,11 @@ type update struct {
 		} `json:"from"`
 		Data    string `json:"data"`
 		Message *struct {
+			ID   int `json:"message_id"`
 			Chat struct {
 				ID int64 `json:"id"`
 			} `json:"chat"`
+			Text string `json:"text"`
 		} `json:"message"`
 	} `json:"callback_query"`
 }
@@ -99,6 +104,28 @@ func (a *api) sendText(ctx context.Context, chat int64, text string, buttons [][
 		}
 	}
 	return nil
+}
+
+// forceReply asks the client to open a reply to this message; the reply's
+// reply_to_message carries text back to the bot.
+func (a *api) forceReply(ctx context.Context, chat int64, text string) error {
+	return a.call(ctx, "sendMessage", map[string]any{
+		"chat_id": chat, "text": text,
+		"reply_markup": map[string]any{"force_reply": true},
+	}, nil)
+}
+
+// done replaces a message's buttons with a one-line outcome.
+func (a *api) done(ctx context.Context, chat int64, msg int, text, outcome string) {
+	if text == "" {
+		_ = a.call(ctx, "editMessageReplyMarkup", map[string]any{
+			"chat_id": chat, "message_id": msg, "reply_markup": map[string]any{"inline_keyboard": [][]button{}},
+		}, nil)
+		return
+	}
+	_ = a.call(ctx, "editMessageText", map[string]any{
+		"chat_id": chat, "message_id": msg, "text": text + "\n\n" + outcome,
+	}, nil)
 }
 
 func (a *api) answer(ctx context.Context, id, text string) {

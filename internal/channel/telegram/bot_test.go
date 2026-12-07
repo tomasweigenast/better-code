@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 )
 
@@ -133,13 +135,13 @@ func TestBotEndToEnd(t *testing.T) {
 func TestCallback(t *testing.T) {
 	b := New(Config{Token: "x", Users: []int64{1}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctl := &fakeCtl{}
-	if got := b.callback(ctl, "k:s1:esc"); got != "ok" || len(ctl.raw) != 1 || ctl.raw[0][0] != 0x1b {
+	if got, _ := b.callback(ctl, "k:s1:esc"); got != "ok" || len(ctl.raw) != 1 || ctl.raw[0][0] != 0x1b {
 		t.Fatalf("esc: %q %v", got, ctl.raw)
 	}
-	if got := b.callback(ctl, "k:s1:clear"); got != "ok" || ctl.sent[0] != "s1:/clear" {
+	if got, _ := b.callback(ctl, "k:s1:clear"); got != "ok" || ctl.sent[0] != "s1:/clear" {
 		t.Fatalf("clear: %q %v", got, ctl.sent)
 	}
-	if b.callback(ctl, "bogus") != "?" {
+	if got, _ := b.callback(ctl, "bogus"); got != "?" {
 		t.Fatal("bogus data accepted")
 	}
 }
@@ -163,12 +165,12 @@ func TestLoadConfig(t *testing.T) {
 
 func TestRenderWorkflowNotice(t *testing.T) {
 	e := events.Event{SessionID: "s1", Name: "bc.workflow", Payload: []byte(`{"text":"listo para tu OK","ask":true}`)}
-	text, btns := render(e)
+	text, btns := render(e, false)
 	if text != "[s1] listo para tu OK" || len(btns) != 1 || len(btns[0]) != 2 || btns[0][0].Data != "k:s1:approve" {
 		t.Fatalf("%q %+v", text, btns)
 	}
 	e.Payload = []byte(`{"text":"info"}`)
-	if _, btns := render(e); btns != nil {
+	if _, btns := render(e, false); btns != nil {
 		t.Fatal("informational notices have no buttons")
 	}
 }
@@ -176,15 +178,89 @@ func TestRenderWorkflowNotice(t *testing.T) {
 func TestRenderAsk(t *testing.T) {
 	ev := events.Event{SessionID: "s1", Name: askEvent,
 		Payload: []byte(`{"action":"asked","question":{"id":"q3","text":"¿A o B?"}}`)}
-	text, _ := render(ev)
+	text, _ := render(ev, false)
 	if !strings.Contains(text, "¿A o B?") || !strings.Contains(text, "/answer q3") {
 		t.Fatal(text)
 	}
-	ev.Payload = []byte(`{"action":"asked","question":{"id":"q4","plan":"p","text":"x"}}`)
-	if text, _ := render(ev); text != "" {
-		t.Fatal("plan questions come as plan notices:", text)
+	ev.Payload = []byte(`{"action":"asked","question":{"id":"q4","plan":"p","stage":"a","text":"x","kind":"single","options":["uno","dos"]}}`)
+	text, btns := render(ev, false)
+	if !strings.HasPrefix(text, "[plan p/a] ") || len(btns) != 3 || btns[0][0].Data != "q:q4:1" || btns[2][0].Data != "r:q4" {
+		t.Fatalf("plan question: %q %+v", text, btns)
+	}
+	// The plan engine's copy of the question is not repeated.
+	pn := events.Event{Name: "bc.plan", Payload: []byte(`{"plan":"p","stage":"a","text":"❓ x"}`)}
+	if text, _ := render(pn, false); text != "" {
+		t.Fatal("duplicate plan question:", text)
 	}
 	if !isQuestionID("q12") || isQuestionID("calc-ops") || isQuestionID("q") {
 		t.Fatal("isQuestionID")
+	}
+}
+
+func TestRenderStopManaged(t *testing.T) {
+	e := events.Event{SessionID: "s1", Name: "Stop", Payload: []byte(`{"last_assistant_message":"ok"}`)}
+	if _, btns := render(e, false); btns == nil {
+		t.Fatal("free session: expected buttons")
+	}
+	if text, btns := render(e, true); btns != nil || !strings.Contains(text, "ok") {
+		t.Fatalf("managed session: %q %+v", text, btns)
+	}
+}
+
+func TestRenderPlanFailed(t *testing.T) {
+	e := events.Event{Name: "bc.plan", Payload: []byte(`{"plan":"p1","stage":"build","status":"failed","text":"falló"}`)}
+	text, btns := render(e, false)
+	if text != "[plan p1/build] falló" || len(btns) != 1 || btns[0][0].Data != "p:p1:build:retry" || btns[0][1].Data != "p:p1::cancel" {
+		t.Fatalf("%q %+v", text, btns)
+	}
+}
+
+func TestRenderDelegate(t *testing.T) {
+	e := events.Event{SessionID: "s1", Name: "bc.delegate", Payload: []byte(`{"action":"end","role":"review","backend":"claude","ok":true,"answer":"LGTM"}`)}
+	if text, _ := render(e, false); !strings.Contains(text, "review") || !strings.Contains(text, "LGTM") {
+		t.Fatal(text)
+	}
+}
+
+type planCtl struct {
+	fakeCtl
+	acts    []string
+	answers []string
+}
+
+func (p *planCtl) PlanList() string                        { return "" }
+func (p *planCtl) PlanStatus(string) (string, error)       { return "", nil }
+func (p *planCtl) PlanAnswer(string, string, string) error { return nil }
+func (p *planCtl) PlanStates() []plan.State                { return nil }
+func (p *planCtl) QuestionList() []ask.Question            { return []ask.Question{{ID: "q1", Text: "¿sí?"}} }
+func (p *planCtl) AnswerQuestion(id, text string) error {
+	p.answers = append(p.answers, id+"="+text)
+	return nil
+}
+func (p *planCtl) PlanAction(id, act, stage, text string) (string, error) {
+	p.acts = append(p.acts, strings.Join([]string{id, act, stage, text}, "|"))
+	return "", nil
+}
+
+func TestPlanCommands(t *testing.T) {
+	b := New(Config{Token: "x", Users: []int64{1}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctl := &planCtl{}
+	b.command(context.Background(), ctl, 1, "/plan p1 retry build")
+	b.command(context.Background(), ctl, 1, "/plan p1 reject build falta test")
+	if got := b.command(context.Background(), ctl, 1, "/plan p1 retry"); !strings.HasPrefix(got, "uso:") {
+		t.Fatal(got)
+	}
+	if res, final := b.callback(ctl, "p:p1::cancel"); !final || res != "cancel ok" {
+		t.Fatal(res, final)
+	}
+	if res, final := b.callback(ctl, "q:q1:2"); !final || !strings.Contains(res, "2") {
+		t.Fatal(res, final)
+	}
+	want := []string{"p1|retry|build|", "p1|reject|build|falta test", "p1|cancel||"}
+	if strings.Join(ctl.acts, ",") != strings.Join(want, ",") || ctl.answers[0] != "q1=2" {
+		t.Fatalf("%v %v", ctl.acts, ctl.answers)
+	}
+	if items := pending(ctl); len(items) != 1 || items[0].btns == nil {
+		t.Fatalf("%+v", items)
 	}
 }

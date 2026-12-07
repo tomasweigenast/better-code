@@ -5,8 +5,11 @@ package channel
 import (
 	"context"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 // Control is the daemon surface available to channels.
@@ -29,6 +32,8 @@ type Workflow interface {
 	Reject(id, feedback string) error
 	QueueAdd(id, text string) (string, error)
 	QueueList(id string) ([]string, error)
+	// WorkflowStates is every armed workflow by session id.
+	WorkflowStates() map[string]workflow.State
 }
 
 // Plans is the optional multi-stage plan surface. Stage approvals go through
@@ -37,11 +42,16 @@ type Plans interface {
 	PlanList() string
 	PlanStatus(id string) (string, error)
 	PlanAnswer(id, stage, text string) error
+	// PlanAction runs start, cancel, clean, retry, approve, reject... on a
+	// plan (stage-scoped actions take stage).
+	PlanAction(id, action, stage, text string) (string, error)
+	PlanStates() []plan.State
 }
 
 // Questions is the optional surface for agent questions (`bc ask`).
 type Questions interface {
 	AnswerQuestion(id, text string) error
+	QuestionList() []ask.Question
 }
 
 // Channel is a remote front-end. Run blocks until ctx is cancelled.
