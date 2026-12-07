@@ -47,6 +47,10 @@ type Config struct {
 	// StuckMinutes: a working session with no hook events and no output for
 	// this long is reported stuck (0: default 10, negative: never).
 	StuckMinutes int `yaml:"stuck_minutes,omitempty" json:"stuck_minutes"`
+	// Telemetry: bc-launched claude sessions export OpenTelemetry to the
+	// daemon (authoritative cost/tokens, tool decisions, API errors).
+	// On by default.
+	Telemetry bool `yaml:"telemetry" json:"telemetry"`
 }
 
 // StuckAfter is StuckMinutes as a duration (0 when disabled).
@@ -64,7 +68,7 @@ func (c Config) StuckAfter() time.Duration {
 const DefaultPort = 7777
 
 func Default() Config {
-	return Config{Dashboard: Dashboard{Enabled: true, Port: DefaultPort, Bind: "127.0.0.1"}}
+	return Config{Dashboard: Dashboard{Enabled: true, Port: DefaultPort, Bind: "127.0.0.1"}, Telemetry: true}
 }
 
 // Path is the config file.

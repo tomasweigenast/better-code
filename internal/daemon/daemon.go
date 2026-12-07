@@ -52,6 +52,10 @@ type Daemon struct {
 	// Live is what each session is doing right now (hooks, status line,
 	// transcript, PTY activity).
 	Live *live.Tracker
+
+	otelOnce  sync.Once
+	otelAddr  string
+	claudeIDs sync.Map // Claude session id -> bc session id
 }
 
 // submitTries is how many extra Enters Send presses at most.
@@ -205,10 +209,11 @@ func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee i
 	id := newID()
 	var s *session.Session
 	var err error
+	env := otelEnv(os.Environ(), d.otelURL(), id)
 	if tee != nil {
-		s, err = session.Start(id, dir, cmd, nil, rows, cols, tee)
+		s, err = session.Start(id, dir, cmd, env, rows, cols, tee)
 	} else {
-		s, err = session.Start(id, dir, cmd, nil, rows, cols)
+		s, err = session.Start(id, dir, cmd, env, rows, cols)
 	}
 	if err != nil {
 		return nil, err

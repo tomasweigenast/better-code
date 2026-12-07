@@ -158,6 +158,10 @@ export function describe(e: BusEvent): FeedLine | null {
       const summary = str(input.command) || str(input.file_path) || str(input.url) || (Object.keys(input).length ? JSON.stringify(input) : "");
       return { tone: "ask", title: `Needs permission: ${str(p.tool_name) || "tool"}`, body: clip(summary) };
     }
+    case "bc.tool_decision": {
+      const d = str(p.decision) === "accept" ? "approved" : "rejected";
+      return { tone: "info", title: `${str(p.tool) || "Tool"} ${d} (${str(p.source) || "?"})` };
+    }
     case "PreCompact":
       return { tone: "info", title: "Compacting context" };
     case "bc.alert": {

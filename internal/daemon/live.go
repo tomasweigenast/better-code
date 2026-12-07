@@ -36,6 +36,7 @@ func (d *Daemon) applyLive(req ipc.Request) (json.RawMessage, bool) {
 		d.publishAlerts(d.Live.StatusLine(req.ID, req.Payload))
 		return nil, false
 	}
+	d.noteClaudeID(req.ID, req.Payload)
 	r := d.Live.Hook(req.ID, req.Event, req.Payload)
 	go d.Live.Tail(req.ID)
 	if liveOnly[req.Event] {

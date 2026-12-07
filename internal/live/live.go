@@ -52,6 +52,14 @@ type Diff struct {
 	Stat    string `json:"stat,omitempty"`
 }
 
+// ToolDecision is the last permission decision Claude reported (telemetry).
+type ToolDecision struct {
+	Tool     string    `json:"tool"`
+	Decision string    `json:"decision"` // accept | reject
+	Source   string    `json:"source"`   // config, user_temporary, user_permanent, user_reject...
+	At       time.Time `json:"at"`
+}
+
 // Session is the live view of one session.
 type Session struct {
 	State         State              `json:"state"`
@@ -67,6 +75,7 @@ type Session struct {
 	Diff          *Diff              `json:"diff,omitempty"`
 	LastEventAt   time.Time          `json:"last_event_at,omitzero"`
 	Error         string             `json:"error,omitempty"` // last API error / rate limit notice
+	Decision      *ToolDecision      `json:"decision,omitempty"`
 	Transcript    string             `json:"-"`
 	Dir           string             `json:"-"`
 }
@@ -89,6 +98,8 @@ type entry struct {
 	activityAt time.Time // last hook event or PTY output
 	output     uint64
 	warnedCtx  bool
+	otelCost   bool // cost comes from telemetry: the status line no longer overrides it
+	otelTokens bool
 	stuckSent  bool
 	permAt     time.Time // when the last PermissionRequest arrived
 	offset     int64     // transcript bytes consumed
@@ -307,7 +318,7 @@ func (t *Tracker) StatusLine(id string, payload []byte) []Alert {
 	} else if p.Model.ID != "" {
 		e.Model = p.Model.ID
 	}
-	if p.Cost.TotalCostUSD > 0 {
+	if p.Cost.TotalCostUSD > 0 && !e.otelCost {
 		e.Cost = p.Cost.TotalCostUSD
 	}
 	if p.TranscriptPath != "" {
@@ -320,7 +331,7 @@ func (t *Tracker) StatusLine(id string, payload []byte) []Alert {
 		case c.Current != nil && c.Size > 0:
 			e.Context = 100 * (c.Current.Input + c.Current.CacheCreate + c.Current.CacheRead) / c.Size
 		}
-		if c.TotalInput > 0 || c.TotalOutput > 0 {
+		if (c.TotalInput > 0 || c.TotalOutput > 0) && !e.otelTokens {
 			e.InputTokens, e.OutputTokens = c.TotalInput, c.TotalOutput
 		}
 	}
@@ -346,6 +357,60 @@ func (t *Tracker) SetCost(id string, usd float64) {
 	t.mu.Lock()
 	t.get(id).Cost = usd
 	t.mu.Unlock()
+}
+
+// AddCost applies telemetry cost: an increment, or the running total when
+// cumulative. From then on it is the authoritative cost.
+func (t *Tracker) AddCost(id string, usd float64, cumulative bool) {
+	t.mu.Lock()
+	e := t.get(id)
+	if cumulative {
+		e.Cost = usd
+	} else {
+		e.Cost += usd
+	}
+	e.otelCost = true
+	t.mu.Unlock()
+}
+
+// AddTokens is AddCost for input/output tokens.
+func (t *Tracker) AddTokens(id string, in, out int64, cumulative bool) {
+	t.mu.Lock()
+	e := t.get(id)
+	if cumulative {
+		if in > 0 {
+			e.InputTokens = in
+		}
+		if out > 0 {
+			e.OutputTokens = out
+		}
+	} else {
+		e.InputTokens += in
+		e.OutputTokens += out
+	}
+	e.otelTokens = true
+	t.mu.Unlock()
+}
+
+// SetDecision records the last tool permission decision.
+func (t *Tracker) SetDecision(id string, d ToolDecision) {
+	t.mu.Lock()
+	if d.At.IsZero() {
+		d.At = t.now()
+	}
+	t.get(id).Decision = &d
+	t.mu.Unlock()
+}
+
+// APIError records an API error and reports whether it is new (the session
+// had none since its last prompt), i.e. worth telling the user about.
+func (t *Tracker) APIError(id, msg string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.get(id)
+	fresh := e.Error == ""
+	e.Error = msg
+	return fresh
 }
 
 // SetDiff records a session's diff summary.

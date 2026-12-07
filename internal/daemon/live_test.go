@@ -3,6 +3,7 @@ package daemon
 import (
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,74 @@ func TestPlanSummary(t *testing.T) {
 	for _, want := range []string{"p1 — Demo", "2 stages", "took 5m0s", "cost $1.50", "3k tokens", "retried: b (2)"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("%q lacks %q", got, want)
+		}
+	}
+}
+
+func TestOTelEnv(t *testing.T) {
+	env := otelEnv([]string{"PATH=/bin"}, "http://127.0.0.1:1234", "abc")
+	joined := strings.Join(env, "\n")
+	for _, w := range []string{"CLAUDE_CODE_ENABLE_TELEMETRY=1", "OTEL_EXPORTER_OTLP_PROTOCOL=http/json",
+		"OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:1234", "OTEL_RESOURCE_ATTRIBUTES=bc.session_id=abc"} {
+		if !strings.Contains(joined, w) {
+			t.Fatalf("missing %s in %s", w, joined)
+		}
+	}
+	if otelEnv([]string{"OTEL_METRICS_EXPORTER=console"}, "http://x", "abc") != nil {
+		t.Fatal("overrode the user's OTEL settings")
+	}
+	if otelEnv(nil, "", "abc") != nil {
+		t.Fatal("env without a receiver")
+	}
+}
+
+func TestOTelFeedsLive(t *testing.T) {
+	t.Setenv("BC_HOME", t.TempDir())
+	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	u := d.otelURL()
+	if u == "" {
+		t.Fatal("no receiver")
+	}
+	id, err := d.NewSession(t.TempDir(), []string{"cat"}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Kill(id)
+	ch, cancel := d.Subscribe()
+	defer cancel()
+	// Claude's session id is learned from a hook payload.
+	d.onHook(ipc.Request{ID: id, Event: "SessionStart", Payload: []byte(`{"session_id":"claude-9"}`)})
+	<-ch
+	post := func(path, body string) {
+		resp, err := http.Post(u+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	post("/v1/metrics", `{"resourceMetrics":[{"resource":{"attributes":[{"key":"bc.session_id","value":{"stringValue":"`+id+`"}}]},"scopeMetrics":[{"metrics":[
+{"name":"claude_code.cost.usage","sum":{"aggregationTemporality":1,"dataPoints":[{"asDouble":0.5}]}},
+{"name":"claude_code.token.usage","sum":{"aggregationTemporality":1,"dataPoints":[{"asInt":"10","attributes":[{"key":"type","value":{"stringValue":"input"}}]}]}}]}]}]}`)
+	post("/v1/logs", `{"resourceLogs":[{"resource":{"attributes":[]},"scopeLogs":[{"logRecords":[
+{"body":{"stringValue":"claude_code.tool_decision"},"attributes":[{"key":"session.id","value":{"stringValue":"claude-9"}},{"key":"tool_name","value":{"stringValue":"Bash"}},{"key":"decision","value":{"stringValue":"reject"}},{"key":"source","value":{"stringValue":"user_reject"}}]},
+{"body":{"stringValue":"claude_code.api_error"},"attributes":[{"key":"session.id","value":{"stringValue":"claude-9"}},{"key":"error","value":{"stringValue":"overloaded"}}]}]}]}]}`)
+	ls := d.LiveStates()[id]
+	if ls.Cost != 0.5 || ls.InputTokens != 10 {
+		t.Fatalf("%+v", ls)
+	}
+	if ls.Decision == nil || ls.Decision.Tool != "Bash" || ls.Decision.Source != "user_reject" || ls.Error == "" {
+		t.Fatalf("%+v", ls)
+	}
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		select {
+		case e := <-ch:
+			seen[e.Name] = true
+			if e.Name == "Notification" && !strings.Contains(string(e.Payload), `"bc_api_error":true`) {
+				t.Fatal(string(e.Payload))
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("events %v", seen)
 		}
 	}
 }

@@ -54,3 +54,17 @@ func TestURL(t *testing.T) {
 		t.Fatal(u)
 	}
 }
+
+func TestTelemetryDefaultOnAndDisable(t *testing.T) {
+	if !Default().Telemetry {
+		t.Fatal("telemetry should default on")
+	}
+	cfg, err := Parse([]byte("telemetry: false\n"))
+	if err != nil || cfg.Telemetry {
+		t.Fatalf("%v %+v", err, cfg)
+	}
+	cfg, err = Parse([]byte("editor: zed\n"))
+	if err != nil || !cfg.Telemetry {
+		t.Fatalf("%v %+v", err, cfg)
+	}
+}
