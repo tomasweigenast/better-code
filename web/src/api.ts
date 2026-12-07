@@ -55,4 +55,5 @@ export const api = {
   kill: (id: string) => post(`/api/sessions/${id}/kill`),
   workflow: (id: string, action: string, text = "") => post(`/api/sessions/${id}/workflow`, { action, text }),
   plan: (id: string, action: string, stage = "", text = "") => post(`/api/plans/${id}/${action}`, { stage, text }),
+  answer: (id: string, text: string) => post(`/api/questions/${id}/answer`, { text }),
 };

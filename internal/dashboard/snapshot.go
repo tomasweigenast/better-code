@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
@@ -50,6 +51,9 @@ type Agent struct {
 	Answer string    `json:"answer,omitempty"`
 	Error  string    `json:"error,omitempty"`
 	Ended  time.Time `json:"ended,omitzero"`
+	// Question is a pending `bc ask` from this agent.
+	Question   string `json:"question,omitempty"`
+	QuestionID string `json:"question_id,omitempty"`
 }
 
 // StageView is a plan stage for the pipeline view.
@@ -92,6 +96,9 @@ type Project struct {
 	Active bool       `json:"active"`
 	Agents []Agent    `json:"agents"`
 	Plans  []PlanView `json:"plans"`
+	// Questions are pending `bc ask` questions not tied to a plan stage
+	// (plan questions show on their stage).
+	Questions []ask.Question `json:"questions"`
 }
 
 // Snapshot is the whole dashboard state.
@@ -135,12 +142,12 @@ func gitRoot(dir string) string {
 }
 
 // build groups sessions, plans and workflow states by project.
-func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64, delegations []delegation.Info) Snapshot {
+func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.State, root func(string) string, headlessOut func(plan, stage string) uint64, delegations []delegation.Info, questions []ask.Question) Snapshot {
 	projects := map[string]*Project{}
 	get := func(r string) *Project {
 		p, ok := projects[r]
 		if !ok {
-			p = &Project{Root: r, Name: filepath.Base(r), Agents: []Agent{}, Plans: []PlanView{}}
+			p = &Project{Root: r, Name: filepath.Base(r), Agents: []Agent{}, Plans: []PlanView{}, Questions: []ask.Question{}}
 			projects[r] = p
 		}
 		return p
@@ -233,6 +240,31 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		p := get(ref.plan.Project)
 		p.Agents = append(p.Agents, a)
 		p.Active = p.Active || a.Running
+	}
+	// Questions: on their agent (session, or plan stage), and the ones not
+	// tied to a stage listed on their project.
+	for _, q := range questions {
+		for _, p := range projects {
+			for i := range p.Agents {
+				a := &p.Agents[i]
+				if a.Question != "" {
+					continue
+				}
+				if (q.Plan != "" && a.Plan == q.Plan && a.Stage == q.Stage) || (q.Plan == "" && q.Session != "" && a.ID == q.Session) {
+					a.Question, a.QuestionID = q.Text, q.ID
+				}
+			}
+		}
+		if q.Plan != "" {
+			continue
+		}
+		r, ok := sessionRoot[q.Session]
+		if !ok {
+			r = root(q.Dir)
+		}
+		p := get(r)
+		p.Questions = append(p.Questions, q)
+		p.Active = true
 	}
 	snap := Snapshot{Time: time.Now(), Projects: make([]Project, 0, len(projects))}
 	for _, p := range projects {

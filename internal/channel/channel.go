@@ -39,6 +39,11 @@ type Plans interface {
 	PlanAnswer(id, stage, text string) error
 }
 
+// Questions is the optional surface for agent questions (`bc ask`).
+type Questions interface {
+	AnswerQuestion(id, text string) error
+}
+
 // Channel is a remote front-end. Run blocks until ctx is cancelled.
 type Channel interface {
 	Name() string

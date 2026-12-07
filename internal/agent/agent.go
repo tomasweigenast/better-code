@@ -41,7 +41,7 @@ var Roles = map[string]Role{
 	"implement": {Name: "implement", Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch"}, readOnly...)},
 	"explore":   {Name: "explore", Model: "sonnet", Effort: "low", Allowed: readOnly},
 	// Plan internals: resolving dependency-merge conflicts and committing headless stages.
-	"merge":  {Name: "merge", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash(git add:*)", "Bash(git checkout --ours:*)", "Bash(git checkout --theirs:*)", "Bash(git rm:*)"}, readOnly...)},
+	"merge":  {Name: "merge", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash(git add:*)", "Bash(git checkout --ours:*)", "Bash(git checkout --theirs:*)", "Bash(git rm:*)", "Bash(bc ask:*)"}, readOnly...)},
 	"commit": {Name: "commit", Internal: true, Model: "haiku", Effort: "low", Allowed: append(append([]string{}, gitTools...), readOnly...)},
 }
 
@@ -92,8 +92,9 @@ func (c Claude) Args(r Request) []string {
 	}
 	args := []string{"-p", "--output-format", "text", "--no-session-persistence",
 		"--append-system-prompt", r.Role.Prompt(),
-		// a delegated agent must not spawn further agents
-		"--disallowedTools", "Agent"}
+		// a delegated agent must not spawn further agents, and asks through
+		// bc ask (nobody answers AskUserQuestion in -p mode)
+		"--disallowedTools", "Agent,AskUserQuestion"}
 	if model != "" {
 		args = append(args, "--model", model)
 	}

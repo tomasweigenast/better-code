@@ -34,6 +34,11 @@ const (
 	// OpDelegate reports a `bc delegate` run (Event bc.delegate or
 	// bc.delegate.output, ID the parent session, Payload the notice).
 	OpDelegate = "delegate"
+	// OpAsk serves agent questions: Action ask (Text, ID = asking session,
+	// Dir = its cwd, Stage = delegate role; returns the question ID), wait
+	// (blocks until question ID is answered; Message = answer), answer
+	// (ID, Text) and ls.
+	OpAsk = "ask"
 )
 
 type Request struct {

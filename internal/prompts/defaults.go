@@ -90,24 +90,31 @@ func init() {
 	add("plan.merge_conflict", "Brief of the agent that resolves a conflict while merging a stage's dependencies.",
 		"Estás preparando la etapa {{.Stage}} de un plan. Al mergear la branch {{.Branch}} en este directorio hubo conflictos en:\n\n{{.Files}}\n\n"+
 			"Resolvé los conflictos editando esos archivos: quitá los marcadores <<<<<<< ======= >>>>>>> y combiná ambos lados "+
-			"respetando la intención de cada uno. No asumas nada. Si no está claro cómo combinar algo (por ejemplo, los dos lados "+
-			"cambian la misma lógica de formas incompatibles), no lo inventes: dejá ese archivo como está y terminá con una línea\n"+
-			"PREGUNTA: <tu pregunta concreta para el usuario>\n"+
+			"respetando la intención de cada uno. No asumas nada: si no está claro cómo combinar algo (por ejemplo, los dos lados "+
+			"cambian la misma lógica de formas incompatibles), preguntale al usuario y seguí con su respuesta.\n"+
 			"Archivos binarios o generados (cachés de compilación como __pycache__/*.pyc, builds, lockfiles regenerables) no se editan: "+
 			"quedate con un lado (`git checkout --ours <archivo>` o `git checkout --theirs <archivo>`) o, si es un artefacto que no "+
-			"debería estar versionado, sacalo con `git rm <archivo>`; esos casos no necesitan preguntar.\n"+
-			"Solo podés editar archivos y usar esos comandos de git: corrés sin nadie que apruebe permisos, así que cualquier otro "+
-			"comando se rechaza. Nunca le pidas al usuario que apruebe un comando: preguntale solo cómo combinar el contenido.\n"+
-			"Si resolviste todo, terminá con una línea que diga exactamente RESUELTO. No hagas commit, no abortes el merge."+
+			"debería estar versionado, sacalo con `git rm <archivo>`.\n"+
+			"No hagas commit ni abortes el merge: cuando termines, bc verifica que no queden conflictos y commitea."+
+			"{{if .Ask}}\n\n{{.Ask}}{{end}}"+
 			"{{if .Prompt}}\n\nPara contexto, el prompt de la etapa {{.Stage}} es:\n{{.Prompt}}{{end}}"+
-			"{{if .History}}\n\nPreguntas anteriores y respuestas del usuario:\n{{.History}}{{end}}"+
 			"{{if .Remaining}}\n\nEn el intento anterior quedaron sin resolver: {{.Remaining}}{{end}}",
-		"Stage", "Branch", "Files", "Prompt", "History", "Remaining")
+		"Stage", "Branch", "Files", "Prompt", "Remaining", "Ask")
+	add("agent.ask", "Appended to every agent bc runs unattended (plan stages, merge resolver): how to ask the user.",
+		"Cómo hablar con el usuario: corrés sin nadie mirando tu terminal. Si necesitás una decisión del usuario, o un comando "+
+			"que no podés ejecutar por permisos, preguntá con `bc ask \"<pregunta concreta>\"` (por Bash, con timeout de 600000 ms): "+
+			"espera la respuesta del usuario y la imprime. Si sale con código 3 todavía no hay respuesta: volvé a esperar con "+
+			"`bc ask --wait <id>` (el id está en su salida). Nunca uses otra herramienta para preguntar ni termines con una "+
+			"pregunta en el texto: nadie la va a leer.")
 
 	// Hooks.
 	add("hooks.deny_agent", "Reason shown to Claude when a native subagent is blocked (forced delegation).",
 		"Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief \"...\" "+
 			"(roles: review, tests, explore, read, analyze). It blocks and prints the result. See the bc-delegate skill.")
+	add("hooks.deny_ask", "Reason shown to Claude when AskUserQuestion is blocked in a bc session (questions go through bc ask).",
+		"En las sesiones de better-code el usuario no necesariamente está mirando esta terminal: preguntá con "+
+			"`bc ask \"<pregunta concreta>\"` por Bash (timeout 600000 ms). Le llega por el dashboard y Telegram, espera la "+
+			"respuesta y la imprime; si sale con código 3, seguí esperando con `bc ask --wait <id>`. Ver la skill bc-ask.")
 	add("hooks.read_guard", "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
 		"Archivo grande ({{.File}}, más de {{.MinLines}} líneas). No lo leas entero: usá Read con offset/limit, "+
 			"`rg -n -C 3 <patrón> <archivo>` o `sed -n 'A,Bp'`. Si necesitás entenderlo completo, delegá: "+

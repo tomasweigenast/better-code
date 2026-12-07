@@ -36,6 +36,13 @@ func (e Entry) group() map[string]any {
 // SubagentTool is the name of Claude Code's native subagent tool.
 const SubagentTool = "Agent"
 
+// AskTool is Claude Code's tool to ask the user; bc sessions use bc ask instead.
+const AskTool = "AskUserQuestion"
+
+// DenyAsk is the PreToolUse decision that blocks AskUserQuestion and points
+// Claude at bc ask (reason: prompt "hooks.deny_ask").
+func DenyAsk() string { return Deny(prompts.Render("hooks.deny_ask", nil)) }
+
 // DenyNativeAgent is the PreToolUse decision that blocks a native subagent and
 // points Claude at bc delegate (reason: prompt "hooks.deny_agent").
 func DenyNativeAgent() string { return Deny(prompts.Render("hooks.deny_agent", nil)) }
@@ -59,6 +66,8 @@ func Settings(bcPath string) map[string]any {
 	es := append(EventEntries(bcPath),
 		// Only bc-managed sessions deny native subagents, so this is not part of Install.
 		Entry{Event: "PreToolUse", Matcher: SubagentTool, Command: Command(bcPath, "PreToolUse")},
+		// Questions go through bc ask, so they reach the dashboard and Telegram.
+		Entry{Event: "PreToolUse", Matcher: AskTool, Command: Command(bcPath, "PreToolUse")},
 		ReadGuardEntry(bcPath))
 	h := map[string]any{}
 	for _, e := range es {

@@ -1,3 +1,4 @@
+import { QuestionBox } from "./QuestionBox";
 import { useState } from "react";
 import { api } from "../api";
 import type { Agent, PlanView, StageView } from "../types";
@@ -73,7 +74,7 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
       </div>
       {err && <p className="error">{err}</p>}
       {plan.stages.filter((s) => s.question).map((s) => (
-        <Question key={s.id} stage={s} onAnswer={(text) => act("answer", s.id, text)} />
+        <QuestionBox key={s.id} who={s.title || s.id} question={s.question ?? ""} onAnswer={(text) => act("answer", s.id, text)} />
       ))}
       <div className="graph-scroll">
         <div className="graph" style={{ width, height }}>
@@ -118,32 +119,6 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
             );
           })}
         </div>
-      </div>
-    </div>
-  );
-}
-
-// Question is a stage waiting for the user's answer (merge conflict resolver).
-function Question({ stage, onAnswer }: { stage: StageView; onAnswer: (text: string) => Promise<void> }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const send = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    await onAnswer(text.trim());
-    setBusy(false);
-    setText("");
-  };
-  return (
-    <div className="decide question">
-      <p><strong>{stage.title || stage.id}</strong> needs your answer to merge its dependencies:</p>
-      <p className="question-text">{stage.question}</p>
-      <div className="composer">
-        <textarea value={text} placeholder="Your answer" onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); }} aria-label={`Answer for ${stage.id}`} />
-      </div>
-      <div className="set-actions">
-        <button className="btn primary" disabled={!text.trim() || busy} onClick={send}>Send answer</button>
       </div>
     </div>
   );

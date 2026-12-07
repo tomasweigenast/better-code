@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/prompts"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -82,7 +82,6 @@ type stageRun struct {
 	booted   chan struct{}
 	boot     sync.Once
 	decide   chan decision // headless approvals
-	answer   chan string   // answers to Question (merge conflicts)
 }
 
 // Engine schedules and runs plans.
@@ -97,6 +96,9 @@ type Engine struct {
 	// before telling the user it may be stuck (e.g. trust dialog).
 	BootTimeout time.Duration
 
+	// Questions holds what stage agents ask the user with `bc ask`.
+	Questions *ask.Registry
+
 	mu        sync.Mutex
 	plans     map[string]*State
 	runs      map[string]*stageRun // plan/stage
@@ -105,10 +107,12 @@ type Engine struct {
 }
 
 func NewEngine(host Host, wf Workflow, delegate workflow.DelegateFunc, store workflow.Store, log *slog.Logger) *Engine {
-	return &Engine{host: host, wf: wf, delegate: delegate, store: store, log: log,
-		BootTimeout: 45 * time.Second,
-		plans:       map[string]*State{}, runs: map[string]*stageRun{}, bySession: map[string]*stageRun{},
+	e := &Engine{host: host, wf: wf, delegate: delegate, store: store, log: log,
+		BootTimeout: 45 * time.Second, Questions: ask.New(),
+		plans: map[string]*State{}, runs: map[string]*stageRun{}, bySession: map[string]*stageRun{},
 		ctx: context.Background()}
+	e.Questions.OnChange = e.QuestionChanged
+	return e
 }
 
 func key(plan, stage string) string { return plan + "/" + stage }
@@ -281,7 +285,7 @@ func (e *Engine) schedule(s *State) {
 	for _, id := range ready {
 		s.Begin(id)
 		ctx, cancel := context.WithCancel(e.ctx)
-		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), decide: make(chan decision, 1), answer: make(chan string, 1)}
+		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), decide: make(chan decision, 1)}
 		e.runs[key(s.ID, id)] = r
 		runs = append(runs, r)
 		go e.runStage(ctx, r)
@@ -311,6 +315,8 @@ func (e *Engine) runStage(ctx context.Context, r *stageRun) {
 	if ctx.Err() != nil && err != nil {
 		err = errCancelled
 	}
+	// Nobody is left to read an answer.
+	e.Questions.Cancel(func(q ask.Question) bool { return q.Plan == s.ID && q.Stage == r.stage })
 	e.mu.Lock()
 	delete(e.runs, key(s.ID, r.stage))
 	if r.session != "" {
@@ -417,25 +423,14 @@ func (e *Engine) prepare(ctx context.Context, r *stageRun, st Stage, wt string, 
 // MaxResolveAttempts bounds the resolver runs that end with conflicts left.
 const MaxResolveAttempts = 3
 
-var questionRe = regexp.MustCompile(`(?m)^[\s>*_-]*\**PREGUNTA\**:?\**\s*(.+?)\s*$`)
-
-// parseQuestion returns the last "PREGUNTA: ..." line of an answer.
-func parseQuestion(ans string) string {
-	ms := questionRe.FindAllStringSubmatch(ans, -1)
-	if len(ms) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(ms[len(ms)-1][1])
-}
-
 // resolveConflict runs the merge role until the merge in progress at wt has no
-// conflicts, asking the user whenever the agent has a question, then commits it.
+// conflicts, then commits it. The agent asks the user with `bc ask` when the
+// right merge is unclear; bc itself checks whether conflicts remain.
 func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt, branch string, files []string, out io.Writer) error {
 	s := r.plan
-	var history []string
 	remaining := ""
 	e.publish(s, st.ID, fmt.Sprintf("🔀 conflicto al mergear %s (%s): lo resuelve un agente", branch, strings.Join(files, ", ")))
-	for attempt := 1; ; {
+	for attempt := 1; ; attempt++ {
 		if ctx.Err() != nil {
 			return errCancelled
 		}
@@ -443,23 +438,15 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 		fmt.Fprintf(out, "\n[bc] ── conflicto al mergear %s: %s ──\n", branch, strings.Join(files, ", "))
 		brief := prompts.Render("plan.merge_conflict", map[string]any{
 			"Stage": st.ID, "Branch": branch, "Files": "- " + strings.Join(files, "\n- "), "Prompt": st.Prompt,
-			"History": strings.Join(history, "\n\n"), "Remaining": remaining,
+			"Remaining": remaining, "Ask": prompts.Render("agent.ask", nil),
 		})
-		ans, err := e.delegate(ctx, workflow.Delegation{Role: "merge", Brief: brief, Dir: wt, Project: s.Project,
+		_, err := e.delegate(ctx, workflow.Delegation{Role: "merge", Brief: brief, Dir: wt, Project: s.Project,
 			Agent: s.Plan.ConflictAgent, Out: out})
 		if ctx.Err() != nil {
 			return errCancelled
 		}
 		if err != nil {
 			return fmt.Errorf("resolviendo el conflicto con %s: %w", branch, err)
-		}
-		if q := parseQuestion(ans); q != "" {
-			a, err := e.ask(ctx, r, q, out)
-			if err != nil {
-				return err
-			}
-			history = append(history, "Pregunta: "+q+"\nRespuesta: "+a)
-			continue
 		}
 		left := WithMarkers(wt, files)
 		if len(left) == 0 {
@@ -473,59 +460,71 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 		if attempt >= MaxResolveAttempts {
 			return fmt.Errorf("quedaron conflictos sin resolver al mergear %s en %s tras %d intentos", branch, strings.Join(left, ", "), attempt)
 		}
-		attempt++
 		remaining = strings.Join(left, ", ")
 	}
 }
 
-// ask publishes question for the user and waits for Answer.
-func (e *Engine) ask(ctx context.Context, r *stageRun, q string, out io.Writer) (string, error) {
-	s := r.plan
+// stagePrompt is what a stage agent receives: its task plus how to ask the
+// user (`bc ask`), since nobody watches it.
+func stagePrompt(st Stage) string {
+	return st.Prompt + "\n\n---\n" + prompts.Render("agent.ask", nil)
+}
+
+// StageAt finds the running stage an asking agent belongs to: by its session
+// id, or by its working directory being inside the stage's worktree.
+func (e *Engine) StageAt(dir, session string) (planID, stage, project string, ok bool) {
 	e.mu.Lock()
-	s.Stages[r.stage].Question = q
-	e.mu.Unlock()
-	e.setPhase(r, "merge_question")
-	fmt.Fprintf(out, "\n[bc] pregunta para el usuario: %s\n", q)
-	e.publish(s, r.stage, fmt.Sprintf("❓ %s\n\nRespondé con: bc plan answer %s %s <respuesta>", q, s.ID, r.stage))
-	defer func() {
-		e.mu.Lock()
-		s.Stages[r.stage].Question = ""
-		_ = s.Save()
+	defer e.mu.Unlock()
+	if r := e.bySession[session]; session != "" && r != nil {
+		return r.plan.ID, r.stage, r.plan.Project, true
+	}
+	if dir == "" {
+		return "", "", "", false
+	}
+	for _, r := range e.runs {
+		wt := e.worktree(r.plan, r.stage)
+		if dir == wt || strings.HasPrefix(dir, wt+string(filepath.Separator)) {
+			return r.plan.ID, r.stage, r.plan.Project, true
+		}
+	}
+	return "", "", "", false
+}
+
+// QuestionChanged mirrors a stage's pending question into the plan state
+// (status, dashboard) and tells the user.
+func (e *Engine) QuestionChanged(q ask.Question) {
+	if q.Plan == "" {
+		return
+	}
+	e.mu.Lock()
+	s := e.plans[q.Plan]
+	if s == nil || s.Stages[q.Stage] == nil {
 		e.mu.Unlock()
-	}()
-	select {
-	case a := <-r.answer:
-		fmt.Fprintf(out, "[bc] respuesta: %s\n", a)
-		return a, nil
-	case <-ctx.Done():
-		return "", errCancelled
+		return
+	}
+	ss := s.Stages[q.Stage]
+	if q.Pending() {
+		ss.Question = q.Text
+	} else if ss.Question == q.Text {
+		ss.Question = ""
+	}
+	_ = s.Save()
+	e.mu.Unlock()
+	if q.Pending() {
+		e.publish(s, q.Stage, fmt.Sprintf("❓ %s\n\nRespondé con: bc answer %s <respuesta>", q.Text, q.ID))
+	} else {
+		e.event(s, q.Stage, "")
 	}
 }
 
 // Answer replies to a stage's pending question.
 func (e *Engine) Answer(planID, stage, text string) error {
-	if strings.TrimSpace(text) == "" {
-		return errors.New("empty answer")
-	}
-	e.mu.Lock()
-	r := e.runs[key(planID, stage)]
-	q := ""
-	if r != nil {
-		q = r.plan.Stages[stage].Question
-	}
-	e.mu.Unlock()
-	if r == nil {
-		return fmt.Errorf("stage %s/%s is not running", planID, stage)
-	}
-	if q == "" {
+	q, ok := e.Questions.Find(func(q ask.Question) bool { return q.Plan == planID && q.Stage == stage })
+	if !ok {
 		return fmt.Errorf("stage %s/%s has no pending question", planID, stage)
 	}
-	select {
-	case r.answer <- text:
-		return nil
-	default:
-		return fmt.Errorf("stage %s/%s already has a pending answer", planID, stage)
-	}
+	_, err := e.Questions.Answer(q.ID, text)
+	return err
 }
 
 // commitStage commits an approved stage. bc commits the planned commit
@@ -608,7 +607,7 @@ wait:
 		}
 	}
 	e.setPhase(r, "running")
-	if err := e.wf.Begin(id, st.Prompt); err != nil {
+	if err := e.wf.Begin(id, stagePrompt(st)); err != nil {
 		return err
 	}
 	select {
@@ -646,7 +645,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 		m.Begin("")
 		acts = m.Stop(prompts.Render("plan.checkpoint", map[string]any{"Stage": st.ID, "Deps": strings.Join(st.DependsOn, ", "), "Base": s.Base}))
 	} else {
-		acts = m.Begin(st.Prompt)
+		acts = m.Begin(stagePrompt(st))
 	}
 	first := st.Kind != KindCheckpoint
 	for {

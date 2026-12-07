@@ -1,3 +1,4 @@
+import { QuestionBox } from "./QuestionBox";
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -163,7 +164,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     <section className="console" aria-label={`Agent ${agent.id}`}>
       <header className="console-head">
         <div className="console-title">
-          <span className={`badge s-${st}`}>{stateLabel[st]}</span>
+          <span className={`badge s-${st}`}>{agent.question ? "Needs your answer" : stateLabel[st]}</span>
           <h2 title={(agent.command ?? []).join(" ")}>{agentName(agent)}</h2>
           <p className="muted">
             {agentRole(agent)}{agent.workflow || agent.phase ? `, ${humanize(agent.workflow || agent.phase)}` : ""}
@@ -181,7 +182,11 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </div>
       )}
 
-      {waiting && (
+      {agent.question && agent.question_id && (
+        <QuestionBox who={agentName(agent)} question={agent.question} onAnswer={(t) => api.answer(agent.question_id!, t)} />
+      )}
+
+      {waiting && !agent.question && (
         <div className="decide">
           <p>This agent finished its checks and is waiting for your decision. Feedback in the box below goes along with a rejection.</p>
           <div className="row">

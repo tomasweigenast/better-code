@@ -110,11 +110,19 @@ func Status(root, name string) string {
 }
 
 // Update replaces every Outdated skill under root with the current version
-// and returns the updated names. Missing and edited skills are left alone.
+// and, when root already has bc skills, installs the ones added since. It
+// returns the names it wrote. Edited skills are left alone, and a root with
+// no bc skill gets nothing.
 func Update(root string) ([]string, error) {
+	st := map[string]string{}
+	has := false
+	for _, n := range Names() {
+		st[n] = Status(root, n)
+		has = has || st[n] != Missing
+	}
 	var out []string
 	for _, n := range Names() {
-		if Status(root, n) != Outdated {
+		if st[n] != Outdated && (st[n] != Missing || !has) {
 			continue
 		}
 		if _, err := Install(root, n); err != nil {

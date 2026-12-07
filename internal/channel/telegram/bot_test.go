@@ -172,3 +172,19 @@ func TestRenderWorkflowNotice(t *testing.T) {
 		t.Fatal("informational notices have no buttons")
 	}
 }
+
+func TestRenderAsk(t *testing.T) {
+	ev := events.Event{SessionID: "s1", Name: askEvent,
+		Payload: []byte(`{"action":"asked","question":{"id":"q3","text":"¿A o B?"}}`)}
+	text, _ := render(ev)
+	if !strings.Contains(text, "¿A o B?") || !strings.Contains(text, "/answer q3") {
+		t.Fatal(text)
+	}
+	ev.Payload = []byte(`{"action":"asked","question":{"id":"q4","plan":"p","text":"x"}}`)
+	if text, _ := render(ev); text != "" {
+		t.Fatal("plan questions come as plan notices:", text)
+	}
+	if !isQuestionID("q12") || isQuestionID("calc-ops") || isQuestionID("q") {
+		t.Fatal("isQuestionID")
+	}
+}

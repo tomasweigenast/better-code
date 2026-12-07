@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
@@ -41,6 +42,8 @@ type Backend interface {
 	AttachDelegation(id string) (backlog []byte, out <-chan []byte, cancel func(), err error)
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
+	QuestionList() []ask.Question
+	AnswerQuestion(id, text string) error
 	Settings
 }
 
@@ -101,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/kill", s.kill)
 	mux.HandleFunc("POST /api/sessions/{id}/workflow", s.workflow)
 	mux.HandleFunc("POST /api/plans/{id}/{action}", s.planAction)
+	mux.HandleFunc("POST /api/questions/{id}/answer", s.answerQuestion)
 	s.settingsRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpError(w, http.StatusNotFound, "not found") })
 	mux.Handle("/", static())
@@ -166,7 +170,7 @@ func reply(w http.ResponseWriter, msg string, err error) {
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList()))
+	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList(), s.b.QuestionList()))
 }
 
 // countOutput tallies headless stage output so their activity can be drawn.
@@ -279,6 +283,17 @@ func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := s.b.WorkflowAction(r.PathValue("id"), req.Action, req.Text)
 	reply(w, msg, err)
+}
+
+func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, "respuesta enviada", s.b.AnswerQuestion(r.PathValue("id"), req.Text))
 }
 
 func (s *Server) planAction(w http.ResponseWriter, r *http.Request) {

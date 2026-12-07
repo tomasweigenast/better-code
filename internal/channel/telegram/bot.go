@@ -136,7 +136,10 @@ func (b *Bot) mirror(ctx context.Context, ctl channel.Control) {
 
 // render turns a hook event into a message, or "" to skip it.
 func render(e events.Event) (string, [][]button) {
-	tag := "[" + e.SessionID + "] "
+	tag := ""
+	if e.SessionID != "" {
+		tag = "[" + e.SessionID + "] "
+	}
 	switch e.Name {
 	case "Stop":
 		msg := e.Field("last_assistant_message")
@@ -177,6 +180,18 @@ func render(e events.Event) (string, [][]button) {
 			label += "/" + n.Stage
 		}
 		return label + "] " + n.Text, nil
+	case askEvent:
+		var n struct {
+			Action   string `json:"action"`
+			Question struct {
+				ID, Plan, Text string
+			} `json:"question"`
+		}
+		// Plan questions already arrive as plan notices.
+		if json.Unmarshal(e.Payload, &n) != nil || n.Action != "asked" || n.Question.Plan != "" {
+			return "", nil
+		}
+		return tag + "❓ " + n.Question.Text + "\n\nRespondé con: /answer " + n.Question.ID + " <respuesta>", nil
 	case "SessionStart":
 		return tag + "▶️ sesión iniciada", nil
 	case "SessionEnd":
@@ -274,7 +289,7 @@ const help = `/sessions — listar sesiones
 /reject <feedback> — rechazar y mandar feedback a Claude
 /wf — estado del workflow
 /plan [id] — planes multi-etapa (sin id: lista)
-/answer <plan> <etapa> <texto> — responder la pregunta de una etapa (conflictos de merge)
+/answer <id> <texto> — responder la pregunta de un agente (bc ask); también /answer <plan> <etapa> <texto>
 /status — estado de la sesión activa
 /diff — git diff --stat en su directorio
 /stop — Esc (interrumpir)
@@ -339,13 +354,23 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 		}
 		return st
 	case "answer":
+		f := strings.SplitN(arg, " ", 3)
+		if len(f) >= 2 && isQuestionID(f[0]) {
+			qs, ok := ctl.(channel.Questions)
+			if !ok {
+				return "preguntas no disponibles"
+			}
+			if err := qs.AnswerQuestion(f[0], strings.TrimSpace(strings.TrimPrefix(arg, f[0]))); err != nil {
+				return "⚠️ " + err.Error()
+			}
+			return "respuesta enviada"
+		}
 		pl, ok := ctl.(channel.Plans)
 		if !ok {
 			return "planes no disponibles"
 		}
-		f := strings.SplitN(arg, " ", 3)
 		if len(f) < 3 || strings.TrimSpace(f[2]) == "" {
-			return "uso: /answer <plan> <etapa> <texto>"
+			return "uso: /answer <id> <texto>  o  /answer <plan> <etapa> <texto>"
 		}
 		if err := pl.PlanAnswer(f[0], f[1], strings.TrimSpace(f[2])); err != nil {
 			return "⚠️ " + err.Error()
@@ -460,4 +485,20 @@ func (b *Bot) send(ctl channel.Control, chat int64, text string) string {
 		return err.Error()
 	}
 	return ""
+}
+
+// askEvent is daemon.AskEvent (not imported: the daemon imports channels).
+const askEvent = "bc.ask"
+
+// isQuestionID reports whether s looks like a bc ask question id (q12).
+func isQuestionID(s string) bool {
+	if len(s) < 2 || s[0] != 'q' {
+		return false
+	}
+	for _, r := range s[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
@@ -302,7 +303,7 @@ stages:
 	}
 	ev("SessionStart", `{"source":"startup"}`)
 	waitFor(t, "prompt", func() bool { return len(h.Sent(id)) == 1 })
-	if h.Sent(id)[0] != "implementá A" {
+	if got := h.Sent(id)[0]; !strings.HasPrefix(got, "implementá A\n") || !strings.Contains(got, "bc ask") {
 		t.Fatal(h.Sent(id))
 	}
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o644)
@@ -354,7 +355,7 @@ stages:
 // conflictDelegate makes stages A and B write different content to the same
 // file, so C (depending on both) conflicts. The resolver asks once, then
 // resolves using the answer.
-func conflictDelegate(briefs *[]string, mu *sync.Mutex) workflow.DelegateFunc {
+func conflictDelegate(briefs *[]string, mu *sync.Mutex, eng func() *Engine) workflow.DelegateFunc {
 	return func(ctx context.Context, d workflow.Delegation) (string, error) {
 		switch d.Role {
 		case "implement":
@@ -366,12 +367,22 @@ func conflictDelegate(briefs *[]string, mu *sync.Mutex) workflow.DelegateFunc {
 		case "merge":
 			mu.Lock()
 			*briefs = append(*briefs, d.Brief)
-			n := len(*briefs)
 			mu.Unlock()
-			if n == 1 {
-				return "No sé qué orden usar.\nPREGUNTA: ¿a antes que b?", nil
+			// What `bc ask` does from inside the run: ask, block, read the answer.
+			e := eng()
+			plan, stage, _, ok := e.StageAt(d.Dir, "")
+			if !ok {
+				return "", errors.New("StageAt did not find the merging stage")
 			}
-			return "RESUELTO", os.WriteFile(filepath.Join(d.Dir, "shared.txt"), []byte("a\nb\n"), 0o644)
+			q := e.Questions.Ask(ask.Question{Plan: plan, Stage: stage, Text: "¿a antes que b?"})
+			a, err := e.Questions.Wait(ctx, q.ID)
+			if err != nil {
+				return "", err
+			}
+			if !strings.Contains(a, "a primero") {
+				return "no entendí", nil // leaves the markers: bc retries
+			}
+			return "listo", os.WriteFile(filepath.Join(d.Dir, "shared.txt"), []byte("a\nb\n"), 0o644)
 		case "commit":
 			_, err := CommitAll(d.Dir, "agent commit")
 			return "ok", err
@@ -383,7 +394,9 @@ func conflictDelegate(briefs *[]string, mu *sync.Mutex) workflow.DelegateFunc {
 func TestEngineMergeConflictQuestion(t *testing.T) {
 	var briefs []string
 	var mu sync.Mutex
-	e, _, _, repo := setup(t, conflictDelegate(&briefs, &mu))
+	var eng *Engine
+	e, _, _, repo := setup(t, conflictDelegate(&briefs, &mu, func() *Engine { return eng }))
+	eng = e
 	s, err := e.Submit(repo, mustParse(t, `name: cf
 defaults: {executor: headless, checks: []}
 stages:
@@ -414,10 +427,13 @@ stages:
 		return s.Stages["C"].Status == Done
 	})
 	mu.Lock()
-	second := briefs[1]
+	runs := len(briefs)
 	mu.Unlock()
-	if !strings.Contains(second, "sí, a primero") || !strings.Contains(second, "shared.txt") {
-		t.Fatal("second brief must carry the Q&A:", second)
+	if runs != 1 {
+		t.Fatalf("the answer must reach the same resolver run, got %d runs", runs)
+	}
+	if s.Stages["C"].Question != "" {
+		t.Fatal("question must be cleared once answered")
 	}
 	out, _ := git(repo, "show", BranchName(s.ID, "C")+":shared.txt")
 	if out != "a\nb" {

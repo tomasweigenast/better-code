@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -45,6 +46,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc kill <id>                    kill a session
   bc events                       stream hook events (JSON lines)
   bc delegate <role> [flags]      run a subagent (review|tests|explore|read|analyze|implement) and print its answer
+  bc ask "<question>"             ask the user from an agent and print the answer (bc ask for help)
+  bc answer <id> <text> | bc questions   answer / list pending agent questions
   bc backends ls | test <name>    list / smoke-test delegate backends (~/.better-code/backends.yml)
   bc config [dir] [--show|--path|--list]   configure a project (interactive; stored in ~/.better-code)
   bc setup [--show|--defaults]    global settings: web dashboard on/off and port (alias: bc config --global)
@@ -106,6 +109,12 @@ func main() {
 		err = queueCmd(os.Args[2:])
 	case "workflow":
 		err = workflowCmd(os.Args[2:])
+	case "ask":
+		err = askCmd(os.Args[2:])
+	case "answer":
+		err = answerCmd(os.Args[2:])
+	case "questions":
+		err = questionsCmd()
 	case "plan":
 		err = planCmd(os.Args[2:])
 	case "suggested":
@@ -121,6 +130,9 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
+	}
+	if errors.Is(err, errNoAnswerYet) {
+		os.Exit(3)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "bc:", err)
@@ -142,6 +154,7 @@ func runDaemon() error {
 		return err
 	}
 	defer os.Remove(ipc.SocketPath())
+	agentPath()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -260,6 +273,10 @@ func preToolUse(id string, payload []byte) string {
 		if id != "" && os.Getenv("BC_ALLOW_NATIVE_AGENTS") == "" {
 			return hooks.DenyNativeAgent()
 		}
+	case hooks.AskTool:
+		if id != "" && os.Getenv("BC_ALLOW_ASK_USER_QUESTION") == "" {
+			return hooks.DenyAsk()
+		}
 	case "Read", "Bash":
 		if os.Getenv("BC_ALLOW_BIG_READS") != "" || os.Getenv("BC_DELEGATED") != "" {
 			return ""
@@ -307,6 +324,23 @@ func installHooks(args []string) error {
 	return err
 }
 
+// agentPath puts this bc first in PATH for every agent the daemon starts, so
+// `bc ask` reaches this daemon (not macOS's /usr/bin/bc calculator or an
+// older bc elsewhere in PATH).
+func agentPath() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	if filepath.Base(exe) != "bc" {
+		return // e.g. a test binary: nothing named bc to put first
+	}
+	os.Setenv("PATH", filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // updateSkills refreshes the bc skills installed in the project and globally
 // that are copies of an older bc version (never edited), so upgrading bc also
 // upgrades them. Edited skills are left alone.
@@ -324,7 +358,7 @@ func updateSkills(project string) {
 		if up, err := skills.Update(r); err != nil {
 			fmt.Fprintf(os.Stderr, "bc: actualizando skills en %s: %v\n", r, err)
 		} else if len(up) > 0 {
-			fmt.Fprintf(os.Stderr, "bc: skills actualizadas a esta versión de bc (%s) en %s\n", strings.Join(up, ", "), r)
+			fmt.Fprintf(os.Stderr, "bc: skills de bc actualizadas o agregadas (%s) en %s\n", strings.Join(up, ", "), r)
 		}
 	}
 }

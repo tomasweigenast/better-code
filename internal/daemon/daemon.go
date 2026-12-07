@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tomasweigenast/better-code/internal/agent"
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/hooks"
@@ -40,6 +41,9 @@ type Daemon struct {
 	Store    workflow.Store
 	// Delegations tracks `bc delegate` runs reported over IPC.
 	Delegations *delegation.Registry
+	// Questions holds what agents ask the user with `bc ask` (shared with
+	// the plan engine, which maps them to stages).
+	Questions *ask.Registry
 	// SubmitRetry is how long Send waits for the UserPromptSubmit hook after
 	// pressing Enter before pressing it again (a TUI still busy with a long
 	// paste can drop the first Enter). 0 disables the retry.
@@ -56,6 +60,12 @@ func New(log *slog.Logger) *Daemon {
 	d.Store = workflow.Store{Home: ipc.Home()}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
+	d.Questions = d.Plans.Questions
+	mirror := d.Questions.OnChange
+	d.Questions.OnChange = func(q ask.Question) {
+		mirror(q)
+		d.publishAsk(q)
+	}
 	return d
 }
 
@@ -102,7 +112,9 @@ func (d *Daemon) Broadcast(e events.Event) { d.Bus.Publish(e) }
 // claudeCommand is the default session command: claude with bc's hooks
 // injected (additive to the user's settings).
 func (d *Daemon) claudeCommand(o plan.SessionOpts) []string {
-	cmd := []string{"claude", "--settings", hooks.SettingsJSON(d.BCPath)}
+	cmd := []string{"claude", "--settings", hooks.SettingsJSON(d.BCPath),
+		// asking the user never needs a permission prompt
+		"--allowedTools", "Bash(bc ask:*)"}
 	if o.Model != "" {
 		cmd = append(cmd, "--model", o.Model)
 	}
@@ -152,6 +164,7 @@ func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee i
 		<-s.Done()
 		d.log.Info("session exited", "id", id, "exit", s.Info().Exit)
 		d.publishSession("exit", s)
+		d.Questions.Cancel(func(q ask.Question) bool { return q.Session == id })
 	}()
 	return s, nil
 }
@@ -444,6 +457,8 @@ func (d *Daemon) handle(c net.Conn) {
 		reply(c, d.workflowOp(req))
 	case ipc.OpPlan:
 		reply(c, d.planOp(req))
+	case ipc.OpAsk:
+		reply(c, d.askOp(c, br, req))
 	case ipc.OpEvents:
 		d.streamEvents(c)
 	case ipc.OpAttach:

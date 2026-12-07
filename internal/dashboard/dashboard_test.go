@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
@@ -26,19 +27,20 @@ import (
 )
 
 type fake struct {
-	mu       sync.Mutex
-	sessions []session.Info
-	plans    []plan.State
-	wf       map[string]workflow.State
-	bus      *events.Bus
-	out      chan []byte
-	sent     []string
-	raw      []byte
-	killed   string
-	actions  []string
-	cfg      *fakeSettings
-	delegs   []delegation.Info
-	delegOut chan []byte
+	mu        sync.Mutex
+	sessions  []session.Info
+	plans     []plan.State
+	wf        map[string]workflow.State
+	bus       *events.Bus
+	out       chan []byte
+	sent      []string
+	raw       []byte
+	killed    string
+	actions   []string
+	cfg       *fakeSettings
+	delegs    []delegation.Info
+	delegOut  chan []byte
+	questions []ask.Question
 }
 
 func newFake() *fake {
@@ -58,6 +60,13 @@ func (f *fake) Attach(id string) ([]byte, <-chan []byte, func(), error) {
 	return nil, nil, nil, errors.New("no such session")
 }
 func (f *fake) DelegationList() []delegation.Info { return f.delegs }
+func (f *fake) QuestionList() []ask.Question      { return f.questions }
+func (f *fake) AnswerQuestion(id, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions = append(f.actions, "answer:"+id+":"+text)
+	return nil
+}
 func (f *fake) AttachDelegation(id string) ([]byte, <-chan []byte, func(), error) {
 	for _, d := range f.delegs {
 		if d.ID == id {
@@ -179,7 +188,7 @@ func TestSnapshotGroupsByProject(t *testing.T) {
 func TestSnapshotPreparingStage(t *testing.T) {
 	s := testPlan()
 	s.Stages["b"].Session, s.Stages["b"].Phase = "", "merge_question"
-	snap := build(nil, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil)
+	snap := build(nil, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, nil)
 	var got *Agent
 	for i, a := range snap.Projects[0].Agents {
 		if a.ID == PrepID("p", "b") {
@@ -188,6 +197,35 @@ func TestSnapshotPreparingStage(t *testing.T) {
 	}
 	if got == nil || got.Phase != "merge_question" || !got.Running {
 		t.Fatalf("preparing stage not shown: %+v", snap.Projects[0].Agents)
+	}
+}
+
+func TestQuestions(t *testing.T) {
+	s := testPlan()
+	qs := []ask.Question{
+		{ID: "q1", Session: "s1", Text: "¿A o B?"},
+		{ID: "q2", Plan: "p", Stage: "b", Text: "¿borro el pyc?"},
+	}
+	sessions := []session.Info{{ID: "s1", Dir: "/repo", Running: true}}
+	snap := build(sessions, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, qs)
+	p := snap.Projects[0]
+	if len(p.Questions) != 1 || p.Questions[0].ID != "q1" {
+		t.Fatalf("project questions %+v", p.Questions)
+	}
+	byID := map[string]Agent{}
+	for _, a := range p.Agents {
+		byID[a.ID] = a
+	}
+	if byID["s1"].QuestionID != "q1" || byID["hdead"].QuestionID != "q2" {
+		t.Fatalf("agents %+v", p.Agents)
+	}
+	f := newFake()
+	ts := newServer(t, f)
+	if r := post(t, ts.URL+"/api/questions/q1/answer", `{"text":"A"}`); r.StatusCode != 200 {
+		t.Fatal(r.StatusCode)
+	}
+	if f.actions[len(f.actions)-1] != "answer:q1:A" {
+		t.Fatal(f.actions)
 	}
 }
 

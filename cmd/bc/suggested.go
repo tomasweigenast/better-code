@@ -16,7 +16,7 @@ import (
 const suggestedUsage = `usage: bc suggested [dir] [--global] [--dry-run] [--force] [--only skills,hooks,backends] [--uninstall]
 
 Installs what better-code recommends to save tokens:
-  skills    bc-* skills (delegate, review, tests, read, plan) in .claude/skills
+  skills    bc-* skills (ask, delegate, review, tests, read, plan) in .claude/skills
   hooks     read guard: PreToolUse Read|Bash blocks unbounded reads of big files
   backends  ~/.better-code/backends.yml example (opencode, cmd, codex, gemini)
 

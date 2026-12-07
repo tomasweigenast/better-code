@@ -27,6 +27,20 @@ export interface Agent {
   answer?: string;
   error?: string;
   ended?: string;
+  // pending bc ask question
+  question?: string;
+  question_id?: string;
+}
+
+export interface Question {
+  id: string;
+  plan?: string;
+  stage?: string;
+  session?: string;
+  role?: string;
+  dir?: string;
+  text: string;
+  asked: string;
 }
 
 export interface StageView {
@@ -66,6 +80,7 @@ export interface Project {
   active: boolean;
   agents: Agent[];
   plans: PlanView[];
+  questions: Question[];
 }
 
 export interface Snapshot {

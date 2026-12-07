@@ -1,3 +1,5 @@
+import { QuestionBox } from "./QuestionBox";
+import { api } from "../api";
 import { useEffect, useState } from "react";
 import type { Agent, BusEvent, Project } from "../types";
 import type { Traces } from "../live";
@@ -32,7 +34,7 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
   const { live, finished } = splitAgents(project.agents, showAll);
   const plans = showAll ? project.plans : project.plans.filter((p) => p.active || !p.complete);
   const running = project.agents.filter((a) => a.running).length;
-  const waiting = project.agents.filter((a) => agentState(a) === "waiting").length;
+  const waiting = project.agents.filter((a) => agentState(a) === "waiting").length + (project.questions ?? []).filter((q) => !q.session).length;
 
   return (
     <div className="project-view">
@@ -48,6 +50,15 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
           <button className="btn primary" onClick={onNew}>New session</button>
         </div>
       </header>
+
+      {(project.questions ?? []).length > 0 && (
+        <section className="block">
+          <h2 className="block-title">Questions</h2>
+          {project.questions.map((q) => (
+            <QuestionBox key={q.id} who={q.session ? `Session ${q.session}` : q.dir || q.id} question={q.text} onAnswer={async (t) => { await api.answer(q.id, t); onChanged(); }} />
+          ))}
+        </section>
+      )}
 
       <section className="block">
         <h2 className="block-title">Agents</h2>
@@ -132,7 +143,7 @@ function Lane({ agent: a, trace, now, selected, onSelect }: {
       <button className={`lane s-${st} ${selected ? "selected" : ""} ${a.kind === "delegate" ? "child" : ""}`} onClick={() => onSelect(a.id)} aria-pressed={selected}>
         <span className="lane-state">
           <span className="sdot" />
-          <span>{stateLabel[st]}</span>
+          <span>{a.question ? "Needs your answer" : stateLabel[st]}</span>
         </span>
         <span className="lane-main">
           <span className="lane-name" title={(a.command ?? []).join(" ")}>{agentName(a)}</span>

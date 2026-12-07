@@ -57,6 +57,8 @@ State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
 | `bc events` | Stream hook events as JSON lines. |
 | `bc install-hooks [dir]` | Merge bc hooks into `<dir>/.claude/settings.local.json` (idempotent) for sessions you start yourself. Those can be observed, not injected into. |
 | `bc delegate <role> [--brief t \| -f file] [--path p]... [--backend b] [--model m] [--effort e] [--timeout d]` | Run a headless subagent and print its answer. Roles: `review` (read-only, RISK/NIT/INFO findings), `tests` (writes and runs tests), `explore` (read-only), `read` (question about the `--path` files), `analyze` (project-wide question on a read-only snapshot of the git-visible files), `implement` (edits files). Brief can also come from stdin. |
+| `bc ask "<question>" [--wait id] [--timeout d]` | From an agent: ask the user and print the answer (see [Agent questions](#agent-questions)). |
+| `bc answer <id> <text>` / `bc questions` | Answer / list pending agent questions. |
 | `bc backends ls \| test <name>` | List / smoke-test the delegate backends (see [Backends](#backends)). |
 | `bc suggested [dir\|--global] [--dry-run] [--uninstall]` | Install the recommended token-saving setup (see [Suggested setup](#suggested-setup)). |
 | `bc plan ...` | Multi-stage plans (see [Plans](#plans)). |
@@ -76,9 +78,11 @@ local and lets every call through on any doubt.
 (and bill) small. It is idempotent, `--dry-run` shows the changes and
 `--uninstall` removes only what bc installed and you didn't edit.
 
-- **Skills** (`.claude/skills`): `bc-delegate`, `bc-review`, `bc-tests`,
+- **Skills** (`.claude/skills`): `bc-ask` (ask the user through bc), `bc-delegate`, `bc-review`, `bc-tests`,
   `bc-read` (locate with `rg`/`fd`, bounded reads, then `bc delegate read|analyze`)
-  and `bc-plan` (multi-stage plans).
+  and `bc-plan` (multi-stage plans). bc remembers every skill version it shipped: `bc run`
+  updates installed copies you never edited (and adds new bc skills where some are installed);
+  edited ones are kept.
 - **Read guard hook** (`PreToolUse`, matcher `Read|Bash`): denies `Read` without a
   small `limit` and `cat`/`less`/`head -n N`/`tail -n N` on project files over
   `read_guard.min_lines` (default 350), pointing Claude to bounded reads or
@@ -129,11 +133,12 @@ runs it:
 
 ```
 bc plan validate .plan/m9/plan.yml          # check it and print waves, agents, checks, merge order
-bc plan submit .plan/m9/plan.yml --start    # send it to the daemon (--session: who merges; default $BC_SESSION_ID)
+bc plan submit .plan/m9/plan.yml [--start]  # register it (the skill does this right away; re-submitting an unstarted plan replaces it)
+bc plan start <plan>                        # or "Start plan" in the dashboard
 bc plan ls | status <plan>
 bc plan logs <plan> <stage> [-f]            # live output of a stage
 bc plan approve|reject <plan> <stage> [feedback]
-bc plan answer <plan> <stage> <text>        # answer a stage's question (merge conflicts)
+bc plan answer <plan> <stage> <text>        # answer a stage's pending question (same as bc answer <id>)
 bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 ```
 
@@ -144,12 +149,16 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   stage's model/effort, driven by the workflow engine: prompt → checks → fixes → approval →
   commit. `executor: headless` stages run the `implement` role on any backend
   (`opencode`, `cmd`, `claude -p`...), with the same check/fix/approval loop, and bc commits.
+- Plans have a `title` and a short `description`, shown in the dashboard.
 - When merging a stage's dependencies conflicts, a resolver agent (role `merge`, `conflict_agent`
   in plan.yml picks backend/model) fixes the conflict. It is told not to assume anything: when the
-  right merge is unclear it ends with `PREGUNTA: ...`, the stage waits (phase `merge_question`), and
-  you answer from the dashboard, `bc plan answer` or Telegram `/answer`. Then it continues.
-- Commits: a stage's `commit: {message, files}` (proposed by the `bc-plan` skill) is committed by bc
-  after approval; leftover changes, or stages without `commit`, are committed by the stage agent.
+  right merge is unclear it asks you with `bc ask` and continues with your answer. bc then checks
+  that no conflict markers remain (up to 3 runs) and commits the merge.
+- Session stages run with `permission_mode: auto` by default, so they don't block on permission
+  prompts nobody sees; every stage agent is told to ask with `bc ask` instead.
+- Commits: a stage's `commit: {message}` (proposed by the `bc-plan` skill) is committed by bc after
+  approval with every change in the stage's worktree; stages without `commit` are committed by
+  their agent.
 - `checks` run per stage; a `kind: checkpoint` stage runs them once over the merge of its
   dependencies instead. `check_agents` picks the backend/model of each check.
 - `on_done: auto` continues when checks pass (a surviving RISK always asks);
@@ -161,6 +170,26 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   branches in `merge.order`, resolve conflicts, run the tests, and `bc plan clean`.
 - Everything is observable: per-stage `output.log`, `bc.plan` events (state changes) and
   `bc.plan.output` events (live output) on `bc events`, and Telegram notices (`/plan [id]`).
+
+## Agent questions
+
+Agents ask you things through bc, not through their own tool's mechanisms, so any agent that can
+run a command can ask, and the question reaches you wherever you are:
+
+```
+bc ask "¿A o B?"            # run by the agent: blocks, prints your answer (exit 3 after --timeout, default 9m)
+bc ask --wait q3            # keep waiting for a question asked before
+bc questions                # pending questions
+bc answer q3 "B"            # or the dashboard answer box, or Telegram /answer q3 B
+```
+
+bc knows who asks from `BC_SESSION_ID` or from the agent's working directory (a plan stage's
+worktree). Questions show on their agent and project in the dashboard, plan stage questions on
+the plan graph, and Telegram gets a message. bc puts its own binary first in `PATH` for every agent
+it starts, `bc run` sessions pre-allow `Bash(bc ask:*)`, and a `PreToolUse` hook (matcher
+`AskUserQuestion`) denies Claude's own question tool in bc sessions, pointing it at `bc ask`
+(`BC_ALLOW_ASK_USER_QUESTION=1` opts out). Delegated `claude -p` agents run with
+`--disallowedTools Agent,AskUserQuestion`.
 
 ## Prompts
 
@@ -217,7 +246,8 @@ and opens the dashboard.
   output, final answer), with start and finish lines in the activity feed. Reporting
   is best-effort and needs a running daemon; `bc delegate` works the same without one.
 - Plans drawn as a dependency graph, with approve / reject / retry on stages, and an
-  answer box when a stage's merge-conflict resolver asks you something.
+  answer box when a stage asks you something (`bc ask`). Running and waiting agents
+  come first; finished ones are collapsed at the end.
 - A live activity feed with prompts, replies, notifications, workflow decisions
   and plan changes.
 - A console per agent: a live terminal you can type into, a message box (bracketed

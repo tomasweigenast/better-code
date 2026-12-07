@@ -65,10 +65,15 @@ func TestUpdateOnlyOutdated(t *testing.T) {
 		t.Fatal(Status(root, "bc-read"), Status(root, "bc-review"))
 	}
 	up, err := Update(root)
-	if err != nil || len(up) != 1 || up[0] != "bc-read" {
+	if err != nil || len(up) != len(Names())-1 {
 		t.Fatal(up, err)
 	}
-	if Status(root, "bc-read") != Current || Status(root, "bc-review") != Modified || Status(root, "bc-tests") != Missing {
+	// Outdated updated, new skills added, edits kept.
+	if Status(root, "bc-read") != Current || Status(root, "bc-review") != Modified || Status(root, "bc-tests") != Current {
 		t.Fatal("after update")
+	}
+	empty := t.TempDir()
+	if up, _ := Update(empty); len(up) != 0 {
+		t.Fatal("a root without bc skills gets nothing:", up)
 	}
 }
