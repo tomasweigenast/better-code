@@ -41,17 +41,36 @@ func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
 	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
 	d.Store = workflow.Store{Home: ipc.Home()}
-	d.Engine = workflow.NewEngine(d, delegateAgent, d.Store, log)
+	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	return d
 }
 
-// delegateAgent runs a workflow stage (review, tests) on the claude backend.
-func delegateAgent(ctx context.Context, role, brief, dir string) (string, error) {
-	r, ok := agent.Roles[role]
+// Registry loads the global and per-project backends.
+func (d *Daemon) Registry(project string) (*agent.Registry, error) {
+	return agent.LoadRegistry(filepath.Join(d.Store.Home, "backends.yml"),
+		filepath.Join(d.Store.ProjectDir(project), "backends.yml"))
+}
+
+// delegateAgent runs a delegated agent on its configured backend.
+func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (string, error) {
+	r, ok := agent.Roles[del.Role]
 	if !ok {
-		return "", fmt.Errorf("unknown role %q", role)
+		return "", fmt.Errorf("unknown role %q", del.Role)
 	}
-	return agent.Claude{}.Run(ctx, agent.Request{Role: r, Brief: brief, Dir: dir})
+	project := del.Project
+	if project == "" {
+		project = del.Dir
+	}
+	reg, err := d.Registry(project)
+	if err != nil {
+		return "", err
+	}
+	be, err := reg.Get(del.Agent.Backend)
+	if err != nil {
+		return "", err
+	}
+	return be.Run(ctx, agent.Request{Role: r, Brief: del.Brief, Dir: del.Dir,
+		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out})
 }
 
 // Run starts the background workflow engine; it returns when ctx is done.

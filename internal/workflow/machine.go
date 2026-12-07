@@ -28,6 +28,7 @@ const (
 	Notify                     // tell the user Text; Ask means it needs a decision
 	ClearCtx                   // send /clear
 	Next                       // pop the queue and call NextPrompt
+	Done                       // the after-approval steps finished
 )
 
 type Action struct {
@@ -241,7 +242,7 @@ func (m *Machine) runAfter() []Action {
 		m.step++
 	}
 	m.State = Idle
-	return []Action{{Kind: Notify, Text: "✅ listo"}}
+	return []Action{{Kind: Notify, Text: "✅ listo"}, {Kind: Done}}
 }
 
 // Cleared is the new context after /clear.

@@ -1,0 +1,142 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestExecArgs(t *testing.T) {
+	e := Exec{ID: "oc", Spec: ExecSpec{
+		Command: "x", Args: []string{"run", "--model", "{model}", "--variant", "{effort}", "{prompt}"},
+		EditArgs: []string{"--auto"}, Models: map[string]string{"opus": "anthropic/opus"},
+	}}
+	got := strings.Join(e.Args(Request{Role: Role{System: "S"}, Brief: "B"}), "|")
+	if got != "run|S\n\n---\n\nB" {
+		t.Fatalf("empty model/effort must drop their flags: %q", got)
+	}
+	got = strings.Join(e.Args(Request{Role: Roles["implement"], Brief: "B", Model: "opus", Effort: "high"}), "|")
+	if !strings.HasPrefix(got, "run|--model|anthropic/opus|--variant|high|") || !strings.HasSuffix(got, "|--auto") {
+		t.Fatalf("got %q", got)
+	}
+	// role default models are claude aliases and must not leak to other backends
+	if strings.Contains(strings.Join(e.Args(Request{Role: Roles["review"]}), " "), "sonnet") {
+		t.Fatal("role default model leaked")
+	}
+}
+
+func TestParseResponse(t *testing.T) {
+	jsonl := []byte(`{"type":"start"}
+{"type":"msg","item":{"type":"agent_message","text":"uno "}}
+garbage
+{"type":"msg","item":{"type":"tool","text":"no"}}
+{"type":"msg","item":{"type":"agent_message","text":"dos"}}
+`)
+	spec := ResponseSpec{Format: "jsonl", Pointer: "/item/text", Match: map[string]string{"/item/type": "agent_message"}}
+	if got, err := ParseResponse(spec, jsonl); err != nil || got != "dos" {
+		t.Fatal(got, err)
+	}
+	spec.Take = "concat"
+	if got, _ := ParseResponse(spec, jsonl); got != "uno dos" {
+		t.Fatal(got)
+	}
+	if got, err := ParseResponse(ResponseSpec{Format: "json", Pointer: "/r/0"}, []byte(`{"r":["a"]}`)); err != nil || got != "a" {
+		t.Fatal(got, err)
+	}
+	if _, err := ParseResponse(ResponseSpec{Format: "json", Pointer: "/x"}, []byte(`{}`)); err == nil {
+		t.Fatal("missing pointer must fail")
+	}
+}
+
+func TestExecRunStreamsAndFallsBack(t *testing.T) {
+	sh, _ := exec.LookPath("sh")
+	t.Setenv("BC_SESSION_ID", "parent")
+	ok := Exec{ID: "ok", Spec: ExecSpec{Command: sh, Args: []string{"-c", `echo "s=[$BC_SESSION_ID] d=$BC_DELEGATED"; cat`}}}
+	var live bytes.Buffer
+	out, err := ok.Run(context.Background(), Request{Role: Role{}, Brief: "hola", Dir: t.TempDir(), Out: &live})
+	if err != nil || out != "s=[] d=1\nhola" || !strings.Contains(live.String(), "hola") {
+		t.Fatalf("%q %v live=%q", out, err, live.String())
+	}
+	bad := Exec{ID: "bad", Spec: ExecSpec{Command: sh, Args: []string{"-c", "exit 3"}}}
+	out, err = Chain{bad, ok}.Run(context.Background(), Request{Brief: "x", Dir: t.TempDir()})
+	if err != nil || !strings.HasSuffix(out, "x") {
+		t.Fatal("fallback", out, err)
+	}
+	if _, err := (Chain{bad, bad}).Run(context.Background(), Request{Dir: t.TempDir()}); err == nil {
+		t.Fatal("all failing must error")
+	}
+}
+
+func TestRegistry(t *testing.T) {
+	dir := t.TempDir()
+	g, p := filepath.Join(dir, "g.yml"), filepath.Join(dir, "p.yml")
+	os.WriteFile(g, []byte("backends:\n  oc:\n    command: a\n    fallback: [claude]\n"), 0o600)
+	os.WriteFile(p, []byte("backends:\n  oc:\n    command: b\n"), 0o600)
+	reg, err := LoadRegistry(g, p, filepath.Join(dir, "missing.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.Specs["oc"].Command != "b" || strings.Join(reg.Names(), ",") != "claude,oc" {
+		t.Fatal(reg.Specs, reg.Names())
+	}
+	if b, _ := reg.Get(""); b.Name() != "claude" {
+		t.Fatal("default must be claude")
+	}
+	if _, err := reg.Get("nope"); err == nil {
+		t.Fatal("unknown backend")
+	}
+	os.WriteFile(p, []byte("backends:\n  oc:\n    command: b\n    input: argument\n"), 0o600)
+	if _, err := LoadRegistry(p); err == nil {
+		t.Fatal("argument input without {prompt} must fail")
+	}
+	os.WriteFile(p, []byte("backends:\n  oc:\n    command: b\n    fallback: [zz]\n"), 0o600)
+	if _, err := LoadRegistry(p); err == nil {
+		t.Fatal("unknown fallback must fail")
+	}
+	os.WriteFile(p, []byte(Example), 0o600)
+	if _, err := LoadRegistry(p); err != nil {
+		t.Fatal("example must parse:", err)
+	}
+}
+
+func TestWithFilesAndSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o644)
+	got, err := WithFiles("¿qué?", dir, []string{"a.go"})
+	if err != nil || !strings.Contains(got, `"path":"a.go","content":"package a"`) {
+		t.Fatal(got, err)
+	}
+	if _, err := WithFiles("q", dir, []string{"../x"}); err == nil {
+		t.Fatal("outside dir must fail")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	run := func(args ...string) {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	run("init", "-q")
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("secret\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "secret"), []byte("x"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
+	os.WriteFile(filepath.Join(dir, "sub", "b.txt"), []byte("b"), 0o644)
+	snap, cleanup, err := Snapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if _, err := os.Stat(filepath.Join(snap, "sub", "b.txt")); err != nil {
+		t.Fatal("untracked file must be copied")
+	}
+	if _, err := os.Stat(filepath.Join(snap, "secret")); err == nil {
+		t.Fatal("ignored file must not be copied")
+	}
+}

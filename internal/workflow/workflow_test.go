@@ -198,6 +198,7 @@ func TestEngineEndToEnd(t *testing.T) {
 	st := Store{Home: t.TempDir()}
 	cfg := Default()
 	cfg.Pipeline = []string{"review"}
+	cfg.Checks = map[string]AgentSpec{"review": {Backend: "opencode", Model: "m"}}
 	if err := st.Save(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -206,9 +207,12 @@ func TestEngineEndToEnd(t *testing.T) {
 	_, _ = q.Add("prompt dos")
 
 	h := &fakeHost{notes: make(chan Notice, 64)}
-	del := func(ctx context.Context, role, brief, d string) (string, error) {
-		if !strings.Contains(brief, "prompt uno") && !strings.Contains(brief, "prompt dos") {
-			t.Errorf("brief should carry the prompt: %q", brief)
+	del := func(ctx context.Context, d Delegation) (string, error) {
+		if !strings.Contains(d.Brief, "prompt uno") && !strings.Contains(d.Brief, "prompt dos") {
+			t.Errorf("brief should carry the prompt: %q", d.Brief)
+		}
+		if d.Agent.Backend != "opencode" || d.Agent.Model != "m" || d.Role != "review" {
+			t.Errorf("checks config must reach the delegate: %+v", d)
 		}
 		return "SIN HALLAZGOS", nil
 	}

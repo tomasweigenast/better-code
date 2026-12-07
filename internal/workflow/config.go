@@ -23,14 +23,30 @@ type Limits struct {
 	MaxReviewRounds int `yaml:"max_review_rounds"`
 }
 
+// AgentSpec picks the backend, model and effort of a delegated agent. Empty
+// fields use the role's defaults (claude backend).
+type AgentSpec struct {
+	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
+// ReadGuard configures the PreToolUse hook that blocks unbounded reads of big files.
+type ReadGuard struct {
+	Enabled  bool `yaml:"enabled"`
+	MinLines int  `yaml:"min_lines"`
+}
+
 // Config is a project's workflow configuration, stored by Store outside the repo.
 type Config struct {
-	Pipeline      []string `yaml:"pipeline"`       // review, tests
-	OnDone        string   `yaml:"on_done"`        // auto | ask
-	AfterApproval []string `yaml:"after_approval"` // commit, clear, next
-	Hold          []string `yaml:"hold"`           // never done automatically
-	Limits        Limits   `yaml:"limits"`
-	CommitPrompt  string   `yaml:"commit_prompt,omitempty"` // overrides the default commit prompt
+	Pipeline      []string             `yaml:"pipeline"`       // review, tests
+	OnDone        string               `yaml:"on_done"`        // auto | ask
+	AfterApproval []string             `yaml:"after_approval"` // commit, clear, next
+	Hold          []string             `yaml:"hold"`           // never done automatically
+	Limits        Limits               `yaml:"limits"`
+	CommitPrompt  string               `yaml:"commit_prompt,omitempty"` // overrides the default commit prompt
+	Checks        map[string]AgentSpec `yaml:"checks,omitempty"`        // per pipeline role: review, tests
+	ReadGuard     ReadGuard            `yaml:"read_guard"`
 }
 
 // Default returns the configuration used when a field is not set.
@@ -41,6 +57,7 @@ func Default() Config {
 		AfterApproval: []string{"commit", "clear", "next"},
 		Hold:          []string{"push", "tag", "merge"},
 		Limits:        Limits{MaxReviewRounds: 2},
+		ReadGuard:     ReadGuard{Enabled: true, MinLines: 350},
 	}
 }
 
@@ -71,6 +88,14 @@ func (c Config) Validate() error {
 	}
 	if c.OnDone != OnDoneAuto && c.OnDone != OnDoneAsk {
 		return fmt.Errorf("on_done: %q (auto, ask)", c.OnDone)
+	}
+	for role := range c.Checks {
+		if role != "review" && role != "tests" {
+			return fmt.Errorf("checks: unknown role %q (review, tests)", role)
+		}
+	}
+	if c.ReadGuard.MinLines < 0 {
+		return fmt.Errorf("read_guard.min_lines must be >= 0")
 	}
 	if c.Limits.MaxReviewRounds < 0 {
 		return fmt.Errorf("limits.max_review_rounds must be >= 0")

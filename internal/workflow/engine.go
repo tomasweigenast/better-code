@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -30,13 +31,28 @@ type Host interface {
 	Subscribe() (<-chan events.Event, func())
 }
 
-// DelegateFunc runs a delegated agent (review, tests) and returns its answer.
-type DelegateFunc func(ctx context.Context, role, brief, dir string) (string, error)
+// Delegation is one delegated agent run (review, tests, implement...).
+type Delegation struct {
+	Role    string
+	Brief   string
+	Dir     string    // working directory
+	Project string    // project root (for per-project backends); defaults to Dir
+	Agent   AgentSpec // backend/model/effort; empty uses the role defaults
+	Out     io.Writer // optional live output
+}
+
+// DelegateFunc runs a delegated agent and returns its answer.
+type DelegateFunc func(ctx context.Context, d Delegation) (string, error)
 
 type run struct {
 	id, dir string
 	q       Queue
 	m       *Machine
+	// Set by ArmWith (plan stages): the project root, an output log for
+	// delegates and a callback when the after-approval steps finish.
+	project string
+	out     io.Writer
+	onDone  func()
 }
 
 // Engine drives armed sessions from hook events.
@@ -97,6 +113,50 @@ func (e *Engine) Arm(id, dir string) error {
 	}
 	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(dir), m: NewMachine(cfg)}
 	return nil
+}
+
+// ArmWith enables the workflow for a session with an explicit config (used by
+// plan stages). out receives delegate output; onDone runs when the
+// after-approval steps finish.
+func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func()) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.runs[id]; ok {
+		return fmt.Errorf("%w for %s", errArmed, id)
+	}
+	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(project), m: NewMachine(cfg),
+		project: project, out: out, onDone: onDone}
+	return nil
+}
+
+// Begin starts prompt in an armed, idle session.
+func (e *Engine) Begin(id, prompt string) error {
+	r := e.get(id)
+	if r == nil {
+		return fmt.Errorf("workflow not armed for %s", id)
+	}
+	e.mu.Lock()
+	if r.m.State != Idle {
+		st := r.m.State
+		e.mu.Unlock()
+		return fmt.Errorf("session %s is %s, not idle", id, st)
+	}
+	acts := r.m.Begin(prompt)
+	e.mu.Unlock()
+	e.exec(r, acts)
+	return nil
+}
+
+// State returns the machine state of a session ("" if not armed).
+func (e *Engine) State(id string) State {
+	r := e.get(id)
+	if r == nil {
+		return ""
+	}
+	return e.state(r)
 }
 
 // Start arms the session if needed and begins the first queued prompt.
@@ -236,6 +296,10 @@ func (e *Engine) exec(r *run, acts []Action) {
 			e.notify(r, a.Text, a.Ask)
 		case Delegate:
 			go e.runDelegate(r, a.Role, a.Text)
+		case Done:
+			if r.onDone != nil {
+				go r.onDone()
+			}
 		case ClearCtx:
 			if err := e.host.Send(r.id, "/clear", true); err != nil {
 				e.fail(r, err)
@@ -276,7 +340,13 @@ func (e *Engine) runDelegate(r *run, role, brief string) {
 	e.mu.Lock()
 	ctx := e.ctx
 	e.mu.Unlock()
-	out, err := e.delegate(ctx, role, brief, r.dir)
+	e.mu.Lock()
+	spec := r.m.Cfg.Checks[role]
+	e.mu.Unlock()
+	if r.out != nil {
+		fmt.Fprintf(r.out, "\n[bc] ── %s ──\n", role)
+	}
+	out, err := e.delegate(ctx, Delegation{Role: role, Brief: brief, Dir: r.dir, Project: r.project, Agent: spec, Out: r.out})
 	e.mu.Lock()
 	acts := r.m.Result(role, out, err)
 	e.mu.Unlock()

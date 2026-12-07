@@ -1,0 +1,434 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ExecSpec describes a headless CLI backend (opencode, cmd, codex, gemini...).
+//
+// Placeholders in Args: {model}, {effort}, {dir}, {prompt}. An argument that
+// expands to "" is dropped together with the flag right before it, so
+// `[--model, "{model}"]` disappears when no model is set.
+type ExecSpec struct {
+	Command  string            `yaml:"command"`
+	Args     []string          `yaml:"args,omitempty"`
+	EditArgs []string          `yaml:"edit_args,omitempty"` // appended when the role may edit files
+	Input    string            `yaml:"input,omitempty"`     // stdin (default) | argument
+	Model    string            `yaml:"model,omitempty"`     // used when the request sets none
+	Models   map[string]string `yaml:"models,omitempty"`    // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
+	Timeout  string            `yaml:"timeout,omitempty"`
+	Env      EnvSpec           `yaml:"env,omitempty"`
+	Response ResponseSpec      `yaml:"response,omitempty"`
+	Fallback []string          `yaml:"fallback,omitempty"`
+}
+
+// EnvSpec controls the child environment. With no Inherit list everything is
+// inherited (minus BC_SESSION_ID).
+type EnvSpec struct {
+	Inherit []string          `yaml:"inherit,omitempty"`
+	Values  map[string]string `yaml:"values,omitempty"`
+}
+
+// ResponseSpec extracts the answer from stdout.
+type ResponseSpec struct {
+	Format  string            `yaml:"format,omitempty"`  // text (default) | json | jsonl
+	Pointer string            `yaml:"pointer,omitempty"` // JSON pointer to the answer text
+	Match   map[string]string `yaml:"match,omitempty"`   // jsonl: pointer -> value equality filter
+	Take    string            `yaml:"take,omitempty"`    // jsonl: last (default) | concat
+}
+
+// Validate checks a spec.
+func (s ExecSpec) Validate(name string) error {
+	if s.Command == "" {
+		return fmt.Errorf("backend %s: command is required", name)
+	}
+	switch s.Input {
+	case "", "stdin":
+	case "argument":
+		n := 0
+		for _, a := range s.Args {
+			n += strings.Count(a, "{prompt}")
+		}
+		if n != 1 {
+			return fmt.Errorf("backend %s: input argument needs exactly one {prompt} in args", name)
+		}
+	default:
+		return fmt.Errorf("backend %s: input %q (stdin, argument)", name, s.Input)
+	}
+	switch s.Response.Format {
+	case "", "text":
+	case "json", "jsonl":
+		if s.Response.Pointer == "" {
+			return fmt.Errorf("backend %s: response.pointer is required for %s", name, s.Response.Format)
+		}
+	default:
+		return fmt.Errorf("backend %s: response.format %q (text, json, jsonl)", name, s.Response.Format)
+	}
+	if s.Response.Take != "" && s.Response.Take != "last" && s.Response.Take != "concat" {
+		return fmt.Errorf("backend %s: response.take %q (last, concat)", name, s.Response.Take)
+	}
+	if s.Timeout != "" {
+		if _, err := time.ParseDuration(s.Timeout); err != nil {
+			return fmt.Errorf("backend %s: timeout: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// Exec runs an ExecSpec.
+type Exec struct {
+	ID   string
+	Spec ExecSpec
+}
+
+func (e Exec) Name() string { return e.ID }
+
+func (e Exec) model(r Request) string {
+	m := r.Model // role defaults are claude aliases: only explicit models apply
+	if m == "" {
+		m = e.Spec.Model
+	}
+	if t, ok := e.Spec.Models[m]; ok {
+		m = t
+	}
+	return m
+}
+
+// Prompt is what a non-claude backend receives: the role instructions and the brief.
+func Prompt(r Request) string {
+	if r.Role.System == "" {
+		return r.Brief
+	}
+	return r.Role.System + "\n\n---\n\n" + r.Brief
+}
+
+// Args expands the spec's arguments for r.
+func (e Exec) Args(r Request) []string {
+	effort := r.Effort
+	if effort == "" {
+		effort = r.Role.Effort
+	}
+	repl := strings.NewReplacer("{model}", e.model(r), "{effort}", effort, "{dir}", r.Dir, "{prompt}", Prompt(r))
+	var out []string
+	for _, a := range e.Spec.Args {
+		v := repl.Replace(a)
+		if v == "" && a != "" {
+			if n := len(out); n > 0 && strings.HasPrefix(out[n-1], "-") {
+				out = out[:n-1]
+			}
+			continue
+		}
+		out = append(out, v)
+	}
+	if r.Role.Edits {
+		out = append(out, e.Spec.EditArgs...)
+	}
+	return out
+}
+
+func (e Exec) env() []string {
+	var env []string
+	if len(e.Spec.Env.Inherit) == 0 {
+		env = childEnv(os.Environ())
+	} else {
+		for _, k := range e.Spec.Env.Inherit {
+			if v, ok := os.LookupEnv(k); ok && k != "BC_SESSION_ID" {
+				env = append(env, k+"="+v)
+			}
+		}
+	}
+	keys := make([]string, 0, len(e.Spec.Env.Values))
+	for k := range e.Spec.Env.Values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+e.Spec.Env.Values[k])
+	}
+	return append(env, "BC_DELEGATED=1", "NO_COLOR=1")
+}
+
+func (e Exec) Run(ctx context.Context, r Request) (string, error) {
+	if e.Spec.Timeout != "" {
+		d, _ := time.ParseDuration(e.Spec.Timeout)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, e.Spec.Command, e.Args(r)...)
+	cmd.Dir = r.Dir
+	cmd.Env = e.env()
+	if e.Spec.Input != "argument" {
+		cmd.Stdin = strings.NewReader(Prompt(r))
+	}
+	out, err := runCmd(cmd, r.Out)
+	if err != nil {
+		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, err)
+	}
+	ans, perr := ParseResponse(e.Spec.Response, []byte(out))
+	if perr != nil {
+		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, perr)
+	}
+	return ans, nil
+}
+
+// runCmd runs cmd, teeing stdout to tee (if set). Errors carry stderr.
+func runCmd(cmd *exec.Cmd, tee io.Writer) (string, error) {
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	if tee != nil {
+		cmd.Stdout = io.MultiWriter(&out, tee)
+	}
+	cmd.Stderr = &errb
+	if tee != nil {
+		cmd.Stderr = io.MultiWriter(&errb, tee)
+	}
+	if err := cmd.Run(); err != nil {
+		return out.String(), fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+// ParseResponse extracts the answer from raw stdout.
+func ParseResponse(spec ResponseSpec, raw []byte) (string, error) {
+	switch spec.Format {
+	case "", "text":
+		return strings.TrimSpace(string(raw)), nil
+	case "json":
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return "", fmt.Errorf("response is not JSON: %w", err)
+		}
+		s, ok := pointerString(v, spec.Pointer)
+		if !ok {
+			return "", fmt.Errorf("response has no %s", spec.Pointer)
+		}
+		return strings.TrimSpace(s), nil
+	case "jsonl":
+		var parts []string
+		for _, line := range bytes.Split(raw, []byte("\n")) {
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 {
+				continue
+			}
+			var v any
+			if json.Unmarshal(line, &v) != nil {
+				continue
+			}
+			if !matches(v, spec.Match) {
+				continue
+			}
+			if s, ok := pointerString(v, spec.Pointer); ok {
+				parts = append(parts, s)
+			}
+		}
+		if len(parts) == 0 {
+			return "", errors.New("no matching response line")
+		}
+		if spec.Take == "concat" {
+			return strings.TrimSpace(strings.Join(parts, "")), nil
+		}
+		return strings.TrimSpace(parts[len(parts)-1]), nil
+	}
+	return "", fmt.Errorf("unknown response format %q", spec.Format)
+}
+
+func matches(v any, m map[string]string) bool {
+	for p, want := range m {
+		got, ok := pointer(v, p)
+		if !ok || fmt.Sprint(got) != want {
+			return false
+		}
+	}
+	return true
+}
+
+func pointerString(v any, p string) (string, bool) {
+	got, ok := pointer(v, p)
+	if !ok {
+		return "", false
+	}
+	s, ok := got.(string)
+	return s, ok
+}
+
+// pointer resolves an RFC 6901 JSON pointer.
+func pointer(v any, p string) (any, bool) {
+	if p == "" {
+		return v, true
+	}
+	if !strings.HasPrefix(p, "/") {
+		return nil, false
+	}
+	for _, tok := range strings.Split(p[1:], "/") {
+		tok = strings.NewReplacer("~1", "/", "~0", "~").Replace(tok)
+		switch c := v.(type) {
+		case map[string]any:
+			x, ok := c[tok]
+			if !ok {
+				return nil, false
+			}
+			v = x
+		case []any:
+			i, err := strconv.Atoi(tok)
+			if err != nil || i < 0 || i >= len(c) {
+				return nil, false
+			}
+			v = c[i]
+		default:
+			return nil, false
+		}
+	}
+	return v, true
+}
+
+// Chain tries backends in order until one succeeds.
+type Chain []Backend
+
+func (c Chain) Name() string { return c[0].Name() }
+
+func (c Chain) Run(ctx context.Context, r Request) (string, error) {
+	var errs []error
+	for _, b := range c {
+		out, err := b.Run(ctx, r)
+		if err == nil {
+			return out, nil
+		}
+		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
+		if r.Out != nil {
+			fmt.Fprintf(r.Out, "\n[bc] backend %s falló: %v\n", b.Name(), err)
+		}
+	}
+	return "", errors.Join(errs...)
+}
+
+// Registry holds the configured backends. "claude" is always available.
+type Registry struct {
+	Specs map[string]ExecSpec
+}
+
+type backendsFile struct {
+	Backends map[string]ExecSpec `yaml:"backends"`
+}
+
+// LoadRegistry reads backends files in order; later files replace backends
+// with the same name. Missing files are skipped.
+func LoadRegistry(paths ...string) (*Registry, error) {
+	reg := &Registry{Specs: map[string]ExecSpec{}}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var f backendsFile
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		dec.KnownFields(true)
+		if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		for name, s := range f.Backends {
+			if err := s.Validate(name); err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
+			}
+			reg.Specs[name] = s
+		}
+	}
+	for name, s := range reg.Specs {
+		for _, fb := range s.Fallback {
+			if _, ok := reg.Specs[fb]; !ok && fb != "claude" {
+				return nil, fmt.Errorf("backend %s: unknown fallback %q", name, fb)
+			}
+		}
+	}
+	return reg, nil
+}
+
+// Names lists every available backend.
+func (g *Registry) Names() []string {
+	names := []string{"claude"}
+	for n := range g.Specs {
+		if n != "claude" {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names[1:])
+	return names
+}
+
+func (g *Registry) single(name string) (Backend, []string, error) {
+	if s, ok := g.Specs[name]; ok {
+		return Exec{ID: name, Spec: s}, s.Fallback, nil
+	}
+	if name == "" || name == "claude" {
+		return Claude{}, nil, nil
+	}
+	return nil, nil, fmt.Errorf("unknown backend %q (available: %s)", name, strings.Join(g.Names(), ", "))
+}
+
+// Get returns the named backend, wrapped with its fallbacks (one level).
+func (g *Registry) Get(name string) (Backend, error) {
+	b, fbs, err := g.single(name)
+	if err != nil || len(fbs) == 0 {
+		return b, err
+	}
+	chain := Chain{b}
+	for _, fb := range fbs {
+		x, _, err := g.single(fb)
+		if err != nil {
+			return nil, err
+		}
+		chain = append(chain, x)
+	}
+	return chain, nil
+}
+
+// Example is the commented backends.yml written by `bc suggested`.
+const Example = `# Backends for bc delegate / workflow checks / plan stages.
+# "claude" (claude -p) is built in. Placeholders: {model} {effort} {dir} {prompt}.
+# An argument that expands to "" is dropped together with the flag before it.
+backends:
+  opencode:
+    command: opencode
+    args: [run, --model, "{model}", --variant, "{effort}", "{prompt}"]
+    edit_args: [--auto]
+    input: argument
+    model: opencode/deepseek-v4-pro
+    timeout: 30m
+  cmd:
+    command: cmd
+    args: [-p, --skip-onboarding, --no-session, --model, "{model}", --effort, "{effort}"]
+    edit_args: [--accept-edits]
+    input: stdin
+    timeout: 30m
+#  codex:
+#    command: codex
+#    args: [exec, --json, --ephemeral, "-"]
+#    response:
+#      format: jsonl
+#      match: { "/type": item.completed, "/item/type": agent_message }
+#      pointer: /item/text
+#  gemini:
+#    command: gemini
+#    args: [--output-format, json, --model, "{model}"]
+#    response: { format: json, pointer: /response }
+#    fallback: [claude]
+`

@@ -19,7 +19,6 @@ import (
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
-	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/channel/telegram"
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/configui"
@@ -41,7 +40,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc send <id> <text>             paste text into a session and press Enter
   bc kill <id>                    kill a session
   bc events                       stream hook events (JSON lines)
-  bc delegate <role> [flags]      run a subagent (review|tests|explore) and print its answer
+  bc delegate <role> [flags]      run a subagent (review|tests|explore|read|analyze|implement) and print its answer
+  bc backends ls | test <name>    list / smoke-test delegate backends (~/.better-code/backends.yml)
   bc config [dir] [--show|--path|--list]   configure a project (interactive; stored in ~/.better-code)
   bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
   bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
@@ -83,6 +83,8 @@ func main() {
 		err = streamEvents()
 	case "delegate":
 		err = delegate(os.Args[2:])
+	case "backends":
+		err = backendsCmd(os.Args[2:])
 	case "config":
 		err = configCmd(os.Args[2:])
 	case "queue":
@@ -243,57 +245,6 @@ func installHooks(args []string) error {
 	path, err := hooks.Install(abs, exe)
 	if err == nil {
 		fmt.Println("hooks installed in", path)
-	}
-	return err
-}
-
-func delegate(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("usage: bc delegate <role> [--brief text | -f file] [--model m] [--effort e] [--backend b] [--dir d] [--timeout 20m]")
-	}
-	roleName := args[0]
-	fs := flag.NewFlagSet("delegate", flag.ContinueOnError)
-	brief := fs.String("brief", "", "brief text")
-	file := fs.String("f", "", "read brief from file")
-	model := fs.String("model", "", "model override")
-	effort := fs.String("effort", "", "effort override")
-	backend := fs.String("backend", "claude", "backend")
-	dir := fs.String("dir", ".", "working directory")
-	timeout := fs.Duration("timeout", 20*time.Minute, "timeout")
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
-	}
-	role, ok := agent.Roles[roleName]
-	if !ok {
-		return fmt.Errorf("unknown role %q (review, tests, explore)", roleName)
-	}
-	text := *brief
-	if *file != "" {
-		b, err := os.ReadFile(*file)
-		if err != nil {
-			return err
-		}
-		text = string(b)
-	} else if text == "" && !term.IsTerminal(int(os.Stdin.Fd())) {
-		b, _ := io.ReadAll(os.Stdin)
-		text = string(b)
-	}
-	if strings.TrimSpace(text) == "" {
-		return fmt.Errorf("empty brief: use --brief, -f or stdin")
-	}
-	be, err := agent.Backends(*backend)
-	if err != nil {
-		return err
-	}
-	abs, err := filepath.Abs(*dir)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-	defer cancel()
-	out, err := be.Run(ctx, agent.Request{Role: role, Brief: text, Dir: abs, Model: *model, Effort: *effort})
-	if out != "" {
-		fmt.Println(out)
 	}
 	return err
 }
