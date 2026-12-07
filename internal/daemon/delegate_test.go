@@ -1,0 +1,52 @@
+package daemon
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/delegation"
+	"github.com/tomasweigenast/better-code/internal/ipc"
+)
+
+func TestDelegateEvents(t *testing.T) {
+	t.Setenv("BC_HOME", t.TempDir())
+	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ch, cancel := d.Subscribe()
+	defer cancel()
+	send := func(event string, v any) {
+		b, _ := json.Marshal(v)
+		if !d.onDelegate(ipc.Request{Op: ipc.OpDelegate, ID: "s1", Event: event, Payload: b}) {
+			t.Fatalf("%s rejected", event)
+		}
+	}
+	send(delegation.EventName, delegation.Notice{Action: "start", Info: delegation.Info{ID: "d1", Role: "explore", Backend: "x", Parent: "s1"}})
+	send(delegation.OutputEvent, delegation.Chunk{ID: "d1", Data: "abc"})
+	backlog, _, stop, err := d.AttachDelegation("d1")
+	if err != nil || string(backlog) != "abc" {
+		t.Fatalf("%q %v", backlog, err)
+	}
+	stop()
+	send(delegation.EventName, delegation.Notice{Action: "end", Info: delegation.Info{ID: "d1", OK: true, Answer: "ok"}})
+	l := d.DelegationList()
+	if len(l) != 1 || l[0].Running || l[0].Answer != "ok" || l[0].Output != 3 {
+		t.Fatalf("%+v", l)
+	}
+	names := []string{}
+	for len(names) < 3 {
+		select {
+		case e := <-ch:
+			names = append(names, e.Name)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("events %v", names)
+		}
+	}
+	if names[1] != delegation.OutputEvent {
+		t.Fatalf("%v", names)
+	}
+	if d.onDelegate(ipc.Request{Event: "nope"}) {
+		t.Fatal("unknown event accepted")
+	}
+}

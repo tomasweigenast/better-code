@@ -29,7 +29,7 @@ function useNow(ms = 1000) {
 
 export function ProjectView({ project, projects, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
   const now = useNow();
-  const agents = showAll ? project.agents : project.agents.filter((a) => a.running || a.plan);
+  const agents = nestDelegates(showAll ? project.agents : project.agents.filter((a) => a.running || a.plan || delegateVisible(a, project.agents)));
   const plans = showAll ? project.plans : project.plans.filter((p) => p.active || !p.complete);
   const running = project.agents.filter((a) => a.running).length;
   const waiting = project.agents.filter((a) => agentState(a) === "waiting").length;
@@ -79,6 +79,26 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
   );
 }
 
+// A delegation shows while it runs, or while the session that launched it does.
+function delegateVisible(a: Agent, all: Agent[]): boolean {
+  return a.kind === "delegate" && all.some((p) => p.id === a.parent && p.running);
+}
+
+// nestDelegates puts each delegation right after its parent session.
+function nestDelegates(agents: Agent[]): Agent[] {
+  const ids = new Set(agents.map((a) => a.id));
+  const kids = new Map<string, Agent[]>();
+  for (const a of agents) {
+    if (a.kind === "delegate" && a.parent && ids.has(a.parent)) kids.set(a.parent, [...(kids.get(a.parent) ?? []), a]);
+  }
+  const out: Agent[] = [];
+  for (const a of agents) {
+    if (a.kind === "delegate" && a.parent && ids.has(a.parent)) continue;
+    out.push(a, ...(kids.get(a.id) ?? []));
+  }
+  return out;
+}
+
 function Lane({ agent: a, trace, now, selected, onSelect }: {
   agent: Agent; trace: number[] | undefined; now: number; selected: boolean; onSelect: (id: string) => void;
 }) {
@@ -86,7 +106,7 @@ function Lane({ agent: a, trace, now, selected, onSelect }: {
   const phase = humanize(a.workflow || a.phase);
   return (
     <li>
-      <button className={`lane s-${st} ${selected ? "selected" : ""}`} onClick={() => onSelect(a.id)} aria-pressed={selected}>
+      <button className={`lane s-${st} ${selected ? "selected" : ""} ${a.kind === "delegate" ? "child" : ""}`} onClick={() => onSelect(a.id)} aria-pressed={selected}>
         <span className="lane-state">
           <span className="sdot" />
           <span>{stateLabel[st]}</span>

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tomasweigenast/better-code/internal/agent"
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -37,11 +38,14 @@ type Daemon struct {
 	Engine   *workflow.Engine
 	Plans    *plan.Engine
 	Store    workflow.Store
+	// Delegations tracks `bc delegate` runs reported over IPC.
+	Delegations *delegation.Registry
 }
 
 func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
-	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
+	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe,
+		Delegations: delegation.NewRegistry()}
 	d.Store = workflow.Store{Home: ipc.Home()}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
@@ -382,6 +386,12 @@ func (d *Daemon) handle(c net.Conn) {
 	case ipc.OpHook:
 		d.onHook(req)
 		reply(c, ipc.Response{OK: true})
+	case ipc.OpDelegate:
+		if !d.onDelegate(req) {
+			fail(c, fmt.Errorf("bad delegate event %q", req.Event))
+			return
+		}
+		reply(c, ipc.Response{OK: true})
 	case ipc.OpWorkflow:
 		reply(c, d.workflowOp(req))
 	case ipc.OpPlan:
@@ -457,6 +467,23 @@ func (d *Daemon) onHook(req ipc.Request) {
 	d.log.Info("hook", "session", req.ID, "event", req.Event)
 	d.appendLog(e)
 	d.Bus.Publish(e)
+}
+
+// onDelegate records a `bc delegate` event in the registry and publishes it:
+// bc.delegate is logged, bc.delegate.output only broadcast.
+func (d *Daemon) onDelegate(req ipc.Request) bool {
+	e := events.Event{Time: time.Now(), SessionID: req.ID, Name: req.Event, Payload: req.Payload}
+	switch req.Event {
+	case delegation.EventName:
+		d.Delegations.Apply(e)
+		d.Publish(e)
+	case delegation.OutputEvent:
+		d.Delegations.Apply(e)
+		d.Bus.Publish(e)
+	default:
+		return false
+	}
+	return true
 }
 
 func (d *Daemon) appendLog(e events.Event) {

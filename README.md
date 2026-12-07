@@ -212,6 +212,10 @@ and opens the dashboard.
   under the plan's repository.
 - One row per agent (session, session stage or headless stage) showing its state
   and a live trace of how much output it is writing.
+- Delegations: when Claude runs `bc delegate` from a `bc run` session, the run appears
+  live as a child agent under that session (role, backend/model, brief, streaming
+  output, final answer), with start and finish lines in the activity feed. Reporting
+  is best-effort and needs a running daemon; `bc delegate` works the same without one.
 - Plans drawn as a dependency graph, with approve / reject / retry on stages, and an
   answer box when a stage's merge-conflict resolver asks you something.
 - A live activity feed with prompts, replies, notifications, workflow decisions
@@ -273,7 +277,7 @@ A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the 
 protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 `internal/hooks` (hook settings, read guard) · `internal/agent` (delegate backends/roles) ·
 `internal/workflow` (per-project loop) · `internal/plan` (multi-stage plans) · `skills` (embedded) ·
-`internal/dashboard` (web dashboard server, embeds `web/` build) · `internal/globalcfg` (`bc setup`) ·
+`internal/dashboard` (web dashboard server, embeds `web/` build) · `internal/delegation` (live `bc delegate` registry) · `internal/globalcfg` (`bc setup`) ·
 `internal/transcript` · `internal/channel[/telegram]`.
 
 ## Roadmap

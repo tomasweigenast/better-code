@@ -3,8 +3,10 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/plan"
@@ -55,6 +57,19 @@ func (d *Daemon) Resize(id string, rows, cols uint16) error {
 		return err
 	}
 	return s.Resize(rows, cols)
+}
+
+// DelegationList lists active and recent `bc delegate` runs.
+func (d *Daemon) DelegationList() []delegation.Info { return d.Delegations.List() }
+
+// AttachDelegation subscribes to a delegation's output (backlog first); the
+// channel closes when it ends.
+func (d *Daemon) AttachDelegation(id string) ([]byte, <-chan []byte, func(), error) {
+	backlog, out, cancel, ok := d.Delegations.Attach(id)
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("no such delegation %q", id)
+	}
+	return backlog, out, cancel, nil
 }
 
 // PlanStates returns a copy of every plan's state.
