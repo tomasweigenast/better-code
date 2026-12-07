@@ -1,0 +1,25 @@
+{
+  "name": "@tomasweigenast/better-code",
+  "version": "0.0.0",
+  "description": "Orchestrator for Claude Code: a daemon that owns Claude sessions, driven from the terminal and Telegram",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tomasweigenast/better-code.git"
+  },
+  "homepage": "https://github.com/tomasweigenast/better-code#readme",
+  "bin": {
+    "bc": "bin/bc.js"
+  },
+  "files": [
+    "bin/bc.js"
+  ],
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {}
+}

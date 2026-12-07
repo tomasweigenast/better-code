@@ -12,8 +12,27 @@ Telegram ⇄ bc daemon ⇄ PTY ⇄ claude        bc attach ⇄ unix socket ⇄ s
 ## Install
 
 ```sh
+npm install -g @tomasweigenast/better-code
+```
+
+No Go toolchain needed: npm installs a prebuilt binary for your platform
+(macOS and Linux, arm64 and x64). Prebuilt tarballs are also attached to each
+[GitHub release](https://github.com/tomasweigenast/better-code/releases).
+`bc` may shadow the system `bc` calculator; check with `which bc`.
+
+From source:
+
+```sh
 go build -o bc ./cmd/bc   # put it on your PATH
 ```
+
+### Releasing
+
+Push a `vX.Y.Z` tag. The `release` workflow runs checks, builds every
+platform with `scripts/release.mjs`, publishes the npm packages (needs the
+`NPM_TOKEN` repo secret) and creates the GitHub release. Tags with a
+pre-release suffix (`v0.2.0-rc.1`) publish under the npm `next` tag.
+Local dry run: `node scripts/release.mjs 0.1.0 --publish --dry-run`.
 
 State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
 `daemon.log`, `events.jsonl`, optional `telegram.json`.

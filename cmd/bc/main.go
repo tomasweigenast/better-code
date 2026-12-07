@@ -30,6 +30,9 @@ import (
 	"github.com/tomasweigenast/better-code/skills"
 )
 
+// version is set at release time with -ldflags "-X main.version=...".
+var version = "dev"
+
 const usage = `bc — drive Claude Code sessions from anywhere
 
   bc run [dir] [-- cmd args...]   start a session (default: claude) and attach
@@ -46,6 +49,7 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
   bc hook <Event>                 (internal) called by Claude hooks
   bc daemon                       run the daemon in the foreground
+  bc version                      print the bc version
 `
 
 func main() {
@@ -89,6 +93,8 @@ func main() {
 		err = installSkills(os.Args[2:])
 	case "install-hooks":
 		err = installHooks(os.Args[2:])
+	case "version", "--version", "-v":
+		fmt.Println(version)
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	default:
