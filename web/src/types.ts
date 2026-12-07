@@ -54,7 +54,20 @@ export interface Reply {
   text?: string;
 }
 
+// Step is one agent that runs after a stage's turn: a preset (review, tests)
+// or a custom agent with its own prompt.
+export interface Step {
+  name: string;
+  role: "review" | "tests" | "custom";
+  prompt?: string;
+  edits?: boolean;
+  backend?: string;
+  model?: string;
+  effort?: string;
+}
+
 export interface StageEdit {
+  steps?: Step[][];
   executor?: string;
   backend?: string;
   model?: string;
@@ -67,6 +80,7 @@ export interface StageEdit {
 
 export interface StageView {
   id: string;
+  steps?: Step[][];
   title?: string;
   kind: string;
   executor: string;

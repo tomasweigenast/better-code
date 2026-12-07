@@ -48,7 +48,10 @@ type Config struct {
 	Limits        Limits               `yaml:"limits"`
 	CommitPrompt  string               `yaml:"commit_prompt,omitempty"` // overrides the default commit prompt
 	Checks        map[string]AgentSpec `yaml:"checks,omitempty"`        // per pipeline role: review, tests
-	ReadGuard     ReadGuard            `yaml:"read_guard"`
+	// Steps, when set, replaces Pipeline: groups run in series, the steps of
+	// a group in parallel.
+	Steps     []Group   `yaml:"steps,omitempty"`
+	ReadGuard ReadGuard `yaml:"read_guard"`
 }
 
 // Default returns the configuration used when a field is not set.
@@ -96,6 +99,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("checks: unknown role %q (review, tests)", role)
 		}
 	}
+	if err := ValidateGroups(Normalize(c.Steps)); err != nil {
+		return err
+	}
 	if c.ReadGuard.MinLines < 0 {
 		return fmt.Errorf("read_guard.min_lines must be >= 0")
 	}
@@ -103,6 +109,14 @@ func (c Config) Validate() error {
 		return fmt.Errorf("limits.max_review_rounds must be >= 0")
 	}
 	return nil
+}
+
+// Groups returns the steps that run after each turn.
+func (c Config) Groups() []Group {
+	if len(c.Steps) > 0 {
+		return Normalize(c.Steps)
+	}
+	return GroupsFrom(c.Pipeline, c.Checks)
 }
 
 // Commit returns the prompt that makes Claude commit, honoring Hold.

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { QuestionBox } from "./QuestionBox";
 import { Trace } from "./Trace";
+import { StepsEditor } from "./StepsEditor";
 import { api } from "../api";
 import type { Agent, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
@@ -10,9 +11,11 @@ const NODE_W = 248;
 const NODE_H = 104;
 const COL_GAP = 56;
 const ROW_GAP = 16;
+const STEPS_H = 36; // strip of workflow-step cards under each node
+const STEPS_SHOWN = 3;
 
 // layout assigns each stage a column: one more than its deepest dependency.
-function layout(stages: StageView[]) {
+function layout(stages: StageView[], slotH: number) {
   const depth: Record<string, number> = {};
   const byId = Object.fromEntries(stages.map((s) => [s.id, s]));
   const visit = (id: string, seen: Set<string>): number => {
@@ -27,9 +30,9 @@ function layout(stages: StageView[]) {
   const cols: string[][] = [];
   stages.forEach((s) => (cols[depth[s.id]] ??= []).push(s.id));
   const pos: Record<string, { x: number; y: number }> = {};
-  cols.forEach((col, c) => col.forEach((id, r) => (pos[id] = { x: c * (NODE_W + COL_GAP), y: r * (NODE_H + ROW_GAP) })));
+  cols.forEach((col, c) => col.forEach((id, r) => (pos[id] = { x: c * (NODE_W + COL_GAP), y: r * (slotH + ROW_GAP) })));
   const rows = Math.max(1, ...cols.map((c) => c.length));
-  return { pos, width: cols.length * (NODE_W + COL_GAP) - COL_GAP, height: rows * (NODE_H + ROW_GAP) - ROW_GAP };
+  return { pos, width: cols.length * (NODE_W + COL_GAP) - COL_GAP, height: rows * (slotH + ROW_GAP) - ROW_GAP };
 }
 
 function tone(s: StageView): string {
@@ -56,9 +59,15 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
 }) {
   const [err, setErr] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [between, setBetween] = useState<string | null>(null); // stage whose outgoing steps are edited
+  const openBetween = (id: string) => { setFocus(null); setBetween(between === id ? null : id); };
   const [armDelete, setArmDelete] = useState(false);
-  const { pos, width, height } = layout(plan.stages);
   const live = new Set(agents.map((a) => a.id));
+  // Workflow steps (review, tests, fix...) run as child agents of the stage session.
+  const stepsOf = (st: StageView) => st.session ? agents.filter((a) => a.kind === "delegate" && a.parent === st.session) : [];
+  const planned = (st: StageView) => (st.steps ?? []).flat().map((x) => x.name);
+  const hasSteps = plan.stages.some((st) => stepsOf(st).length > 0 || planned(st).length > 0);
+  const { pos, width, height } = layout(plan.stages, NODE_H + (hasSteps ? STEPS_H : 0));
   const act = async (fn: () => Promise<unknown>) => {
     setErr(null);
     try {
@@ -116,10 +125,32 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 const a = pos[d], b = pos[s.id];
                 const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
                 const mx = (x1 + x2) / 2;
-                return <path key={`${d}-${s.id}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} className={`edge e-${tone(s)}`} />;
+                const path = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+                return (
+                  <g key={`${d}-${s.id}`}>
+                    <path d={path} className={`edge e-${tone(s)} ${between === d ? "edge-sel" : ""}`} />
+                    <path d={path} className="edge-hit" onClick={() => openBetween(d)} />
+                  </g>
+                );
               }),
             )}
           </svg>
+          {plan.stages.flatMap((s) =>
+            (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
+              const a = pos[d], b = pos[s.id];
+              const src = plan.stages.find((x) => x.id === d)!;
+              const n = (src.steps ?? []).flat().length;
+              const gate = src.on_done === "ask";
+              return (
+                <button key={`gate-${d}-${s.id}`} className={`gate ${gate ? "gate-ask" : ""} ${between === d ? "selected" : ""}`}
+                  style={{ left: (a.x + NODE_W + b.x) / 2 - 12, top: (a.y + b.y + NODE_H) / 2 - 12 }}
+                  onClick={() => openBetween(d)} aria-expanded={between === d}
+                  title={`Between ${d} and ${s.id}: ${n} step${n === 1 ? "" : "s"}${gate ? ", waits for your OK" : ""}. Click to change`}>
+                  {gate ? "⏸" : n}
+                </button>
+              );
+            }),
+          )}
           {plan.stages.map((s) => {
             const t = tone(s);
             const p = pos[s.id];
@@ -130,6 +161,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}>
                 <button className="node-main" onClick={() => {
                   setFocus(focus === s.id ? null : s.id);
+                  setBetween(null);
                   if (hasLive) onSelect(s.session!);
                 }} title={s.error || s.title || s.id} aria-expanded={focus === s.id}>
                   <span className="node-name">{s.title || s.id}</span>
@@ -157,30 +189,61 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
               </div>
             );
           })}
+          {hasSteps && plan.stages.map((s) => {
+            const p = pos[s.id];
+            const steps = stepsOf(s);
+            const shown = steps.slice(-STEPS_SHOWN);
+            const hidden = steps.length - shown.length;
+            const ghosts = steps.length === 0 ? planned(s) : [];
+            if (!shown.length && !ghosts.length) return null;
+            // Shown steps are the ones that ran; ghosts the ones planned.
+            return (
+              <div key={`steps-${s.id}`} className="steps" style={{ left: p.x + 14, top: p.y + NODE_H, width: NODE_W - 14, height: STEPS_H }}>
+                {hidden > 0 && <span className="step-more" title={`${hidden} earlier steps`}>+{hidden}</span>}
+                {shown.map((a) => {
+                  const st = a.running ? "working" : a.exit ? "failed" : "done";
+                  return (
+                    <button key={a.id} className={`step-card n-${st} ${a.id === selected ? "selected" : ""}`} onClick={() => onSelect(a.id)}
+                      title={`${a.role}: ${a.running ? "running" : a.exit ? "failed" : "done"}. Show its output`} aria-pressed={a.id === selected}>
+                      <span className="sdot" />{a.role}
+                    </button>
+                  );
+                })}
+                {ghosts.map((r) => (
+                  <button key={r} className="step-card n-pending" onClick={() => openBetween(s.id)}
+                    title={`${r} runs after this stage's turn. Click to change the steps`}>{r}</button>
+                ))}
+              </div>
+            );
+          })}
         </div>
       </div>
+      {between && plan.stages.some((x) => x.id === between) && (
+        <StepsEditor key={between} plan={plan} from={plan.stages.find((x) => x.id === between)!}
+          next={plan.stages.filter((x) => (x.depends_on ?? []).includes(between))}
+          onClose={() => setBetween(null)} act={act} />
+      )}
       {focused && (
         <StagePanel key={focused.id} plan={plan} stage={focused} now={now} live={!!focused.session && live.has(focused.session)}
           steps={focused.session ? agents.filter((a) => a.kind === "delegate" && a.parent === focused.session) : []}
-          selected={selected} onSelect={onSelect}
+          selected={selected} onSelect={onSelect} onSteps={() => openBetween(focused.id)}
           onOutput={() => focused.session && onSelect(focused.session)} onClose={() => setFocus(null)} act={act} />
       )}
     </div>
   );
 }
 
-const CHECKS = ["review", "tests"];
 
 // StagePanel shows a stage's prompt and options; pending stages can be edited.
-function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onOutput, onClose, act }: {
+function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSteps, onOutput, onClose, act }: {
   plan: PlanView; stage: StageView; now: number; live: boolean;
-  steps: Agent[]; selected: string | null; onSelect: (id: string) => void;
+  steps: Agent[]; selected: string | null; onSelect: (id: string) => void; onSteps: () => void;
   onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   const editable = s.status === "pending" && !plan.complete;
   const initial = (): StageEdit => ({
     executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
-    permission_mode: s.permission_mode ?? "", on_done: s.on_done ?? "", checks: s.checks ?? [], max_rounds: s.max_rounds,
+    permission_mode: s.permission_mode ?? "",
   });
   const [ed, setEd] = useState<StageEdit>(initial);
   const key = JSON.stringify(initial());
@@ -252,26 +315,11 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onOu
             </select>
           </label>
         )}
-        <label>After checks
-          <select disabled={!editable} value={ed.on_done} onChange={(e) => set("on_done", e.target.value)}>
-            <option value="">plan default</option>
-            <option value="auto">Continue</option>
-            <option value="ask">Wait for my OK</option>
-          </select>
-        </label>
-        <fieldset className="checks" disabled={!editable}>
-          <legend>Checks</legend>
-          {CHECKS.map((c) => (
-            <label key={c}>
-              <input type="checkbox" checked={(ed.checks ?? []).includes(c)}
-                onChange={() => set("checks", (ed.checks ?? []).includes(c) ? (ed.checks ?? []).filter((x) => x !== c) : [...(ed.checks ?? []), c])} />
-              {c}
-            </label>
-          ))}
-        </fieldset>
-        <label>Fix rounds
-          <input disabled={!editable} type="number" min={0} max={10} value={ed.max_rounds ?? 0} onChange={(e) => set("max_rounds", Number(e.target.value))} />
-        </label>
+        <div className="opt-steps">
+          <span className="muted small">After its turn: {(s.steps ?? []).map((g) => g.map((x) => x.name).join(" + ")).join(", then ") || "no steps"}
+            {s.on_done === "ask" ? ", then waits for your OK" : ""}</span>
+          <button className="btn" onClick={onSteps}>Change steps</button>
+        </div>
       </div>
       {editable ? (
         <div className="set-actions">

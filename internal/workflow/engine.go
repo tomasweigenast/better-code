@@ -40,6 +40,20 @@ type Delegation struct {
 	Agent   AgentSpec // backend/model/effort; empty uses the role defaults
 	Out     io.Writer // optional live output
 	Session string    // session whose workflow launched it (empty for headless stages)
+	Name    string    // step name shown to the user (defaults to Role)
+}
+
+// StepDelegation maps a step to the agent role that runs it: presets use
+// their own role, custom steps step (read-only) or step-edit.
+func StepDelegation(st Step, brief string) Delegation {
+	role := st.Role
+	if role == StepCustom {
+		role = "step"
+		if st.Edits {
+			role = "step-edit"
+		}
+	}
+	return Delegation{Role: role, Name: st.Name, Brief: brief, Agent: st.AgentSpec}
 }
 
 // CommitHook lets the caller commit after approval instead of Claude. When
@@ -321,7 +335,7 @@ func (e *Engine) exec(r *run, acts []Action) {
 		case Notify:
 			e.notify(r, a.Text, a.Ask)
 		case Delegate:
-			go e.runDelegate(r, a.Role, a.Text)
+			go e.runDelegate(r, a.Step, a.Text)
 		case Done:
 			if r.onDone != nil {
 				go r.onDone()
@@ -362,19 +376,18 @@ func (e *Engine) settleAndExec(r *run, acts []Action) {
 	e.exec(r, acts)
 }
 
-func (e *Engine) runDelegate(r *run, role, brief string) {
+func (e *Engine) runDelegate(r *run, st Step, brief string) {
 	e.mu.Lock()
 	ctx := e.ctx
 	e.mu.Unlock()
-	e.mu.Lock()
-	spec := r.m.Cfg.Checks[role]
-	e.mu.Unlock()
 	if r.out != nil {
-		fmt.Fprintf(r.out, "\n[bc] ── %s ──\n", role)
+		fmt.Fprintf(r.out, "\n[bc] ── %s ──\n", st.Name)
 	}
-	out, err := e.delegate(ctx, Delegation{Role: role, Brief: brief, Dir: r.dir, Project: r.project, Agent: spec, Out: r.out, Session: r.id})
+	d := StepDelegation(st, brief)
+	d.Dir, d.Project, d.Out, d.Session = r.dir, r.project, r.out, r.id
+	out, err := e.delegate(ctx, d)
 	e.mu.Lock()
-	acts := r.m.Result(role, out, err)
+	acts := r.m.Result(st.Name, out, err)
 	e.mu.Unlock()
 	e.exec(r, acts)
 }

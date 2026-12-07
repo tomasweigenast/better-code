@@ -40,6 +40,9 @@ var Roles = map[string]Role{
 	"analyze":   {Name: "analyze", Model: "sonnet", Effort: "medium", Allowed: readOnly},
 	"implement": {Name: "implement", Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch"}, readOnly...)},
 	"explore":   {Name: "explore", Model: "sonnet", Effort: "low", Allowed: readOnly},
+	// Custom workflow steps (their instructions come in the brief).
+	"step":      {Name: "step", Internal: true, Model: "sonnet", Effort: "medium", Allowed: append([]string{"Bash"}, readOnly...)},
+	"step-edit": {Name: "step-edit", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash"}, readOnly...)},
 	// Plan internals: resolving dependency-merge conflicts and committing headless stages.
 	"merge":  {Name: "merge", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash(git add:*)", "Bash(git checkout --ours:*)", "Bash(git checkout --theirs:*)", "Bash(git rm:*)", "Bash(bc ask:*)"}, readOnly...)},
 	"commit": {Name: "commit", Internal: true, Model: "haiku", Effort: "low", Allowed: append(append([]string{}, gitTools...), readOnly...)},

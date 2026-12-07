@@ -32,7 +32,13 @@ defaults:
   backend: claude               # headless only: claude | opencode | cmd | ... (bc backends ls)
   model: sonnet
   effort: medium
-  checks: [review, tests]       # run after each stage; [] = none
+  checks: [review, tests]       # run after each stage, in series; [] = none
+  # steps: replaces checks when you need parallel steps or custom agents.
+  # Each item is a group run in series; a list inside runs in parallel.
+  #   steps:
+  #     - [review, tests]                                  # both at once
+  #     - {name: docs, prompt: "Check README matches the CLI flags"}   # custom agent (read-only)
+  #     - {name: bench, prompt: "Run the benchmarks, FALLA if slower", edits: true, model: haiku}
   on_done: auto                 # auto: continue when checks pass | ask: wait for the user's OK
   max_rounds: 2                 # fix rounds when a check finds RISK / failing tests
   permission_mode: auto         # session stages only (claude --permission-mode); default auto,
@@ -94,7 +100,7 @@ with a summary line and a short body.
 - **Model by risk**: `opus` for foundations, cross-cutting design and the final gate;
   `sonnet` + `medium` for bounded implementation; `headless` + a cheap backend
   (`opencode`, `cmd`) for mechanical work (ports, test tables, renames, docs).
-- **Checks placement**: per-stage `checks` for risky stages; `checks: []` plus a
+- **Checks placement**: per-stage `checks` (or `steps`, for parallel/custom ones) for risky stages; `checks: []` plus a
   `checkpoint` after a wave when stages are small and independent (one review of the
   integrated result is cheaper than N reviews).
 - **Gate**: end with a stage (or checkpoint) that verifies the whole milestone and confirms

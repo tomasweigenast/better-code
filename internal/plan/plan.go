@@ -29,13 +29,16 @@ const (
 
 // Opts are the per-stage settings; Defaults fills the unset ones.
 type Opts struct {
-	Executor  string    `yaml:"executor,omitempty" json:"executor,omitempty"`
-	Backend   string    `yaml:"backend,omitempty" json:"backend,omitempty"`
-	Model     string    `yaml:"model,omitempty" json:"model,omitempty"`
-	Effort    string    `yaml:"effort,omitempty" json:"effort,omitempty"`
-	Checks    *[]string `yaml:"checks,omitempty" json:"checks,omitempty"`         // review, tests ([] = none)
-	OnDone    string    `yaml:"on_done,omitempty" json:"on_done,omitempty"`       // auto | ask
-	MaxRounds *int      `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"` // fix rounds per check
+	Executor string    `yaml:"executor,omitempty" json:"executor,omitempty"`
+	Backend  string    `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model    string    `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort   string    `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Checks   *[]string `yaml:"checks,omitempty" json:"checks,omitempty"` // review, tests ([] = none)
+	// Steps run after each turn: groups in series, the steps of a group in
+	// parallel; presets (review, tests) or custom agents. Replaces Checks.
+	Steps     *[]workflow.Group `yaml:"steps,omitempty" json:"steps,omitempty"`
+	OnDone    string            `yaml:"on_done,omitempty" json:"on_done,omitempty"`       // auto | ask
+	MaxRounds *int              `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"` // fix rounds per check
 	// PermissionMode is passed to session stages (claude --permission-mode).
 	PermissionMode string `yaml:"permission_mode,omitempty" json:"permission_mode,omitempty"`
 }
@@ -172,6 +175,10 @@ func (o Opts) validate() error {
 	if o.Executor == ExecSession && o.Backend != "" && o.Backend != "claude" {
 		return fmt.Errorf("executor session only runs claude (backend %q needs executor headless)", o.Backend)
 	}
+	if o.Steps != nil {
+		// Resolved stages list step names in Checks: Steps is the source.
+		return workflow.ValidateGroups(workflow.Normalize(*o.Steps))
+	}
 	return validChecks(o.Checks)
 }
 
@@ -248,7 +255,7 @@ func (p *Plan) Validate() error {
 			if len(s.DependsOn) == 0 {
 				return fmt.Errorf("checkpoint %s needs depends_on", s.ID)
 			}
-			if len(*r.Checks) == 0 {
+			if len(*r.Steps) == 0 {
 				return fmt.Errorf("checkpoint %s needs checks", s.ID)
 			}
 		default:
@@ -297,13 +304,32 @@ func (p *Plan) Resolve(s Stage) Stage {
 	// Stages run unattended: auto lets Claude's classifier approve safe tool
 	// calls instead of blocking on a permission prompt nobody sees.
 	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, DefaultPermissionMode)
-	if s.Checks == nil {
-		s.Checks = d.Checks
+	var groups []workflow.Group
+	switch {
+	case s.Steps != nil:
+		groups = *s.Steps
+	case s.Checks != nil:
+		groups = workflow.GroupsFrom(*s.Checks, nil)
+	case d.Steps != nil:
+		groups = *d.Steps
+	case d.Checks != nil:
+		groups = workflow.GroupsFrom(*d.Checks, nil)
+	default:
+		groups = workflow.GroupsFrom([]string{"review", "tests"}, nil)
 	}
-	if s.Checks == nil {
-		c := []string{"review", "tests"}
-		s.Checks = &c
+	groups = workflow.Normalize(groups)
+	checks := []string{}
+	for gi, g := range groups {
+		g = append(workflow.Group(nil), g...)
+		for i, st := range g {
+			if st.AgentSpec == (workflow.AgentSpec{}) && st.Role != workflow.StepCustom {
+				g[i].AgentSpec = p.CheckAgents[st.Role]
+			}
+			checks = append(checks, st.Name)
+		}
+		groups[gi] = g
 	}
+	s.Steps, s.Checks = &groups, &checks
 	if s.MaxRounds == nil {
 		s.MaxRounds = d.MaxRounds
 	}

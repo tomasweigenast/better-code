@@ -85,8 +85,10 @@ type StageView struct {
 	Effort         string   `json:"effort,omitempty"`
 	PermissionMode string   `json:"permission_mode,omitempty"`
 	Checks         []string `json:"checks"`
-	OnDone         string   `json:"on_done,omitempty"`
-	MaxRounds      int      `json:"max_rounds"`
+	// Steps run after each turn: groups in series, steps of a group in parallel.
+	Steps     []workflow.Group `json:"steps"`
+	OnDone    string           `json:"on_done,omitempty"`
+	MaxRounds int              `json:"max_rounds"`
 }
 
 // PlanView is a plan and its stages.
@@ -192,7 +194,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			pv.Stages = append(pv.Stages, StageView{ID: st.ID, Title: st.Title, Kind: kind, Executor: st.Executor,
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
-				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks),
+				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps),
 				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds)})
 			if ss.Session != "" {
 				bySession[ss.Session] = stageRef{plan: s, stage: st, st: ss}
@@ -319,6 +321,13 @@ func stagePrompt(s *plan.State, st plan.Stage) string {
 		return plan.CheckpointBrief(s, st)
 	}
 	return st.Prompt
+}
+
+func derefGroups(p *[]workflow.Group) []workflow.Group {
+	if p == nil {
+		return []workflow.Group{}
+	}
+	return *p
 }
 
 func derefStrings(p *[]string) []string {

@@ -152,8 +152,7 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 - Plans have a `title` and a short `description`. In the dashboard the running plan is on top as a
   big board (stage elapsed time and activity); clicking a stage shows its prompt (checkpoints: what
   their checks are asked, including the prompts of the stages they integrate), lets you change a
-  stage that has not started (executor, backend, model, effort, permissions, checks, fix rounds,
-  after-checks), and opens its worktree in your editor (`editor` in `~/.better-code/config.yml`,
+  stage that has not started (executor, backend, model, effort, permissions), and opens its worktree in your editor (`editor` in `~/.better-code/config.yml`,
   default VS Code). "Confirm each stage" sets the plan default `on_done: ask`. Finished plans can be
   deleted (`bc plan rm <plan>`; their branches stay).
 - Headless `claude -p` agents stream their progress (text and one line per tool call) to the stage
@@ -169,6 +168,14 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 - Commits: a stage's `commit: {message}` (proposed by the `bc-plan` skill) is committed by bc after
   approval with every change in the stage's worktree; stages without `commit` are committed by
   their agent.
+- Clicking the line (or the round marker) between two stages opens what happens between them: the
+  steps that run once the first stage's turn ends, whether bc waits for your OK before moving on,
+  and the fix rounds. Steps are presets (review, tests) or custom agents with your own instructions
+  (read-only, or allowed to edit files), each with its own backend/model/effort; add them in series
+  ("then") or in parallel ("at the same time"). In plan.yml this is `steps`, a list of groups run in
+  series whose inner lists run in parallel (`steps: [[review, tests], {name: docs, prompt: ...}]`);
+  it replaces `checks`. Findings tagged RISK or a `RESULTADO: FALLA` from any step of a group go
+  back to the stage agent in one fix round.
 - `checks` run per stage; a `kind: checkpoint` stage runs them once over the merge of its
   dependencies instead. `check_agents` picks the backend/model of each check.
 - `on_done: auto` continues when checks pass (a surviving RISK always asks);

@@ -39,6 +39,13 @@ func init() {
 		"Sos un ingeniero resolviendo conflictos de merge en un repositorio git. Editá solo los archivos en conflicto, "+
 			"respetando la intención de ambos lados. No asumas nada: si no está claro cómo combinar algo, no lo inventes y "+
 			"preguntá. No hagas commit, push, tag ni merge, y no abortes el merge.")
+	add("role.step", "System prompt of a custom workflow step that may not edit files (its instructions come in the brief).",
+		"Sos un agente independiente que corre después de que otro agente terminó su turno. Seguí las instrucciones del brief "+
+			"sobre los cambios sin commitear del repo. No edites archivos.\n"+findingsFormat)
+	add("role.step-edit", "System prompt of a custom workflow step that may edit files.",
+		"Sos un agente independiente que corre después de que otro agente terminó su turno. Seguí las instrucciones del brief "+
+			"sobre los cambios sin commitear del repo; podés editar archivos si las instrucciones lo piden. "+
+			"No hagas commit, push, tag ni merge.\n"+findingsFormat)
 	add("role.commit", "System prompt of the agent that commits a headless plan stage.",
 		"Sos un ingeniero commiteando cambios ya aprobados en un repositorio git. Revisá git status y git diff, agrupá los "+
 			"cambios en uno o más commits con mensajes Conventional Commits que describan qué cambió. No modifiques archivos. "+
@@ -56,6 +63,14 @@ func init() {
 			"{{if .Prompt}}\n\nPrompt original:\n{{.Prompt}}{{end}}"+
 			"{{if .LastMessage}}\n\nResumen del agente al terminar:\n{{.LastMessage}}{{end}}",
 		"Prompt", "LastMessage")
+	add("workflow.custom_brief", "Brief sent to a custom step (its own instructions) after Claude finishes a prompt.",
+		"Sos el paso «{{.Name}}», un agente independiente que corre sobre los cambios sin commitear del repositorio.\n\n"+
+			"Instrucciones:\n{{.Instructions}}\n\n"+
+			"Marcá cada hallazgo con RISK (bloqueante, se manda a corregir), NIT o INFO al inicio de la línea. "+
+			"Si tu tarea es verificar algo, terminá con una línea `RESULTADO: OK` o `RESULTADO: FALLA`."+
+			"{{if .Prompt}}\n\nPrompt original:\n{{.Prompt}}{{end}}"+
+			"{{if .LastMessage}}\n\nResumen del agente al terminar:\n{{.LastMessage}}{{end}}",
+		"Name", "Instructions", "Prompt", "LastMessage")
 	add("workflow.fix", "Sent to Claude when a check finds RISK findings or failing tests.",
 		"El {{.Role}} independiente encontró problemas bloqueantes. Corregí los RISK (y tests que fallen) y avisame cuando termines:\n\n{{.Findings}}",
 		"Role", "Findings")

@@ -187,3 +187,45 @@ func TestStatePersistence(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestStepsResolve(t *testing.T) {
+	src := `name: p
+check_agents:
+  review: {model: opus}
+defaults:
+  steps:
+    - [review, {name: docs, prompt: revisá la doc}]
+    - tests
+stages:
+  - id: a
+    prompt: x
+  - id: b
+    prompt: y
+    checks: [tests]
+  - id: c
+    prompt: z
+    steps: []
+`
+	p, err := Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := p.Stage("a")
+	if g := *a.Steps; len(g) != 2 || len(g[0]) != 2 || g[0][0].Model != "opus" || g[0][1].Role != "custom" {
+		t.Fatalf("%+v", g)
+	}
+	if strings.Join(*a.Checks, ",") != "review,docs,tests" {
+		t.Fatalf("%v", *a.Checks)
+	}
+	b, _ := p.Stage("b")
+	if g := *b.Steps; len(g) != 1 || g[0][0].Role != "tests" {
+		t.Fatalf("%+v", g)
+	}
+	c, _ := p.Stage("c")
+	if len(*c.Steps) != 0 {
+		t.Fatalf("%+v", *c.Steps)
+	}
+}

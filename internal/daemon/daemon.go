@@ -100,7 +100,11 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 	}
 	// A session's workflow step (review, tests, fix...): show it as a child
 	// agent of that session, since its output never reaches the session's PTY.
-	info := delegation.Info{ID: "wf-" + newID(), Role: del.Role, Backend: be.Name(),
+	name := del.Name
+	if name == "" {
+		name = del.Role
+	}
+	info := delegation.Info{ID: "wf-" + newID(), Role: name, Backend: be.Name(),
 		Model: del.Agent.Model, Effort: del.Agent.Effort, Dir: del.Dir, Parent: del.Session,
 		Brief: delegation.Truncate(del.Brief, delegation.BriefMax), Started: time.Now()}
 	d.delegationEvent(delegation.EventName, delegation.Notice{Action: "start", Info: info})

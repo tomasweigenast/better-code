@@ -35,7 +35,8 @@ const (
 
 type Action struct {
 	Kind ActionKind
-	Role string
+	Role string // Delegate: the step name (the role for presets)
+	Step Step   // Delegate: the step to run
 	Text string
 	Ask  bool
 }
@@ -46,13 +47,20 @@ type Machine struct {
 	Cfg   Config
 	State State
 
-	stage   int      // index into Cfg.Pipeline
+	stage   int     // index into the step groups
+	groups  []Group // Cfg.Groups(), fixed when the checks start
+	results map[string]stepResult
 	rounds  int      // fix rounds used for the current prompt
 	step    int      // index into Cfg.AfterApproval
 	risk    bool     // an unresolved RISK blocks auto-approval
 	notes   []string // per-stage summaries for the approval message
 	lastMsg string   // last assistant message, used to brief delegates
 	prompt  string
+}
+
+type stepResult struct {
+	text string
+	err  error
 }
 
 func NewMachine(cfg Config) *Machine { return &Machine{Cfg: cfg, State: Idle} }
@@ -122,52 +130,100 @@ func (m *Machine) Stop(lastMsg string) []Action {
 	return nil
 }
 
-func (m *Machine) brief(role string) string {
-	key := "workflow.tests_brief"
-	if role == "review" {
-		key = "workflow.review_brief"
+func (m *Machine) brief(st Step) string {
+	vars := map[string]any{"Prompt": m.prompt, "LastMessage": m.lastMsg}
+	switch st.Role {
+	case StepReview:
+		return prompts.Render("workflow.review_brief", vars)
+	case StepTests:
+		return prompts.Render("workflow.tests_brief", vars)
 	}
-	return prompts.Render(key, map[string]any{"Prompt": m.prompt, "LastMessage": m.lastMsg})
+	vars["Name"], vars["Instructions"] = st.Name, st.Prompt
+	return prompts.Render("workflow.custom_brief", vars)
 }
 
+// runStage starts every step of the current group (in parallel).
 func (m *Machine) runStage() []Action {
-	if m.stage >= len(m.Cfg.Pipeline) {
+	if m.stage == 0 {
+		m.groups = m.Cfg.Groups()
+	}
+	if m.stage >= len(m.groups) {
 		return m.pipelineDone()
 	}
 	m.State = Checking
-	role := m.Cfg.Pipeline[m.stage]
-	return []Action{
-		{Kind: Notify, Text: fmt.Sprintf("🔎 %s en curso (%d/%d)", role, m.stage+1, len(m.Cfg.Pipeline))},
-		{Kind: Delegate, Role: role, Text: m.brief(role)},
+	g := m.groups[m.stage]
+	m.results = map[string]stepResult{}
+	names := make([]string, len(g))
+	for i, st := range g {
+		names[i] = st.Name
 	}
+	acts := []Action{{Kind: Notify, Text: fmt.Sprintf("🔎 %s en curso (%d/%d)", strings.Join(names, " + "), m.stage+1, len(m.groups))}}
+	for _, st := range g {
+		acts = append(acts, Action{Kind: Delegate, Role: st.Name, Step: st, Text: m.brief(st)})
+	}
+	return acts
 }
 
-// Result is the answer (or failure) of the delegate started for the current stage.
-func (m *Machine) Result(role, text string, err error) []Action {
-	if m.State != Checking || m.stage >= len(m.Cfg.Pipeline) || m.Cfg.Pipeline[m.stage] != role {
+// Result is the answer (or failure) of a step of the current group. The group
+// is judged once all its steps answered.
+func (m *Machine) Result(name, text string, err error) []Action {
+	if m.State != Checking || m.stage >= len(m.groups) {
 		return nil
 	}
-	if err != nil {
+	g := m.groups[m.stage]
+	known := false
+	for _, st := range g {
+		known = known || st.Name == name
+	}
+	if _, dup := m.results[name]; !known || dup {
+		return nil
+	}
+	m.results[name] = stepResult{text, err}
+	if len(m.results) < len(g) {
+		return nil
+	}
+	var failedSteps []string
+	var findings []string
+	fix := false
+	for _, st := range g {
+		r := m.results[st.Name]
+		if r.err != nil {
+			failedSteps = append(failedSteps, fmt.Sprintf("%s: %v", st.Name, r.err))
+			continue
+		}
+		risk, nit, info := ParseFindings(r.text)
+		failed := testsFailed(r.text)
+		m.notes = append(m.notes, fmt.Sprintf("• %s: %d RISK, %d NIT, %d INFO%s", st.Name, risk, nit, info, map[bool]string{true: ", FALLA"}[failed]))
+		switch {
+		case risk > 0 || failed:
+			fix = true
+			findings = append(findings, fmt.Sprintf("## %s\n\n%s", st.Name, r.text))
+		case risk+nit+info > 0:
+			m.notes = append(m.notes, r.text)
+		}
+	}
+	if len(failedSteps) > 0 {
 		m.State = AwaitingApproval
 		return []Action{{Kind: Notify, Ask: true,
-			Text: fmt.Sprintf("⚠️ %s falló: %v\n\nNo se puede auto-aprobar. ¿Aprobar igual o rechazar?", role, err)}}
+			Text: fmt.Sprintf("⚠️ falló: %s\n\nNo se puede auto-aprobar. ¿Aprobar igual o rechazar?", strings.Join(failedSteps, "; "))}}
 	}
-	risk, nit, info := ParseFindings(text)
-	failed := role == "tests" && testsFailed(text)
-	m.notes = append(m.notes, fmt.Sprintf("• %s: %d RISK, %d NIT, %d INFO%s", role, risk, nit, info, map[bool]string{true: ", tests FALLAN"}[failed]))
-	if risk > 0 || failed {
+	if fix {
+		names := make([]string, len(g))
+		for i, st := range g {
+			names[i] = st.Name
+		}
+		who := strings.Join(names, " + ")
+		text := strings.Join(findings, "\n\n")
 		if m.rounds < m.Cfg.Limits.MaxReviewRounds {
 			m.rounds++
 			m.State = Fixing
 			return []Action{
-				{Kind: Notify, Text: fmt.Sprintf("🔧 %s encontró problemas, ronda de fix %d/%d", role, m.rounds, m.Cfg.Limits.MaxReviewRounds)},
-				{Kind: Inject, Text: prompts.Render("workflow.fix", map[string]any{"Role": role, "Findings": text})},
+				{Kind: Notify, Text: fmt.Sprintf("🔧 %s encontró problemas, ronda de fix %d/%d", who, m.rounds, m.Cfg.Limits.MaxReviewRounds)},
+				{Kind: Inject, Text: prompts.Render("workflow.fix", map[string]any{"Role": who, "Findings": text})},
 			}
 		}
 		m.risk = true
-		m.notes = append(m.notes, fmt.Sprintf("• %s: quedan problemas sin resolver tras %d rondas:\n%s", role, m.rounds, text))
-	} else if risk+nit+info > 0 {
-		m.notes = append(m.notes, text)
+		m.notes = append(m.notes, fmt.Sprintf("• %s: quedan problemas sin resolver tras %d rondas:\n%s", who, m.rounds, text))
 	}
 	m.stage++
 	return m.runStage()

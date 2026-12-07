@@ -132,33 +132,24 @@ const liveOrder: Record<string, number> = { waiting: 0, working: 1, idle: 2 };
 
 // splitAgents separates what is running or waiting for the user (waiting
 // first) from what already finished (newest first). Finished agents are plan
-// stages plus, with "Show finished", everything else.
+// stages plus, with "Show finished", everything else. Delegations (workflow
+// steps, bc delegate) always sit right after their parent, in its list.
 function splitAgents(all: Agent[], showAll: boolean): { live: Agent[]; finished: Agent[] } {
+  const ids = new Set(all.map((a) => a.id));
+  const isChild = (a: Agent) => a.kind === "delegate" && !!a.parent && ids.has(a.parent);
+  const kids = new Map<string, Agent[]>();
   const live: Agent[] = [];
   const finished: Agent[] = [];
   for (const a of all) {
-    if (agentState(a) in liveOrder) live.push(a);
+    if (isChild(a)) kids.set(a.parent!, [...(kids.get(a.parent!) ?? []), a]);
+    else if (agentState(a) in liveOrder) live.push(a);
     else if (showAll || a.plan) finished.push(a);
   }
   live.sort((a, b) => liveOrder[agentState(a)] - liveOrder[agentState(b)]);
   const end = (a: Agent) => Date.parse(a.ended || a.started) || 0;
   finished.sort((a, b) => end(b) - end(a));
-  return { live: nestDelegates(live), finished: nestDelegates(finished) };
-}
-
-// nestDelegates puts each delegation right after its parent session.
-function nestDelegates(agents: Agent[]): Agent[] {
-  const ids = new Set(agents.map((a) => a.id));
-  const kids = new Map<string, Agent[]>();
-  for (const a of agents) {
-    if (a.kind === "delegate" && a.parent && ids.has(a.parent)) kids.set(a.parent, [...(kids.get(a.parent) ?? []), a]);
-  }
-  const out: Agent[] = [];
-  for (const a of agents) {
-    if (a.kind === "delegate" && a.parent && ids.has(a.parent)) continue;
-    out.push(a, ...(kids.get(a.id) ?? []));
-  }
-  return out;
+  const nest = (list: Agent[]) => list.flatMap((a) => [a, ...(kids.get(a.id) ?? [])]);
+  return { live: nest(live), finished: nest(finished) };
 }
 
 function Lane({ agent: a, trace, now, selected, onSelect }: {

@@ -606,7 +606,8 @@ func (e *Engine) commitStage(r *stageRun, st Stage, wt string, out io.Writer) (h
 func (e *Engine) Config(s *State, st Stage) workflow.Config {
 	proj, _ := e.store.Load(s.Project)
 	cfg := workflow.Default()
-	cfg.Pipeline = append([]string(nil), *st.Checks...)
+	cfg.Pipeline = nil
+	cfg.Steps = append([]workflow.Group(nil), *st.Steps...)
 	cfg.OnDone = st.OnDone
 	cfg.AfterApproval = []string{"commit"}
 	cfg.Hold = proj.Hold
@@ -751,14 +752,42 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				}
 				acts = append(m.Stop(ans), acts...)
 			case workflow.Delegate:
-				e.setPhase(r, a.Role)
-				fmt.Fprintf(out, "\n[bc] ── %s ──\n", a.Role)
-				ans, err := e.run(ctx, out, workflow.Delegation{Role: a.Role, Brief: a.Text, Dir: wt,
-					Project: s.Project, Agent: s.Plan.CheckAgents[a.Role], Out: out})
+				// A group's steps arrive together: run them in parallel.
+				group := []workflow.Action{a}
+				for len(acts) > 0 && acts[0].Kind == workflow.Delegate {
+					group, acts = append(group, acts[0]), acts[1:]
+				}
+				names := make([]string, len(group))
+				for i, g := range group {
+					names[i] = g.Role
+				}
+				e.setPhase(r, strings.Join(names, " + "))
+				answers := make([]string, len(group))
+				errs := make([]error, len(group))
+				var wg sync.WaitGroup
+				for i, g := range group {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						w := out
+						if len(group) > 1 {
+							w = &prefixWriter{w: out, prefix: "[" + g.Role + "] "}
+						}
+						fmt.Fprintf(out, "\n[bc] ── %s ──\n", g.Role)
+						d := workflow.StepDelegation(g.Step, g.Text)
+						d.Dir, d.Project, d.Out = wt, s.Project, w
+						answers[i], errs[i] = e.run(ctx, w, d)
+					}()
+				}
+				wg.Wait()
 				if ctx.Err() != nil {
 					return errCancelled
 				}
-				acts = append(m.Result(a.Role, ans, err), acts...)
+				var next []workflow.Action
+				for i, g := range group {
+					next = append(next, m.Result(g.Role, answers[i], errs[i])...)
+				}
+				acts = append(next, acts...)
 			case workflow.Notify:
 				e.notice(s, st.ID, id, a.Text, a.Ask)
 			case workflow.Done:
@@ -898,6 +927,8 @@ type StageEdit struct {
 	OnDone         *string   `json:"on_done,omitempty"`
 	Checks         *[]string `json:"checks,omitempty"`
 	MaxRounds      *int      `json:"max_rounds,omitempty"`
+	// Steps replaces the steps that run after each turn (and clears Checks).
+	Steps *[]workflow.Group `json:"steps,omitempty"`
 }
 
 func (ed StageEdit) apply(o *Opts) {
@@ -920,6 +951,35 @@ func (ed StageEdit) apply(o *Opts) {
 		n := *ed.MaxRounds
 		o.MaxRounds = &n
 	}
+	if ed.Steps != nil {
+		g := workflow.Normalize(*ed.Steps)
+		o.Steps, o.Checks = &g, nil
+	}
+}
+
+// prefixWriter tags each line of a parallel step's output with its name.
+type prefixWriter struct {
+	mu     sync.Mutex
+	w      io.Writer
+	prefix string
+	mid    bool // inside a line
+}
+
+func (p *prefixWriter) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var buf []byte
+	for _, c := range b {
+		if !p.mid {
+			buf = append(buf, p.prefix...)
+		}
+		buf = append(buf, c)
+		p.mid = c != '\n'
+	}
+	if _, err := p.w.Write(buf); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // EditStage changes the options of a stage that has not started yet, or,
