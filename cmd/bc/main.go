@@ -196,15 +196,13 @@ func list() error {
 // daemon is down or this is not a bc-managed session, it exits 0 silently.
 func runHook(event string) error {
 	id := os.Getenv("BC_SESSION_ID")
-	if id == "" {
-		return nil
-	}
 	if event == "PreToolUse" {
 		// Deterministic and local: must not depend on the daemon being up.
-		if os.Getenv("BC_ALLOW_NATIVE_AGENTS") == "" {
-			_, err := io.WriteString(os.Stdout, hooks.DenyNativeAgent)
-			return err
-		}
+		payload, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		_, err := io.WriteString(os.Stdout, preToolUse(id, payload))
+		return err
+	}
+	if id == "" {
 		return nil
 	}
 	payload, _ := io.ReadAll(os.Stdin)
@@ -217,6 +215,36 @@ func runHook(event string) error {
 	}
 	_, err = os.Stdout.Write(resp.Output)
 	return err
+}
+
+// preToolUse returns the hook decision for a tool call ("" lets it through).
+func preToolUse(id string, payload []byte) string {
+	var c struct {
+		ToolName string `json:"tool_name"`
+		Cwd      string `json:"cwd"`
+	}
+	_ = json.Unmarshal(payload, &c)
+	switch c.ToolName {
+	case "", hooks.SubagentTool:
+		// Native subagents are denied only in bc-managed sessions.
+		if id != "" && os.Getenv("BC_ALLOW_NATIVE_AGENTS") == "" {
+			return hooks.DenyNativeAgent
+		}
+	case "Read", "Bash":
+		if os.Getenv("BC_ALLOW_BIG_READS") != "" || os.Getenv("BC_DELEGATED") != "" {
+			return ""
+		}
+		root := os.Getenv("CLAUDE_PROJECT_DIR")
+		if root == "" {
+			root = c.Cwd
+		}
+		cfg, err := store().Load(root)
+		if err != nil || !cfg.ReadGuard.Enabled {
+			return ""
+		}
+		return hooks.ReadGuard(payload, cfg.ReadGuard.MinLines)
+	}
+	return ""
 }
 
 func streamEvents() error {

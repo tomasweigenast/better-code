@@ -11,19 +11,24 @@ import (
 // Events bc observes. PreToolUse (subagent denial) is added by Settings only.
 var Events = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}
 
-func hookEntry(bcPath, event string) any { return matcherEntry(bcPath, event, "") }
+// Entry is one hook: run Command on Event (for tools matching Matcher).
+type Entry struct {
+	Event   string
+	Matcher string
+	Command string
+}
 
-func matcherEntry(bcPath, event, matcher string) any {
+// Command is the hook command for event.
+func Command(bcPath, event string) string { return fmt.Sprintf("%q hook %s", bcPath, event) }
+
+func (e Entry) group() map[string]any {
 	g := map[string]any{
-		"hooks": []any{map[string]any{
-			"type":    "command",
-			"command": fmt.Sprintf("%q hook %s", bcPath, event),
-		}},
+		"hooks": []any{map[string]any{"type": "command", "command": e.Command}},
 	}
-	if matcher != "" {
-		g["matcher"] = matcher
+	if e.Matcher != "" {
+		g["matcher"] = e.Matcher
 	}
-	return []any{g}
+	return g
 }
 
 // SubagentTool is the name of Claude Code's native subagent tool.
@@ -31,17 +36,33 @@ const SubagentTool = "Agent"
 
 // DenyNativeAgent is the PreToolUse decision that blocks a native subagent and
 // points the model at `bc delegate`.
-const DenyNativeAgent = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief \"...\" (roles: review, tests, explore). It blocks and prints the result. See the bc-delegate skill."}}`
+const DenyNativeAgent = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief \"...\" (roles: review, tests, explore, read, analyze). It blocks and prints the result. See the bc-delegate skill."}}`
 
-// Settings returns a settings object containing only bc's hooks.
-func Settings(bcPath string) map[string]any {
-	h := map[string]any{}
+// EventEntries are the observing hooks (Events).
+func EventEntries(bcPath string) []Entry {
+	var es []Entry
 	for _, e := range Events {
-		h[e] = hookEntry(bcPath, e)
+		es = append(es, Entry{Event: e, Command: Command(bcPath, e)})
 	}
-	// Only bc-managed sessions deny native subagents (bc hook is a no-op
-	// elsewhere), so this is not part of Install.
-	h["PreToolUse"] = matcherEntry(bcPath, "PreToolUse", SubagentTool)
+	return es
+}
+
+// ReadGuardEntry is the PreToolUse hook that blocks unbounded reads of big files.
+func ReadGuardEntry(bcPath string) Entry {
+	return Entry{Event: "PreToolUse", Matcher: ReadGuardMatcher, Command: Command(bcPath, "PreToolUse")}
+}
+
+// Settings returns a settings object containing only bc's hooks (for bc sessions).
+func Settings(bcPath string) map[string]any {
+	es := append(EventEntries(bcPath),
+		// Only bc-managed sessions deny native subagents, so this is not part of Install.
+		Entry{Event: "PreToolUse", Matcher: SubagentTool, Command: Command(bcPath, "PreToolUse")},
+		ReadGuardEntry(bcPath))
+	h := map[string]any{}
+	for _, e := range es {
+		list, _ := h[e.Event].([]any)
+		h[e.Event] = append(list, e.group())
+	}
 	return map[string]any{"hooks": h}
 }
 
@@ -51,40 +72,49 @@ func SettingsJSON(bcPath string) string {
 	return string(b)
 }
 
-// Install merges bc's hooks into <dir>/.claude/settings.local.json, keeping
-// everything else (and any other hooks) intact. It is idempotent.
+// Install merges bc's observing hooks into <dir>/.claude/settings.local.json,
+// keeping everything else (and any other hooks) intact. It is idempotent.
 func Install(dir, bcPath string) (string, error) {
 	path := filepath.Join(dir, ".claude", "settings.local.json")
-	cur := map[string]any{}
-	if b, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(b, &cur); err != nil {
-			return path, fmt.Errorf("%s is not valid JSON: %w", path, err)
-		}
-	}
-	hooks, _ := cur["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	for _, e := range Events {
-		cmd := fmt.Sprintf("%q hook %s", bcPath, e)
-		list, _ := hooks[e].([]any)
-		if !contains(list, cmd) {
-			list = append(list, hookEntry(bcPath, e).([]any)...)
-		}
-		hooks[e] = list
-	}
-	cur["hooks"] = hooks
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, err
-	}
-	out, _ := json.MarshalIndent(cur, "", "  ")
-	return path, os.WriteFile(path, append(out, '\n'), 0o644)
+	_, err := Merge(path, EventEntries(bcPath))
+	return path, err
 }
 
-func contains(list []any, cmd string) bool {
+func load(path string) (map[string]any, os.FileMode, error) {
+	cur := map[string]any{}
+	mode := os.FileMode(0o644)
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return cur, mode, nil
+	}
+	if err != nil {
+		return nil, mode, err
+	}
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	if len(b) > 0 {
+		if err := json.Unmarshal(b, &cur); err != nil {
+			return nil, mode, fmt.Errorf("%s is not valid JSON: %w", path, err)
+		}
+	}
+	if h, ok := cur["hooks"]; ok {
+		if _, ok := h.(map[string]any); !ok {
+			return nil, mode, fmt.Errorf("%s: hooks is not an object", path)
+		}
+	}
+	return cur, mode, nil
+}
+
+// has reports whether list contains a group with matcher m running cmd.
+func has(list []any, m, cmd string) bool {
 	for _, item := range list {
-		m, _ := item.(map[string]any)
-		hs, _ := m["hooks"].([]any)
+		g, _ := item.(map[string]any)
+		gm, _ := g["matcher"].(string)
+		if gm != m {
+			continue
+		}
+		hs, _ := g["hooks"].([]any)
 		for _, h := range hs {
 			hm, _ := h.(map[string]any)
 			if hm["command"] == cmd {
@@ -93,4 +123,124 @@ func contains(list []any, cmd string) bool {
 		}
 	}
 	return false
+}
+
+// Plan reports which entries Merge would add to path.
+func Plan(path string, entries []Entry) ([]Entry, error) {
+	cur, _, err := load(path)
+	if err != nil {
+		return nil, err
+	}
+	hooks, _ := cur["hooks"].(map[string]any)
+	var missing []Entry
+	for _, e := range entries {
+		list, _ := hooks[e.Event].([]any)
+		if !has(list, e.Matcher, e.Command) {
+			missing = append(missing, e)
+		}
+	}
+	return missing, nil
+}
+
+// Merge adds the entries that are missing from the settings file at path.
+// It is idempotent and keeps every other key and hook.
+func Merge(path string, entries []Entry) (added int, err error) {
+	cur, mode, err := load(path)
+	if err != nil {
+		return 0, err
+	}
+	hooks, _ := cur["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	for _, e := range entries {
+		list, _ := hooks[e.Event].([]any)
+		if !has(list, e.Matcher, e.Command) {
+			list = append(list, e.group())
+			added++
+		}
+		hooks[e.Event] = list
+	}
+	if added == 0 {
+		return 0, nil
+	}
+	cur["hooks"] = hooks
+	return added, write(path, cur, mode)
+}
+
+// Unmerge removes the given entries (exact matcher and command) from path.
+// Groups and events left empty are deleted.
+func Unmerge(path string, entries []Entry) (removed int, err error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return 0, nil
+	}
+	cur, mode, err := load(path)
+	if err != nil {
+		return 0, err
+	}
+	hooks, _ := cur["hooks"].(map[string]any)
+	for _, e := range entries {
+		list, _ := hooks[e.Event].([]any)
+		var keep []any
+		for _, item := range list {
+			g, _ := item.(map[string]any)
+			gm, _ := g["matcher"].(string)
+			hs, _ := g["hooks"].([]any)
+			if gm == e.Matcher {
+				var kh []any
+				for _, h := range hs {
+					if hm, _ := h.(map[string]any); hm["command"] == e.Command {
+						removed++
+						continue
+					}
+					kh = append(kh, h)
+				}
+				if len(kh) == 0 {
+					continue
+				}
+				g["hooks"] = kh
+			}
+			keep = append(keep, item)
+		}
+		if len(keep) == 0 {
+			delete(hooks, e.Event)
+		} else {
+			hooks[e.Event] = keep
+		}
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	if len(hooks) == 0 {
+		delete(cur, "hooks")
+	}
+	return removed, write(path, cur, mode)
+}
+
+// write saves v atomically (temp file + rename).
+func write(path string, v any, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(out, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
