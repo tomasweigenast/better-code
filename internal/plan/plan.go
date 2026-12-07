@@ -1,0 +1,382 @@
+// Package plan runs multi-stage plans: stages with dependencies, each in its
+// own git worktree and branch, executed as interactive Claude sessions or
+// headless agents, with review/tests per stage or at checkpoints.
+package plan
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"text/tabwriter"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/tomasweigenast/better-code/internal/workflow"
+)
+
+const (
+	ExecSession  = "session"  // interactive claude PTY (attachable)
+	ExecHeadless = "headless" // backend run (claude -p, opencode, cmd...)
+
+	KindTask       = "task"
+	KindCheckpoint = "checkpoint" // only runs checks over the merge of its deps
+)
+
+// Opts are the per-stage settings; Defaults fills the unset ones.
+type Opts struct {
+	Executor  string    `yaml:"executor,omitempty" json:"executor,omitempty"`
+	Backend   string    `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model     string    `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort    string    `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Checks    *[]string `yaml:"checks,omitempty" json:"checks,omitempty"`         // review, tests ([] = none)
+	OnDone    string    `yaml:"on_done,omitempty" json:"on_done,omitempty"`       // auto | ask
+	MaxRounds *int      `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"` // fix rounds per check
+	// PermissionMode is passed to session stages (claude --permission-mode).
+	PermissionMode string `yaml:"permission_mode,omitempty" json:"permission_mode,omitempty"`
+}
+
+// Stage is one unit of work.
+type Stage struct {
+	ID         string   `yaml:"id" json:"id"`
+	Title      string   `yaml:"title,omitempty" json:"title,omitempty"`
+	Kind       string   `yaml:"kind,omitempty" json:"kind,omitempty"`
+	Prompt     string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	PromptFile string   `yaml:"prompt_file,omitempty" json:"prompt_file,omitempty"`
+	DependsOn  []string `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	Opts       `yaml:",inline"`
+}
+
+// MergeOpts configures the final merge done by the main session.
+type MergeOpts struct {
+	Order        []string `yaml:"order,omitempty" json:"order,omitempty"`
+	Instructions string   `yaml:"instructions,omitempty" json:"instructions,omitempty"`
+}
+
+// Plan is a plan.yml.
+type Plan struct {
+	Name        string                        `yaml:"name" json:"name"`
+	Base        string                        `yaml:"base,omitempty" json:"base,omitempty"` // git ref; default HEAD
+	MaxParallel int                           `yaml:"max_parallel,omitempty" json:"max_parallel,omitempty"`
+	Defaults    Opts                          `yaml:"defaults,omitempty" json:"defaults,omitempty"`
+	CheckAgents map[string]workflow.AgentSpec `yaml:"check_agents,omitempty" json:"check_agents,omitempty"`
+	Stages      []Stage                       `yaml:"stages" json:"stages"`
+	Merge       MergeOpts                     `yaml:"merge,omitempty" json:"merge,omitempty"`
+}
+
+// DefaultMaxParallel is used when max_parallel is not set.
+const DefaultMaxParallel = 3
+
+// Parse decodes a plan.yml (unknown keys are errors).
+func Parse(b []byte) (*Plan, error) {
+	var p Plan
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&p); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("plan: %w", err)
+	}
+	return &p, nil
+}
+
+// Load reads a plan file and inlines every prompt_file (relative to the plan
+// file's directory), so the plan is self-contained.
+func Load(path string) (*Plan, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	p, err := Parse(b)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(path)
+	for i := range p.Stages {
+		s := &p.Stages[i]
+		if s.PromptFile == "" {
+			continue
+		}
+		f := s.PromptFile
+		if !filepath.IsAbs(f) {
+			f = filepath.Join(dir, f)
+		}
+		pb, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("stage %s: %w", s.ID, err)
+		}
+		if s.Prompt != "" {
+			s.Prompt += "\n\n"
+		}
+		s.Prompt += string(pb)
+	}
+	return p, p.Validate()
+}
+
+var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func validID(s string) bool {
+	return idRe.MatchString(s) && !strings.Contains(s, "..") && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, ".lock")
+}
+
+func validChecks(cs *[]string) error {
+	if cs == nil {
+		return nil
+	}
+	for _, c := range *cs {
+		if c != "review" && c != "tests" {
+			return fmt.Errorf("unknown check %q (review, tests)", c)
+		}
+	}
+	return nil
+}
+
+func (o Opts) validate() error {
+	switch o.Executor {
+	case "", ExecSession, ExecHeadless:
+	default:
+		return fmt.Errorf("executor %q (session, headless)", o.Executor)
+	}
+	switch o.OnDone {
+	case "", workflow.OnDoneAsk, workflow.OnDoneAuto:
+	default:
+		return fmt.Errorf("on_done %q (auto, ask)", o.OnDone)
+	}
+	if o.MaxRounds != nil && *o.MaxRounds < 0 {
+		return fmt.Errorf("max_rounds must be >= 0")
+	}
+	if o.Executor == ExecSession && o.Backend != "" && o.Backend != "claude" {
+		return fmt.Errorf("executor session only runs claude (backend %q needs executor headless)", o.Backend)
+	}
+	return validChecks(o.Checks)
+}
+
+// Validate checks names, references, cycles and options.
+func (p *Plan) Validate() error {
+	if !validID(p.Name) {
+		return fmt.Errorf("name %q: use letters, digits, '.', '_' or '-'", p.Name)
+	}
+	if p.MaxParallel < 0 {
+		return fmt.Errorf("max_parallel must be >= 0")
+	}
+	if len(p.Stages) == 0 {
+		return fmt.Errorf("plan has no stages")
+	}
+	if err := p.Defaults.validate(); err != nil {
+		return fmt.Errorf("defaults: %w", err)
+	}
+	for role := range p.CheckAgents {
+		if role != "review" && role != "tests" {
+			return fmt.Errorf("check_agents: unknown role %q (review, tests)", role)
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range p.Stages {
+		if !validID(s.ID) {
+			return fmt.Errorf("stage id %q: use letters, digits, '.', '_' or '-'", s.ID)
+		}
+		if seen[s.ID] {
+			return fmt.Errorf("duplicate stage id %q", s.ID)
+		}
+		seen[s.ID] = true
+	}
+	for _, s := range p.Stages {
+		r := p.Resolve(s)
+		if err := s.Opts.validate(); err != nil {
+			return fmt.Errorf("stage %s: %w", s.ID, err)
+		}
+		if err := r.Opts.validate(); err != nil {
+			return fmt.Errorf("stage %s: %w", s.ID, err)
+		}
+		for _, d := range s.DependsOn {
+			if !seen[d] {
+				return fmt.Errorf("stage %s: unknown dependency %q", s.ID, d)
+			}
+			if d == s.ID {
+				return fmt.Errorf("stage %s depends on itself", s.ID)
+			}
+		}
+		switch r.Kind {
+		case KindTask:
+			if strings.TrimSpace(s.Prompt) == "" && s.PromptFile == "" {
+				return fmt.Errorf("stage %s: prompt or prompt_file is required", s.ID)
+			}
+		case KindCheckpoint:
+			if len(s.DependsOn) == 0 {
+				return fmt.Errorf("checkpoint %s needs depends_on", s.ID)
+			}
+			if len(*r.Checks) == 0 {
+				return fmt.Errorf("checkpoint %s needs checks", s.ID)
+			}
+		default:
+			return fmt.Errorf("stage %s: kind %q (task, checkpoint)", s.ID, s.Kind)
+		}
+	}
+	if _, err := p.Waves(); err != nil {
+		return err
+	}
+	for _, id := range p.Merge.Order {
+		if !seen[id] {
+			return fmt.Errorf("merge.order: unknown stage %q", id)
+		}
+	}
+	return nil
+}
+
+// Resolve returns s with the plan defaults applied.
+func (p *Plan) Resolve(s Stage) Stage {
+	d := p.Defaults
+	pick := func(v, def, fallback string) string {
+		if v != "" {
+			return v
+		}
+		if def != "" {
+			return def
+		}
+		return fallback
+	}
+	if s.Kind == "" {
+		s.Kind = KindTask
+	}
+	s.Executor = pick(s.Executor, d.Executor, ExecSession)
+	if s.Executor == ExecSession {
+		s.Backend = pick(s.Backend, "", "claude")
+	} else {
+		s.Backend = pick(s.Backend, d.Backend, "claude")
+	}
+	s.Model = pick(s.Model, d.Model, "")
+	s.Effort = pick(s.Effort, d.Effort, "")
+	s.OnDone = pick(s.OnDone, d.OnDone, workflow.OnDoneAuto)
+	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, "")
+	if s.Checks == nil {
+		s.Checks = d.Checks
+	}
+	if s.Checks == nil {
+		c := []string{"review", "tests"}
+		s.Checks = &c
+	}
+	if s.MaxRounds == nil {
+		s.MaxRounds = d.MaxRounds
+	}
+	if s.MaxRounds == nil {
+		n := 2
+		s.MaxRounds = &n
+	}
+	return s
+}
+
+// Stage returns the resolved stage with the given id.
+func (p *Plan) Stage(id string) (Stage, bool) {
+	for _, s := range p.Stages {
+		if s.ID == id {
+			return p.Resolve(s), true
+		}
+	}
+	return Stage{}, false
+}
+
+// Waves groups stage ids by dependency depth (wave 1 has no dependencies).
+// It fails on cycles.
+func (p *Plan) Waves() ([][]string, error) {
+	level := map[string]int{}
+	deps := map[string][]string{}
+	for _, s := range p.Stages {
+		deps[s.ID] = s.DependsOn
+	}
+	const visiting = -1
+	var visit func(id string, path []string) (int, error)
+	visit = func(id string, path []string) (int, error) {
+		switch l := level[id]; {
+		case l == visiting:
+			return 0, fmt.Errorf("dependency cycle: %s", strings.Join(append(path, id), " → "))
+		case l > 0:
+			return l, nil
+		}
+		level[id] = visiting
+		max := 0
+		for _, d := range deps[id] {
+			l, err := visit(d, append(path, id))
+			if err != nil {
+				return 0, err
+			}
+			if l > max {
+				max = l
+			}
+		}
+		level[id] = max + 1
+		return max + 1, nil
+	}
+	var waves [][]string
+	for _, s := range p.Stages {
+		l, err := visit(s.ID, nil)
+		if err != nil {
+			return nil, err
+		}
+		for len(waves) < l {
+			waves = append(waves, nil)
+		}
+		waves[l-1] = append(waves[l-1], s.ID)
+	}
+	return waves, nil
+}
+
+// MergeOrder is merge.order followed by any remaining stages in wave order.
+func (p *Plan) MergeOrder() []string {
+	out := append([]string(nil), p.Merge.Order...)
+	in := map[string]bool{}
+	for _, id := range out {
+		in[id] = true
+	}
+	waves, _ := p.Waves()
+	for _, w := range waves {
+		for _, id := range w {
+			if !in[id] {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// Parallel returns max_parallel or the default.
+func (p *Plan) Parallel() int {
+	if p.MaxParallel > 0 {
+		return p.MaxParallel
+	}
+	return DefaultMaxParallel
+}
+
+// Table renders the resolved plan by wave (for `bc plan validate`).
+func (p *Plan) Table() string {
+	waves, _ := p.Waves()
+	var sb strings.Builder
+	w := tabwriter.NewWriter(&sb, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "STAGE\tWAVE\tDEPENDS\tEXEC\tAGENT\tCHECKS\tON_DONE\tTITLE")
+	for i, wave := range waves {
+		for _, id := range wave {
+			st, _ := p.Stage(id)
+			exec := st.Executor
+			if st.Kind == KindCheckpoint {
+				exec = "checkpoint"
+			}
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", id, i+1, dash(strings.Join(st.DependsOn, ",")), exec,
+				agentLabel(st), dash(strings.Join(*st.Checks, "+")), st.OnDone, st.Title)
+		}
+	}
+	w.Flush()
+	sb.WriteString("\n")
+	for i, wave := range waves {
+		fmt.Fprintf(&sb, "Wave %d: %s\n", i+1, strings.Join(wave, " ║ "))
+	}
+	fmt.Fprintf(&sb, "Merge: %s\n", strings.Join(p.MergeOrder(), " → "))
+	if len(p.CheckAgents) > 0 {
+		for _, role := range []string{"review", "tests"} {
+			if a, ok := p.CheckAgents[role]; ok {
+				fmt.Fprintf(&sb, "%s: %s\n", role, agentLabel(Stage{Opts: Opts{Backend: firstNonEmpty(a.Backend, "claude"), Model: a.Model, Effort: a.Effort}}))
+			}
+		}
+	}
+	return sb.String()
+}

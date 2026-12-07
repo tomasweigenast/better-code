@@ -18,6 +18,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/channel"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
@@ -166,6 +167,16 @@ func render(e events.Event) (string, [][]button) {
 			}}
 		}
 		return tag + n.Text, nil
+	case plan.EventName:
+		var n plan.Notice
+		if json.Unmarshal(e.Payload, &n) != nil || n.Text == "" || n.Echo {
+			return "", nil
+		}
+		label := "[plan " + n.Plan
+		if n.Stage != "" {
+			label += "/" + n.Stage
+		}
+		return label + "] " + n.Text, nil
 	case "SessionStart":
 		return tag + "▶️ sesión iniciada", nil
 	case "SessionEnd":
@@ -262,6 +273,7 @@ const help = `/sessions — listar sesiones
 /approve — aprobar el resultado pendiente
 /reject <feedback> — rechazar y mandar feedback a Claude
 /wf — estado del workflow
+/plan [id] — planes multi-etapa (sin id: lista)
 /status — estado de la sesión activa
 /diff — git diff --stat en su directorio
 /stop — Esc (interrumpir)
@@ -312,6 +324,19 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 			}
 		}
 		return "no existe la sesión " + strconv.Quote(arg)
+	case "plan":
+		pl, ok := ctl.(channel.Plans)
+		if !ok {
+			return "planes no disponibles"
+		}
+		if arg == "" {
+			return pl.PlanList()
+		}
+		st, err := pl.PlanStatus(arg)
+		if err != nil {
+			return "⚠️ " + err.Error()
+		}
+		return st
 	case "run", "approve", "reject", "queue", "wf":
 		return b.workflow(ctl, chat, cmd, arg)
 	case "send":

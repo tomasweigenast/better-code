@@ -1,0 +1,862 @@
+package plan
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"text/tabwriter"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/workflow"
+)
+
+// Event names published on the bus.
+const (
+	EventName   = "bc.plan"        // stage state changes (logged)
+	OutputEvent = "bc.plan.output" // live stage output chunks (not logged)
+)
+
+// Notice is the payload of EventName / OutputEvent events.
+type Notice struct {
+	Plan   string `json:"plan"`
+	Stage  string `json:"stage,omitempty"`
+	Status Status `json:"status,omitempty"`
+	Phase  string `json:"phase,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Data   string `json:"data,omitempty"` // OutputEvent only
+	// Echo marks a copy of a bc.workflow notice (channels already showed it).
+	Echo bool `json:"echo,omitempty"`
+}
+
+// SessionOpts configures a session stage's claude process.
+type SessionOpts struct {
+	Model, Effort, PermissionMode string
+}
+
+// Host is what the engine needs from the daemon.
+type Host interface {
+	Publish(e events.Event)   // logged and broadcast
+	Broadcast(e events.Event) // broadcast only
+	Subscribe() (<-chan events.Event, func())
+	StartSession(dir string, o SessionOpts, out io.Writer) (id string, done <-chan struct{}, err error)
+	Send(id, text string, enter bool) error
+	Kill(id string) error
+}
+
+// Workflow is the part of workflow.Engine used for session stages.
+type Workflow interface {
+	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func()) error
+	Begin(id, prompt string) error
+	State(id string) workflow.State
+	Approve(id string) error
+	Reject(id, feedback string) error
+	Disarm(id string)
+}
+
+type decision struct {
+	approve  bool
+	feedback string
+}
+
+type stageRun struct {
+	plan     *State
+	stage    string
+	session  string
+	headless bool
+	cancel   context.CancelFunc
+	booted   chan struct{}
+	boot     sync.Once
+	decide   chan decision // headless approvals
+}
+
+// Engine schedules and runs plans.
+type Engine struct {
+	host     Host
+	wf       Workflow
+	delegate workflow.DelegateFunc
+	store    workflow.Store
+	log      *slog.Logger
+
+	// BootTimeout is how long to wait for a session stage's SessionStart
+	// before telling the user it may be stuck (e.g. trust dialog).
+	BootTimeout time.Duration
+
+	mu        sync.Mutex
+	plans     map[string]*State
+	runs      map[string]*stageRun // plan/stage
+	bySession map[string]*stageRun
+	ctx       context.Context
+}
+
+func NewEngine(host Host, wf Workflow, delegate workflow.DelegateFunc, store workflow.Store, log *slog.Logger) *Engine {
+	return &Engine{host: host, wf: wf, delegate: delegate, store: store, log: log,
+		BootTimeout: 45 * time.Second,
+		plans:       map[string]*State{}, runs: map[string]*stageRun{}, bySession: map[string]*stageRun{},
+		ctx: context.Background()}
+}
+
+func key(plan, stage string) string { return plan + "/" + stage }
+
+// PlansDir is where the project's plans are stored.
+func (e *Engine) PlansDir(project string) string {
+	return filepath.Join(e.store.ProjectDir(project), "plans")
+}
+
+func (e *Engine) worktree(p *State, stage string) string {
+	return filepath.Join(e.store.ProjectDir(p.Project), "worktrees", p.ID, stage)
+}
+
+// LogPath is the output log of a stage.
+func LogPath(s *State, stage string) string {
+	return filepath.Join(s.Dir(), "stages", stage, "output.log")
+}
+
+// Load reads every persisted plan. Stages that were running are marked
+// interrupted and plans are left stopped until retried or started.
+func (e *Engine) Load() error {
+	paths, _ := filepath.Glob(filepath.Join(e.store.Home, "projects", "*", "plans", "*", "state.json"))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range paths {
+		s, err := LoadState(p)
+		if err != nil {
+			e.log.Warn("plan", "load", p, "err", err)
+			continue
+		}
+		s.Interrupt()
+		s.Started = false
+		_ = s.Save()
+		e.plans[s.ID] = s
+	}
+	return nil
+}
+
+// Run consumes bus events until ctx is done.
+func (e *Engine) Run(ctx context.Context) {
+	e.mu.Lock()
+	e.ctx = ctx
+	e.mu.Unlock()
+	ch, cancel := e.host.Subscribe()
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			e.handle(ev)
+		}
+	}
+}
+
+func (e *Engine) handle(ev events.Event) {
+	e.mu.Lock()
+	r := e.bySession[ev.SessionID]
+	e.mu.Unlock()
+	if r == nil {
+		return
+	}
+	switch ev.Name {
+	case "SessionStart":
+		r.boot.Do(func() { close(r.booted) })
+	case workflow.EventName:
+		var n workflow.Notice
+		if json.Unmarshal(ev.Payload, &n) == nil && n.Text != "" {
+			e.emit(r.plan, r.stage, strings.TrimPrefix(n.Text, fmt.Sprintf("[%s/%s] ", r.plan.ID, r.stage)), true)
+		}
+	}
+}
+
+// Submit registers a validated plan. With start it begins scheduling.
+func (e *Engine) Submit(project string, p *Plan, mainSession string, start bool) (*State, error) {
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	base, err := RevParse(project, p.Base)
+	if err != nil {
+		return nil, fmt.Errorf("base: %w", err)
+	}
+	e.mu.Lock()
+	id := p.Name
+	for i := 2; ; i++ {
+		_, taken := e.plans[id]
+		if _, err := os.Stat(filepath.Join(e.PlansDir(project), id)); !taken && os.IsNotExist(err) && !branchExists(project, BranchName(id, p.Stages[0].ID)) {
+			break
+		}
+		id = fmt.Sprintf("%s-%d", p.Name, i)
+	}
+	s := NewState(id, project, base, p)
+	s.MainSession = mainSession
+	dir := filepath.Join(e.PlansDir(project), id)
+	s.path = filepath.Join(dir, "state.json")
+	e.plans[id] = s
+	e.mu.Unlock()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if b, err := yaml.Marshal(p); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "plan.yml"), b, 0o600)
+	}
+	if err := e.save(s); err != nil {
+		return nil, err
+	}
+	e.publish(s, "", fmt.Sprintf("📋 plan %s enviado: %d etapas", id, len(p.Stages)))
+	if start {
+		return s, e.Start(id)
+	}
+	return s, nil
+}
+
+func (e *Engine) save(s *State) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return s.Save()
+}
+
+func (e *Engine) get(id string) (*State, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s, ok := e.plans[id]
+	if !ok {
+		return nil, fmt.Errorf("no plan %q", id)
+	}
+	return s, nil
+}
+
+// Get returns a plan state.
+func (e *Engine) Get(id string) (*State, error) { return e.get(id) }
+
+// Start begins (or resumes) scheduling a plan.
+func (e *Engine) Start(id string) error {
+	s, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	s.Started = true
+	e.mu.Unlock()
+	e.schedule(s)
+	return nil
+}
+
+// schedule starts every ready stage and, when all are done, hands the merge
+// to the main session.
+func (e *Engine) schedule(s *State) {
+	e.mu.Lock()
+	ready := s.Ready()
+	var runs []*stageRun
+	for _, id := range ready {
+		s.Begin(id)
+		ctx, cancel := context.WithCancel(e.ctx)
+		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), decide: make(chan decision, 1)}
+		e.runs[key(s.ID, id)] = r
+		runs = append(runs, r)
+		go e.runStage(ctx, r)
+	}
+	complete := s.Complete() && !s.MergeSent
+	idle := len(ready) == 0 && s.Started && s.Idle() && !s.Complete()
+	if complete {
+		s.MergeSent = true
+	}
+	_ = s.Save()
+	e.mu.Unlock()
+	for _, r := range runs {
+		e.publish(s, r.stage, "▶️ etapa iniciada")
+	}
+	if complete {
+		e.finish(s)
+	} else if idle {
+		e.publish(s, "", "⏸ plan detenido: "+s.Summary()+". Usá bc plan retry "+s.ID+" <etapa>.")
+	}
+}
+
+func (e *Engine) runStage(ctx context.Context, r *stageRun) {
+	s := r.plan
+	st, _ := s.Plan.Stage(r.stage)
+	err := e.execStage(ctx, r, st)
+	if ctx.Err() != nil && err != nil {
+		err = errCancelled
+	}
+	e.mu.Lock()
+	delete(e.runs, key(s.ID, r.stage))
+	if r.session != "" {
+		delete(e.bySession, r.session)
+	}
+	if errors.Is(err, errCancelled) {
+		ss := s.Stages[r.stage]
+		ss.Status, ss.Ended, ss.Phase = Cancelled, time.Now(), ""
+	} else {
+		s.Finish(r.stage, err)
+	}
+	_ = s.Save()
+	e.mu.Unlock()
+	switch {
+	case err == nil:
+		e.publish(s, r.stage, "✅ etapa terminada")
+	case errors.Is(err, errCancelled):
+		e.publish(s, r.stage, "⏹ etapa cancelada")
+	default:
+		e.publish(s, r.stage, "❌ etapa falló: "+err.Error())
+	}
+	e.schedule(s)
+}
+
+var errCancelled = errors.New("cancelled")
+
+func (e *Engine) setPhase(r *stageRun, phase string) {
+	e.mu.Lock()
+	r.plan.Stages[r.stage].Phase = phase
+	_ = r.plan.Save()
+	e.mu.Unlock()
+	e.event(r.plan, r.stage, "")
+}
+
+func (e *Engine) execStage(ctx context.Context, r *stageRun, st Stage) error {
+	s := r.plan
+	logPath := LogPath(s, st.ID)
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	out := &logWriter{f: f, e: e, plan: s.ID, stage: st.ID}
+	fmt.Fprintf(out, "\n[bc] ═══ %s %s (%s, %s) intento %d ═══\n", st.ID, st.Title, st.Executor, st.Kind, s.Stages[st.ID].Attempts)
+
+	e.setPhase(r, "worktree")
+	wt := e.worktree(s, st.ID)
+	if err := e.prepare(s, st, wt); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	s.Stages[st.ID].Worktree = wt
+	e.mu.Unlock()
+	if st.Kind == KindCheckpoint || st.Executor == ExecHeadless {
+		return e.runHeadless(ctx, r, st, wt, out)
+	}
+	return e.runSession(ctx, r, st, wt, out)
+}
+
+// prepare creates the stage worktree: from the plan base, or from the first
+// dependency's branch with the other dependencies merged in.
+func (e *Engine) prepare(s *State, st Stage, wt string) error {
+	branch := BranchName(s.ID, st.ID)
+	base := s.Base
+	if len(st.DependsOn) > 0 {
+		base = BranchName(s.ID, st.DependsOn[0])
+	}
+	if err := os.MkdirAll(filepath.Dir(wt), 0o700); err != nil {
+		return err
+	}
+	if err := AddWorktree(s.Project, wt, branch, base); err != nil {
+		return err
+	}
+	for _, d := range st.DependsOn {
+		db := BranchName(s.ID, d)
+		if IsAncestor(wt, db, "HEAD") {
+			continue
+		}
+		if err := MergeBranch(wt, db); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Config builds the workflow config of a stage.
+func (e *Engine) Config(s *State, st Stage) workflow.Config {
+	proj, _ := e.store.Load(s.Project)
+	cfg := workflow.Default()
+	cfg.Pipeline = append([]string(nil), *st.Checks...)
+	cfg.OnDone = st.OnDone
+	cfg.AfterApproval = []string{"commit"}
+	cfg.Hold = proj.Hold
+	cfg.Limits.MaxReviewRounds = *st.MaxRounds
+	cfg.Checks = s.Plan.CheckAgents
+	cfg.CommitPrompt = fmt.Sprintf("Commiteá todos los cambios de la etapa %s en la branch actual (%s) con un mensaje "+
+		"Conventional Commits. No agregues atribución de IA ni Co-Authored-By. No hagas push, tag ni merge.",
+		st.ID, BranchName(s.ID, st.ID))
+	return cfg
+}
+
+func (e *Engine) runSession(ctx context.Context, r *stageRun, st Stage, wt string, out io.Writer) error {
+	s := r.plan
+	e.setPhase(r, "starting")
+	id, done, err := e.host.StartSession(wt, SessionOpts{Model: st.Model, Effort: st.Effort, PermissionMode: st.PermissionMode}, out)
+	if err != nil {
+		return err
+	}
+	finished := make(chan struct{})
+	var once sync.Once
+	e.mu.Lock()
+	r.session = id
+	e.bySession[id] = r
+	s.Stages[st.ID].Session = id
+	_ = s.Save()
+	e.mu.Unlock()
+	defer func() {
+		e.wf.Disarm(id)
+		_ = e.host.Kill(id)
+	}()
+	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func() { once.Do(func() { close(finished) }) }); err != nil {
+		return err
+	}
+	e.publish(s, st.ID, "🖥 sesión "+id+" (bc attach "+id+")")
+	warn := time.NewTimer(e.BootTimeout)
+	defer warn.Stop()
+wait:
+	for {
+		select {
+		case <-r.booted:
+			break wait
+		case <-warn.C:
+			e.publish(s, st.ID, "⏳ la sesión "+id+" no arrancó todavía (¿diálogo de confianza?). Revisala con: bc attach "+id)
+		case <-done:
+			return fmt.Errorf("la sesión %s terminó antes de empezar", id)
+		case <-ctx.Done():
+			return errCancelled
+		}
+	}
+	e.setPhase(r, "running")
+	if err := e.wf.Begin(id, st.Prompt); err != nil {
+		return err
+	}
+	select {
+	case <-finished:
+	case <-done:
+		return fmt.Errorf("la sesión %s terminó sin completar la etapa", id)
+	case <-ctx.Done():
+		return errCancelled
+	}
+	// Safety net: commit whatever Claude left uncommitted.
+	if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
+		return err
+	} else if ok {
+		fmt.Fprintln(out, "\n[bc] quedaban cambios sin commitear: commit automático")
+	}
+	return nil
+}
+
+// runHeadless drives a workflow.Machine with backend runs: Inject becomes an
+// implement run (or the commit), Delegate a check run.
+func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt string, out io.Writer) error {
+	s := r.plan
+	id := "h" + newID()
+	e.mu.Lock()
+	r.session, r.headless = id, true
+	e.bySession[id] = r
+	s.Stages[st.ID].Session = id
+	_ = s.Save()
+	e.mu.Unlock()
+
+	m := workflow.NewMachine(e.Config(s, st))
+	agentSpec := workflow.AgentSpec{Backend: st.Backend, Model: st.Model, Effort: st.Effort}
+	var acts []workflow.Action
+	if st.Kind == KindCheckpoint {
+		m.Begin("")
+		acts = m.Stop(fmt.Sprintf("Checkpoint %s: integración de %s. Los cambios ya están commiteados: revisá `git diff %s..HEAD` "+
+			"(no hay cambios sin commitear).", st.ID, strings.Join(st.DependsOn, ", "), s.Base))
+	} else {
+		acts = m.Begin(st.Prompt)
+	}
+	first := st.Kind != KindCheckpoint
+	for {
+		for len(acts) > 0 {
+			a := acts[0]
+			acts = acts[1:]
+			if ctx.Err() != nil {
+				return errCancelled
+			}
+			switch a.Kind {
+			case workflow.Inject:
+				if m.State == workflow.Committing {
+					e.setPhase(r, "committing")
+					msg := fmt.Sprintf("feat(%s): %s", st.ID, firstNonEmpty(st.Title, "etapa "+st.ID))
+					if _, err := CommitAll(wt, msg); err != nil {
+						return err
+					}
+					acts = append(m.Stop(""), acts...)
+					continue
+				}
+				brief := a.Text
+				phase := "implementing"
+				if !first {
+					phase = "fixing"
+					if st.Prompt != "" {
+						brief = "Contexto: estás corrigiendo una etapa ya implementada en este directorio.\n\nPrompt original de la etapa:\n" +
+							st.Prompt + "\n\n---\n\n" + a.Text
+					}
+				}
+				first = false
+				e.setPhase(r, phase)
+				fmt.Fprintf(out, "\n[bc] ── %s (%s) ──\n", phase, st.Backend)
+				ans, err := e.delegate(ctx, workflow.Delegation{Role: "implement", Brief: brief, Dir: wt,
+					Project: s.Project, Agent: agentSpec, Out: out})
+				if err != nil {
+					return fmt.Errorf("implement: %w", err)
+				}
+				acts = append(m.Stop(ans), acts...)
+			case workflow.Delegate:
+				e.setPhase(r, a.Role)
+				fmt.Fprintf(out, "\n[bc] ── %s ──\n", a.Role)
+				ans, err := e.delegate(ctx, workflow.Delegation{Role: a.Role, Brief: a.Text, Dir: wt,
+					Project: s.Project, Agent: s.Plan.CheckAgents[a.Role], Out: out})
+				if ctx.Err() != nil {
+					return errCancelled
+				}
+				acts = append(m.Result(a.Role, ans, err), acts...)
+			case workflow.Notify:
+				e.notice(s, st.ID, id, a.Text, a.Ask)
+			case workflow.Done:
+				return nil
+			}
+		}
+		if m.State != workflow.AwaitingApproval {
+			return fmt.Errorf("etapa detenida en estado %s", m.State)
+		}
+		e.setPhase(r, "awaiting_approval")
+		select {
+		case d := <-r.decide:
+			if d.approve {
+				acts = m.Approve()
+			} else {
+				acts = m.Reject(d.feedback)
+			}
+		case <-ctx.Done():
+			return errCancelled
+		}
+	}
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func newID() string {
+	b := make([]byte, 3)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// finish hands the merge to the main session.
+func (e *Engine) finish(s *State) {
+	var branches []string
+	for _, id := range s.Plan.MergeOrder() {
+		branches = append(branches, BranchName(s.ID, id))
+	}
+	prompt := fmt.Sprintf("El plan %s terminó: todas sus etapas pasaron. Mergeá en la branch actual, en este orden, las branches:\n\n%s\n\n"+
+		"Usá `git merge --no-ff` una por una; si hay conflictos resolvelos respetando la intención de cada etapa. Al final corré "+
+		"los tests y el build. No hagas push ni tag. Cuando termines, avisame y borrá los worktrees con `bc plan clean %s`.",
+		s.ID, "- "+strings.Join(branches, "\n- "), s.ID)
+	if s.Plan.Merge.Instructions != "" {
+		prompt += "\n\n" + s.Plan.Merge.Instructions
+	}
+	if s.MainSession != "" {
+		if err := e.host.Send(s.MainSession, prompt, true); err == nil {
+			e.publish(s, "", "🏁 plan terminado: le pedí el merge a la sesión "+s.MainSession)
+			return
+		}
+	}
+	e.publish(s, "", "🏁 plan terminado. No hay sesión principal activa; pedile esto a Claude:\n\n"+prompt)
+}
+
+// Approve / Reject a stage waiting for approval.
+func (e *Engine) Approve(planID, stage string) error {
+	return e.decideStage(planID, stage, decision{approve: true})
+}
+func (e *Engine) Reject(planID, stage, fb string) error {
+	return e.decideStage(planID, stage, decision{feedback: fb})
+}
+
+func (e *Engine) decideStage(planID, stage string, d decision) error {
+	e.mu.Lock()
+	r := e.runs[key(planID, stage)]
+	e.mu.Unlock()
+	if r == nil {
+		return fmt.Errorf("stage %s/%s is not running", planID, stage)
+	}
+	return e.decideRun(r, d)
+}
+
+func (e *Engine) decideRun(r *stageRun, d decision) error {
+	e.mu.Lock()
+	sess, headless := r.session, r.headless
+	waiting := r.plan.Stages[r.stage].Phase == "awaiting_approval"
+	e.mu.Unlock()
+	if headless && !waiting {
+		return fmt.Errorf("stage %s is not waiting for approval", r.stage)
+	}
+	if !headless {
+		if sess == "" {
+			return fmt.Errorf("stage %s is not waiting for approval", r.stage)
+		}
+		if d.approve {
+			return e.wf.Approve(sess)
+		}
+		return e.wf.Reject(sess, d.feedback)
+	}
+	select {
+	case r.decide <- d:
+		return nil
+	default:
+		return fmt.Errorf("stage %s already has a pending decision", r.stage)
+	}
+}
+
+// DecideSession approves or rejects the headless stage with pseudo-session
+// id (used by channels that only know session ids). ok is false when id is
+// not a plan stage.
+func (e *Engine) DecideSession(id string, approve bool, fb string) (ok bool, err error) {
+	e.mu.Lock()
+	r := e.bySession[id]
+	e.mu.Unlock()
+	if r == nil {
+		return false, nil
+	}
+	return true, e.decideRun(r, decision{approve: approve, feedback: fb})
+}
+
+// Retry re-runs a failed/interrupted/cancelled/blocked stage.
+func (e *Engine) Retry(planID, stage string) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	err = s.Retry(stage)
+	if err == nil {
+		s.MergeSent = false
+	}
+	e.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	e.schedule(s)
+	return nil
+}
+
+// Cancel stops a plan: running stages are cancelled, pending ones too.
+func (e *Engine) Cancel(planID string) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	s.Started = false
+	var runs []*stageRun
+	for _, r := range e.runs {
+		if r.plan == s {
+			runs = append(runs, r)
+		}
+	}
+	for _, st := range s.Stages {
+		if st.Status == Pending || st.Status == Blocked {
+			st.Status = Cancelled
+		}
+	}
+	_ = s.Save()
+	e.mu.Unlock()
+	for _, r := range runs {
+		r.cancel()
+	}
+	e.publish(s, "", "⏹ plan cancelado")
+	return nil
+}
+
+// Clean removes the worktrees of a plan that is not running (branches stay).
+func (e *Engine) Clean(planID string) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	for _, r := range e.runs {
+		if r.plan == s {
+			e.mu.Unlock()
+			return fmt.Errorf("plan %s has running stages (bc plan cancel %s)", planID, planID)
+		}
+	}
+	e.mu.Unlock()
+	var errs []error
+	for _, st := range s.Plan.Stages {
+		if err := RemoveWorktree(s.Project, e.worktree(s, st.ID)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	_ = os.Remove(filepath.Join(e.store.ProjectDir(s.Project), "worktrees", s.ID))
+	e.mu.Lock()
+	for _, st := range s.Stages {
+		st.Worktree = ""
+	}
+	_ = s.Save()
+	e.mu.Unlock()
+	return errors.Join(errs...)
+}
+
+// List describes every plan, newest first.
+func (e *Engine) List() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ps := make([]*State, 0, len(e.plans))
+	for _, s := range e.plans {
+		ps = append(ps, s)
+	}
+	sort.Slice(ps, func(i, j int) bool { return ps[i].Created.After(ps[j].Created) })
+	var sb strings.Builder
+	w := tabwriter.NewWriter(&sb, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PLAN\tSTATE\tSTAGES\tPROJECT")
+	for _, s := range ps {
+		state := "stopped"
+		switch {
+		case s.Complete():
+			state = "done"
+		case s.Started:
+			state = "running"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.ID, state, s.Summary(), s.Project)
+	}
+	w.Flush()
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// Status describes one plan.
+func (e *Engine) Status(planID string) (string, error) {
+	s, err := e.get(planID)
+	if err != nil {
+		return "", err
+	}
+	waves, _ := s.Plan.Waves()
+	wave := map[string]int{}
+	for i, w := range waves {
+		for _, id := range w {
+			wave[id] = i + 1
+		}
+	}
+	e.mu.Lock()
+	type row struct {
+		st Stage
+		ss StageState
+	}
+	var rows []row
+	for _, st := range s.Plan.Stages {
+		rows = append(rows, row{s.Plan.Resolve(st), *s.Stages[st.ID]})
+	}
+	header := fmt.Sprintf("plan %s (%s) — %s\nbase %s · proyecto %s", s.ID, map[bool]string{true: "en curso", false: "detenido"}[s.Started],
+		s.Summary(), short(s.Base), s.Project)
+	e.mu.Unlock()
+	var sb strings.Builder
+	sb.WriteString(header + "\n\n")
+	w := tabwriter.NewWriter(&sb, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "STAGE\tWAVE\tSTATUS\tPHASE\tEXEC\tAGENT\tCHECKS\tSESSION")
+	for _, r := range rows {
+		phase := r.ss.Phase
+		if r.ss.Status == Running && r.ss.Session != "" && r.st.Kind == KindTask && r.st.Executor == ExecSession {
+			if wst := e.wf.State(r.ss.Session); wst != "" {
+				phase = string(wst)
+			}
+		}
+		if r.ss.Error != "" && r.ss.Status != Running {
+			phase = r.ss.Error
+			if len(phase) > 60 {
+				phase = phase[:57] + "..."
+			}
+		}
+		exec := r.st.Executor
+		if r.st.Kind == KindCheckpoint {
+			exec = "checkpoint"
+		}
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.st.ID, wave[r.st.ID], r.ss.Status, dash(phase), exec,
+			agentLabel(r.st), dash(strings.Join(*r.st.Checks, "+")), dash(r.ss.Session))
+	}
+	w.Flush()
+	return strings.TrimRight(sb.String(), "\n"), nil
+}
+
+func agentLabel(st Stage) string {
+	l := st.Backend
+	if st.Model != "" {
+		l += "/" + st.Model
+	}
+	if st.Effort != "" {
+		l += " " + st.Effort
+	}
+	return l
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func short(sha string) string {
+	if len(sha) > 10 {
+		return sha[:10]
+	}
+	return sha
+}
+
+// publish sends a human notice (logged) about a plan or stage.
+func (e *Engine) publish(s *State, stage, text string) { e.emit(s, stage, text, false) }
+
+func (e *Engine) emit(s *State, stage, text string, echo bool) {
+	e.mu.Lock()
+	n := Notice{Plan: s.ID, Stage: stage, Text: text, Echo: echo}
+	sess := ""
+	if st, ok := s.Stages[stage]; ok {
+		n.Status, n.Phase, sess = st.Status, st.Phase, st.Session
+	}
+	e.mu.Unlock()
+	b, _ := json.Marshal(n)
+	e.host.Publish(events.Event{Time: time.Now(), SessionID: sess, Name: EventName, Payload: b})
+}
+
+// event publishes a state change without text.
+func (e *Engine) event(s *State, stage, text string) { e.publish(s, stage, text) }
+
+// notice republishes a headless stage's workflow notice so channels (Telegram)
+// can approve/reject it by its pseudo-session id.
+func (e *Engine) notice(s *State, stage, session, text string, ask bool) {
+	label := fmt.Sprintf("[%s/%s] ", s.ID, stage)
+	b, _ := json.Marshal(workflow.Notice{Text: label + text, Ask: ask})
+	// handle() turns it into a bc.plan event too.
+	e.host.Publish(events.Event{Time: time.Now(), SessionID: session, Name: workflow.EventName, Payload: b})
+}
+
+// logWriter appends stage output to its log file and broadcasts it live.
+type logWriter struct {
+	mu          sync.Mutex
+	f           *os.File
+	e           *Engine
+	plan, stage string
+}
+
+func (w *logWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.f.Write(p)
+	w.mu.Unlock()
+	b, _ := json.Marshal(Notice{Plan: w.plan, Stage: w.stage, Data: string(p)})
+	w.e.host.Broadcast(events.Event{Time: time.Now(), Name: OutputEvent, Payload: b})
+	return n, err
+}

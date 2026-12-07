@@ -33,6 +33,7 @@ type Session struct {
 	cmd  *exec.Cmd
 	ptmx *os.File
 	ring *Ring
+	tee  io.Writer
 
 	mu      sync.Mutex
 	subs    map[chan []byte]struct{}
@@ -41,8 +42,9 @@ type Session struct {
 	running bool
 }
 
-// Start spawns command in dir under a new PTY.
-func Start(id, dir string, command []string, env []string, rows, cols uint16) (*Session, error) {
+// Start spawns command in dir under a new PTY. Output is also copied to tee,
+// if given (e.g. a log file).
+func Start(id, dir string, command []string, env []string, rows, cols uint16, tee ...io.Writer) (*Session, error) {
 	if len(command) == 0 {
 		return nil, fmt.Errorf("empty command")
 	}
@@ -62,6 +64,9 @@ func Start(id, dir string, command []string, env []string, rows, cols uint16) (*
 		cmd: cmd, ptmx: ptmx, ring: NewRing(ringSize),
 		subs: map[chan []byte]struct{}{}, done: make(chan struct{}), running: true,
 	}
+	if len(tee) > 0 {
+		s.tee = tee[0]
+	}
 	go s.pump()
 	return s, nil
 }
@@ -73,6 +78,9 @@ func (s *Session) pump() {
 		if n > 0 {
 			chunk := append([]byte(nil), buf[:n]...)
 			s.ring.Write(chunk)
+			if s.tee != nil {
+				_, _ = s.tee.Write(chunk)
+			}
 			s.mu.Lock()
 			for ch := range s.subs {
 				select {

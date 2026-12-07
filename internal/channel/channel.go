@@ -31,6 +31,13 @@ type Workflow interface {
 	QueueList(id string) ([]string, error)
 }
 
+// Plans is the optional multi-stage plan surface. Stage approvals go through
+// Workflow.Approve/Reject with the stage's session id.
+type Plans interface {
+	PlanList() string
+	PlanStatus(id string) (string, error)
+}
+
 // Channel is a remote front-end. Run blocks until ctx is cancelled.
 type Channel interface {
 	Name() string

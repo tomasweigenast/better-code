@@ -23,6 +23,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
@@ -34,6 +35,7 @@ type Daemon struct {
 	Bus      *events.Bus
 	BCPath   string // path to the bc binary, used to build hook commands
 	Engine   *workflow.Engine
+	Plans    *plan.Engine
 	Store    workflow.Store
 }
 
@@ -42,6 +44,7 @@ func New(log *slog.Logger) *Daemon {
 	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe}
 	d.Store = workflow.Store{Home: ipc.Home()}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
+	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
 	return d
 }
 
@@ -73,8 +76,69 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out})
 }
 
-// Run starts the background workflow engine; it returns when ctx is done.
-func (d *Daemon) Run(ctx context.Context) { d.Engine.Run(ctx) }
+// Run starts the background workflow and plan engines; it returns when ctx is done.
+func (d *Daemon) Run(ctx context.Context) {
+	if err := d.Plans.Load(); err != nil {
+		d.log.Warn("plans", "err", err)
+	}
+	go d.Plans.Run(ctx)
+	d.Engine.Run(ctx)
+}
+
+// Broadcast sends an event to subscribers without logging it (live output).
+func (d *Daemon) Broadcast(e events.Event) { d.Bus.Publish(e) }
+
+// claudeCommand is the default session command: claude with bc's hooks
+// injected (additive to the user's settings).
+func (d *Daemon) claudeCommand(o plan.SessionOpts) []string {
+	cmd := []string{"claude", "--settings", hooks.SettingsJSON(d.BCPath)}
+	if o.Model != "" {
+		cmd = append(cmd, "--model", o.Model)
+	}
+	if o.Effort != "" {
+		cmd = append(cmd, "--effort", o.Effort)
+	}
+	if o.PermissionMode != "" {
+		cmd = append(cmd, "--permission-mode", o.PermissionMode)
+	}
+	return cmd
+}
+
+// SessionCommand, if set, replaces claudeCommand for plan stages (tests).
+var SessionCommand func(o plan.SessionOpts) []string
+
+// StartSession starts a PTY session for a plan stage.
+func (d *Daemon) StartSession(dir string, o plan.SessionOpts, out io.Writer) (string, <-chan struct{}, error) {
+	cmd := d.claudeCommand(o)
+	if SessionCommand != nil {
+		cmd = SessionCommand(o)
+	}
+	s, err := d.startSession(dir, cmd, 0, 0, out)
+	if err != nil {
+		return "", nil, err
+	}
+	return s.ID, s.Done(), nil
+}
+
+func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee io.Writer) (*session.Session, error) {
+	id := newID()
+	var s *session.Session
+	var err error
+	if tee != nil {
+		s, err = session.Start(id, dir, cmd, nil, rows, cols, tee)
+	} else {
+		s, err = session.Start(id, dir, cmd, nil, rows, cols)
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.sessions[id] = s
+	d.mu.Unlock()
+	d.log.Info("session started", "id", id, "dir", dir, "cmd", cmd[0])
+	go func() { <-s.Done(); d.log.Info("session exited", "id", id, "exit", s.Info().Exit) }()
+	return s, nil
+}
 
 // Publish records and broadcasts an event (workflow notices).
 func (d *Daemon) Publish(e events.Event) {
@@ -107,8 +171,26 @@ func (d *Daemon) WorkflowStart(id string) (string, error) {
 }
 
 func (d *Daemon) WorkflowStatus(id string) string { return d.Engine.Status(id) }
-func (d *Daemon) Approve(id string) error         { return d.Engine.Approve(id) }
-func (d *Daemon) Reject(id, fb string) error      { return d.Engine.Reject(id, fb) }
+
+// Approve approves a session's workflow, or a headless plan stage by its id.
+func (d *Daemon) Approve(id string) error {
+	if d.Engine.State(id) == "" {
+		if ok, err := d.Plans.DecideSession(id, true, ""); ok {
+			return err
+		}
+	}
+	return d.Engine.Approve(id)
+}
+
+// Reject rejects a session's workflow, or a headless plan stage by its id.
+func (d *Daemon) Reject(id, fb string) error {
+	if d.Engine.State(id) == "" {
+		if ok, err := d.Plans.DecideSession(id, false, fb); ok {
+			return err
+		}
+	}
+	return d.Engine.Reject(id, fb)
+}
 
 func (d *Daemon) QueueAdd(id, text string) (string, error) {
 	q, err := d.queue(id)
@@ -276,21 +358,14 @@ func (d *Daemon) handle(c net.Conn) {
 	case ipc.OpNew:
 		cmd := req.Command
 		if len(cmd) == 0 {
-			// Default: claude with bc's hooks injected (additive to user settings).
-			cmd = []string{"claude", "--settings", hooks.SettingsJSON(d.BCPath)}
+			cmd = d.claudeCommand(plan.SessionOpts{})
 		}
-		id := newID()
-		s, err := session.Start(id, req.Dir, cmd, nil, req.Rows, req.Cols)
+		s, err := d.startSession(req.Dir, cmd, req.Rows, req.Cols, nil)
 		if err != nil {
 			fail(c, err)
 			return
 		}
-		d.mu.Lock()
-		d.sessions[id] = s
-		d.mu.Unlock()
-		d.log.Info("session started", "id", id, "dir", req.Dir, "cmd", cmd)
-		go func() { <-s.Done(); d.log.Info("session exited", "id", id, "exit", s.Info().Exit) }()
-		reply(c, ipc.Response{OK: true, ID: id})
+		reply(c, ipc.Response{OK: true, ID: s.ID})
 	case ipc.OpKill:
 		s, err := d.get(req.ID)
 		if err != nil {
@@ -315,6 +390,8 @@ func (d *Daemon) handle(c net.Conn) {
 		reply(c, ipc.Response{OK: true})
 	case ipc.OpWorkflow:
 		reply(c, d.workflowOp(req))
+	case ipc.OpPlan:
+		reply(c, d.planOp(req))
 	case ipc.OpEvents:
 		d.streamEvents(c)
 	case ipc.OpAttach:

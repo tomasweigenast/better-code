@@ -1,0 +1,169 @@
+package plan
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sample = `
+name: m9
+max_parallel: 2
+defaults: { executor: headless, backend: opencode, checks: [review] }
+check_agents: { review: { backend: claude, model: sonnet } }
+stages:
+  - id: M9.1
+    title: base
+    prompt_file: m91.md
+    executor: session
+    model: opus
+  - id: M9.2
+    prompt: hacé dos
+    depends_on: [M9.1]
+  - id: M9.3
+    prompt: hacé tres
+    depends_on: [M9.1]
+    checks: []
+  - id: gate
+    kind: checkpoint
+    depends_on: [M9.2, M9.3]
+    checks: [review, tests]
+merge: { order: [M9.1, M9.3] }
+`
+
+func TestLoadAndResolve(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "plan.yml"), []byte(sample), 0o644)
+	os.WriteFile(filepath.Join(dir, "m91.md"), []byte("prompt de base"), 0o644)
+	p, err := Load(filepath.Join(dir, "plan.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1, _ := p.Stage("M9.1")
+	if s1.Prompt != "prompt de base" || s1.Executor != ExecSession || s1.Backend != "claude" || s1.Model != "opus" {
+		t.Fatalf("%+v", s1)
+	}
+	s2, _ := p.Stage("M9.2")
+	if s2.Executor != ExecHeadless || s2.Backend != "opencode" || strings.Join(*s2.Checks, ",") != "review" || s2.OnDone != "auto" || *s2.MaxRounds != 2 {
+		t.Fatalf("defaults not applied: %+v", s2)
+	}
+	if s3, _ := p.Stage("M9.3"); len(*s3.Checks) != 0 {
+		t.Fatal("explicit empty checks must stay empty")
+	}
+	waves, _ := p.Waves()
+	if len(waves) != 3 || strings.Join(waves[1], ",") != "M9.2,M9.3" {
+		t.Fatal(waves)
+	}
+	if got := strings.Join(p.MergeOrder(), ","); got != "M9.1,M9.3,M9.2,gate" {
+		t.Fatal(got)
+	}
+	if tb := p.Table(); !strings.Contains(tb, "Wave 2: M9.2 ║ M9.3") || !strings.Contains(tb, "checkpoint") {
+		t.Fatal(tb)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	bad := map[string]string{
+		"cycle":       "name: x\nstages:\n- {id: a, prompt: p, depends_on: [b]}\n- {id: b, prompt: p, depends_on: [a]}\n",
+		"unknown dep": "name: x\nstages:\n- {id: a, prompt: p, depends_on: [z]}\n",
+		"dup":         "name: x\nstages:\n- {id: a, prompt: p}\n- {id: a, prompt: p}\n",
+		"no prompt":   "name: x\nstages:\n- {id: a}\n",
+		"bad id":      "name: x\nstages:\n- {id: 'a b', prompt: p}\n",
+		"bad name":    "name: ../x\nstages:\n- {id: a, prompt: p}\n",
+		"executor":    "name: x\nstages:\n- {id: a, prompt: p, executor: robot}\n",
+		"check":       "name: x\nstages:\n- {id: a, prompt: p, checks: [lint]}\n",
+		"session+oc":  "name: x\nstages:\n- {id: a, prompt: p, backend: opencode}\n",
+		"ckpt nodeps": "name: x\nstages:\n- {id: a, kind: checkpoint}\n",
+		"merge":       "name: x\nstages:\n- {id: a, prompt: p}\nmerge: {order: [z]}\n",
+		"unknown key": "name: x\nstagez: []\n",
+		"no stages":   "name: x\n",
+	}
+	for name, y := range bad {
+		p, err := Parse([]byte(y))
+		if err == nil {
+			err = p.Validate()
+		}
+		if err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func newTestState(t *testing.T, y string) *State {
+	t.Helper()
+	p, err := Parse([]byte(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	s := NewState("x", "/p", "base", p)
+	s.Started = true
+	return s
+}
+
+func TestScheduler(t *testing.T) {
+	s := newTestState(t, `name: x
+max_parallel: 2
+stages:
+- {id: a, prompt: p}
+- {id: b, prompt: p, depends_on: [a]}
+- {id: c, prompt: p, depends_on: [a]}
+- {id: d, prompt: p, depends_on: [a]}
+- {id: e, prompt: p, depends_on: [b]}
+`)
+	if r := s.Ready(); strings.Join(r, ",") != "a" {
+		t.Fatal(r)
+	}
+	s.Begin("a")
+	if len(s.Ready()) != 0 {
+		t.Fatal("deps not done")
+	}
+	s.Finish("a", nil)
+	if r := s.Ready(); strings.Join(r, ",") != "b,c" {
+		t.Fatal("max_parallel must cap:", r)
+	}
+	s.Begin("b")
+	s.Begin("c")
+	s.Finish("b", errors.New("boom"))
+	if s.Stages["e"].Status != Blocked || s.Stages["b"].Status != Failed {
+		t.Fatal("failure must block dependents")
+	}
+	if r := s.Ready(); strings.Join(r, ",") != "d" {
+		t.Fatal("independent stages continue:", r)
+	}
+	if err := s.Retry("b"); err != nil || s.Stages["e"].Status != Pending {
+		t.Fatal("retry must unblock", err)
+	}
+	if s.Retry("a") == nil {
+		t.Fatal("done stage cannot be retried")
+	}
+	s.Begin("b")
+	s.Interrupt()
+	if s.Stages["b"].Status != Interrupted || s.Stages["c"].Status != Interrupted || s.Stages["e"].Status != Blocked {
+		t.Fatal("interrupt", s.Summary())
+	}
+	if s.Complete() {
+		t.Fatal("not complete")
+	}
+	s.Started = false
+	if len(s.Ready()) != 0 {
+		t.Fatal("stopped plan schedules nothing")
+	}
+}
+
+func TestStatePersistence(t *testing.T) {
+	s := newTestState(t, "name: x\nstages:\n- {id: a, prompt: p}\n")
+	s.path = filepath.Join(t.TempDir(), "state.json")
+	s.Begin("a")
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadState(s.path)
+	if err != nil || got.Stages["a"].Status != Running || got.Plan.Stages[0].Prompt != "p" || got.Dir() != filepath.Dir(s.path) {
+		t.Fatal(got, err)
+	}
+}

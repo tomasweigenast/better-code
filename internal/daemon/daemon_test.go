@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/channel"
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/daemon"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -100,3 +101,9 @@ func TestHookEventsStream(t *testing.T) {
 		t.Fatal("event not persisted")
 	}
 }
+
+var (
+	_ channel.Control  = (*daemon.Daemon)(nil)
+	_ channel.Workflow = (*daemon.Daemon)(nil)
+	_ channel.Plans    = (*daemon.Daemon)(nil)
+)

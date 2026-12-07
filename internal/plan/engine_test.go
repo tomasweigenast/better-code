@@ -1,0 +1,328 @@
+package plan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/workflow"
+)
+
+type fakeHost struct {
+	bus *events.Bus
+	mu  sync.Mutex
+	// sessions started for session stages: id -> dir
+	sessions map[string]string
+	done     map[string]chan struct{}
+	sent     map[string][]string
+	n        int
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{bus: events.NewBus(), sessions: map[string]string{}, done: map[string]chan struct{}{}, sent: map[string][]string{}}
+}
+
+func (h *fakeHost) Publish(e events.Event)                   { h.bus.Publish(e) }
+func (h *fakeHost) Broadcast(e events.Event)                 { h.bus.Publish(e) }
+func (h *fakeHost) Subscribe() (<-chan events.Event, func()) { return h.bus.Subscribe() }
+func (h *fakeHost) StartSession(dir string, o SessionOpts, out io.Writer) (string, <-chan struct{}, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.n++
+	id := fmt.Sprintf("s%d", h.n)
+	h.sessions[id] = dir
+	h.done[id] = make(chan struct{})
+	fmt.Fprintf(out, "claude --model %s\n", o.Model)
+	return id, h.done[id], nil
+}
+func (h *fakeHost) Send(id, text string, enter bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sent[id] = append(h.sent[id], text)
+	return nil
+}
+func (h *fakeHost) Sent(id string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.sent[id]...)
+}
+func (h *fakeHost) Kill(id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ch, ok := h.done[id]; ok {
+		select {
+		case <-ch:
+		default:
+			close(ch)
+		}
+	}
+	return nil
+}
+func (h *fakeHost) session(dirSuffix string) (string, string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, d := range h.sessions {
+		if strings.HasSuffix(d, dirSuffix) {
+			return id, d
+		}
+	}
+	return "", ""
+}
+
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"config", "user.email", "t@t"}, {"config", "user.name", "t"}, {"config", "commit.gpgsign", "false"},
+		{"commit", "-q", "--allow-empty", "-m", "init"},
+	} {
+		if _, err := git(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func waitFor(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	for i := 0; i < 1000; i++ {
+		if f() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timeout waiting for", what)
+}
+
+func setup(t *testing.T, del workflow.DelegateFunc) (*Engine, *fakeHost, *workflow.Engine, string) {
+	t.Helper()
+	repo := gitRepo(t)
+	st := workflow.Store{Home: t.TempDir()}
+	h := newFakeHost()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	wf := workflow.NewEngine(h, del, st, log)
+	wf.Settle = 0
+	e := NewEngine(h, wf, del, st, log)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go wf.Run(ctx)
+	go e.Run(ctx)
+	time.Sleep(20 * time.Millisecond) // let both subscribe
+	return e, h, wf, repo
+}
+
+// fakeDelegate implements stages by writing <stage>.txt (named in the brief's
+// first line) and passes every check.
+func fakeDelegate(active, peak *int32) workflow.DelegateFunc {
+	return func(ctx context.Context, d workflow.Delegation) (string, error) {
+		switch d.Role {
+		case "implement":
+			n := atomic.AddInt32(active, 1)
+			for {
+				p := atomic.LoadInt32(peak)
+				if n <= p || atomic.CompareAndSwapInt32(peak, p, n) {
+					break
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			atomic.AddInt32(active, -1)
+			name := strings.Fields(d.Brief)[0]
+			if d.Out != nil {
+				fmt.Fprintln(d.Out, "escribiendo", name)
+			}
+			return "hecho", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
+		case "review":
+			return "SIN HALLAZGOS", nil
+		case "tests":
+			return "RESULTADO: OK", nil
+		}
+		return "", errors.New("unexpected role " + d.Role)
+	}
+}
+
+func mustParse(t *testing.T, y string) *Plan {
+	t.Helper()
+	p, err := Parse([]byte(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestEngineHeadlessPlan(t *testing.T) {
+	var active, peak int32
+	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	p := mustParse(t, `name: m9
+max_parallel: 2
+defaults: {executor: headless, checks: [review]}
+stages:
+- {id: A, prompt: a}
+- {id: B, prompt: b, depends_on: [A]}
+- {id: C, prompt: c, depends_on: [A], checks: [review, tests]}
+- {id: gate, kind: checkpoint, depends_on: [B, C], checks: [review]}
+`)
+	s, err := e.Submit(repo, p, "main1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "plan complete", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Complete()
+	})
+	if peak < 2 {
+		t.Error("B and C should have run in parallel, peak =", peak)
+	}
+	// the checkpoint branch has every stage's work
+	out, err := git(repo, "ls-tree", "--name-only", BranchName(s.ID, "gate"))
+	if err != nil || strings.Join(strings.Fields(out), ",") != "a.txt,b.txt,c.txt" {
+		t.Fatal(out, err)
+	}
+	if msg, _ := git(repo, "log", "-1", "--format=%s", BranchName(s.ID, "B")); msg != "feat(B): etapa B" {
+		t.Fatal("commit message:", msg)
+	}
+	waitFor(t, "merge prompt", func() bool { return len(h.Sent("main1")) == 1 })
+	if m := h.Sent("main1")[0]; !strings.Contains(m, "bc/m9/A\n- bc/m9/B\n- bc/m9/C\n- bc/m9/gate") {
+		t.Fatal(m)
+	}
+	b, _ := os.ReadFile(LogPath(s, "A"))
+	if !strings.Contains(string(b), "escribiendo a") || !strings.Contains(string(b), "── review ──") {
+		t.Fatal("log:", string(b))
+	}
+	if st, _ := e.Status(s.ID); !strings.Contains(st, "4 done") {
+		t.Fatal(st)
+	}
+	// persisted and reloadable
+	e2 := NewEngine(h, nil, nil, e.store, e.log)
+	if err := e2.Load(); err != nil || e2.plans[s.ID] == nil || !e2.plans[s.ID].Complete() {
+		t.Fatal("reload", err)
+	}
+	if err := e.Clean(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(e.worktree(s, "A")); !os.IsNotExist(err) {
+		t.Fatal("worktree must be removed")
+	}
+	if _, err := e.Submit(repo, mustParse(t, "name: m9\nstages:\n- {id: A, prompt: a}\n"), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if e.plans["m9-2"] == nil {
+		t.Fatal("second plan with the same name gets a new id")
+	}
+}
+
+func TestEngineApprovalFailureRetry(t *testing.T) {
+	var active, peak int32
+	ok := fakeDelegate(&active, &peak)
+	var fail atomic.Bool
+	fail.Store(true)
+	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
+		if d.Role == "implement" && strings.HasPrefix(d.Brief, "b") && fail.Load() {
+			return "", errors.New("backend caído")
+		}
+		return ok(ctx, d)
+	}
+	e, _, _, repo := setup(t, del)
+	s, err := e.Submit(repo, mustParse(t, `name: p
+defaults: {executor: headless, checks: [review]}
+stages:
+- {id: A, prompt: a, on_done: ask}
+- {id: B, prompt: b, depends_on: [A]}
+- {id: C, prompt: c, depends_on: [B]}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func(id string) Status {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages[id].Status
+	}
+	waitFor(t, "approval", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["A"].Phase == "awaiting_approval"
+	})
+	if err := e.Approve(s.ID, "B"); err == nil {
+		t.Fatal("B is not running")
+	}
+	// channels approve by the stage's pseudo-session id
+	sess := s.Stages["A"].Session
+	if ok, err := e.DecideSession(sess, true, ""); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	waitFor(t, "B fails", func() bool { return status("B") == Failed })
+	if status("C") != Blocked {
+		t.Fatal("C must be blocked")
+	}
+	fail.Store(false)
+	if err := e.Retry(s.ID, "B"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "complete", func() bool { return status("C") == Done })
+}
+
+func TestEngineSessionStage(t *testing.T) {
+	var active, peak int32
+	e, h, wf, repo := setup(t, fakeDelegate(&active, &peak))
+	s, err := e.Submit(repo, mustParse(t, `name: s
+stages:
+- {id: A, prompt: implementá A, model: opus, checks: [review]}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id, dir string
+	waitFor(t, "session", func() bool { id, dir = h.session("/A"); return id != "" })
+	ev := func(name, payload string) {
+		h.Publish(events.Event{SessionID: id, Name: name, Payload: json.RawMessage(payload)})
+	}
+	time.Sleep(20 * time.Millisecond)
+	if len(h.Sent(id)) != 0 {
+		t.Fatal("must wait for SessionStart before the prompt")
+	}
+	ev("SessionStart", `{"source":"startup"}`)
+	waitFor(t, "prompt", func() bool { return len(h.Sent(id)) == 1 })
+	if h.Sent(id)[0] != "implementá A" {
+		t.Fatal(h.Sent(id))
+	}
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o644)
+	ev("Stop", `{"last_assistant_message":"listo"}`)
+	// review passes, on_done auto -> commit prompt
+	waitFor(t, "commit prompt", func() bool { return len(h.Sent(id)) == 2 })
+	if !strings.Contains(h.Sent(id)[1], "etapa A") || wf.State(id) != workflow.Committing {
+		t.Fatal(h.Sent(id), wf.State(id))
+	}
+	ev("Stop", `{}`) // Claude "committed" (it didn't: the safety net commits)
+	waitFor(t, "done", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["A"].Status == Done
+	})
+	if out, _ := git(repo, "ls-tree", "--name-only", BranchName(s.ID, "A")); out != "a.go" {
+		t.Fatal("safety-net commit:", out)
+	}
+	if wf.State(id) != "" {
+		t.Fatal("session must be disarmed")
+	}
+	b, _ := os.ReadFile(LogPath(s, "A"))
+	if !strings.Contains(string(b), "claude --model opus") {
+		t.Fatal(string(b))
+	}
+}

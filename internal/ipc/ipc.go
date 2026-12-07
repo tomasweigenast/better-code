@@ -27,6 +27,10 @@ const (
 	// OpWorkflow drives the per-project workflow; Request.Action is one of
 	// start, approve, reject, status, queue-add, queue-ls.
 	OpWorkflow = "workflow"
+	// OpPlan drives multi-stage plans; Request.Action is one of submit,
+	// start, ls, status, approve, reject, retry, cancel, clean, log.
+	// ID is the plan id (the main session for submit), Stage the stage.
+	OpPlan = "plan"
 )
 
 type Request struct {
@@ -38,6 +42,7 @@ type Request struct {
 	Enter   bool            `json:"enter,omitempty"`
 	Event   string          `json:"event,omitempty"`
 	Action  string          `json:"action,omitempty"`
+	Stage   string          `json:"stage,omitempty"`
 	Payload json.RawMessage `json:"payload,omitempty"`
 	Rows    uint16          `json:"rows,omitempty"`
 	Cols    uint16          `json:"cols,omitempty"`
