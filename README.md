@@ -133,6 +133,7 @@ bc plan submit .plan/m9/plan.yml --start    # send it to the daemon (--session: 
 bc plan ls | status <plan>
 bc plan logs <plan> <stage> [-f]            # live output of a stage
 bc plan approve|reject <plan> <stage> [feedback]
+bc plan answer <plan> <stage> <text>        # answer a stage's question (merge conflicts)
 bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 ```
 
@@ -143,6 +144,12 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   stage's model/effort, driven by the workflow engine: prompt → checks → fixes → approval →
   commit. `executor: headless` stages run the `implement` role on any backend
   (`opencode`, `cmd`, `claude -p`...), with the same check/fix/approval loop, and bc commits.
+- When merging a stage's dependencies conflicts, a resolver agent (role `merge`, `conflict_agent`
+  in plan.yml picks backend/model) fixes the conflict. It is told not to assume anything: when the
+  right merge is unclear it ends with `PREGUNTA: ...`, the stage waits (phase `merge_question`), and
+  you answer from the dashboard, `bc plan answer` or Telegram `/answer`. Then it continues.
+- Commits: a stage's `commit: {message, files}` (proposed by the `bc-plan` skill) is committed by bc
+  after approval; leftover changes, or stages without `commit`, are committed by the stage agent.
 - `checks` run per stage; a `kind: checkpoint` stage runs them once over the merge of its
   dependencies instead. `check_agents` picks the backend/model of each check.
 - `on_done: auto` continues when checks pass (a surviving RISK always asks);
@@ -154,6 +161,14 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   branches in `merge.order`, resolve conflicts, run the tests, and `bc plan clean`.
 - Everything is observable: per-stage `output.log`, `bc.plan` events (state changes) and
   `bc.plan.output` events (live output) on `bc events`, and Telegram notices (`/plan [id]`).
+
+## Prompts
+
+Every prompt bc sends to an agent (delegate role system prompts, review/tests briefs, fix and
+reject messages, commit prompts, plan merge and conflict prompts, hook messages) is a Go
+`text/template` with a default. Override any of them in `~/.better-code/prompts.yml`
+(`key: template`) or from the dashboard's Settings → Prompts; changes apply without restarting.
+A project's `commit_prompt` still wins over `workflow.commit`.
 
 ## Forced delegation
 

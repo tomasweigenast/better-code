@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -50,14 +51,99 @@ func AddWorktree(project, path, branch, base string) error {
 	return err
 }
 
-// MergeBranch merges branch into the worktree at dir; on conflict the merge is
-// aborted and an error returned.
-func MergeBranch(dir, branch string) error {
-	if _, err := git(dir, "merge", "--no-edit", "--no-ff", branch); err != nil {
-		_, _ = git(dir, "merge", "--abort")
-		return fmt.Errorf("conflicto al mergear %s: %w", branch, err)
+// MergeKeep merges branch into the worktree at dir. On conflict the merge is
+// left in progress and the conflicted files are returned; other failures
+// abort the merge.
+func MergeKeep(dir, branch string) ([]string, error) {
+	_, err := git(dir, "merge", "--no-edit", "--no-ff", branch)
+	if err == nil {
+		return nil, nil
 	}
-	return nil
+	files := Unmerged(dir)
+	if len(files) == 0 {
+		_, _ = git(dir, "merge", "--abort")
+		return nil, fmt.Errorf("merge %s: %w", branch, err)
+	}
+	return files, nil
+}
+
+// Unmerged lists the files with unresolved conflicts in the index.
+func Unmerged(dir string) []string {
+	out, err := git(dir, "diff", "--name-only", "--diff-filter=U")
+	if err != nil || out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
+}
+
+// MergeInProgress reports whether dir has an unfinished merge.
+func MergeInProgress(dir string) bool {
+	_, err := git(dir, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	return err == nil
+}
+
+// AbortMerge aborts an unfinished merge (no-op without one).
+func AbortMerge(dir string) {
+	if MergeInProgress(dir) {
+		_, _ = git(dir, "merge", "--abort")
+	}
+}
+
+// WithMarkers returns the files (relative to dir) that still contain conflict
+// markers.
+func WithMarkers(dir string, files []string) []string {
+	var out []string
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			continue // deleted: no markers
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") || line == "<<<<<<<" || line == ">>>>>>>" {
+				out = append(out, f)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// CommitMerge stages everything and concludes the merge in progress.
+func CommitMerge(dir string) error {
+	if _, err := git(dir, "add", "-A"); err != nil {
+		return err
+	}
+	if left := Unmerged(dir); len(left) > 0 {
+		return fmt.Errorf("unresolved conflicts in %s", strings.Join(left, ", "))
+	}
+	_, err := git(dir, "commit", "-q", "--no-edit")
+	return err
+}
+
+// Dirty reports whether dir has uncommitted changes (untracked included).
+func Dirty(dir string) bool {
+	out, err := git(dir, "status", "--porcelain")
+	return err == nil && out != ""
+}
+
+// CommitFiles commits files (every change when empty) with msg; it reports
+// false when there was nothing to commit.
+func CommitFiles(dir, msg string, files []string) (bool, error) {
+	if len(files) == 0 {
+		return CommitAll(dir, msg)
+	}
+	for _, f := range files {
+		// A listed file the stage did not touch (or that does not exist) is
+		// not an error: commit what is there.
+		if _, err := git(dir, "add", "-A", "--", f); err != nil && !strings.Contains(err.Error(), "did not match") {
+			return false, err
+		}
+	}
+	if _, err := git(dir, "diff", "--cached", "--quiet"); err == nil {
+		return false, nil
+	}
+	_, err := git(dir, "commit", "-q", "-m", msg)
+	return err == nil, err
 }
 
 // IsAncestor reports whether a is an ancestor of b.

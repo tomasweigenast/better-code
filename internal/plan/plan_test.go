@@ -96,6 +96,9 @@ func TestValidate(t *testing.T) {
 		"merge":       "name: x\nstages:\n- {id: a, prompt: p}\nmerge: {order: [z]}\n",
 		"unknown key": "name: x\nstagez: []\n",
 		"no stages":   "name: x\n",
+		"commit msg":  "name: x\nstages:\n- {id: a, prompt: p, commit: {files: [a.go]}}\n",
+		"commit abs":  "name: x\nstages:\n- {id: a, prompt: p, commit: {message: m, files: [/etc/x]}}\n",
+		"commit up":   "name: x\nstages:\n- {id: a, prompt: p, commit: {message: m, files: [../x]}}\n",
 	}
 	for name, y := range bad {
 		p, err := Parse([]byte(y))

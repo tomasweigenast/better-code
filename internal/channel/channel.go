@@ -36,6 +36,7 @@ type Workflow interface {
 type Plans interface {
 	PlanList() string
 	PlanStatus(id string) (string, error)
+	PlanAnswer(id, stage, text string) error
 }
 
 // Channel is a remote front-end. Run blocks until ctx is cancelled.

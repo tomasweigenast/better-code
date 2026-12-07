@@ -33,6 +33,8 @@ type StageState struct {
 	Ended    time.Time `json:"ended,omitempty"`
 	Error    string    `json:"error,omitempty"`
 	Attempts int       `json:"attempts,omitempty"`
+	// Question is a pending question for the user (merge conflict resolver).
+	Question string `json:"question,omitempty"`
 }
 
 // State is a submitted plan and its progress. It is persisted as state.json.

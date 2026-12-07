@@ -27,6 +27,11 @@ func (d *Daemon) checkBackends(project string, p *plan.Plan) error {
 			return fmt.Errorf("check_agents.%s: %w", role, err)
 		}
 	}
+	if a := p.ConflictAgent; a.Backend != "" {
+		if _, err := reg.Get(a.Backend); err != nil {
+			return fmt.Errorf("conflict_agent: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -61,6 +66,9 @@ func (d *Daemon) planOp(req ipc.Request) ipc.Response {
 	case "reject":
 		err = e.Reject(req.ID, req.Stage, req.Text)
 		msg = "rechazado"
+	case "answer":
+		err = e.Answer(req.ID, req.Stage, req.Text)
+		msg = "respuesta enviada"
 	case "retry":
 		err = e.Retry(req.ID, req.Stage)
 		msg = "reintentando " + req.Stage
@@ -93,3 +101,6 @@ func (d *Daemon) PlanList() string { return d.Plans.List() }
 
 // PlanStatus describes a plan (channel.Plans).
 func (d *Daemon) PlanStatus(id string) (string, error) { return d.Plans.Status(id) }
+
+// PlanAnswer answers a stage's pending question (channel.Plans).
+func (d *Daemon) PlanAnswer(id, stage, text string) error { return d.Plans.Answer(id, stage, text) }

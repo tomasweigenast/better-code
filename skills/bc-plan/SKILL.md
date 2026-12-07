@@ -34,6 +34,7 @@ defaults:
   on_done: auto                 # auto: continue when checks pass | ask: wait for the user's OK
   max_rounds: 2                 # fix rounds when a check finds RISK / failing tests
   permission_mode: acceptEdits  # session stages only (claude --permission-mode)
+conflict_agent: {backend: claude, model: sonnet}   # optional: resolves conflicts merging a stage's deps
 check_agents:                   # who runs the checks
   review: {backend: claude, model: sonnet, effort: high}
   tests:  {backend: claude, model: sonnet}
@@ -42,9 +43,13 @@ stages:
     title: API base
     prompt_file: M9.1-api-base.md
     model: opus
+    commit:                     # bc commits this after approval (see below)
+      message: "feat(api): base router and health endpoint"
+      files: [internal/api/, cmd/server/main.go]
   - id: M9.2
     prompt_file: M9.2-copy.md
     depends_on: [M9.1]
+    commit: {message: "feat(copy): landing copy"}   # no files: bc adds every change
   - id: M9.5
     prompt_file: M9.5-url-tests.md
     depends_on: [M9.1]
@@ -67,9 +72,18 @@ merge:
   instructions: "Optional extra instructions for the final merge."
 ```
 
+### Commits
+Propose a `commit` for every task stage whenever you can: a Conventional Commits `message`
+(no AI attribution) and, when you know them, the `files` the stage creates or edits (paths
+relative to the repo; a directory covers everything under it). After the stage is approved,
+bc makes that commit itself. If changes remain outside `files`, or a stage has no `commit`,
+bc asks the stage's agent to commit them. Checkpoints need no `commit`.
+
 ## 3. Choosing the split
 - **Waves without shared files**: stages in the same wave must not edit the same files, or
-  their branches will conflict at merge. Put shared scaffolding in an earlier stage.
+  their branches will conflict when a later stage merges them. Put shared scaffolding in an
+  earlier stage. If they still conflict, bc hands the conflict to a resolver agent, which asks
+  the user (`bc plan answer <plan> <stage> <text>`) whenever the right merge is unclear.
 - **Size**: a stage should fit comfortably in one context window (S/M). Split L stages.
 - **Model by risk**: `opus` for foundations, cross-cutting design and the final gate;
   `sonnet` + `medium` for bounded implementation; `headless` + a cheap backend

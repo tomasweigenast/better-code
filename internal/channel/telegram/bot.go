@@ -274,6 +274,7 @@ const help = `/sessions — listar sesiones
 /reject <feedback> — rechazar y mandar feedback a Claude
 /wf — estado del workflow
 /plan [id] — planes multi-etapa (sin id: lista)
+/answer <plan> <etapa> <texto> — responder la pregunta de una etapa (conflictos de merge)
 /status — estado de la sesión activa
 /diff — git diff --stat en su directorio
 /stop — Esc (interrumpir)
@@ -337,6 +338,19 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 			return "⚠️ " + err.Error()
 		}
 		return st
+	case "answer":
+		pl, ok := ctl.(channel.Plans)
+		if !ok {
+			return "planes no disponibles"
+		}
+		f := strings.SplitN(arg, " ", 3)
+		if len(f) < 3 || strings.TrimSpace(f[2]) == "" {
+			return "uso: /answer <plan> <etapa> <texto>"
+		}
+		if err := pl.PlanAnswer(f[0], f[1], strings.TrimSpace(f[2])); err != nil {
+			return "⚠️ " + err.Error()
+		}
+		return "respuesta enviada"
 	case "run", "approve", "reject", "queue", "wf":
 		return b.workflow(ctl, chat, cmd, arg)
 	case "send":

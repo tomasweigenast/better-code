@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/prompts"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
@@ -58,7 +60,7 @@ type Host interface {
 
 // Workflow is the part of workflow.Engine used for session stages.
 type Workflow interface {
-	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func()) error
+	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func(), commit workflow.CommitHook) error
 	Begin(id, prompt string) error
 	State(id string) workflow.State
 	Approve(id string) error
@@ -80,6 +82,7 @@ type stageRun struct {
 	booted   chan struct{}
 	boot     sync.Once
 	decide   chan decision // headless approvals
+	answer   chan string   // answers to Question (merge conflicts)
 }
 
 // Engine schedules and runs plans.
@@ -263,7 +266,7 @@ func (e *Engine) schedule(s *State) {
 	for _, id := range ready {
 		s.Begin(id)
 		ctx, cancel := context.WithCancel(e.ctx)
-		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), decide: make(chan decision, 1)}
+		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), decide: make(chan decision, 1), answer: make(chan string, 1)}
 		e.runs[key(s.ID, id)] = r
 		runs = append(runs, r)
 		go e.runStage(ctx, r)
@@ -346,7 +349,7 @@ func (e *Engine) execStage(ctx context.Context, r *stageRun, st Stage) error {
 
 	e.setPhase(r, "worktree")
 	wt := e.worktree(s, st.ID)
-	if err := e.prepare(s, st, wt); err != nil {
+	if err := e.prepare(ctx, r, st, wt, out); err != nil {
 		return err
 	}
 	e.mu.Lock()
@@ -359,8 +362,10 @@ func (e *Engine) execStage(ctx context.Context, r *stageRun, st Stage) error {
 }
 
 // prepare creates the stage worktree: from the plan base, or from the first
-// dependency's branch with the other dependencies merged in.
-func (e *Engine) prepare(s *State, st Stage, wt string) error {
+// dependency's branch with the other dependencies merged in. Merge conflicts
+// are handed to the resolver agent.
+func (e *Engine) prepare(ctx context.Context, r *stageRun, st Stage, wt string, out io.Writer) error {
+	s := r.plan
 	branch := BranchName(s.ID, st.ID)
 	base := s.Base
 	if len(st.DependsOn) > 0 {
@@ -372,16 +377,163 @@ func (e *Engine) prepare(s *State, st Stage, wt string) error {
 	if err := AddWorktree(s.Project, wt, branch, base); err != nil {
 		return err
 	}
+	// A previous attempt may have stopped mid-merge (cancel, daemon restart).
+	AbortMerge(wt)
 	for _, d := range st.DependsOn {
 		db := BranchName(s.ID, d)
 		if IsAncestor(wt, db, "HEAD") {
 			continue
 		}
-		if err := MergeBranch(wt, db); err != nil {
+		files, err := MergeKeep(wt, db)
+		if err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			continue
+		}
+		if err := e.resolveConflict(ctx, r, st, wt, db, files, out); err != nil {
+			AbortMerge(wt)
 			return err
 		}
 	}
 	return nil
+}
+
+// MaxResolveAttempts bounds the resolver runs that end with conflicts left.
+const MaxResolveAttempts = 3
+
+var questionRe = regexp.MustCompile(`(?m)^[\s>*_-]*\**PREGUNTA\**:?\**\s*(.+?)\s*$`)
+
+// parseQuestion returns the last "PREGUNTA: ..." line of an answer.
+func parseQuestion(ans string) string {
+	ms := questionRe.FindAllStringSubmatch(ans, -1)
+	if len(ms) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(ms[len(ms)-1][1])
+}
+
+// resolveConflict runs the merge role until the merge in progress at wt has no
+// conflicts, asking the user whenever the agent has a question, then commits it.
+func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt, branch string, files []string, out io.Writer) error {
+	s := r.plan
+	var history []string
+	remaining := ""
+	e.publish(s, st.ID, fmt.Sprintf("🔀 conflicto al mergear %s (%s): lo resuelve un agente", branch, strings.Join(files, ", ")))
+	for attempt := 1; ; {
+		if ctx.Err() != nil {
+			return errCancelled
+		}
+		e.setPhase(r, "merge_conflict")
+		fmt.Fprintf(out, "\n[bc] ── conflicto al mergear %s: %s ──\n", branch, strings.Join(files, ", "))
+		brief := prompts.Render("plan.merge_conflict", map[string]any{
+			"Stage": st.ID, "Branch": branch, "Files": "- " + strings.Join(files, "\n- "), "Prompt": st.Prompt,
+			"History": strings.Join(history, "\n\n"), "Remaining": remaining,
+		})
+		ans, err := e.delegate(ctx, workflow.Delegation{Role: "merge", Brief: brief, Dir: wt, Project: s.Project,
+			Agent: s.Plan.ConflictAgent, Out: out})
+		if ctx.Err() != nil {
+			return errCancelled
+		}
+		if err != nil {
+			return fmt.Errorf("resolviendo el conflicto con %s: %w", branch, err)
+		}
+		if q := parseQuestion(ans); q != "" {
+			a, err := e.ask(ctx, r, q, out)
+			if err != nil {
+				return err
+			}
+			history = append(history, "Pregunta: "+q+"\nRespuesta: "+a)
+			continue
+		}
+		left := WithMarkers(wt, files)
+		if len(left) == 0 {
+			if err := CommitMerge(wt); err != nil {
+				return fmt.Errorf("commit del merge de %s: %w", branch, err)
+			}
+			fmt.Fprintf(out, "\n[bc] conflicto con %s resuelto\n", branch)
+			e.publish(s, st.ID, "✅ conflicto con "+branch+" resuelto")
+			return nil
+		}
+		if attempt >= MaxResolveAttempts {
+			return fmt.Errorf("quedaron conflictos sin resolver al mergear %s en %s tras %d intentos", branch, strings.Join(left, ", "), attempt)
+		}
+		attempt++
+		remaining = strings.Join(left, ", ")
+	}
+}
+
+// ask publishes question for the user and waits for Answer.
+func (e *Engine) ask(ctx context.Context, r *stageRun, q string, out io.Writer) (string, error) {
+	s := r.plan
+	e.mu.Lock()
+	s.Stages[r.stage].Question = q
+	e.mu.Unlock()
+	e.setPhase(r, "merge_question")
+	fmt.Fprintf(out, "\n[bc] pregunta para el usuario: %s\n", q)
+	e.publish(s, r.stage, fmt.Sprintf("❓ %s\n\nRespondé con: bc plan answer %s %s <respuesta>", q, s.ID, r.stage))
+	defer func() {
+		e.mu.Lock()
+		s.Stages[r.stage].Question = ""
+		_ = s.Save()
+		e.mu.Unlock()
+	}()
+	select {
+	case a := <-r.answer:
+		fmt.Fprintf(out, "[bc] respuesta: %s\n", a)
+		return a, nil
+	case <-ctx.Done():
+		return "", errCancelled
+	}
+}
+
+// Answer replies to a stage's pending question.
+func (e *Engine) Answer(planID, stage, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("empty answer")
+	}
+	e.mu.Lock()
+	r := e.runs[key(planID, stage)]
+	q := ""
+	if r != nil {
+		q = r.plan.Stages[stage].Question
+	}
+	e.mu.Unlock()
+	if r == nil {
+		return fmt.Errorf("stage %s/%s is not running", planID, stage)
+	}
+	if q == "" {
+		return fmt.Errorf("stage %s/%s has no pending question", planID, stage)
+	}
+	select {
+	case r.answer <- text:
+		return nil
+	default:
+		return fmt.Errorf("stage %s/%s already has a pending answer", planID, stage)
+	}
+}
+
+// commitStage commits an approved stage. bc commits the planned commit
+// (message and files) itself; handled is false when changes remain (or the
+// plan has no message): prompt then asks the agent to commit them.
+func (e *Engine) commitStage(r *stageRun, st Stage, wt string, out io.Writer) (handled bool, prompt string, err error) {
+	committed := ""
+	if st.Commit != nil && strings.TrimSpace(st.Commit.Message) != "" {
+		ok, err := CommitFiles(wt, st.Commit.Message, st.Commit.Files)
+		if err != nil {
+			return false, "", err
+		}
+		if ok {
+			committed = st.Commit.Message
+			fmt.Fprintf(out, "\n[bc] commit: %s\n", committed)
+		}
+	}
+	if !Dirty(wt) {
+		return true, "", nil
+	}
+	return false, prompts.Render("plan.commit", map[string]any{
+		"Stage": st.ID, "Branch": BranchName(r.plan.ID, st.ID), "Committed": committed,
+	}), nil
 }
 
 // Config builds the workflow config of a stage.
@@ -394,9 +546,7 @@ func (e *Engine) Config(s *State, st Stage) workflow.Config {
 	cfg.Hold = proj.Hold
 	cfg.Limits.MaxReviewRounds = *st.MaxRounds
 	cfg.Checks = s.Plan.CheckAgents
-	cfg.CommitPrompt = fmt.Sprintf("Commiteá todos los cambios de la etapa %s en la branch actual (%s) con un mensaje "+
-		"Conventional Commits. No agregues atribución de IA ni Co-Authored-By. No hagas push, tag ni merge.",
-		st.ID, BranchName(s.ID, st.ID))
+	cfg.CommitPrompt = prompts.Render("plan.commit", map[string]any{"Stage": st.ID, "Branch": BranchName(s.ID, st.ID)})
 	return cfg
 }
 
@@ -419,7 +569,11 @@ func (e *Engine) runSession(ctx context.Context, r *stageRun, st Stage, wt strin
 		e.wf.Disarm(id)
 		_ = e.host.Kill(id)
 	}()
-	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func() { once.Do(func() { close(finished) }) }); err != nil {
+	commit := func() (bool, string, error) {
+		e.setPhase(r, "committing")
+		return e.commitStage(r, st, wt, out)
+	}
+	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func() { once.Do(func() { close(finished) }) }, commit); err != nil {
 		return err
 	}
 	e.publish(s, st.ID, "🖥 sesión "+id+" (bc attach "+id+")")
@@ -475,8 +629,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 	var acts []workflow.Action
 	if st.Kind == KindCheckpoint {
 		m.Begin("")
-		acts = m.Stop(fmt.Sprintf("Checkpoint %s: integración de %s. Los cambios ya están commiteados: revisá `git diff %s..HEAD` "+
-			"(no hay cambios sin commitear).", st.ID, strings.Join(st.DependsOn, ", "), s.Base))
+		acts = m.Stop(prompts.Render("plan.checkpoint", map[string]any{"Stage": st.ID, "Deps": strings.Join(st.DependsOn, ", "), "Base": s.Base}))
 	} else {
 		acts = m.Begin(st.Prompt)
 	}
@@ -492,9 +645,24 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 			case workflow.Inject:
 				if m.State == workflow.Committing {
 					e.setPhase(r, "committing")
-					msg := fmt.Sprintf("feat(%s): %s", st.ID, firstNonEmpty(st.Title, "etapa "+st.ID))
-					if _, err := CommitAll(wt, msg); err != nil {
+					handled, prompt, err := e.commitStage(r, st, wt, out)
+					if err != nil {
 						return err
+					}
+					if !handled {
+						fmt.Fprintf(out, "\n[bc] ── commit (%s) ──\n", st.Backend)
+						if _, err := e.delegate(ctx, workflow.Delegation{Role: "commit", Brief: prompt, Dir: wt,
+							Project: s.Project, Agent: agentSpec, Out: out}); err != nil {
+							if ctx.Err() != nil {
+								return errCancelled
+							}
+							fmt.Fprintf(out, "\n[bc] el agente no pudo commitear: %v\n", err)
+						}
+					}
+					if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
+						return err
+					} else if ok {
+						fmt.Fprintln(out, "\n[bc] quedaban cambios sin commitear: commit automático")
 					}
 					acts = append(m.Stop(""), acts...)
 					continue
@@ -504,8 +672,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				if !first {
 					phase = "fixing"
 					if st.Prompt != "" {
-						brief = "Contexto: estás corrigiendo una etapa ya implementada en este directorio.\n\nPrompt original de la etapa:\n" +
-							st.Prompt + "\n\n---\n\n" + a.Text
+						brief = prompts.Render("plan.fix_context", map[string]any{"Prompt": st.Prompt, "Text": a.Text})
 					}
 				}
 				first = false
@@ -568,13 +735,8 @@ func (e *Engine) finish(s *State) {
 	for _, id := range s.Plan.MergeOrder() {
 		branches = append(branches, BranchName(s.ID, id))
 	}
-	prompt := fmt.Sprintf("El plan %s terminó: todas sus etapas pasaron. Mergeá en la branch actual, en este orden, las branches:\n\n%s\n\n"+
-		"Usá `git merge --no-ff` una por una; si hay conflictos resolvelos respetando la intención de cada etapa. Al final corré "+
-		"los tests y el build. No hagas push ni tag. Cuando termines, avisame y borrá los worktrees con `bc plan clean %s`.",
-		s.ID, "- "+strings.Join(branches, "\n- "), s.ID)
-	if s.Plan.Merge.Instructions != "" {
-		prompt += "\n\n" + s.Plan.Merge.Instructions
-	}
+	prompt := prompts.Render("plan.merge", map[string]any{"Plan": s.ID, "Branches": "- " + strings.Join(branches, "\n- "),
+		"Instructions": s.Plan.Merge.Instructions})
 	if s.MainSession != "" {
 		if err := e.host.Send(s.MainSession, prompt, true); err == nil {
 			e.publish(s, "", "🏁 plan terminado: le pedí el merge a la sesión "+s.MainSession)
@@ -793,6 +955,11 @@ func (e *Engine) Status(planID string) (string, error) {
 			agentLabel(r.st), dash(strings.Join(*r.st.Checks, "+")), dash(r.ss.Session))
 	}
 	w.Flush()
+	for _, r := range rows {
+		if r.ss.Question != "" {
+			fmt.Fprintf(&sb, "\n❓ %s: %s\n   bc plan answer %s %s <respuesta>\n", r.st.ID, r.ss.Question, s.ID, r.st.ID)
+		}
+	}
 	return strings.TrimRight(sb.String(), "\n"), nil
 }
 

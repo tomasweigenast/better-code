@@ -25,6 +25,7 @@ const planUsage = `usage:
   bc plan start|status|cancel|clean <plan>
   bc plan approve <plan> <stage>
   bc plan reject <plan> <stage> [feedback...]
+  bc plan answer <plan> <stage> <text...>         answer a stage's pending question (merge conflicts)
   bc plan retry <plan> <stage>
   bc plan logs <plan> <stage> [-f]                stage output (-f follows it live)`
 
@@ -51,6 +52,11 @@ func planCmd(args []string) error {
 	case "reject":
 		if len(rest) < 2 {
 			return fmt.Errorf("usage: bc plan reject <plan> <stage> [feedback...]")
+		}
+		return planOp(ipc.Request{Action: sub, ID: rest[0], Stage: rest[1], Text: strings.Join(rest[2:], " ")})
+	case "answer":
+		if len(rest) < 3 {
+			return fmt.Errorf("usage: bc plan answer <plan> <stage> <text...>")
 		}
 		return planOp(ipc.Request{Action: sub, ID: rest[0], Stage: rest[1], Text: strings.Join(rest[2:], " ")})
 	case "logs":

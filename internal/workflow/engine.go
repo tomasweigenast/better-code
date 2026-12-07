@@ -41,6 +41,10 @@ type Delegation struct {
 	Out     io.Writer // optional live output
 }
 
+// CommitHook lets the caller commit after approval instead of Claude. When
+// handled is false and prompt is set, prompt replaces the commit prompt.
+type CommitHook func() (handled bool, prompt string, err error)
+
 // DelegateFunc runs a delegated agent and returns its answer.
 type DelegateFunc func(ctx context.Context, d Delegation) (string, error)
 
@@ -53,6 +57,7 @@ type run struct {
 	project string
 	out     io.Writer
 	onDone  func()
+	commit  CommitHook
 }
 
 // Engine drives armed sessions from hook events.
@@ -117,8 +122,8 @@ func (e *Engine) Arm(id, dir string) error {
 
 // ArmWith enables the workflow for a session with an explicit config (used by
 // plan stages). out receives delegate output; onDone runs when the
-// after-approval steps finish.
-func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func()) error {
+// after-approval steps finish; commit (optional) runs before the commit prompt.
+func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func(), commit CommitHook) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -128,7 +133,7 @@ func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onD
 		return fmt.Errorf("%w for %s", errArmed, id)
 	}
 	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(project), m: NewMachine(cfg),
-		project: project, out: out, onDone: onDone}
+		project: project, out: out, onDone: onDone, commit: commit}
 	return nil
 }
 
@@ -288,6 +293,26 @@ func (e *Engine) exec(r *run, acts []Action) {
 		acts = acts[1:]
 		switch a.Kind {
 		case Inject:
+			e.mu.Lock()
+			committing := r.m.State == Committing
+			e.mu.Unlock()
+			if committing && r.commit != nil {
+				handled, prompt, err := r.commit()
+				if err != nil {
+					e.fail(r, err)
+					return
+				}
+				if handled {
+					e.mu.Lock()
+					next := r.m.Stop("")
+					e.mu.Unlock()
+					acts = append(next, acts...)
+					continue
+				}
+				if prompt != "" {
+					a.Text = prompt
+				}
+			}
 			if err := e.host.Send(r.id, a.Text, true); err != nil {
 				e.fail(r, err)
 				return

@@ -48,7 +48,17 @@ type Stage struct {
 	Prompt     string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
 	PromptFile string   `yaml:"prompt_file,omitempty" json:"prompt_file,omitempty"`
 	DependsOn  []string `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
-	Opts       `yaml:",inline"`
+	// Commit, when it has a message, is committed by bc after approval
+	// (otherwise the stage agent is asked to commit).
+	Commit *CommitSpec `yaml:"commit,omitempty" json:"commit,omitempty"`
+	Opts   `yaml:",inline"`
+}
+
+// CommitSpec is the commit a stage proposes: message and, optionally, the
+// files to add (paths relative to the repo; empty adds every change).
+type CommitSpec struct {
+	Message string   `yaml:"message,omitempty" json:"message,omitempty"`
+	Files   []string `yaml:"files,omitempty" json:"files,omitempty"`
 }
 
 // MergeOpts configures the final merge done by the main session.
@@ -64,8 +74,10 @@ type Plan struct {
 	MaxParallel int                           `yaml:"max_parallel,omitempty" json:"max_parallel,omitempty"`
 	Defaults    Opts                          `yaml:"defaults,omitempty" json:"defaults,omitempty"`
 	CheckAgents map[string]workflow.AgentSpec `yaml:"check_agents,omitempty" json:"check_agents,omitempty"`
-	Stages      []Stage                       `yaml:"stages" json:"stages"`
-	Merge       MergeOpts                     `yaml:"merge,omitempty" json:"merge,omitempty"`
+	// ConflictAgent resolves conflicts when merging a stage's dependencies.
+	ConflictAgent workflow.AgentSpec `yaml:"conflict_agent,omitempty" json:"conflict_agent,omitempty"`
+	Stages        []Stage            `yaml:"stages" json:"stages"`
+	Merge         MergeOpts          `yaml:"merge,omitempty" json:"merge,omitempty"`
 }
 
 // DefaultMaxParallel is used when max_parallel is not set.
@@ -153,6 +165,22 @@ func (o Opts) validate() error {
 	return validChecks(o.Checks)
 }
 
+func (c *CommitSpec) validate() error {
+	if c == nil {
+		return nil
+	}
+	if strings.TrimSpace(c.Message) == "" && len(c.Files) > 0 {
+		return fmt.Errorf("files need a message")
+	}
+	for _, f := range c.Files {
+		clean := filepath.ToSlash(filepath.Clean(f))
+		if f == "" || filepath.IsAbs(f) || clean == ".." || strings.HasPrefix(clean, "../") {
+			return fmt.Errorf("file %q must be a relative path inside the repo", f)
+		}
+	}
+	return nil
+}
+
 // Validate checks names, references, cycles and options.
 func (p *Plan) Validate() error {
 	if !validID(p.Name) {
@@ -189,6 +217,9 @@ func (p *Plan) Validate() error {
 		}
 		if err := r.Opts.validate(); err != nil {
 			return fmt.Errorf("stage %s: %w", s.ID, err)
+		}
+		if err := s.Commit.validate(); err != nil {
+			return fmt.Errorf("stage %s: commit: %w", s.ID, err)
 		}
 		for _, d := range s.DependsOn {
 			if !seen[d] {

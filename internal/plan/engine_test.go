@@ -151,6 +151,9 @@ func fakeDelegate(active, peak *int32) workflow.DelegateFunc {
 			return "SIN HALLAZGOS", nil
 		case "tests":
 			return "RESULTADO: OK", nil
+		case "commit":
+			_, err := CommitAll(d.Dir, "agent commit")
+			return "commiteado", err
 		}
 		return "", errors.New("unexpected role " + d.Role)
 	}
@@ -194,7 +197,7 @@ stages:
 	if err != nil || strings.Join(strings.Fields(out), ",") != "a.txt,b.txt,c.txt" {
 		t.Fatal(out, err)
 	}
-	if msg, _ := git(repo, "log", "-1", "--format=%s", BranchName(s.ID, "B")); msg != "feat(B): etapa B" {
+	if msg, _ := git(repo, "log", "-1", "--format=%s", BranchName(s.ID, "B")); msg != "agent commit" {
 		t.Fatal("commit message:", msg)
 	}
 	waitFor(t, "merge prompt", func() bool { return len(h.Sent("main1")) == 1 })
@@ -345,5 +348,160 @@ stages:
 	snap[0].Stages["A"].Status = Failed
 	if s, _ := e.Get("snap"); s.Stages["A"].Status != Pending {
 		t.Fatal("snapshot must not alias engine state")
+	}
+}
+
+// conflictDelegate makes stages A and B write different content to the same
+// file, so C (depending on both) conflicts. The resolver asks once, then
+// resolves using the answer.
+func conflictDelegate(briefs *[]string, mu *sync.Mutex) workflow.DelegateFunc {
+	return func(ctx context.Context, d workflow.Delegation) (string, error) {
+		switch d.Role {
+		case "implement":
+			name := strings.Fields(d.Brief)[0]
+			if name == "c" {
+				return "ok", os.WriteFile(filepath.Join(d.Dir, "c.txt"), []byte("c"), 0o644)
+			}
+			return "ok", os.WriteFile(filepath.Join(d.Dir, "shared.txt"), []byte(name+"\n"), 0o644)
+		case "merge":
+			mu.Lock()
+			*briefs = append(*briefs, d.Brief)
+			n := len(*briefs)
+			mu.Unlock()
+			if n == 1 {
+				return "No sé qué orden usar.\nPREGUNTA: ¿a antes que b?", nil
+			}
+			return "RESUELTO", os.WriteFile(filepath.Join(d.Dir, "shared.txt"), []byte("a\nb\n"), 0o644)
+		case "commit":
+			_, err := CommitAll(d.Dir, "agent commit")
+			return "ok", err
+		}
+		return "", errors.New("unexpected role " + d.Role)
+	}
+}
+
+func TestEngineMergeConflictQuestion(t *testing.T) {
+	var briefs []string
+	var mu sync.Mutex
+	e, _, _, repo := setup(t, conflictDelegate(&briefs, &mu))
+	s, err := e.Submit(repo, mustParse(t, `name: cf
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a, commit: {message: "feat: a", files: [shared.txt]}}
+- {id: B, prompt: b, commit: {message: "feat: b"}}
+- {id: C, prompt: c, depends_on: [A, B]}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "question", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["C"].Question != ""
+	})
+	if err := e.Answer(s.ID, "A", "x"); err == nil {
+		t.Fatal("A has no question")
+	}
+	if st, _ := e.Status(s.ID); !strings.Contains(st, "¿a antes que b?") {
+		t.Fatal(st)
+	}
+	if err := e.Answer(s.ID, "C", "sí, a primero"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "C done", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["C"].Status == Done
+	})
+	mu.Lock()
+	second := briefs[1]
+	mu.Unlock()
+	if !strings.Contains(second, "sí, a primero") || !strings.Contains(second, "shared.txt") {
+		t.Fatal("second brief must carry the Q&A:", second)
+	}
+	out, _ := git(repo, "show", BranchName(s.ID, "C")+":shared.txt")
+	if out != "a\nb" {
+		t.Fatalf("resolved content %q", out)
+	}
+	// bc made A's and B's commits with the planned messages.
+	for id, want := range map[string]string{"A": "feat: a", "B": "feat: b"} {
+		if msg, _ := git(repo, "log", "-1", "--format=%s", BranchName(s.ID, id)); msg != want {
+			t.Fatalf("%s commit %q", id, msg)
+		}
+	}
+	// C had no commit spec: the agent committed it.
+	if msg, _ := git(repo, "log", "-1", "--format=%s", BranchName(s.ID, "C")); msg != "agent commit" {
+		t.Fatalf("C commit %q", msg)
+	}
+}
+
+func TestEngineCommitLeftoversGoToAgent(t *testing.T) {
+	var prompts []string
+	var mu sync.Mutex
+	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
+		switch d.Role {
+		case "implement":
+			os.WriteFile(filepath.Join(d.Dir, "listed.txt"), []byte("1"), 0o644)
+			return "ok", os.WriteFile(filepath.Join(d.Dir, "extra.txt"), []byte("2"), 0o644)
+		case "commit":
+			mu.Lock()
+			prompts = append(prompts, d.Brief)
+			mu.Unlock()
+			_, err := CommitAll(d.Dir, "agent: extra")
+			return "ok", err
+		}
+		return "", errors.New("unexpected role " + d.Role)
+	}
+	e, _, _, repo := setup(t, del)
+	s, err := e.Submit(repo, mustParse(t, `name: lo
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a, commit: {message: "feat: listed", files: [listed.txt, missing.txt]}}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "done", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["A"].Status == Done
+	})
+	log, _ := git(repo, "log", "--format=%s", BranchName(s.ID, "A"))
+	if !strings.HasPrefix(log, "agent: extra\nfeat: listed") {
+		t.Fatal(log)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "feat: listed") {
+		t.Fatal(prompts)
+	}
+}
+
+func TestEngineSessionStagePlannedCommit(t *testing.T) {
+	var active, peak int32
+	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	s, err := e.Submit(repo, mustParse(t, `name: sc
+stages:
+- {id: A, prompt: implementá A, checks: [], commit: {message: "feat(a): add a"}}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id, dir string
+	waitFor(t, "session", func() bool { id, dir = h.session("/A"); return id != "" })
+	h.Publish(events.Event{SessionID: id, Name: "SessionStart", Payload: json.RawMessage(`{"source":"startup"}`)})
+	waitFor(t, "prompt", func() bool { return len(h.Sent(id)) == 1 })
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o644)
+	h.Publish(events.Event{SessionID: id, Name: "Stop", Payload: json.RawMessage(`{}`)})
+	waitFor(t, "done", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["A"].Status == Done
+	})
+	if n := len(h.Sent(id)); n != 1 {
+		t.Fatal("bc commits itself: no commit prompt expected", h.Sent(id))
+	}
+	if msg, _ := git(repo, "log", "-1", "--format=%s", BranchName(s.ID, "A")); msg != "feat(a): add a" {
+		t.Fatal(msg)
 	}
 }
