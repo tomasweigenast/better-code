@@ -4,6 +4,7 @@ import { Trace } from "./Trace";
 import { StepsEditor } from "./StepsEditor";
 import { AgentPicker, useBackends } from "./AgentPicker";
 import { api } from "../api";
+import { Canvas, bbox, useNodeDrag } from "./Canvas";
 import type { Agent, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
 import { ago, humanize } from "../format";
@@ -68,7 +69,10 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   const stepsOf = (st: StageView) => st.session ? agents.filter((a) => a.kind === "delegate" && a.parent === st.session) : [];
   const planned = (st: StageView) => (st.steps ?? []).flat().map((x) => x.name);
   const hasSteps = plan.stages.some((st) => stepsOf(st).length > 0 || planned(st).length > 0);
-  const { pos, width, height } = layout(plan.stages, NODE_H + (hasSteps ? STEPS_H : 0));
+  const slotH = NODE_H + (hasSteps ? STEPS_H : 0);
+  const drag = useNodeDrag(`bc.plan.${plan.id}.pos`, layout(plan.stages, slotH).pos);
+  const pos = drag.pos;
+  const { width, height } = bbox(pos, NODE_W, slotH);
   const act = async (fn: () => Promise<unknown>) => {
     setErr(null);
     try {
@@ -118,8 +122,8 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       {plan.stages.filter((s) => s.ask).map((s) => (
         <QuestionBox key={s.ask!.id} who={s.title || s.id} q={s.ask!} onReply={(r) => act(() => api.answer(s.ask!.id, r))} />
       ))}
-      <div className="graph-scroll">
-        <div className="graph" style={{ width, height }}>
+      <Canvas width={width} height={height} storageKey={`bc.plan.${plan.id}.view`} zoom={drag.zoom}
+        onResetLayout={drag.reset} customized={drag.customized}>
           <svg className="edges" width={width} height={height} aria-hidden>
             {plan.stages.flatMap((s) =>
               (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
@@ -158,8 +162,9 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
             const hasLive = !!s.session && live.has(s.session);
             const isSel = focus === s.id || (!!s.session && s.session === selected);
             return (
-              <div key={s.id} className={`node n-${t} ${isSel ? "selected" : ""}`}
-                style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}>
+              <div key={s.id} className={`node n-${t} ${isSel ? "selected" : ""} ${drag.dragging === s.id ? "dragging" : ""}`}
+                style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
+                onPointerDown={(e) => drag.start(e, s.id)} onClickCapture={drag.clickGuard}>
                 <button className="node-main" onClick={() => {
                   setFocus(focus === s.id ? null : s.id);
                   setBetween(null);
@@ -217,8 +222,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
               </div>
             );
           })}
-        </div>
-      </div>
+      </Canvas>
       {between && plan.stages.some((x) => x.id === between) && (
         <StepsEditor key={between} plan={plan} from={plan.stages.find((x) => x.id === between)!}
           next={plan.stages.filter((x) => (x.depends_on ?? []).includes(between))}

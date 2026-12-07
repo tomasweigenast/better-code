@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode, type MouseEvent as RMouseEvent, type MutableRefObject, type PointerEvent as RPointerEvent } from "react";
+
+export type Pt = { x: number; y: number };
+
+const PAD = 32; // inset around the graph so cards and outlines never clip
+const MIN_K = 0.4;
+const MAX_K = 2;
+const MAX_H = 640;
+
+type View = { x: number; y: number; k: number; h?: number };
+
+function load<T>(key: string): T | null {
+  try {
+    const s = localStorage.getItem(key);
+    return s ? (JSON.parse(s) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function save(key: string, v: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    // storage full or disabled: layout just won't persist
+  }
+}
+
+const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
+
+// useNodeDrag overlays user-moved positions (persisted under key) on the
+// computed layout. Pass `zoom` to the Canvas so drags follow the scale.
+export function useNodeDrag(key: string, base: Record<string, Pt>) {
+  const [over, setOver] = useState<Record<string, Pt>>(() => load(key) ?? {});
+  const [dragging, setDragging] = useState<string | null>(null);
+  const zoom = useRef(1);
+  const moved = useRef(false);
+  const pos: Record<string, Pt> = {};
+  for (const id of Object.keys(base)) pos[id] = over[id] ?? base[id];
+
+  const start = (e: RPointerEvent, id: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation(); // don't pan the canvas
+    const sx = e.clientX, sy = e.clientY;
+    const p0 = pos[id];
+    moved.current = false;
+    let last = over;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - sx) / zoom.current, dy = (ev.clientY - sy) / zoom.current;
+      if (!moved.current && Math.hypot(dx, dy) < 4) return;
+      moved.current = true;
+      setDragging(id);
+      last = { ...last, [id]: { x: Math.max(0, Math.round(p0.x + dx)), y: Math.max(0, Math.round(p0.y + dy)) } };
+      setOver(last);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDragging(null);
+      if (moved.current) save(key, last);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  // Swallow the click that ends a drag so it doesn't select the card.
+  const clickGuard = (e: RMouseEvent) => {
+    if (moved.current) {
+      e.stopPropagation();
+      e.preventDefault();
+      moved.current = false;
+    }
+  };
+
+  const reset = () => {
+    setOver({});
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+  };
+
+  return { pos, start, clickGuard, dragging, reset, zoom, customized: Object.keys(over).length > 0 };
+}
+
+// bbox returns the content size for positioned boxes.
+export function bbox(pos: Record<string, Pt>, w: number, h: number) {
+  const ps = Object.values(pos);
+  return {
+    width: Math.max(w, ...ps.map((p) => p.x + w)),
+    height: Math.max(h, ...ps.map((p) => p.y + h)),
+  };
+}
+
+// Canvas is a pannable, zoomable, vertically resizable viewport with a dot grid.
+// Drag the background (or scroll) to move, ctrl/⌘ + wheel to zoom.
+export function Canvas({ width, height, storageKey, zoom, onResetLayout, customized, children }: {
+  width: number; height: number; storageKey: string; zoom?: MutableRefObject<number>;
+  onResetLayout?: () => void; customized?: boolean; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const fullH = height + PAD * 2;
+  const [view, setView] = useState<View>(() => load<View>(storageKey) ?? { x: 0, y: 0, k: 1 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  if (zoom) zoom.current = view.k;
+
+  const update = useCallback((v: View) => {
+    setView(v);
+    save(storageKey, v);
+  }, [storageKey]);
+
+  // Wheel needs a non-passive listener to stop the page from scrolling.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const v = viewRef.current;
+      if (e.ctrlKey || e.metaKey) {
+        const r = el.getBoundingClientRect();
+        const cx = e.clientX - r.left, cy = e.clientY - r.top;
+        const k = clampK(v.k * Math.exp(-e.deltaY * 0.0015));
+        update({ ...v, k, x: cx - ((cx - v.x) * k) / v.k, y: cy - ((cy - v.y) * k) / v.k });
+      } else {
+        update({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY });
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [update]);
+
+  // Remember the height the user resized the viewport to.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      if (first) { first = false; return; }
+      const h = el.offsetHeight;
+      if (h !== viewRef.current.h) update({ ...viewRef.current, h });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [update]);
+
+  const [panning, setPanning] = useState(false);
+  const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button, .node, .canvas-tools, a, input, select")) return;
+    const sx = e.clientX, sy = e.clientY, v0 = viewRef.current;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setPanning(true);
+    const el = e.currentTarget;
+    const move = (ev: PointerEvent) => setView({ ...v0, x: v0.x + ev.clientX - sx, y: v0.y + ev.clientY - sy });
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      setPanning(false);
+      save(storageKey, viewRef.current);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
+
+  const zoomBy = (f: number) => {
+    const el = ref.current!;
+    const cx = el.clientWidth / 2, cy = el.clientHeight / 2, v = view;
+    const k = clampK(v.k * f);
+    update({ ...v, k, x: cx - ((cx - v.x) * k) / v.k, y: cy - ((cy - v.y) * k) / v.k });
+  };
+  const fit = () => {
+    const el = ref.current!;
+    const k = clampK(Math.min(1, el.clientWidth / (width + PAD * 2), el.clientHeight / fullH));
+    update({ ...view, k, x: (el.clientWidth - (width + PAD * 2) * k) / 2, y: (el.clientHeight - fullH * k) / 2 });
+  };
+
+  const g = 20 * view.k;
+  return (
+    <div ref={ref} className={`canvas ${panning ? "panning" : ""}`} onPointerDown={onPointerDown}
+      style={{
+        height: view.h ?? Math.min(MAX_H, Math.max(180, fullH + 8)),
+        backgroundSize: `${g}px ${g}px`,
+        backgroundPosition: `${view.x}px ${view.y}px`,
+      }}>
+      <div className="canvas-inner" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, padding: PAD }}>
+        <div className="graph" style={{ width, height }}>{children}</div>
+      </div>
+      <div className="canvas-tools">
+        <button className="mini icon" onClick={() => zoomBy(1 / 1.2)} title="Zoom out (ctrl/⌘ + wheel)" aria-label="Zoom out">−</button>
+        <span className="canvas-zoom mono">{Math.round(view.k * 100)}%</span>
+        <button className="mini icon" onClick={() => zoomBy(1.2)} title="Zoom in (ctrl/⌘ + wheel)" aria-label="Zoom in">+</button>
+        <button className="mini" onClick={fit} title="Fit everything in view">Fit</button>
+        {onResetLayout && customized && (
+          <button className="mini" onClick={onResetLayout} title="Put the cards back where they were laid out">Reset layout</button>
+        )}
+      </div>
+    </div>
+  );
+}

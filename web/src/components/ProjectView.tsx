@@ -7,6 +7,7 @@ import { ago, agentName, agentRole, agentState, humanize, stateLabel } from "../
 import { Trace } from "./Trace";
 import { PlanGraph } from "./PlanGraph";
 import { Activity } from "./Activity";
+import { SubagentGraph } from "./SubagentGraph";
 
 interface Props {
   project: Project;
@@ -32,7 +33,9 @@ function useNow(ms = 1000) {
 export function ProjectView({ project, projects, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
   const now = useNow();
   const [armClear, setArmClear] = useState(false);
-  const { live, finished } = splitAgents(project.agents, showAll);
+  const { live, finished, kids } = splitAgents(project.agents, showAll);
+  // Sessions outside plans that launched subagents get their own graph.
+  const parents = live.filter((a) => !a.plan && a.kind !== "delegate" && (kids.get(a.id)?.length ?? 0) > 0);
   const current = project.plans.filter((p) => p.active || !p.complete);
   const done = project.plans.filter((p) => !p.active && p.complete);
   const loose = (project.questions ?? []).filter((q) => !q.plan);
@@ -75,6 +78,12 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
         </section>
       ))}
 
+      {parents.map((a) => (
+        <section key={`sub-${a.id}`} className="block">
+          <SubagentGraph root={a} kids={kids.get(a.id)!} traces={traces} now={now} selected={selected} onSelect={onSelect} />
+        </section>
+      ))}
+
       <section className="block">
         <h2 className="block-title">Agents</h2>
         {live.length === 0 ? (
@@ -82,7 +91,7 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
         ) : (
           <ul className="lanes">
             {live.map((a) => (
-              <Lane key={a.id} agent={a} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
+              <Lane key={a.id} agent={a} kids={kids.get(a.id)} sel={selected} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
             ))}
           </ul>
         )}
@@ -91,7 +100,7 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
             <summary>Finished ({finished.length})</summary>
             <ul className="lanes">
               {finished.map((a) => (
-                <Lane key={a.id} agent={a} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
+                <Lane key={a.id} agent={a} kids={kids.get(a.id)} sel={selected} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
               ))}
             </ul>
           </details>
@@ -133,8 +142,8 @@ const liveOrder: Record<string, number> = { waiting: 0, working: 1, idle: 2 };
 // splitAgents separates what is running or waiting for the user (waiting
 // first) from what already finished (newest first). Finished agents are plan
 // stages plus, with "Show finished", everything else. Delegations (workflow
-// steps, bc delegate) always sit right after their parent, in its list.
-function splitAgents(all: Agent[], showAll: boolean): { live: Agent[]; finished: Agent[] } {
+// steps, bc delegate) are returned per parent, shown as cards under it.
+function splitAgents(all: Agent[], showAll: boolean): { live: Agent[]; finished: Agent[]; kids: Map<string, Agent[]> } {
   const ids = new Set(all.map((a) => a.id));
   const isChild = (a: Agent) => a.kind === "delegate" && !!a.parent && ids.has(a.parent);
   const kids = new Map<string, Agent[]>();
@@ -148,12 +157,11 @@ function splitAgents(all: Agent[], showAll: boolean): { live: Agent[]; finished:
   live.sort((a, b) => liveOrder[agentState(a)] - liveOrder[agentState(b)]);
   const end = (a: Agent) => Date.parse(a.ended || a.started) || 0;
   finished.sort((a, b) => end(b) - end(a));
-  const nest = (list: Agent[]) => list.flatMap((a) => [a, ...(kids.get(a.id) ?? [])]);
-  return { live: nest(live), finished: nest(finished) };
+  return { live, finished, kids };
 }
 
-function Lane({ agent: a, trace, now, selected, onSelect }: {
-  agent: Agent; trace: number[] | undefined; now: number; selected: boolean; onSelect: (id: string) => void;
+function Lane({ agent: a, kids, sel, trace, now, selected, onSelect }: {
+  agent: Agent; kids?: Agent[]; sel: string | null; trace: number[] | undefined; now: number; selected: boolean; onSelect: (id: string) => void;
 }) {
   const st = agentState(a);
   const phase = humanize(a.workflow || a.phase);
@@ -174,6 +182,20 @@ function Lane({ agent: a, trace, now, selected, onSelect }: {
           <span>{ago(a.started, now)}</span>
         </span>
       </button>
+      {kids && kids.length > 0 && (
+        <div className="lane-kids">
+          {kids.map((k) => {
+            const ks = agentState(k);
+            const t = ks === "working" ? "working" : ks === "failed" ? "failed" : ks === "waiting" ? "waiting" : "done";
+            return (
+              <button key={k.id} className={`step-card n-${t} ${k.id === sel ? "selected" : ""}`} onClick={() => onSelect(k.id)}
+                title={`${k.role || "subagent"}: ${stateLabel[ks]}. Show its output`} aria-pressed={k.id === sel}>
+                <span className="sdot" />{k.role || k.id}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </li>
   );
 }
