@@ -70,7 +70,9 @@ type MergeOpts struct {
 // Plan is a plan.yml.
 type Plan struct {
 	Name        string                        `yaml:"name" json:"name"`
-	Base        string                        `yaml:"base,omitempty" json:"base,omitempty"` // git ref; default HEAD
+	Title       string                        `yaml:"title,omitempty" json:"title,omitempty"`             // short human name
+	Description string                        `yaml:"description,omitempty" json:"description,omitempty"` // one or two lines
+	Base        string                        `yaml:"base,omitempty" json:"base,omitempty"`               // git ref; default HEAD
 	MaxParallel int                           `yaml:"max_parallel,omitempty" json:"max_parallel,omitempty"`
 	Defaults    Opts                          `yaml:"defaults,omitempty" json:"defaults,omitempty"`
 	CheckAgents map[string]workflow.AgentSpec `yaml:"check_agents,omitempty" json:"check_agents,omitempty"`
@@ -79,6 +81,9 @@ type Plan struct {
 	Stages        []Stage            `yaml:"stages" json:"stages"`
 	Merge         MergeOpts          `yaml:"merge,omitempty" json:"merge,omitempty"`
 }
+
+// DefaultPermissionMode is passed to session stages that set none.
+const DefaultPermissionMode = "auto"
 
 // DefaultMaxParallel is used when max_parallel is not set.
 const DefaultMaxParallel = 3
@@ -155,6 +160,11 @@ func (o Opts) validate() error {
 	case "", workflow.OnDoneAsk, workflow.OnDoneAuto:
 	default:
 		return fmt.Errorf("on_done %q (auto, ask)", o.OnDone)
+	}
+	switch o.PermissionMode {
+	case "", "auto", "acceptEdits", "bypassPermissions", "dontAsk", "manual", "default", "plan":
+	default:
+		return fmt.Errorf("permission_mode %q (auto, acceptEdits, bypassPermissions, dontAsk, manual)", o.PermissionMode)
 	}
 	if o.MaxRounds != nil && *o.MaxRounds < 0 {
 		return fmt.Errorf("max_rounds must be >= 0")
@@ -284,7 +294,9 @@ func (p *Plan) Resolve(s Stage) Stage {
 		s.Effort = pick(s.Effort, d.Effort, "")
 	}
 	s.OnDone = pick(s.OnDone, d.OnDone, workflow.OnDoneAuto)
-	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, "")
+	// Stages run unattended: auto lets Claude's classifier approve safe tool
+	// calls instead of blocking on a permission prompt nobody sees.
+	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, DefaultPermissionMode)
 	if s.Checks == nil {
 		s.Checks = d.Checks
 	}

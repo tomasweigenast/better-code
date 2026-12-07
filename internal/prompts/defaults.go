@@ -93,6 +93,11 @@ func init() {
 			"respetando la intención de cada uno. No asumas nada. Si no está claro cómo combinar algo (por ejemplo, los dos lados "+
 			"cambian la misma lógica de formas incompatibles), no lo inventes: dejá ese archivo como está y terminá con una línea\n"+
 			"PREGUNTA: <tu pregunta concreta para el usuario>\n"+
+			"Archivos binarios o generados (cachés de compilación como __pycache__/*.pyc, builds, lockfiles regenerables) no se editan: "+
+			"quedate con un lado (`git checkout --ours <archivo>` o `git checkout --theirs <archivo>`) o, si es un artefacto que no "+
+			"debería estar versionado, sacalo con `git rm <archivo>`; esos casos no necesitan preguntar.\n"+
+			"Solo podés editar archivos y usar esos comandos de git: corrés sin nadie que apruebe permisos, así que cualquier otro "+
+			"comando se rechaza. Nunca le pidas al usuario que apruebe un comando: preguntale solo cómo combinar el contenido.\n"+
 			"Si resolviste todo, terminá con una línea que diga exactamente RESUELTO. No hagas commit, no abortes el merge."+
 			"{{if .Prompt}}\n\nPara contexto, el prompt de la etapa {{.Stage}} es:\n{{.Prompt}}{{end}}"+
 			"{{if .History}}\n\nPreguntas anteriores y respuestas del usuario:\n{{.History}}{{end}}"+

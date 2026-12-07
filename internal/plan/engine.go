@@ -196,6 +196,17 @@ func (e *Engine) Submit(project string, p *Plan, mainSession string, start bool)
 	}
 	e.mu.Lock()
 	id := p.Name
+	// Re-submitting a plan that has not started yet replaces it (the planner
+	// submits as soon as it writes the plan, then may revise it).
+	if old, ok := e.plans[id]; ok && old.Project == project && !old.Started {
+		s := NewState(id, project, base, p)
+		s.MainSession = mainSession
+		s.Created = old.Created
+		s.path = old.path
+		e.plans[id] = s
+		e.mu.Unlock()
+		return e.finishSubmit(s, p, start, "actualizado")
+	}
 	for i := 2; ; i++ {
 		_, taken := e.plans[id]
 		if _, err := os.Stat(filepath.Join(e.PlansDir(project), id)); !taken && os.IsNotExist(err) && !branchExists(project, BranchName(id, p.Stages[0].ID)) {
@@ -212,15 +223,19 @@ func (e *Engine) Submit(project string, p *Plan, mainSession string, start bool)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	return e.finishSubmit(s, p, start, "enviado")
+}
+
+func (e *Engine) finishSubmit(s *State, p *Plan, start bool, verb string) (*State, error) {
 	if b, err := yaml.Marshal(p); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "plan.yml"), b, 0o600)
+		_ = os.WriteFile(filepath.Join(filepath.Dir(s.path), "plan.yml"), b, 0o600)
 	}
 	if err := e.save(s); err != nil {
 		return nil, err
 	}
-	e.publish(s, "", fmt.Sprintf("📋 plan %s enviado: %d etapas", id, len(p.Stages)))
+	e.publish(s, "", fmt.Sprintf("📋 plan %s %s: %d etapas", s.ID, verb, len(p.Stages)))
 	if start {
-		return s, e.Start(id)
+		return s, e.Start(s.ID)
 	}
 	return s, nil
 }

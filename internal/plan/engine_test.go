@@ -505,3 +505,21 @@ stages:
 		t.Fatal(msg)
 	}
 }
+
+func TestEngineResubmitReplacesUnstarted(t *testing.T) {
+	e, _, _, repo := setup(t, nil)
+	if _, err := e.Submit(repo, mustParse(t, "name: d\ntitle: Draft\nstages:\n- {id: A, prompt: a}\n"), "", false); err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.Submit(repo, mustParse(t, "name: d\ntitle: Draft v2\ndescription: two stages\nstages:\n- {id: A, prompt: a}\n- {id: B, prompt: b}\n"), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != "d" || len(e.plans) != 1 || len(s.Stages) != 2 || s.Plan.Title != "Draft v2" {
+		t.Fatalf("id=%s plans=%d stages=%d title=%q", s.ID, len(e.plans), len(s.Stages), s.Plan.Title)
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(s.path), "plan.yml"))
+	if err != nil || !strings.Contains(string(b), "Draft v2") {
+		t.Fatalf("plan.yml not rewritten: %v %s", err, b)
+	}
+}
