@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -95,6 +96,27 @@ func (d *Daemon) PlanEditStage(id, stage string, ed plan.StageEdit) (string, err
 		return "", err
 	}
 	return result(d.planOp(ipc.Request{ID: id, Action: "edit", Stage: stage, Payload: b}))
+}
+
+// Backends lists the backends available for a plan's project (or project).
+func (d *Daemon) Backends(planID, project string) ([]agent.BackendInfo, error) {
+	if planID != "" {
+		found := false
+		for _, st := range d.Plans.Snapshot() {
+			if st.ID == planID {
+				project, found = st.Project, true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("no such plan %q", planID)
+		}
+	}
+	reg, err := d.Registry(project)
+	if err != nil {
+		return nil, err
+	}
+	return reg.Infos(), nil
 }
 
 func result(r ipc.Response) (string, error) {

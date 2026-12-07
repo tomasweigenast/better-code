@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
@@ -73,6 +74,16 @@ func (f *fake) PlanEditStage(id, stage string, ed plan.StageEdit) (string, error
 	defer f.mu.Unlock()
 	f.actions = append(f.actions, "edit:"+id+":"+stage+":"+*ed.Effort)
 	return "ok", nil
+}
+func (f *fake) Backends(planID, project string) ([]agent.BackendInfo, error) {
+	if planID == "nope" {
+		return nil, errors.New("no such plan")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions = append(f.actions, "backends:"+planID+":"+project)
+	return []agent.BackendInfo{{Name: "claude", Models: []string{"opus"}, Efforts: []string{"low"}},
+		{Name: "oc", Models: []string{}, DefaultModel: "m", Efforts: []string{}}}, nil
 }
 func (f *fake) ReplyQuestion(id string, r ask.Reply) error {
 	f.mu.Lock()
@@ -473,5 +484,39 @@ func TestDelegateInSnapshotAndStream(t *testing.T) {
 	close(f.delegOut)
 	if name, _ := readEvent(t, br); name != "exit" {
 		t.Fatal(name)
+	}
+}
+
+func TestBackendsEndpoint(t *testing.T) {
+	f := newFake()
+	ts := newServer(t, f)
+	resp, err := http.Get(ts.URL + "/api/backends?plan=p1&project=/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d: %s", resp.StatusCode, body)
+	}
+	var got struct {
+		Backends []agent.BackendInfo `json:"backends"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil || len(got.Backends) != 2 || got.Backends[1].DefaultModel != "m" {
+		t.Fatalf("body %s err %v", body, err)
+	}
+	if !strings.Contains(string(body), `"efforts":[]`) {
+		t.Fatalf("efforts must be an empty list: %s", body)
+	}
+	if len(f.actions) != 1 || f.actions[0] != "backends:p1:/r" {
+		t.Fatalf("actions %v", f.actions)
+	}
+	resp, err = http.Get(ts.URL + "/api/backends?plan=nope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("status %d", resp.StatusCode)
 	}
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { AgentPicker, useBackends } from "./AgentPicker";
 import type { PlanView, StageView, Step } from "../types";
 
 type Groups = Step[][];
@@ -28,6 +29,7 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
   plan: PlanView; from: StageView; next: StageView[];
   onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
+  const backends = useBackends(plan.id);
   const editable = from.status === "pending" && !plan.complete;
   const initial = () => ({
     steps: (from.steps ?? []).map((g) => g.map((s) => ({ ...s }))) as Groups,
@@ -133,18 +135,9 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
                 </label>
               </>
             )}
-            <label>Backend
-              <input list="bc-backends" value={editing.backend ?? ""} placeholder="claude" onChange={(e) => update(editing.name, { backend: e.target.value })} />
-            </label>
-            <label>Model
-              <input list="bc-models" value={editing.model ?? ""} placeholder="default" onChange={(e) => update(editing.name, { model: e.target.value })} />
-            </label>
-            <label>Effort
-              <select value={editing.effort ?? ""} onChange={(e) => update(editing.name, { effort: e.target.value })}>
-                <option value="">default</option>
-                {["low", "medium", "high", "xhigh", "max"].map((x) => <option key={x}>{x}</option>)}
-              </select>
-            </label>
+            <AgentPicker backends={backends} defaultLabel="role default" backendDefault="claude (default)"
+              value={{ backend: editing.backend ?? "", model: editing.model ?? "", effort: editing.effort ?? "" }}
+              onChange={(p) => update(editing.name, p)} />
           </div>
         )}
 
@@ -163,8 +156,6 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
       ) : (
         <p className="muted small">{from.title || from.id} already started, so its steps can no longer change.</p>
       )}
-      <datalist id="bc-backends">{["claude", "opencode", "cmd", "codex", "gemini"].map((b) => <option key={b} value={b} />)}</datalist>
-      <datalist id="bc-models">{["opus", "sonnet", "haiku"].map((m) => <option key={m} value={m} />)}</datalist>
     </section>
   );
 }

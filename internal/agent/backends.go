@@ -434,3 +434,56 @@ backends:
 #    response: { format: json, pointer: /response }
 #    fallback: [claude]
 `
+
+// ClaudeModels and ClaudeEfforts are what the built-in claude backend offers
+// (full model ids are accepted too, they are just not listed).
+var (
+	ClaudeModels  = []string{"opus", "sonnet", "haiku"}
+	ClaudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+)
+
+// BackendInfo describes what a backend accepts, for pickers.
+type BackendInfo struct {
+	Name         string   `json:"name"`
+	Models       []string `json:"models"`
+	DefaultModel string   `json:"default_model,omitempty"`
+	Efforts      []string `json:"efforts"`
+}
+
+// Info is the picker description of an exec backend: the model aliases plus
+// the default model (deduped, sorted), and efforts only when args use {effort}.
+func (s ExecSpec) Info(name string) BackendInfo {
+	seen := map[string]bool{}
+	models := []string{}
+	for k := range s.Models {
+		if !seen[k] {
+			seen[k] = true
+			models = append(models, k)
+		}
+	}
+	sort.Strings(models)
+	if s.Model != "" && !seen[s.Model] {
+		models = append([]string{s.Model}, models...)
+	}
+	efforts := []string{}
+	for _, a := range s.Args {
+		if strings.Contains(a, "{effort}") {
+			efforts = append(efforts, ClaudeEfforts...)
+			break
+		}
+	}
+	return BackendInfo{Name: name, Models: models, DefaultModel: s.Model, Efforts: efforts}
+}
+
+// Infos describes every available backend, claude first.
+func (g *Registry) Infos() []BackendInfo {
+	out := []BackendInfo{}
+	for _, n := range g.Names() {
+		if s, ok := g.Specs[n]; ok {
+			out = append(out, s.Info(n))
+		} else {
+			out = append(out, BackendInfo{Name: n, Models: append([]string{}, ClaudeModels...), Efforts: append([]string{}, ClaudeEfforts...)})
+		}
+	}
+	return out
+}

@@ -180,3 +180,10 @@ export interface TelegramSettings {
   token_set: boolean;
   from_env: boolean;
 }
+
+export interface BackendInfo {
+  name: string;
+  models: string[];
+  default_model?: string;
+  efforts: string[];
+}

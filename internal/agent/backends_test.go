@@ -140,3 +140,24 @@ func TestWithFilesAndSnapshot(t *testing.T) {
 		t.Fatal("ignored file must not be copied")
 	}
 }
+
+func TestRegistryInfos(t *testing.T) {
+	reg := &Registry{Specs: map[string]ExecSpec{
+		"oc": {Command: "oc", Args: []string{"--model", "{model}", "--effort", "{effort}"}, Model: "x/def",
+			Models: map[string]string{"opus": "x/o", "sonnet": "x/def", "fast": "x/f"}},
+		"plain": {Command: "p", Args: []string{"{model}"}},
+	}}
+	got := reg.Infos()
+	if len(got) != 3 || got[0].Name != "claude" || got[1].Name != "oc" || got[2].Name != "plain" {
+		t.Fatalf("infos: %+v", got)
+	}
+	if strings.Join(got[0].Models, ",") != "opus,sonnet,haiku" || len(got[0].Efforts) != 5 || got[0].DefaultModel != "" {
+		t.Fatalf("claude: %+v", got[0])
+	}
+	if strings.Join(got[1].Models, ",") != "x/def,fast,opus,sonnet" || got[1].DefaultModel != "x/def" || len(got[1].Efforts) != 5 {
+		t.Fatalf("oc: %+v", got[1])
+	}
+	if got[2].Models == nil || got[2].Efforts == nil || len(got[2].Models) != 0 || len(got[2].Efforts) != 0 {
+		t.Fatalf("plain: %+v", got[2])
+	}
+}

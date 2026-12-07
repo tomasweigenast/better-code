@@ -1,4 +1,4 @@
-import type { FileSettings, GlobalSettings, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings } from "./types";
+import type { BackendInfo, FileSettings, GlobalSettings, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings } from "./types";
 
 async function post(path: string, body?: unknown, raw = false): Promise<{ message?: string; id?: string }> {
   const res = await fetch(path, {
@@ -43,6 +43,8 @@ export const settings = {
 };
 
 export const api = {
+  backends: (plan: string) =>
+    get<{ backends: BackendInfo[] }>(`/api/backends?plan=${encodeURIComponent(plan)}`).then((r) => r.backends),
   snapshot: async (): Promise<Snapshot> => {
     const res = await fetch("/api/snapshot");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

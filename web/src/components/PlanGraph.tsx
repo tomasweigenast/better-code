@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { QuestionBox } from "./QuestionBox";
 import { Trace } from "./Trace";
 import { StepsEditor } from "./StepsEditor";
+import { AgentPicker, useBackends } from "./AgentPicker";
 import { api } from "../api";
 import type { Agent, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
@@ -240,6 +241,7 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
   steps: Agent[]; selected: string | null; onSelect: (id: string) => void; onSteps: () => void;
   onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
+  const backends = useBackends(plan.id);
   const editable = s.status === "pending" && !plan.complete;
   const initial = (): StageEdit => ({
     executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
@@ -293,20 +295,10 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
             </select>
           </label>
         )}
-        {(ed.executor === "headless" || checkpoint) && (
-          <label>Backend
-            <input disabled={!editable} list="bc-backends" value={ed.backend} placeholder="claude" onChange={(e) => set("backend", e.target.value)} />
-          </label>
-        )}
-        <label>Model
-          <input disabled={!editable} list="bc-models" value={ed.model} placeholder="plan default" onChange={(e) => set("model", e.target.value)} />
-        </label>
-        <label>Effort
-          <select disabled={!editable} value={ed.effort} onChange={(e) => set("effort", e.target.value)}>
-            <option value="">plan default</option>
-            {["low", "medium", "high", "xhigh", "max"].map((x) => <option key={x}>{x}</option>)}
-          </select>
-        </label>
+        <AgentPicker disabled={!editable} backends={backends} defaultLabel="plan default" backendDefault="plan default"
+          showBackend={ed.executor === "headless" || checkpoint}
+          value={{ backend: ed.executor === "session" && !checkpoint ? "" : ed.backend ?? "", model: ed.model ?? "", effort: ed.effort ?? "" }}
+          onChange={(p) => setEd({ ...ed, ...p })} />
         {ed.executor === "session" && !checkpoint && (
           <label>Permissions
             <select disabled={!editable} value={ed.permission_mode} onChange={(e) => set("permission_mode", e.target.value)}>
@@ -329,8 +321,6 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
       ) : (
         <p className="muted small">Only stages that have not started can be changed.</p>
       )}
-      <datalist id="bc-backends">{["claude", "opencode", "cmd", "codex", "gemini"].map((b) => <option key={b} value={b} />)}</datalist>
-      <datalist id="bc-models">{["opus", "sonnet", "haiku"].map((m) => <option key={m} value={m} />)}</datalist>
 
       {s.prompt && (
         <details className="stage-prompt" open={editable}>

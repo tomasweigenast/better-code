@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
@@ -43,6 +44,9 @@ type Backend interface {
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
 	PlanEditStage(id, stage string, ed plan.StageEdit) (string, error)
+	// Backends lists the backends (with models and efforts) usable in a plan's
+	// project, or in project when plan is empty.
+	Backends(plan, project string) ([]agent.BackendInfo, error)
 	QuestionList() []ask.Question
 	ReplyQuestion(id string, r ask.Reply) error
 	OpenInEditor(dir string) (string, error)
@@ -110,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/plans/{id}/stages/{stage}", s.editStage)
 	mux.HandleFunc("POST /api/plans/{id}/defaults", s.editStage)
 	mux.HandleFunc("POST /api/open", s.openEditor)
+	mux.HandleFunc("GET /api/backends", s.backends)
 	s.settingsRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpError(w, http.StatusNotFound, "not found") })
 	mux.Handle("/", static())
@@ -298,6 +303,16 @@ func (s *Server) editStage(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := s.b.PlanEditStage(r.PathValue("id"), r.PathValue("stage"), ed)
 	reply(w, msg, err)
+}
+
+func (s *Server) backends(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	list, err := s.b.Backends(q.Get("plan"), q.Get("project"))
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backends": list})
 }
 
 func (s *Server) openEditor(w http.ResponseWriter, r *http.Request) {
