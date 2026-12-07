@@ -31,6 +31,27 @@ export interface Agent {
   prompt?: string;
   // pending bc ask question
   ask?: Question;
+  live?: LiveSession;
+}
+
+export type LiveState = "working" | "permission" | "waiting_input" | "idle" | "compacting" | "stuck";
+
+// LiveSession is what a session is doing right now (hooks, status line,
+// transcript).
+export interface LiveSession {
+  state: LiveState;
+  activity?: string;
+  activity_since?: string;
+  permission?: { tool: string; summary?: string; since: string; suggestions?: boolean };
+  context?: number;
+  cost?: number;
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  todos?: { done: number; total: number; current?: string };
+  diff?: { files: number; added: number; removed: number; stat?: string };
+  last_event_at?: string;
+  error?: string;
 }
 
 export interface Question {
@@ -103,6 +124,7 @@ export interface StageView {
   checks: string[];
   on_done?: string;
   max_rounds: number;
+  live?: LiveSession;
 }
 
 export interface PlanView {
@@ -117,6 +139,7 @@ export interface PlanView {
   summary: string;
   base: string;
   stages: StageView[];
+  cost?: number;
 }
 
 export interface Project {

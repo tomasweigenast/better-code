@@ -7,7 +7,8 @@ import { api } from "../api";
 import { Canvas, bbox, useNodeDrag } from "./Canvas";
 import type { Agent, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
-import { ago, humanize } from "../format";
+import { ago, humanize, liveLine, money } from "../format";
+import { allow, deny } from "./LivePanel";
 
 const NODE_W = 248;
 const NODE_H = 104;
@@ -38,7 +39,7 @@ function layout(stages: StageView[], slotH: number) {
 }
 
 function tone(s: StageView): string {
-  if (s.phase === "awaiting_approval" || s.ask || s.question) return "waiting";
+  if (s.phase === "awaiting_approval" || s.ask || s.question || s.live?.permission) return "waiting";
   switch (s.status) {
     case "running": return "working";
     case "done": return "done";
@@ -94,7 +95,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
           <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
           {plan.description && <p className="plan-desc">{plan.description}</p>}
           <p className="muted">
-            {plan.complete ? "Finished" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}
+            {plan.complete ? "Finished" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}{plan.cost ? `, ${money(plan.cost)}` : ""}
           </p>
         </div>
         <div className="plan-actions">
@@ -176,11 +177,18 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                     {s.backend ? `, ${s.backend}` : ""}{s.model ? `/${s.model}` : ""}{s.effort ? ` ${s.effort}` : ""}
                   </span>
                   <span className="node-status">
-                    {s.ask ? "Needs your answer" : humanize(s.phase && s.status === "running" ? s.phase : s.status)}
+                    {s.ask ? "Needs your answer" : s.live?.permission ? `Needs permission: ${s.live.permission.tool}` : humanize(s.phase && s.status === "running" ? s.phase : s.status)}
                     {s.started && <span className="node-time"> · {elapsed(s, now)}</span>}
                   </span>
+                  {s.status === "running" && liveLine(s.live, now) && <span className="node-sub mono" title={s.live?.permission?.summary || s.live?.todos?.current}>{liveLine(s.live, now)}</span>}
                   {s.status === "running" && s.session && <Trace data={traces[s.session]} state={t === "waiting" ? "waiting" : "working"} />}
                 </button>
+                {s.status === "running" && s.session && s.live?.permission && (
+                  <span className="node-acts">
+                    <button className="mini ok" onClick={() => act(() => allow(s.session!))} title={s.live.permission.summary || "Allow"}>Allow</button>
+                    <button className="mini" onClick={() => act(() => deny(s.session!))}>Deny</button>
+                  </span>
+                )}
                 {s.phase === "awaiting_approval" && (
                   <span className="node-acts">
                     <button className="mini ok icon" onClick={() => plain("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>

@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useEffect, useState } from "react";
 import type { Agent, BusEvent, Project } from "../types";
 import type { Traces } from "../live";
-import { ago, agentName, agentRole, agentState, humanize, stateLabel } from "../format";
+import { ago, agentName, agentRole, agentState, badgeLabel, humanize, liveLine, stateLabel } from "../format";
 import { Trace } from "./Trace";
 import { PlanGraph } from "./PlanGraph";
 import { Activity } from "./Activity";
@@ -170,11 +170,12 @@ function Lane({ agent: a, kids, sel, trace, now, selected, onSelect }: {
       <button className={`lane s-${st} ${selected ? "selected" : ""} ${a.kind === "delegate" ? "child" : ""}`} onClick={() => onSelect(a.id)} aria-pressed={selected}>
         <span className="lane-state">
           <span className="sdot" />
-          <span>{a.ask ? "Needs your answer" : stateLabel[st]}</span>
+          <span>{badgeLabel(a)}</span>
         </span>
         <span className="lane-main">
           <span className="lane-name" title={(a.command ?? []).join(" ")}>{agentName(a)}</span>
           <span className="lane-role">{agentRole(a)}{phase && st !== "waiting" ? `, ${phase}` : ""}</span>
+          {a.running && liveLine(a.live, now) && <span className="lane-role mono">{liveLine(a.live, now)}</span>}
         </span>
         <Trace data={trace} state={st} />
         <span className="lane-meta">
