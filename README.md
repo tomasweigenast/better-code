@@ -128,12 +128,13 @@ checks:
 ## Plans
 
 When Claude plans a milestone and splits it into sub-stages (skill `bc-plan`), it
-writes `.plan/<name>/plan.yml` plus one self-contained prompt per stage. `bc plan`
+writes `plan.yml` plus one self-contained prompt per stage into `~/.better-code/projects/<p>/plans/<name>/src/` (never inside the repo; `bc plan new <name>` creates it and prints the path, `bc plan path <name>` prints it again). `bc plan`
 runs it:
 
 ```
-bc plan validate .plan/m9/plan.yml          # check it and print waves, agents, checks, merge order
-bc plan submit .plan/m9/plan.yml [--start]  # register it (the skill does this right away; re-submitting an unstarted plan replaces it)
+bc plan new m9                              # create the sources dir and print it
+bc plan validate m9                         # a name resolves to its src/plan.yml (explicit paths still work); check it and print waves, agents, checks, merge order
+bc plan submit m9 [--start]                  # register it (the skill does this right away; re-submitting an unstarted plan replaces it)
 bc plan start <plan>                        # or "Start plan" in the dashboard
 bc plan ls | status <plan>
 bc plan logs <plan> <stage> [-f]            # live output of a stage

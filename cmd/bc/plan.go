@@ -17,8 +17,10 @@ import (
 )
 
 const planUsage = `usage:
-  bc plan validate <plan.yml> [--dir d]          check a plan and print its waves
-  bc plan submit <plan.yml> [--dir d] [--session id] [--start]
+  bc plan new <name> [--dir d]                   create the plan's sources dir (~/.better-code, outside the repo) and print it
+  bc plan path <name> [--dir d]                  print the plan's sources dir
+  bc plan validate <name|plan.yml> [--dir d]     check a plan and print its waves
+  bc plan submit <name|plan.yml> [--dir d] [--session id] [--start]
                                                   send it to the daemon (--session: who merges at the end;
                                                   default $BC_SESSION_ID)
   bc plan ls                                      list plans
@@ -38,6 +40,8 @@ func planCmd(args []string) error {
 	switch sub {
 	case "validate", "submit":
 		return planFile(sub, rest)
+	case "new", "path":
+		return planSrc(sub, rest)
 	case "ls":
 		return planOp(ipc.Request{Action: "ls"})
 	case "start", "status", "cancel", "clean", "rm":
@@ -85,7 +89,7 @@ func planFile(sub string, args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("usage: bc plan %s <plan.yml> [flags]", sub)
 	}
-	path := args[0]
+	arg := args[0]
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "project directory")
 	session := fs.String("session", os.Getenv("BC_SESSION_ID"), "main session that merges at the end")
@@ -97,7 +101,7 @@ func planFile(sub string, args []string) error {
 	if err != nil {
 		return err
 	}
-	p, err := plan.Load(path)
+	p, err := plan.Load(resolvePlanArg(arg, abs))
 	if err != nil {
 		return err
 	}
@@ -141,6 +145,43 @@ func planFile(sub string, args []string) error {
 	if *session == "" {
 		fmt.Println("sin sesión principal: al terminar se notifica el pedido de merge en vez de enviarlo")
 	}
+	return nil
+}
+
+// resolvePlanArg maps a plan name to its sources' plan.yml. An existing file or
+// anything that is not a valid id is taken as a path.
+func resolvePlanArg(arg, project string) string {
+	if _, err := os.Stat(arg); err == nil || !plan.ValidID(arg) {
+		return arg
+	}
+	return filepath.Join(plan.SourceDir(store(), project, arg), "plan.yml")
+}
+
+// planSrc implements `bc plan new|path <name>`.
+func planSrc(sub string, args []string) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return fmt.Errorf("usage: bc plan %s <name> [--dir d]", sub)
+	}
+	name := args[0]
+	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "project directory")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if !plan.ValidID(name) {
+		return fmt.Errorf("invalid plan name %q", name)
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	src := plan.SourceDir(store(), abs, name)
+	if sub == "new" {
+		if err := os.MkdirAll(src, 0o700); err != nil {
+			return err
+		}
+	}
+	fmt.Println(src)
 	return nil
 }
 

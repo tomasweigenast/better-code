@@ -122,6 +122,17 @@ func (e *Engine) PlansDir(project string) string {
 	return filepath.Join(e.store.ProjectDir(project), "plans")
 }
 
+// SourceDir is where a plan's sources (plan.yml, README.md, prompt files) are
+// written before submitting. It lives next to the plan's state, outside the repo.
+func SourceDir(store workflow.Store, project, name string) string {
+	return filepath.Join(store.ProjectDir(project), "plans", name, "src")
+}
+
+// SourceDir is the sources directory of a plan of the project.
+func (e *Engine) SourceDir(project, name string) string {
+	return SourceDir(e.store, project, name)
+}
+
 func (e *Engine) worktree(p *State, stage string) string {
 	return filepath.Join(e.store.ProjectDir(p.Project), "worktrees", p.ID, stage)
 }
@@ -213,7 +224,7 @@ func (e *Engine) Submit(project string, p *Plan, mainSession string, start bool)
 	}
 	for i := 2; ; i++ {
 		_, taken := e.plans[id]
-		if _, err := os.Stat(filepath.Join(e.PlansDir(project), id)); !taken && os.IsNotExist(err) && !branchExists(project, BranchName(id, p.Stages[0].ID)) {
+		if _, err := os.Stat(filepath.Join(e.PlansDir(project), id, "state.json")); !taken && os.IsNotExist(err) && !branchExists(project, BranchName(id, p.Stages[0].ID)) {
 			break
 		}
 		id = fmt.Sprintf("%s-%d", p.Name, i)

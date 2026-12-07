@@ -1,6 +1,6 @@
 ---
 name: bc-plan
-description: Use when the user asks to plan a milestone/stage and split it into sub-stages (to run in parallel, to save context, or to assign models). Writes a better-code plan (.plan/<name>/plan.yml + one self-contained prompt per sub-stage) that `bc plan` executes in per-stage git worktrees, with per-stage model/backend, review/tests and a final merge.
+description: Use when the user asks to plan a milestone/stage and split it into sub-stages (to run in parallel, to save context, or to assign models). Writes a better-code plan (plan.yml in the `bc plan new <name>` dir + one self-contained prompt per sub-stage) that `bc plan` executes in per-stage git worktrees, with per-stage model/backend, review/tests and a final merge.
 ---
 
 # Planning multi-stage work for `bc plan`
@@ -13,7 +13,9 @@ Read the relevant code/docs (bounded reads; see `bc-read`). Classify the scope a
 already done / built but not wired / missing. Record open decisions with a provisional
 answer so nothing blocks; the final gate confirms them with the user.
 
-## 2. Write `.plan/<name>/`
+## 2. Write the plan sources
+Run `dir=$(bc plan new <name>)`: it creates the sources dir under `~/.better-code` (outside the repo, never commit it) and prints its path. Write everything below into `$dir`.
+
 - `README.md`: the audit, the split, decisions, risks.
 - One prompt per sub-stage, e.g. `M9.1-api-base.md`. Each prompt is **self-contained**: the
   executing agent starts with no context. Include goal, files/packages it owns, files it must
@@ -107,10 +109,10 @@ with a summary line and a short body.
   the provisional decisions with the user (`on_done: ask`).
 
 ## 4. Validate, register and hand off
-Run `bc plan validate .plan/<name>/plan.yml` and fix any error it reports. Then register it
+Run `bc plan validate <name>` and fix any error it reports. Then register it
 with better-code, **without starting it**, so it shows up in the dashboard and `bc plan ls`:
 ```sh
-bc plan submit .plan/<name>/plan.yml
+bc plan submit <name>
 ```
 Show the user the validate table (waves, agents, checks, merge order). If you revise the plan
 before it starts, run `bc plan submit` again: it replaces the registered plan.

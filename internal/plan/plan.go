@@ -137,6 +137,9 @@ func Load(path string) (*Plan, error) {
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// ValidID reports whether s is usable as a plan or stage id.
+func ValidID(s string) bool { return validID(s) }
+
 func validID(s string) bool {
 	return idRe.MatchString(s) && !strings.Contains(s, "..") && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, ".lock")
 }
