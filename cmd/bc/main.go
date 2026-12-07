@@ -27,6 +27,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/prompts"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 	"github.com/tomasweigenast/better-code/skills"
 )
@@ -64,6 +65,8 @@ func main() {
 		os.Exit(2)
 	}
 	firstRun(os.Args[1])
+	// Prompt overrides (prompts.yml) apply to every command: daemon, hooks, delegate.
+	prompts.Use(filepath.Join(ipc.Home(), "prompts.yml"))
 	var err error
 	switch os.Args[1] {
 	case "daemon":
@@ -253,7 +256,7 @@ func preToolUse(id string, payload []byte) string {
 	case "", hooks.SubagentTool:
 		// Native subagents are denied only in bc-managed sessions.
 		if id != "" && os.Getenv("BC_ALLOW_NATIVE_AGENTS") == "" {
-			return hooks.DenyNativeAgent
+			return hooks.DenyNativeAgent()
 		}
 	case "Read", "Bash":
 		if os.Getenv("BC_ALLOW_BIG_READS") != "" || os.Getenv("BC_DELEGATED") != "" {

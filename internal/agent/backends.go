@@ -109,10 +109,11 @@ func (e Exec) model(r Request) string {
 
 // Prompt is what a non-claude backend receives: the role instructions and the brief.
 func Prompt(r Request) string {
-	if r.Role.System == "" {
+	sys := r.Role.Prompt()
+	if sys == "" {
 		return r.Brief
 	}
-	return r.Role.System + "\n\n---\n\n" + r.Brief
+	return sys + "\n\n---\n\n" + r.Brief
 }
 
 // Args expands the spec's arguments for r.

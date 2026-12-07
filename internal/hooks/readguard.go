@@ -3,19 +3,16 @@ package hooks
 import (
 	"bufio"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
 // ReadGuardMatcher is the PreToolUse matcher of the read guard.
 const ReadGuardMatcher = "Read|Bash"
-
-const readGuardReason = "Archivo grande (%s, más de %d líneas). No lo leas entero: usá Read con offset/limit, " +
-	"`rg -n -C 3 <patrón> <archivo>` o `sed -n 'A,Bp'`. Si necesitás entenderlo completo, delegá: " +
-	"bc delegate read --path <archivo> --brief \"<pregunta>\" (ver skill bc-read)."
 
 // Deny builds a PreToolUse deny decision.
 func Deny(reason string) string {
@@ -79,7 +76,7 @@ func ReadGuard(payload []byte, minLines int) string {
 		}
 		if bigFile(f, minLines) {
 			rel, _ := filepath.Rel(root, f)
-			return Deny(fmt.Sprintf(readGuardReason, rel, minLines))
+			return Deny(prompts.Render("hooks.read_guard", map[string]any{"File": rel, "MinLines": minLines}))
 		}
 	}
 	return ""

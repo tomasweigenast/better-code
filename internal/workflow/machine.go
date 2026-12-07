@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
 // State is where a session is in the loop.
@@ -121,21 +123,11 @@ func (m *Machine) Stop(lastMsg string) []Action {
 }
 
 func (m *Machine) brief(role string) string {
-	var sb strings.Builder
-	switch role {
-	case "review":
-		sb.WriteString("Revisá los cambios sin commitear del repositorio.")
-	default:
-		sb.WriteString("Escribí y ejecutá los tests de los cambios sin commitear del repositorio. " +
-			"Terminá con una línea `RESULTADO: OK` o `RESULTADO: FALLA`.")
+	key := "workflow.tests_brief"
+	if role == "review" {
+		key = "workflow.review_brief"
 	}
-	if m.prompt != "" {
-		sb.WriteString("\n\nPrompt original:\n" + m.prompt)
-	}
-	if m.lastMsg != "" {
-		sb.WriteString("\n\nResumen del agente al terminar:\n" + m.lastMsg)
-	}
-	return sb.String()
+	return prompts.Render(key, map[string]any{"Prompt": m.prompt, "LastMessage": m.lastMsg})
 }
 
 func (m *Machine) runStage() []Action {
@@ -169,7 +161,7 @@ func (m *Machine) Result(role, text string, err error) []Action {
 			m.State = Fixing
 			return []Action{
 				{Kind: Notify, Text: fmt.Sprintf("🔧 %s encontró problemas, ronda de fix %d/%d", role, m.rounds, m.Cfg.Limits.MaxReviewRounds)},
-				{Kind: Inject, Text: fmt.Sprintf("El %s independiente encontró problemas bloqueantes. Corregí los RISK (y tests que fallen) y avisame cuando termines:\n\n%s", role, text)},
+				{Kind: Inject, Text: prompts.Render("workflow.fix", map[string]any{"Role": role, "Findings": text})},
 			}
 		}
 		m.risk = true
@@ -219,9 +211,9 @@ func (m *Machine) Reject(feedback string) []Action {
 	m.State = Fixing
 	m.rounds = 0
 	if strings.TrimSpace(feedback) == "" {
-		feedback = "No aprobé el resultado. Preguntame qué hay que corregir."
+		feedback = prompts.Render("workflow.reject_empty", nil)
 	} else {
-		feedback = "No aprobé el resultado. Corregí lo siguiente y avisame:\n\n" + feedback
+		feedback = prompts.Render("workflow.reject", map[string]any{"Feedback": feedback})
 	}
 	return []Action{{Kind: Inject, Text: feedback}}
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
 const (
@@ -108,10 +110,5 @@ func (c Config) Commit() string {
 	if c.CommitPrompt != "" {
 		return c.CommitPrompt
 	}
-	p := "Commiteá los cambios localmente con un mensaje Conventional Commits. " +
-		"No agregues atribución de IA ni Co-Authored-By."
-	if len(c.Hold) > 0 {
-		p += " No hagas " + strings.Join(c.Hold, ", ") + "."
-	}
-	return p
+	return prompts.Render("workflow.commit", map[string]any{"Hold": strings.Join(c.Hold, ", ")})
 }

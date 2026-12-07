@@ -23,7 +23,10 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func roleNames() string {
 	var names []string
-	for n := range agent.Roles {
+	for n, r := range agent.Roles {
+		if r.Internal {
+			continue
+		}
 		names = append(names, n)
 	}
 	sort.Strings(names)
@@ -58,7 +61,7 @@ func delegate(args []string) error {
 		return err
 	}
 	role, ok := agent.Roles[roleName]
-	if !ok {
+	if !ok || role.Internal {
 		return fmt.Errorf("unknown role %q (%s)", roleName, roleNames())
 	}
 	text := *brief

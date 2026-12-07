@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
 // Events bc observes. PreToolUse (subagent denial) is added by Settings only.
@@ -35,8 +37,8 @@ func (e Entry) group() map[string]any {
 const SubagentTool = "Agent"
 
 // DenyNativeAgent is the PreToolUse decision that blocks a native subagent and
-// points the model at `bc delegate`.
-const DenyNativeAgent = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief \"...\" (roles: review, tests, explore, read, analyze). It blocks and prints the result. See the bc-delegate skill."}}`
+// points Claude at bc delegate (reason: prompt "hooks.deny_agent").
+func DenyNativeAgent() string { return Deny(prompts.Render("hooks.deny_agent", nil)) }
 
 // EventEntries are the observing hooks (Events).
 func EventEntries(bcPath string) []Entry {

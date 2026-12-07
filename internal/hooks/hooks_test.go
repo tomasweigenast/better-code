@@ -41,7 +41,7 @@ func TestSettingsDeniesNativeAgents(t *testing.T) {
 	if pre["matcher"] != SubagentTool {
 		t.Fatalf("matcher = %v", pre["matcher"])
 	}
-	if !json.Valid([]byte(DenyNativeAgent)) {
+	if !json.Valid([]byte(DenyNativeAgent())) {
 		t.Fatal("deny output is not valid JSON")
 	}
 }
