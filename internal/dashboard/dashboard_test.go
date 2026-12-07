@@ -212,7 +212,7 @@ func TestSnapshotGroupsByProject(t *testing.T) {
 func TestSnapshotPreparingStage(t *testing.T) {
 	s := testPlan()
 	s.Stages["b"].Session, s.Stages["b"].Phase = "", "merge_question"
-	snap := build(nil, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, nil)
+	snap := build(nil, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, nil, nil)
 	var got *Agent
 	for i, a := range snap.Projects[0].Agents {
 		if a.ID == PrepID("p", "b") {
@@ -231,7 +231,7 @@ func TestQuestions(t *testing.T) {
 		{ID: "q2", Plan: "p", Stage: "b", Project: "/repo", Text: "¿borro el pyc?"},
 	}
 	sessions := []session.Info{{ID: "s1", Dir: "/repo", Running: true}}
-	snap := build(sessions, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, qs)
+	snap := build(sessions, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil, qs, nil)
 	p := snap.Projects[0]
 	if len(p.Questions) != 2 {
 		t.Fatalf("project questions %+v", p.Questions)

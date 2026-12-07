@@ -10,8 +10,13 @@ import (
 	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
-// Events bc observes. PreToolUse (subagent denial) is added by Settings only.
-var Events = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd"}
+// Events bc observes. PermissionRequest only reports (never decides), so the
+// TUI still shows its dialog. PreToolUse, PostToolUse and PreCompact (live
+// activity, subagent denial) are added by Settings only.
+var Events = []string{"SessionStart", "UserPromptSubmit", "Stop", "Notification", "SessionEnd", "PermissionRequest"}
+
+// AllTools is the matcher of hooks that see every tool call.
+const AllTools = "*"
 
 // Entry is one hook: run Command on Event (for tools matching Matcher).
 type Entry struct {
@@ -61,20 +66,27 @@ func ReadGuardEntry(bcPath string) Entry {
 	return Entry{Event: "PreToolUse", Matcher: ReadGuardMatcher, Command: Command(bcPath, "PreToolUse")}
 }
 
-// Settings returns a settings object containing only bc's hooks (for bc sessions).
+// StatusLineCommand is the statusLine command of bc sessions.
+func StatusLineCommand(bcPath string) string { return fmt.Sprintf("%q statusline", bcPath) }
+
+// Settings returns a settings object containing only bc's hooks and status
+// line (for bc sessions).
 func Settings(bcPath string) map[string]any {
 	es := append(EventEntries(bcPath),
-		// Only bc-managed sessions deny native subagents, so this is not part of Install.
-		Entry{Event: "PreToolUse", Matcher: SubagentTool, Command: Command(bcPath, "PreToolUse")},
-		// Questions go through bc ask, so they reach the dashboard and Telegram.
-		Entry{Event: "PreToolUse", Matcher: AskTool, Command: Command(bcPath, "PreToolUse")},
-		ReadGuardEntry(bcPath))
+		// One PreToolUse hook for every tool: it denies native subagents and
+		// AskUserQuestion (bc sessions only, so not part of Install), runs the
+		// read guard (Read|Bash), and reports the rest as live activity.
+		Entry{Event: "PreToolUse", Matcher: AllTools, Command: Command(bcPath, "PreToolUse")},
+		Entry{Event: "PostToolUse", Matcher: AllTools, Command: Command(bcPath, "PostToolUse")},
+		Entry{Event: "PreCompact", Command: Command(bcPath, "PreCompact")})
 	h := map[string]any{}
 	for _, e := range es {
 		list, _ := h[e.Event].([]any)
 		h[e.Event] = append(list, e.group())
 	}
-	return map[string]any{"hooks": h}
+	return map[string]any{"hooks": h,
+		// Reports context and cost to the daemon; wraps the user's own statusLine.
+		"statusLine": map[string]any{"type": "command", "command": StatusLineCommand(bcPath), "padding": 0}}
 }
 
 // SettingsJSON is the value for `claude --settings`.
