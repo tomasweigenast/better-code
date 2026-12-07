@@ -318,3 +318,12 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .delegate-info { margin: 0 0 10px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel); font-size: 13px; }
 .delegate-info p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow: auto; }
 .delegate-info p + p { margin-top: 6px; }
+
+/* ---------- finished agents (collapsed) ---------- */
+.finished { margin-top: 14px; }
+.finished > summary { cursor: pointer; width: fit-content; padding: 4px 2px; font-size: 13px; color: var(--muted); }
+.finished > summary:hover { color: var(--text); }
+.finished > summary:focus-visible { outline: 2px solid var(--done); outline-offset: 2px; border-radius: 4px; }
+.finished[open] > summary { margin-bottom: 10px; }
+.plan-id { margin-left: 10px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.plan-desc { margin: 2px 0 4px; max-width: 70ch; color: var(--text); }

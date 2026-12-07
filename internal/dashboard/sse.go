@@ -182,7 +182,7 @@ func (s *Server) findStage(id string) (*plan.State, string, bool) {
 	ps := s.b.PlanStates()
 	for i := range ps {
 		for name, st := range ps[i].Stages {
-			if st.Session == id {
+			if st.Session == id || PrepID(ps[i].ID, name) == id {
 				return &ps[i], name, true
 			}
 		}

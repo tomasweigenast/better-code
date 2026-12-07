@@ -73,14 +73,16 @@ type StageView struct {
 
 // PlanView is a plan and its stages.
 type PlanView struct {
-	ID       string      `json:"id"`
-	Created  time.Time   `json:"created"`
-	Started  bool        `json:"started"`
-	Complete bool        `json:"complete"`
-	Active   bool        `json:"active"`
-	Summary  string      `json:"summary"`
-	Base     string      `json:"base"`
-	Stages   []StageView `json:"stages"`
+	ID          string      `json:"id"`
+	Title       string      `json:"title,omitempty"`
+	Description string      `json:"description,omitempty"`
+	Created     time.Time   `json:"created"`
+	Started     bool        `json:"started"`
+	Complete    bool        `json:"complete"`
+	Active      bool        `json:"active"`
+	Summary     string      `json:"summary"`
+	Base        string      `json:"base"`
+	Stages      []StageView `json:"stages"`
 }
 
 // Project groups the agents and plans of one repository.
@@ -151,7 +153,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	bySession := map[string]stageRef{}
 	for i := range plans {
 		s := &plans[i]
-		pv := PlanView{ID: s.ID, Created: s.Created, Started: s.Started, Complete: s.Complete(),
+		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, Created: s.Created, Started: s.Started, Complete: s.Complete(),
 			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}}
 		pv.Active = s.Started && !pv.Complete
 		for _, raw := range s.Plan.Stages {
@@ -169,6 +171,10 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question})
 			if ss.Session != "" {
 				bySession[ss.Session] = stageRef{plan: s, stage: st, st: ss}
+			} else if ss.Status == plan.Running {
+				// Still preparing (merging its dependencies, maybe waiting
+				// for an answer): no session yet, but it has a log.
+				bySession[PrepID(s.ID, st.ID)] = stageRef{plan: s, stage: st, st: ss}
 			}
 		}
 		p := get(s.Project)
@@ -215,7 +221,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		if seen[id] {
 			continue
 		}
-		if ref.stage.Executor != plan.ExecHeadless && ref.stage.Kind != plan.KindCheckpoint {
+		if ref.st.Session != "" && ref.stage.Executor != plan.ExecHeadless && ref.stage.Kind != plan.KindCheckpoint {
 			continue // a session stage whose PTY is gone (daemon restarted)
 		}
 		a := Agent{ID: id, Kind: KindHeadless, Dir: ref.st.Worktree, Started: ref.st.Started,
@@ -242,6 +248,9 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	})
 	return snap
 }
+
+// PrepID is the agent id of a stage that has no session yet.
+func PrepID(planID, stage string) string { return planID + ":" + stage }
 
 func fillStage(a *Agent, s *plan.State, st plan.Stage, ss *plan.StageState) {
 	a.Plan, a.Stage, a.Title = s.ID, st.ID, st.Title

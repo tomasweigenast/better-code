@@ -176,6 +176,21 @@ func TestSnapshotGroupsByProject(t *testing.T) {
 	}
 }
 
+func TestSnapshotPreparingStage(t *testing.T) {
+	s := testPlan()
+	s.Stages["b"].Session, s.Stages["b"].Phase = "", "merge_question"
+	snap := build(nil, []plan.State{s}, nil, func(d string) string { return d }, func(string, string) uint64 { return 0 }, nil)
+	var got *Agent
+	for i, a := range snap.Projects[0].Agents {
+		if a.ID == PrepID("p", "b") {
+			got = &snap.Projects[0].Agents[i]
+		}
+	}
+	if got == nil || got.Phase != "merge_question" || !got.Running {
+		t.Fatalf("preparing stage not shown: %+v", snap.Projects[0].Agents)
+	}
+}
+
 func TestGuard(t *testing.T) {
 	ts := newServer(t, newFake())
 	req, _ := http.NewRequest("GET", ts.URL+"/api/snapshot", nil)

@@ -49,6 +49,8 @@ export interface StageView {
 
 export interface PlanView {
   id: string;
+  title?: string;
+  description?: string;
   created: string;
   started: boolean;
   complete: boolean;

@@ -60,9 +60,10 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
     <div className="plan">
       <div className="plan-head">
         <div>
-          <h3>{plan.id}</h3>
+          <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
+          {plan.description && <p className="plan-desc">{plan.description}</p>}
           <p className="muted">
-            {plan.complete ? "Finished" : plan.started ? "Running" : "Stopped"}, {plan.summary}
+            {plan.complete ? "Finished" : plan.started ? "Running" : "Not started"}, {plan.summary}
           </p>
         </div>
         <div className="plan-actions">

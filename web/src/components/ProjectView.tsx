@@ -29,7 +29,7 @@ function useNow(ms = 1000) {
 
 export function ProjectView({ project, projects, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
   const now = useNow();
-  const agents = nestDelegates(showAll ? project.agents : project.agents.filter((a) => a.running || a.plan || delegateVisible(a, project.agents)));
+  const { live, finished } = splitAgents(project.agents, showAll);
   const plans = showAll ? project.plans : project.plans.filter((p) => p.active || !p.complete);
   const running = project.agents.filter((a) => a.running).length;
   const waiting = project.agents.filter((a) => agentState(a) === "waiting").length;
@@ -51,14 +51,24 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
 
       <section className="block">
         <h2 className="block-title">Agents</h2>
-        {agents.length === 0 ? (
-          <p className="muted">No agents in this project. Finished ones appear with "Show finished".</p>
+        {live.length === 0 ? (
+          <p className="muted">Nothing running in this project.</p>
         ) : (
           <ul className="lanes">
-            {agents.map((a) => (
+            {live.map((a) => (
               <Lane key={a.id} agent={a} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
             ))}
           </ul>
+        )}
+        {finished.length > 0 && (
+          <details className="finished">
+            <summary>Finished ({finished.length})</summary>
+            <ul className="lanes">
+              {finished.map((a) => (
+                <Lane key={a.id} agent={a} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
+              ))}
+            </ul>
+          </details>
         )}
       </section>
 
@@ -79,9 +89,22 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
   );
 }
 
-// A delegation shows while it runs, or while the session that launched it does.
-function delegateVisible(a: Agent, all: Agent[]): boolean {
-  return a.kind === "delegate" && all.some((p) => p.id === a.parent && p.running);
+const liveOrder: Record<string, number> = { waiting: 0, working: 1, idle: 2 };
+
+// splitAgents separates what is running or waiting for the user (waiting
+// first) from what already finished (newest first). Finished agents are plan
+// stages plus, with "Show finished", everything else.
+function splitAgents(all: Agent[], showAll: boolean): { live: Agent[]; finished: Agent[] } {
+  const live: Agent[] = [];
+  const finished: Agent[] = [];
+  for (const a of all) {
+    if (agentState(a) in liveOrder) live.push(a);
+    else if (showAll || a.plan) finished.push(a);
+  }
+  live.sort((a, b) => liveOrder[agentState(a)] - liveOrder[agentState(b)]);
+  const end = (a: Agent) => Date.parse(a.ended || a.started) || 0;
+  finished.sort((a, b) => end(b) - end(a));
+  return { live: nestDelegates(live), finished: nestDelegates(finished) };
 }
 
 // nestDelegates puts each delegation right after its parent session.
