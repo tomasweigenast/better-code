@@ -19,9 +19,9 @@ import (
 
 // Dashboard configures the local web dashboard served by the daemon.
 type Dashboard struct {
-	Enabled bool   `yaml:"enabled"`
-	Port    int    `yaml:"port"`
-	Bind    string `yaml:"bind"`
+	Enabled bool   `yaml:"enabled" json:"enabled"`
+	Port    int    `yaml:"port" json:"port"`
+	Bind    string `yaml:"bind" json:"bind"`
 }
 
 // Addr is the listen address.
@@ -38,7 +38,7 @@ func (d Dashboard) URL() string {
 
 // Config is the global configuration.
 type Config struct {
-	Dashboard Dashboard `yaml:"dashboard"`
+	Dashboard Dashboard `yaml:"dashboard" json:"dashboard"`
 }
 
 // DefaultPort is the dashboard's default port.

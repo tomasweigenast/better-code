@@ -212,12 +212,18 @@ and opens the dashboard.
   under the plan's repository.
 - One row per agent (session, session stage or headless stage) showing its state
   and a live trace of how much output it is writing.
-- Plans drawn as a dependency graph, with approve / reject / retry on stages.
+- Plans drawn as a dependency graph, with approve / reject / retry on stages, and an
+  answer box when a stage's merge-conflict resolver asks you something.
 - A live activity feed with prompts, replies, notifications, workflow decisions
   and plan changes.
 - A console per agent: a live terminal you can type into, a message box (bracketed
   paste), Esc / Ctrl-C, approve / reject, queue a prompt, start the workflow,
   resize, and kill.
+- Settings (sidebar → Settings) edits every config file, validated before saving:
+  General (dashboard on/off, port, bind), Prompts (every agent prompt, with restore
+  default), Projects (each project's workflow `config.yml`), Backends (`backends.yml`)
+  and Telegram (allowed users and a write-only token). Prompts, projects and backends
+  apply right away; the dashboard address and Telegram after a daemon restart.
 
 It only listens on `127.0.0.1`. Requests with a non-loopback `Host` are refused,
 to block DNS rebinding. Writes need an `X-BC` header, which other websites cannot

@@ -35,6 +35,7 @@ type fake struct {
 	raw      []byte
 	killed   string
 	actions  []string
+	cfg      *fakeSettings
 }
 
 func newFake() *fake {

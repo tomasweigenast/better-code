@@ -23,7 +23,7 @@ export type State = "waiting" | "working" | "idle" | "failed" | "done" | "exited
 
 export function agentState(a: Agent): State {
   const phase = a.workflow || a.phase || "";
-  if (phase === "awaiting_approval") return "waiting";
+  if (phase === "awaiting_approval" || phase === "merge_question") return "waiting";
   if (!a.running) {
     if (a.status === "failed" || a.exit !== 0) return a.kind === "session" ? "exited" : "failed";
     return a.kind === "session" ? "exited" : "done";

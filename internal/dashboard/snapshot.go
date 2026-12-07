@@ -58,6 +58,7 @@ type StageView struct {
 	Started   time.Time `json:"started,omitzero"`
 	Ended     time.Time `json:"ended,omitzero"`
 	Attempts  int       `json:"attempts,omitempty"`
+	Question  string    `json:"question,omitempty"` // pending question for the user
 }
 
 // PlanView is a plan and its stages.
@@ -155,7 +156,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			}
 			pv.Stages = append(pv.Stages, StageView{ID: st.ID, Title: st.Title, Kind: kind, Executor: st.Executor,
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
-				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts})
+				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question})
 			if ss.Session != "" {
 				bySession[ss.Session] = stageRef{plan: s, stage: st, st: ss}
 			}

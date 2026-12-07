@@ -1,4 +1,4 @@
-import type { Snapshot } from "./types";
+import type { FileSettings, GlobalSettings, ProjectSettings, PromptSetting, Snapshot, TelegramSettings } from "./types";
 
 async function post(path: string, body?: unknown, raw = false): Promise<{ message?: string; id?: string }> {
   const res = await fetch(path, {
@@ -10,6 +10,37 @@ async function post(path: string, body?: unknown, raw = false): Promise<{ messag
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   return data;
 }
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+async function write(method: "PUT" | "DELETE", path: string, body?: unknown): Promise<void> {
+  const res = await fetch(path, {
+    method,
+    headers: { "X-BC": "1", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+}
+
+export const settings = {
+  global: () => get<GlobalSettings>("/api/settings/global"),
+  saveGlobal: (config: GlobalSettings["config"]) => write("PUT", "/api/settings/global", config),
+  prompts: () => get<{ prompts: PromptSetting[]; path: string }>("/api/settings/prompts"),
+  savePrompt: (key: string, text: string) => write("PUT", `/api/settings/prompts/${encodeURIComponent(key)}`, { text }),
+  resetPrompt: (key: string) => write("DELETE", `/api/settings/prompts/${encodeURIComponent(key)}`),
+  projects: () => get<{ projects: ProjectSettings[] }>("/api/settings/projects"),
+  saveProject: (root: string, yaml: string) => write("PUT", "/api/settings/projects", { root, yaml }),
+  backends: () => get<FileSettings>("/api/settings/backends"),
+  saveBackends: (yaml: string) => write("PUT", "/api/settings/backends", { yaml }),
+  telegram: () => get<TelegramSettings>("/api/settings/telegram"),
+  saveTelegram: (users: number[], token: string) => write("PUT", "/api/settings/telegram", { users, token }),
+};
 
 export const api = {
   snapshot: async (): Promise<Snapshot> => {

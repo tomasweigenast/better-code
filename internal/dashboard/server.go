@@ -38,6 +38,7 @@ type Backend interface {
 	Kill(id string) error
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
+	Settings
 }
 
 // Server is the dashboard HTTP server.
@@ -97,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/kill", s.kill)
 	mux.HandleFunc("POST /api/sessions/{id}/workflow", s.workflow)
 	mux.HandleFunc("POST /api/plans/{id}/{action}", s.planAction)
+	s.settingsRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpError(w, http.StatusNotFound, "not found") })
 	mux.Handle("/", static())
 	return s.guard(mux)
@@ -279,7 +281,7 @@ func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
 func (s *Server) planAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	switch action {
-	case "start", "approve", "reject", "retry", "cancel":
+	case "start", "approve", "reject", "retry", "cancel", "answer":
 	default:
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown plan action %q", action))
 		return

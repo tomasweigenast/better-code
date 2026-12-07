@@ -30,7 +30,7 @@ function layout(stages: StageView[]) {
 }
 
 function tone(s: StageView): string {
-  if (s.phase === "awaiting_approval") return "waiting";
+  if (s.phase === "awaiting_approval" || s.question) return "waiting";
   switch (s.status) {
     case "running": return "working";
     case "done": return "done";
@@ -71,6 +71,9 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
         </div>
       </div>
       {err && <p className="error">{err}</p>}
+      {plan.stages.filter((s) => s.question).map((s) => (
+        <Question key={s.id} stage={s} onAnswer={(text) => act("answer", s.id, text)} />
+      ))}
       <div className="graph-scroll">
         <div className="graph" style={{ width, height }}>
           <svg className="edges" width={width} height={height} aria-hidden>
@@ -97,9 +100,9 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
                     {s.kind === "checkpoint" ? "checkpoint" : s.executor}
                     {s.backend ? `, ${s.backend}` : ""}
                   </span>
-                  <span className="node-status">{humanize(s.phase && s.status === "running" ? s.phase : s.status)}</span>
+                  <span className="node-status">{s.question ? "Needs your answer" : humanize(s.phase && s.status === "running" ? s.phase : s.status)}</span>
                 </button>
-                {t === "waiting" && (
+                {s.phase === "awaiting_approval" && (
                   <span className="node-acts">
                     <button className="mini ok icon" onClick={() => act("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>
                     <button className="mini icon" onClick={() => act("reject", s.id)} title="Reject this stage" aria-label={`Reject ${s.id}`}>✕</button>
@@ -114,6 +117,32 @@ export function PlanGraph({ plan, agents, selected, onSelect, onChanged }: {
             );
           })}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// Question is a stage waiting for the user's answer (merge conflict resolver).
+function Question({ stage, onAnswer }: { stage: StageView; onAnswer: (text: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    await onAnswer(text.trim());
+    setBusy(false);
+    setText("");
+  };
+  return (
+    <div className="decide question">
+      <p><strong>{stage.title || stage.id}</strong> needs your answer to merge its dependencies:</p>
+      <p className="question-text">{stage.question}</p>
+      <div className="composer">
+        <textarea value={text} placeholder="Your answer" onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); }} aria-label={`Answer for ${stage.id}`} />
+      </div>
+      <div className="set-actions">
+        <button className="btn primary" disabled={!text.trim() || busy} onClick={send}>Send answer</button>
       </div>
     </div>
   );

@@ -5,11 +5,14 @@ import { Sidebar } from "./components/Sidebar";
 import { ProjectView } from "./components/ProjectView";
 import { Console } from "./components/Console";
 import { NewSession } from "./components/NewSession";
+import { Settings, SETTINGS_TABS, type SettingsTab } from "./components/Settings";
 import type { Agent } from "./types";
 
-function readHash(): { project: string | null; agent: string | null } {
+function readHash(): { project: string | null; agent: string | null; settings: SettingsTab | null } {
   const q = new URLSearchParams(window.location.hash.slice(1));
-  return { project: q.get("project"), agent: q.get("agent") };
+  const t = q.get("settings");
+  const settings = t === null ? null : (SETTINGS_TABS as readonly string[]).includes(t) ? (t as SettingsTab) : "general";
+  return { project: q.get("project"), agent: q.get("agent"), settings };
 }
 
 export function App() {
@@ -39,23 +42,27 @@ export function App() {
   }, [live.snap, showAll, sel.project]);
 
   const project = projects.find((p) => p.root === sel.project) ?? projects[0] ?? null;
-  const agent: Agent | null = project?.agents.find((a) => a.id === sel.agent) ?? null;
+  const agent: Agent | null = sel.settings ? null : project?.agents.find((a) => a.id === sel.agent) ?? null;
 
   return (
     <div className={`app ${agent ? "with-console" : ""}`}>
       <Sidebar
         projects={projects}
-        current={project?.root ?? null}
+        current={sel.settings ? null : project?.root ?? null}
         connected={live.connected}
         showAll={showAll}
         onShowAll={setShowAll}
         onSelect={(root) => go(root, null)}
         onNew={() => setCreating(true)}
+        settingsOpen={sel.settings !== null}
+        onSettings={() => (window.location.hash = "settings=general")}
         themePref={th.pref}
         onThemePref={th.setPref}
       />
       <main className="main">
-        {live.error && !live.snap ? (
+        {sel.settings ? (
+          <Settings tab={sel.settings} onTab={(t) => (window.location.hash = `settings=${t}`)} />
+        ) : live.error && !live.snap ? (
           <div className="empty">
             <h2>Can't reach the daemon</h2>
             <p>{live.error}. Start it with <code>bc daemon</code> or any <code>bc run</code>.</p>

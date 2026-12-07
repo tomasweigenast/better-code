@@ -10,11 +10,13 @@ interface Props {
   onShowAll: (v: boolean) => void;
   onSelect: (root: string) => void;
   onNew: () => void;
+  settingsOpen: boolean;
+  onSettings: () => void;
   themePref: ThemePref;
   onThemePref: (p: ThemePref) => void;
 }
 
-export function Sidebar({ projects, current, connected, showAll, onShowAll, onSelect, onNew, themePref, onThemePref }: Props) {
+export function Sidebar({ projects, current, connected, showAll, onShowAll, onSelect, onNew, settingsOpen, onSettings, themePref, onThemePref }: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -55,6 +57,7 @@ export function Sidebar({ projects, current, connected, showAll, onShowAll, onSe
           <span>Show finished</span>
         </label>
         <button className="btn ghost wide" onClick={onNew}>New session</button>
+        <button className={`btn ghost wide ${settingsOpen ? "active" : ""}`} onClick={onSettings} aria-current={settingsOpen ? "page" : undefined}>Settings</button>
         <div className="seg" role="radiogroup" aria-label="Theme">
           {(["system", "light", "dark"] as const).map((p) => (
             <button

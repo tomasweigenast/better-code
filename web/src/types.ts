@@ -36,6 +36,7 @@ export interface StageView {
   started?: string;
   ended?: string;
   attempts?: number;
+  question?: string;
 }
 
 export interface PlanView {
@@ -67,4 +68,45 @@ export interface BusEvent {
   session_id: string;
   name: string;
   payload?: Record<string, unknown> | null;
+}
+
+export interface DashboardConfig {
+  enabled: boolean;
+  port: number;
+  bind: string;
+}
+
+export interface GlobalSettings {
+  config: { dashboard: DashboardConfig };
+  path: string;
+  running: DashboardConfig;
+}
+
+export interface PromptSetting {
+  key: string;
+  description: string;
+  vars?: string[];
+  default: string;
+  value: string;
+  custom: boolean;
+}
+
+export interface ProjectSettings {
+  root: string;
+  name: string;
+  path: string;
+  yaml: string;
+  stored: boolean;
+}
+
+export interface FileSettings {
+  path: string;
+  yaml: string;
+}
+
+export interface TelegramSettings {
+  path: string;
+  users: number[];
+  token_set: boolean;
+  from_env: boolean;
 }
