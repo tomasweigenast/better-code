@@ -13,9 +13,9 @@
   --done: #8c9cff;
   --idle: #8e97b5;
   --term: #0f1424;
-  --hover: var(--hover);
-  --scrim: var(--scrim);
-  --shadow: var(--shadow);
+  --hover: rgba(255, 255, 255, .025);
+  --scrim: rgba(5, 8, 18, .6);
+  --shadow: rgba(0, 0, 0, .35);
   --on-wait: #241a06;
   --wait-hover: #ffc46e;
   --on-work: #06231f;
@@ -344,6 +344,8 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .stage-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .stage-panel-head h4 { font-size: 15px; font-weight: 600; }
 .stage-panel-head .muted { font-size: 13px; }
+.stage-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.stage-steps .step.selected { border-color: var(--wait); }
 .stage-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; align-items: end; }
 .stage-opts label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .stage-opts input, .stage-opts select { font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }

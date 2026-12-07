@@ -39,6 +39,7 @@ type Delegation struct {
 	Project string    // project root (for per-project backends); defaults to Dir
 	Agent   AgentSpec // backend/model/effort; empty uses the role defaults
 	Out     io.Writer // optional live output
+	Session string    // session whose workflow launched it (empty for headless stages)
 }
 
 // CommitHook lets the caller commit after approval instead of Claude. When
@@ -371,7 +372,7 @@ func (e *Engine) runDelegate(r *run, role, brief string) {
 	if r.out != nil {
 		fmt.Fprintf(r.out, "\n[bc] ── %s ──\n", role)
 	}
-	out, err := e.delegate(ctx, Delegation{Role: role, Brief: brief, Dir: r.dir, Project: r.project, Agent: spec, Out: r.out})
+	out, err := e.delegate(ctx, Delegation{Role: role, Brief: brief, Dir: r.dir, Project: r.project, Agent: spec, Out: r.out, Session: r.id})
 	e.mu.Lock()
 	acts := r.m.Result(role, out, err)
 	e.mu.Unlock()

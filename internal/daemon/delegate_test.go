@@ -1,14 +1,19 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 func TestDelegateEvents(t *testing.T) {
@@ -48,5 +53,43 @@ func TestDelegateEvents(t *testing.T) {
 	}
 	if d.onDelegate(ipc.Request{Event: "nope"}) {
 		t.Fatal("unknown event accepted")
+	}
+}
+
+// A session's workflow step shows up as a child delegation with its output.
+func TestWorkflowStepIsChildDelegation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BC_HOME", home)
+	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	yml := "backends:\n  fake:\n    command: sh\n    args: [-c, \"cat >/dev/null; echo reviewed\"]\n"
+	if err := os.WriteFile(filepath.Join(d.Store.Home, "backends.yml"), []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	dir := t.TempDir()
+	out, err := d.delegateAgent(context.Background(), workflow.Delegation{Role: "review", Brief: "look", Dir: dir,
+		Agent: workflow.AgentSpec{Backend: "fake"}, Out: &log, Session: "s1"})
+	if err != nil || !strings.Contains(out, "reviewed") {
+		t.Fatalf("%q %v", out, err)
+	}
+	l := d.DelegationList()
+	if len(l) != 1 || l[0].Parent != "s1" || l[0].Role != "review" || l[0].Running || !l[0].OK {
+		t.Fatalf("%+v", l)
+	}
+	backlog, _, stop, err := d.AttachDelegation(l[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if !strings.Contains(string(backlog), "reviewed") || !strings.Contains(log.String(), "reviewed") {
+		t.Fatalf("backlog %q log %q", backlog, log.String())
+	}
+	// Headless stages (no session) are not registered.
+	if _, err := d.delegateAgent(context.Background(), workflow.Delegation{Role: "review", Brief: "x", Dir: dir,
+		Agent: workflow.AgentSpec{Backend: "fake"}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(d.DelegationList()); n != 1 {
+		t.Fatalf("%d delegations", n)
 	}
 }

@@ -93,8 +93,47 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 	if err != nil {
 		return "", err
 	}
-	return be.Run(ctx, agent.Request{Role: r, Brief: del.Brief, Dir: del.Dir,
-		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out})
+	req := agent.Request{Role: r, Brief: del.Brief, Dir: del.Dir,
+		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out}
+	if del.Session == "" {
+		return be.Run(ctx, req)
+	}
+	// A session's workflow step (review, tests, fix...): show it as a child
+	// agent of that session, since its output never reaches the session's PTY.
+	info := delegation.Info{ID: "wf-" + newID(), Role: del.Role, Backend: be.Name(),
+		Model: del.Agent.Model, Effort: del.Agent.Effort, Dir: del.Dir, Parent: del.Session,
+		Brief: delegation.Truncate(del.Brief, delegation.BriefMax), Started: time.Now()}
+	d.delegationEvent(delegation.EventName, delegation.Notice{Action: "start", Info: info})
+	req.Out = &delegationOut{d: d, id: info.ID, next: del.Out}
+	out, err := be.Run(ctx, req)
+	info.Ended, info.OK, info.Answer = time.Now(), err == nil, delegation.Truncate(out, delegation.AnswerMax)
+	if err != nil {
+		info.Error = err.Error()
+	}
+	d.delegationEvent(delegation.EventName, delegation.Notice{Action: "end", Info: info})
+	return out, err
+}
+
+// delegationEvent feeds a bc.delegate(.output) event to the registry and bus,
+// like a report from `bc delegate`.
+func (d *Daemon) delegationEvent(name string, payload any) {
+	b, _ := json.Marshal(payload)
+	d.onDelegate(ipc.Request{Event: name, Payload: b})
+}
+
+// delegationOut tees a workflow step's output to its delegation entry.
+type delegationOut struct {
+	d    *Daemon
+	id   string
+	next io.Writer
+}
+
+func (w *delegationOut) Write(p []byte) (int, error) {
+	w.d.delegationEvent(delegation.OutputEvent, delegation.Chunk{ID: w.id, Data: string(p)})
+	if w.next != nil {
+		return w.next.Write(p)
+	}
+	return len(p), nil
 }
 
 // Run starts the background workflow and plan engines; it returns when ctx is done.
@@ -149,6 +188,11 @@ func (d *Daemon) StartSession(dir string, o plan.SessionOpts, out io.Writer) (st
 }
 
 func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee io.Writer) (*session.Session, error) {
+	// Without this, a missing dir surfaces as "fork/exec <claude>: no such
+	// file or directory", which blames the binary instead of the dir.
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", dir)
+	}
 	id := newID()
 	var s *session.Session
 	var err error

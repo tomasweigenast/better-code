@@ -161,6 +161,8 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       </div>
       {focused && (
         <StagePanel key={focused.id} plan={plan} stage={focused} now={now} live={!!focused.session && live.has(focused.session)}
+          steps={focused.session ? agents.filter((a) => a.kind === "delegate" && a.parent === focused.session) : []}
+          selected={selected} onSelect={onSelect}
           onOutput={() => focused.session && onSelect(focused.session)} onClose={() => setFocus(null)} act={act} />
       )}
     </div>
@@ -170,8 +172,9 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
 const CHECKS = ["review", "tests"];
 
 // StagePanel shows a stage's prompt and options; pending stages can be edited.
-function StagePanel({ plan, stage: s, now, live, onOutput, onClose, act }: {
+function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onOutput, onClose, act }: {
   plan: PlanView; stage: StageView; now: number; live: boolean;
+  steps: Agent[]; selected: string | null; onSelect: (id: string) => void;
   onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   const editable = s.status === "pending" && !plan.complete;
@@ -205,6 +208,18 @@ function StagePanel({ plan, stage: s, now, live, onOutput, onClose, act }: {
           <button className="icon-btn" onClick={onClose} aria-label="Close stage">×</button>
         </div>
       </header>
+
+      {steps.length > 0 && (
+        <div className="stage-steps">
+          <span className="muted">Workflow steps</span>
+          {steps.map((a) => (
+            <button key={a.id} className={`btn step ${a.id === selected ? "selected" : ""}`} onClick={() => onSelect(a.id)}
+              title={`Show the ${a.role} output`} aria-pressed={a.id === selected}>
+              {a.role}{a.running ? ", running" : a.exit ? ", failed" : ", done"}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="stage-opts">
         {!checkpoint && (
