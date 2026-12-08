@@ -41,6 +41,10 @@ const (
 	// (blocks until question ID is answered; Message = answer), answer
 	// (ID, Text) and ls.
 	OpAsk = "ask"
+	// OpNote serves agent notes (bc note / bc result): Action add (Payload a
+	// notes.Note; ID = session, Dir = cwd, Stage = BC_ROLE), ls (Payload a
+	// notes.Filter) and get (Text = note id).
+	OpNote = "note"
 )
 
 // EventStatusLine is the OpHook event `bc statusline` reports (Payload is

@@ -48,6 +48,7 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc events                       stream hook events (JSON lines)
   bc delegate <role> [flags]      run a subagent (review|tests|explore|read|analyze|implement) and print its answer
   bc ask "<question>"             ask the user from an agent and print the answer (bc ask for help)
+  bc note add|ls|get / bc result  short messages between agents (plan stages, checks; bc note for help)
   bc answer <id> <text> | bc questions   answer / list pending agent questions
   bc backends ls | test <name>    list / smoke-test delegate backends (~/.better-code/backends.yml)
   bc config [dir] [--show|--path|--list]   configure a project (interactive; stored in ~/.better-code)
@@ -128,6 +129,10 @@ func main() {
 		err = answerCmd(os.Args[2:])
 	case "questions":
 		err = questionsCmd()
+	case "note":
+		err = noteCmd(os.Args[2:])
+	case "result":
+		err = resultCmd(os.Args[2:])
 	case "plan":
 		err = planCmd(os.Args[2:])
 	case "suggested":

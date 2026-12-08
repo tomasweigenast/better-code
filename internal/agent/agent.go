@@ -27,6 +27,7 @@ type Role struct {
 var readOnly = []string{
 	"Read", "Grep", "Glob",
 	"Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(ls:*)",
+	"Bash(bc note:*)", "Bash(bc result:*)",
 }
 
 var gitTools = []string{"Bash(git add:*)", "Bash(git commit:*)", "Bash(git restore:*)", "Bash(git checkout:*)"}
@@ -69,6 +70,17 @@ type Request struct {
 	Effort string // overrides Role.Effort when set
 	// Out, if set, receives the agent's raw output while it runs.
 	Out io.Writer
+	// Name identifies the agent to bc commands it runs (BC_ROLE); default Role.Name.
+	Name string
+}
+
+// env is what bc tells a delegated agent about itself.
+func (r Request) env() []string {
+	name := r.Name
+	if name == "" {
+		name = r.Role.Name
+	}
+	return []string{"BC_DELEGATED=1", "BC_ROLE=" + name}
 }
 
 // Backend runs a Request and returns the agent's final answer.
@@ -123,7 +135,7 @@ func (c Claude) Run(ctx context.Context, r Request) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, c.Args(r)...)
 	cmd.Dir = r.Dir
 	cmd.Stdin = strings.NewReader(r.Brief)
-	cmd.Env = append(childEnv(os.Environ()), "BC_DELEGATED=1")
+	cmd.Env = append(childEnv(os.Environ()), r.env()...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
@@ -154,7 +166,7 @@ func (c Claude) Run(ctx context.Context, r Request) (string, error) {
 func childEnv(env []string) []string {
 	var out []string
 	for _, e := range env {
-		if !strings.HasPrefix(e, "BC_SESSION_ID=") && !strings.HasPrefix(e, "BC_DELEGATED=") {
+		if !strings.HasPrefix(e, "BC_SESSION_ID=") && !strings.HasPrefix(e, "BC_DELEGATED=") && !strings.HasPrefix(e, "BC_ROLE=") {
 			out = append(out, e)
 		}
 	}

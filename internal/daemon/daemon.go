@@ -27,6 +27,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/live"
+	"github.com/tomasweigenast/better-code/internal/notes"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
@@ -46,6 +47,8 @@ type Daemon struct {
 	// Questions holds what agents ask the user with `bc ask` (shared with
 	// the plan engine, which maps them to stages).
 	Questions *ask.Registry
+	// Notes is the log of `bc note` / `bc result` messages between agents.
+	Notes *notes.Store
 	// SubmitRetry is how long Send waits for the UserPromptSubmit hook after
 	// pressing Enter before pressing it again (a TUI still busy with a long
 	// paste can drop the first Enter). 0 disables the retry.
@@ -74,6 +77,7 @@ func New(log *slog.Logger) *Daemon {
 	d := &Daemon{sessions: map[string]*session.Session{}, saved: map[string]*savedSession{}, Claude: "claude", log: log, Bus: events.NewBus(), BCPath: exe,
 		Delegations: delegation.NewRegistry(), SubmitRetry: 3 * time.Second, Live: live.New(nil)}
 	d.Store = workflow.Store{Home: ipc.Home()}
+	d.Notes = &notes.Store{Dir: filepath.Join(ipc.Home(), "notes")}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
 	d.Questions = d.Plans.Questions
@@ -109,23 +113,26 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 	if err != nil {
 		return "", err
 	}
-	req := agent.Request{Role: r, Brief: del.Brief, Dir: del.Dir,
-		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out}
-	if del.Session == "" {
-		return be.Run(ctx, req)
-	}
-	// A session's workflow step (review, tests, fix...): show it as a child
-	// agent of that session, since its output never reaches the session's PTY.
 	name := del.Name
 	if name == "" {
 		name = del.Role
 	}
+	req := agent.Request{Role: r, Brief: del.Brief, Dir: del.Dir, Name: name,
+		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out}
+	start := time.Now()
+	if del.Session == "" {
+		out, err := be.Run(ctx, req)
+		return d.withNotes(out, del.Dir, name, start), err
+	}
+	// A session's workflow step (review, tests, fix...): show it as a child
+	// agent of that session, since its output never reaches the session's PTY.
 	info := delegation.Info{ID: "wf-" + newID(), Role: name, Backend: be.Name(),
 		Model: del.Agent.Model, Effort: del.Agent.Effort, Dir: del.Dir, Parent: del.Session,
 		Brief: delegation.Truncate(del.Brief, delegation.BriefMax), Started: time.Now()}
 	d.delegationEvent(delegation.EventName, delegation.Notice{Action: "start", Info: info})
 	req.Out = &delegationOut{d: d, id: info.ID, next: del.Out}
 	out, err := be.Run(ctx, req)
+	out = d.withNotes(out, del.Dir, name, start)
 	info.Ended, info.OK, info.Answer = time.Now(), err == nil, delegation.Truncate(out, delegation.AnswerMax)
 	if err != nil {
 		info.Error = err.Error()
@@ -628,6 +635,8 @@ func (d *Daemon) handle(c net.Conn) {
 		reply(c, d.planOp(req))
 	case ipc.OpAsk:
 		reply(c, d.askOp(c, br, req))
+	case ipc.OpNote:
+		reply(c, d.noteOp(req))
 	case ipc.OpEvents:
 		d.streamEvents(c)
 	case ipc.OpAttach:

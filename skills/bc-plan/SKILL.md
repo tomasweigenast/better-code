@@ -108,6 +108,12 @@ If a stage is too big for one commit message to describe, split the stage, not t
 When a stage legitimately spans several concerns, use a multi-line message (`message: |`)
 with a summary line and a short body.
 
+### Notes between stages
+Stages and their checks talk through bc, never through files: `bc note add --kind info|handoff
+[--to <stage>] "<one-line title>"` (detail on stdin), `bc note ls`, `bc note get <id>`; checks end
+with `bc result ok|fail "<summary>"`. bc already tells every stage this; in a stage prompt just
+say what it must hand off (e.g. "leave a handoff note for M9.2 with the router's API").
+
 ## 3. Choosing the split
 - **Waves without shared files**: stages in the same wave must not edit the same files, or
   their branches will conflict when a later stage merges them. Put shared scaffolding in an

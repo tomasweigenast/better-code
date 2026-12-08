@@ -535,7 +535,7 @@ func CheckpointBrief(s *State, st Stage) string {
 // stagePrompt is what a stage agent receives: its task plus how to ask the
 // user (`bc ask`), since nobody watches it.
 func stagePrompt(st Stage) string {
-	return st.Prompt + "\n\n---\n" + prompts.Render("agent.ask", nil)
+	return st.Prompt + "\n\n---\n" + prompts.Render("agent.notes", nil) + "\n\n" + prompts.Render("agent.ask", nil)
 }
 
 // StageAt finds the running stage an asking agent belongs to: by its session

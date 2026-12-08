@@ -160,7 +160,7 @@ func (e Exec) env() []string {
 	for _, k := range keys {
 		env = append(env, k+"="+e.Spec.Env.Values[k])
 	}
-	return append(env, "BC_DELEGATED=1", "NO_COLOR=1")
+	return append(env, "NO_COLOR=1")
 }
 
 func (e Exec) Run(ctx context.Context, r Request) (string, error) {
@@ -172,7 +172,7 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, e.Spec.Command, e.Args(r)...)
 	cmd.Dir = r.Dir
-	cmd.Env = e.env()
+	cmd.Env = append(e.env(), r.env()...)
 	if e.Spec.Input != "argument" {
 		cmd.Stdin = strings.NewReader(Prompt(r))
 	}
