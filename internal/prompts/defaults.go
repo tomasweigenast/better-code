@@ -87,6 +87,9 @@ func init() {
 	add("workflow.fix", "Sent to Claude when a check finds RISK findings or failing tests.",
 		"El {{.Role}} independiente encontró problemas bloqueantes. Corregí los RISK (y tests que fallen) y avisame cuando termines:\n\n{{.Findings}}",
 		"Role", "Findings")
+	add("workflow.compact", "Instructions passed to /compact when bc compacts a session while its checks run.",
+		"Conservá la tarea original, las decisiones tomadas, los archivos tocados y lo que falta. "+
+			"Descartá salidas de comandos y lecturas de archivos ya resueltas.")
 	add("workflow.reject", "Sent to Claude when you reject a result with feedback.",
 		"No aprobé el resultado. Corregí lo siguiente y avisame:\n\n{{.Feedback}}", "Feedback")
 	add("workflow.reject_empty", "Sent to Claude when you reject a result without feedback.",

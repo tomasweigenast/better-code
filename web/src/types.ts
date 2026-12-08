@@ -220,6 +220,7 @@ export interface ProjectConfig {
   max_review_rounds: number;
   commit_prompt: string;
   read_guard: ReadGuard;
+  compact?: { after_steps: boolean; threshold: number };
 }
 
 export interface ProjectSettings {

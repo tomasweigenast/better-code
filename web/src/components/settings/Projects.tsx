@@ -149,6 +149,21 @@ function ProjectForm({ project, reload }: { project: ProjectSettings; reload: ()
         )}
       </Section>
 
+      <Section title="Compact context" help="While a session's review, tests or other steps run, the session is idle: bc can send /compact then, so fix rounds and later prompts start with a lighter context.">
+        <label className="toggle">
+          <input type="checkbox" checked={!!form.compact?.after_steps}
+            onChange={(e) => edit({ compact: { threshold: form.compact?.threshold ?? 50, after_steps: e.target.checked } })} />
+          <span>Always compact when the steps start</span>
+        </label>
+        {!form.compact?.after_steps && (
+          <label className="field inline">
+            <input type="number" min={0} max={100} step={5} value={form.compact?.threshold ?? 50}
+              onChange={(e) => edit({ compact: { after_steps: false, threshold: Math.min(100, Math.max(0, Number(e.target.value))) } })} />
+            <span>% of context used or more triggers it (0 = never, default {def.compact?.threshold ?? 50})</span>
+          </label>
+        )}
+      </Section>
+
       <div className="set-actions">
         <button className="btn primary" disabled={!dirty || save.busy} onClick={submit}>Save</button>
         {dirty && (

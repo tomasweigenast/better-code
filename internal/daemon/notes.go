@@ -85,3 +85,12 @@ func (d *Daemon) withNotes(out, dir, role string, since time.Time) string {
 	}
 	return strings.TrimRight(out, "\n") + "\n\n" + f
 }
+
+// ContextUsed is the % of the context window session id uses (workflow
+// compaction).
+func (d *Daemon) ContextUsed(id string) float64 {
+	if s, ok := d.Live.Get(id); ok {
+		return s.Context
+	}
+	return 0
+}

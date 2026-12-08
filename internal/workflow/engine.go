@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
 var errArmed = errors.New("workflow already armed")
@@ -22,6 +23,12 @@ const EventName = "bc.workflow"
 type Notice struct {
 	Text string `json:"text"`
 	Ask  bool   `json:"ask,omitempty"` // needs approve/reject
+}
+
+// ContextHost is optionally implemented by the Host: the % of the context
+// window a session uses (0 when unknown).
+type ContextHost interface {
+	ContextUsed(id string) float64
 }
 
 // Host is what the engine needs from the daemon.
@@ -305,6 +312,7 @@ func (e *Engine) notify(r *run, text string, ask bool) {
 }
 
 func (e *Engine) exec(r *run, acts []Action) {
+	compacted := false
 	for len(acts) > 0 {
 		a := acts[0]
 		acts = acts[1:]
@@ -337,6 +345,10 @@ func (e *Engine) exec(r *run, acts []Action) {
 		case Notify:
 			e.notify(r, a.Text, a.Ask)
 		case Delegate:
+			if !compacted { // the group's delegates come in one batch
+				compacted = true
+				e.maybeCompact(r)
+			}
 			go e.runDelegate(r, a.Step, a.Text)
 		case Done:
 			if r.onDone != nil {
@@ -367,6 +379,28 @@ func (e *Engine) exec(r *run, acts []Action) {
 			}
 			acts = append(next, acts...)
 		}
+	}
+}
+
+// maybeCompact sends /compact to the session when its first check group
+// starts, if the config asks for it.
+func (e *Engine) maybeCompact(r *run) {
+	e.mu.Lock()
+	cfg, first := r.m.Cfg.Compact, r.m.stage == 0
+	e.mu.Unlock()
+	if !first {
+		return
+	}
+	used := 0.0
+	if h, ok := e.host.(ContextHost); ok {
+		used = h.ContextUsed(r.id)
+	}
+	if !cfg.AfterSteps && (cfg.Threshold <= 0 || used < float64(cfg.Threshold)) {
+		return
+	}
+	e.notify(r, fmt.Sprintf("🗜 compactando el contexto mientras corren los checks (%.0f%% usado)", used), false)
+	if err := e.host.Send(r.id, "/compact "+prompts.Render("workflow.compact", nil), true); err != nil {
+		e.log.Warn("compact", "session", r.id, "err", err)
 	}
 }
 

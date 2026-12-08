@@ -39,6 +39,13 @@ type ReadGuard struct {
 	MinLines int  `yaml:"min_lines" json:"min_lines"`
 }
 
+// Compact configures compacting a session's context while its checks run
+// (the session is idle then, and the checks read the repo, not the session).
+type Compact struct {
+	AfterSteps bool `yaml:"after_steps" json:"after_steps"` // always, when the checks start
+	Threshold  int  `yaml:"threshold" json:"threshold"`     // or when context used >= this % (0 = off)
+}
+
 // Config is a project's workflow configuration, stored by Store outside the repo.
 type Config struct {
 	Pipeline      []string             `yaml:"pipeline"`       // review, tests
@@ -52,6 +59,7 @@ type Config struct {
 	// a group in parallel.
 	Steps     []Group   `yaml:"steps,omitempty"`
 	ReadGuard ReadGuard `yaml:"read_guard"`
+	Compact   Compact   `yaml:"compact"`
 }
 
 // Default returns the configuration used when a field is not set.
@@ -63,6 +71,7 @@ func Default() Config {
 		Hold:          []string{"push", "tag", "merge"},
 		Limits:        Limits{MaxReviewRounds: 2},
 		ReadGuard:     ReadGuard{Enabled: true, MinLines: 350},
+		Compact:       Compact{Threshold: 50},
 	}
 }
 
@@ -101,6 +110,9 @@ func (c Config) Validate() error {
 	}
 	if err := ValidateGroups(Normalize(c.Steps)); err != nil {
 		return err
+	}
+	if c.Compact.Threshold < 0 || c.Compact.Threshold > 100 {
+		return fmt.Errorf("compact.threshold must be between 0 and 100")
 	}
 	if c.ReadGuard.MinLines < 0 {
 		return fmt.Errorf("read_guard.min_lines must be >= 0")

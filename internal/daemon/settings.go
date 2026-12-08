@@ -68,7 +68,7 @@ func projectConfig(cfg workflow.Config) dashboard.ProjectConfig {
 	}
 	return dashboard.ProjectConfig{Steps: steps, OnDone: cfg.OnDone, AfterApproval: nz(cfg.AfterApproval),
 		Hold: nz(cfg.Hold), MaxReviewRounds: cfg.Limits.MaxReviewRounds, CommitPrompt: cfg.CommitPrompt,
-		ReadGuard: cfg.ReadGuard}
+		ReadGuard: cfg.ReadGuard, Compact: &cfg.Compact}
 }
 
 // ProjectSettings returns the workflow config of every known project: the
@@ -133,6 +133,9 @@ func (d *Daemon) SaveProjectSettings(root string, pc dashboard.ProjectConfig) er
 	cfg.Limits.MaxReviewRounds = pc.MaxReviewRounds
 	cfg.CommitPrompt = strings.TrimSpace(pc.CommitPrompt)
 	cfg.ReadGuard = pc.ReadGuard
+	if pc.Compact != nil {
+		cfg.Compact = *pc.Compact
+	}
 	if cfg.AfterApproval == nil {
 		cfg.AfterApproval = []string{}
 	}

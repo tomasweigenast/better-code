@@ -29,6 +29,7 @@ type ProjectConfig struct {
 	MaxReviewRounds int                `json:"max_review_rounds"`
 	CommitPrompt    string             `json:"commit_prompt"`
 	ReadGuard       workflow.ReadGuard `json:"read_guard"`
+	Compact         *workflow.Compact  `json:"compact,omitempty"`
 }
 
 // ProjectSettings is a project's workflow config.

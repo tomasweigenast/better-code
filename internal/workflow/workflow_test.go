@@ -286,3 +286,51 @@ func TestStore(t *testing.T) {
 		t.Fatal(ps)
 	}
 }
+
+type ctxHost struct {
+	*fakeHost
+	used float64
+}
+
+func (h ctxHost) ContextUsed(string) float64 { return h.used }
+
+func TestEngineCompactsWhileChecksRun(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		used float64
+		cmp  Compact
+		want bool
+	}{
+		{"under threshold", 30, Compact{Threshold: 50}, false},
+		{"over threshold", 80, Compact{Threshold: 50}, true},
+		{"always", 0, Compact{AfterSteps: true}, true},
+		{"off", 99, Compact{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			st := Store{Home: t.TempDir()}
+			cfg := Default()
+			cfg.Pipeline, cfg.Compact = []string{"review"}, tc.cmp
+			if err := st.Save(dir, cfg); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = st.Queue(dir).Add("p")
+			h := ctxHost{&fakeHost{notes: make(chan Notice, 64)}, tc.used}
+			del := func(ctx context.Context, d Delegation) (string, error) { return "SIN HALLAZGOS", nil }
+			e := NewEngine(h, del, st, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+			e.ClearTimeout, e.Settle = time.Hour, 0
+			if _, err := e.Start("s1", dir); err != nil {
+				t.Fatal(err)
+			}
+			e.Handle(events.Event{SessionID: "s1", Name: "Stop", Payload: json.RawMessage(`{}`)})
+			waitFor(t, "approval", func() bool { return strings.HasPrefix(e.Status("s1"), "workflow: awaiting_approval") })
+			got := false
+			for _, s := range h.Sent() {
+				got = got || strings.HasPrefix(s, "/compact ")
+			}
+			if got != tc.want {
+				t.Fatalf("compact sent = %v, want %v (%q)", got, tc.want, h.Sent())
+			}
+		})
+	}
+}
