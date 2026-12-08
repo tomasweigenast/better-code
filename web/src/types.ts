@@ -184,17 +184,58 @@ export interface PromptSetting {
   custom: boolean;
 }
 
+export interface ReadGuard {
+  enabled: boolean;
+  min_lines: number;
+}
+
+// ProjectConfig is the editable part of a project's workflow config.
+export interface ProjectConfig {
+  steps: Step[][];
+  on_done: string;
+  after_approval: string[];
+  hold: string[];
+  max_review_rounds: number;
+  commit_prompt: string;
+  read_guard: ReadGuard;
+}
+
 export interface ProjectSettings {
   root: string;
   name: string;
   path: string;
-  yaml: string;
+  config: ProjectConfig;
+  defaults: ProjectConfig;
   stored: boolean;
 }
 
-export interface FileSettings {
+// ExecSpec is a CLI backend from backends.yml.
+export interface ExecSpec {
+  command: string;
+  args?: string[];
+  edit_args?: string[];
+  input?: string;
+  model?: string;
+  models?: Record<string, string>;
+  timeout?: string;
+  env: { inherit?: string[]; values?: Record<string, string> };
+  response: { format?: string; pointer?: string; match?: Record<string, string>; take?: string };
+  fallback?: string[];
+}
+
+export interface BackendEntry {
+  name: string;
+  spec: ExecSpec;
+  installed: boolean;
+}
+
+export interface BackendsSettings {
+  scope: string;
   path: string;
-  yaml: string;
+  exists: boolean;
+  backends: BackendEntry[];
+  inherited: BackendEntry[];
+  presets: BackendEntry[];
 }
 
 export interface TelegramSettings {

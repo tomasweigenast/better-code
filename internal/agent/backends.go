@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,31 +24,31 @@ import (
 // expands to "" is dropped together with the flag right before it, so
 // `[--model, "{model}"]` disappears when no model is set.
 type ExecSpec struct {
-	Command  string            `yaml:"command"`
-	Args     []string          `yaml:"args,omitempty"`
-	EditArgs []string          `yaml:"edit_args,omitempty"` // appended when the role may edit files
-	Input    string            `yaml:"input,omitempty"`     // stdin (default) | argument
-	Model    string            `yaml:"model,omitempty"`     // used when the request sets none
-	Models   map[string]string `yaml:"models,omitempty"`    // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
-	Timeout  string            `yaml:"timeout,omitempty"`
-	Env      EnvSpec           `yaml:"env,omitempty"`
-	Response ResponseSpec      `yaml:"response,omitempty"`
-	Fallback []string          `yaml:"fallback,omitempty"`
+	Command  string            `yaml:"command" json:"command"`
+	Args     []string          `yaml:"args,omitempty" json:"args,omitempty"`
+	EditArgs []string          `yaml:"edit_args,omitempty" json:"edit_args,omitempty"` // appended when the role may edit files
+	Input    string            `yaml:"input,omitempty" json:"input,omitempty"`         // stdin (default) | argument
+	Model    string            `yaml:"model,omitempty" json:"model,omitempty"`         // used when the request sets none
+	Models   map[string]string `yaml:"models,omitempty" json:"models,omitempty"`       // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
+	Timeout  string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Env      EnvSpec           `yaml:"env,omitempty" json:"env"`
+	Response ResponseSpec      `yaml:"response,omitempty" json:"response"`
+	Fallback []string          `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 }
 
 // EnvSpec controls the child environment. With no Inherit list everything is
 // inherited (minus BC_SESSION_ID).
 type EnvSpec struct {
-	Inherit []string          `yaml:"inherit,omitempty"`
-	Values  map[string]string `yaml:"values,omitempty"`
+	Inherit []string          `yaml:"inherit,omitempty" json:"inherit,omitempty"`
+	Values  map[string]string `yaml:"values,omitempty" json:"values,omitempty"`
 }
 
 // ResponseSpec extracts the answer from stdout.
 type ResponseSpec struct {
-	Format  string            `yaml:"format,omitempty"`  // text (default) | json | jsonl
-	Pointer string            `yaml:"pointer,omitempty"` // JSON pointer to the answer text
-	Match   map[string]string `yaml:"match,omitempty"`   // jsonl: pointer -> value equality filter
-	Take    string            `yaml:"take,omitempty"`    // jsonl: last (default) | concat
+	Format  string            `yaml:"format,omitempty" json:"format,omitempty"`   // text (default) | json | jsonl
+	Pointer string            `yaml:"pointer,omitempty" json:"pointer,omitempty"` // JSON pointer to the answer text
+	Match   map[string]string `yaml:"match,omitempty" json:"match,omitempty"`     // jsonl: pointer -> value equality filter
+	Take    string            `yaml:"take,omitempty" json:"take,omitempty"`       // jsonl: last (default) | concat
 }
 
 // Validate checks a spec.
@@ -333,34 +334,80 @@ type backendsFile struct {
 func LoadRegistry(paths ...string) (*Registry, error) {
 	reg := &Registry{Specs: map[string]ExecSpec{}}
 	for _, p := range paths {
-		b, err := os.ReadFile(p)
-		if os.IsNotExist(err) {
-			continue
-		}
+		specs, err := LoadFile(p)
 		if err != nil {
 			return nil, err
 		}
-		var f backendsFile
-		dec := yaml.NewDecoder(bytes.NewReader(b))
-		dec.KnownFields(true)
-		if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("%s: %w", p, err)
-		}
-		for name, s := range f.Backends {
-			if err := s.Validate(name); err != nil {
-				return nil, fmt.Errorf("%s: %w", p, err)
-			}
+		for name, s := range specs {
 			reg.Specs[name] = s
 		}
 	}
-	for name, s := range reg.Specs {
-		for _, fb := range s.Fallback {
-			if _, ok := reg.Specs[fb]; !ok && fb != "claude" {
-				return nil, fmt.Errorf("backend %s: unknown fallback %q", name, fb)
+	if err := checkFallbacks(reg.Specs); err != nil {
+		return nil, err
+	}
+	return reg, nil
+}
+
+// LoadFile reads and validates the backends of one file (none when it is
+// missing). Fallbacks are not checked: they may name backends of another file.
+func LoadFile(p string) (map[string]ExecSpec, error) {
+	specs := map[string]ExecSpec{}
+	b, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		return specs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var f backendsFile
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	for _, name := range sortedNames(f.Backends) {
+		s := f.Backends[name]
+		if err := s.Validate(name); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		specs[name] = s
+	}
+	return specs, nil
+}
+
+func sortedNames(m map[string]ExecSpec) []string {
+	names := make([]string, 0, len(m))
+	for n := range m {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// checkFallbacks reports a fallback that names no backend in specs (claude
+// is always there).
+func checkFallbacks(specs map[string]ExecSpec) error {
+	for _, name := range sortedNames(specs) {
+		for _, fb := range specs[name].Fallback {
+			if _, ok := specs[fb]; !ok && fb != "claude" {
+				return fmt.Errorf("backend %s: unknown fallback %q", name, fb)
 			}
 		}
 	}
-	return reg, nil
+	return nil
+}
+
+var backendNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,30}$`)
+
+// ValidName checks a backend name chosen in the dashboard.
+func ValidName(name string) error {
+	if name == "claude" {
+		return errors.New(`"claude" is the built-in backend and cannot be redefined`)
+	}
+	if !backendNameRe.MatchString(name) {
+		return fmt.Errorf("backend name %q: 1-31 lowercase letters, digits, '-' or '_'", name)
+	}
+	return nil
 }
 
 // Names lists every available backend.
@@ -434,6 +481,19 @@ backends:
 #    response: { format: json, pointer: /response }
 #    fallback: [claude]
 `
+
+// Presets are ready-made backends offered when adding one in the dashboard
+// (the same ones Example shows).
+var Presets = map[string]ExecSpec{
+	"opencode": {Command: "opencode", Args: []string{"run", "--model", "{model}", "{prompt}"}, EditArgs: []string{"--auto"},
+		Input: "argument", Model: "opencode-go/deepseek-v4-pro", Timeout: "30m"},
+	"cmd": {Command: "cmd", Args: []string{"-p", "--skip-onboarding", "--no-session", "--model", "{model}", "--effort", "{effort}"},
+		EditArgs: []string{"--accept-edits"}, Input: "stdin", Timeout: "30m"},
+	"codex": {Command: "codex", Args: []string{"exec", "--json", "--ephemeral", "-"},
+		Response: ResponseSpec{Format: "jsonl", Match: map[string]string{"/type": "item.completed", "/item/type": "agent_message"}, Pointer: "/item/text"}},
+	"gemini": {Command: "gemini", Args: []string{"--output-format", "json", "--model", "{model}"},
+		Response: ResponseSpec{Format: "json", Pointer: "/response"}, Fallback: []string{"claude"}},
+}
 
 // ClaudeModels and ClaudeEfforts are what the built-in claude backend offers
 // (full model ids are accepted too, they are just not listed).

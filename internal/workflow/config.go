@@ -35,8 +35,8 @@ type AgentSpec struct {
 
 // ReadGuard configures the PreToolUse hook that blocks unbounded reads of big files.
 type ReadGuard struct {
-	Enabled  bool `yaml:"enabled"`
-	MinLines int  `yaml:"min_lines"`
+	Enabled  bool `yaml:"enabled" json:"enabled"`
+	MinLines int  `yaml:"min_lines" json:"min_lines"`
 }
 
 // Config is a project's workflow configuration, stored by Store outside the repo.

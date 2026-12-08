@@ -275,7 +275,11 @@ and opens the dashboard.
   resize, and kill.
 - Settings (sidebar → Settings) edits every config file, validated before saving:
   General (dashboard on/off, port, bind), Prompts (every agent prompt, with restore
-  default), Projects (each project's workflow `config.yml`), Backends (`backends.yml`)
+  default), Projects (each project's workflow `config.yml`: checks after each turn,
+  approval, after-approval steps, never-automatic actions, commit prompt, read guard)
+  and Backends (`backends.yml`, shared or per project, from presets or blank: command,
+  arguments with placeholders, models, timeout, environment, answer parsing, fallback)
+  as forms, no YAML editing,
   and Telegram (allowed users and a write-only token). Prompts, projects and backends
   apply right away; the dashboard address and Telegram after a daemon restart.
 

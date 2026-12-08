@@ -253,7 +253,7 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
   steps: Agent[]; selected: string | null; onSelect: (id: string) => void; onSteps: () => void;
   onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
-  const backends = useBackends(plan.id);
+  const backends = useBackends({ plan: plan.id });
   const editable = s.status === "pending" && !plan.complete;
   const initial = (): StageEdit => ({
     executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",

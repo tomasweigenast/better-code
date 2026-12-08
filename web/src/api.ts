@@ -1,4 +1,4 @@
-import type { BackendInfo, FileSettings, GlobalSettings, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings } from "./types";
+import type { BackendInfo, BackendsSettings, ExecSpec, GlobalSettings, ProjectConfig, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings } from "./types";
 
 async function post(path: string, body?: unknown, raw = false): Promise<{ message?: string; id?: string }> {
   const res = await fetch(path, {
@@ -35,16 +35,18 @@ export const settings = {
   savePrompt: (key: string, text: string) => write("PUT", `/api/settings/prompts/${encodeURIComponent(key)}`, { text }),
   resetPrompt: (key: string) => write("DELETE", `/api/settings/prompts/${encodeURIComponent(key)}`),
   projects: () => get<{ projects: ProjectSettings[] }>("/api/settings/projects"),
-  saveProject: (root: string, yaml: string) => write("PUT", "/api/settings/projects", { root, yaml }),
-  backends: () => get<FileSettings>("/api/settings/backends"),
-  saveBackends: (yaml: string) => write("PUT", "/api/settings/backends", { yaml }),
+  saveProject: (root: string, config: ProjectConfig) => write("PUT", "/api/settings/projects", { root, config }),
+  resetProject: (root: string) => write("DELETE", `/api/settings/projects?root=${encodeURIComponent(root)}`),
+  backends: (scope: string) => get<BackendsSettings>(`/api/settings/backends?scope=${encodeURIComponent(scope)}`),
+  saveBackends: (scope: string, backends: Record<string, ExecSpec>) => write("PUT", "/api/settings/backends", { scope, backends }),
   telegram: () => get<TelegramSettings>("/api/settings/telegram"),
   saveTelegram: (users: number[], token: string) => write("PUT", "/api/settings/telegram", { users, token }),
 };
 
 export const api = {
-  backends: (plan: string) =>
-    get<{ backends: BackendInfo[] }>(`/api/backends?plan=${encodeURIComponent(plan)}`).then((r) => r.backends),
+  backends: (q: { plan?: string; project?: string }) =>
+    get<{ backends: BackendInfo[] }>(`/api/backends?plan=${encodeURIComponent(q.plan ?? "")}&project=${encodeURIComponent(q.project ?? "")}`)
+      .then((r) => r.backends),
   snapshot: async (): Promise<Snapshot> => {
     const res = await fetch("/api/snapshot");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

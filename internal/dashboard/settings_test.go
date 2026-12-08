@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 )
 
@@ -14,15 +15,16 @@ import (
 type fakeSettings struct {
 	global   globalcfg.Config
 	prompts  map[string]string
-	project  map[string]string
-	backends string
+	project  map[string]ProjectConfig
+	backends map[string]map[string]agent.ExecSpec
 	tgUsers  []int64
 	tgToken  string
 }
 
 func (f *fake) settings() *fakeSettings {
 	if f.cfg == nil {
-		f.cfg = &fakeSettings{global: globalcfg.Default(), prompts: map[string]string{}, project: map[string]string{"/repo": "on_done: ask\n"}}
+		f.cfg = &fakeSettings{global: globalcfg.Default(), prompts: map[string]string{}, project: map[string]ProjectConfig{"/repo": {OnDone: "ask"}},
+			backends: map[string]map[string]agent.ExecSpec{}}
 	}
 	return f.cfg
 }
@@ -54,22 +56,38 @@ func (f *fake) SavePrompt(key, text string) error {
 func (f *fake) ResetPrompt(key string) error { delete(f.settings().prompts, key); return nil }
 func (f *fake) ProjectSettings() ([]ProjectSettings, error) {
 	var out []ProjectSettings
-	for root, y := range f.settings().project {
-		out = append(out, ProjectSettings{Root: root, Name: "repo", YAML: y, Stored: true})
+	for root, c := range f.settings().project {
+		out = append(out, ProjectSettings{Root: root, Name: "repo", Config: c, Stored: true})
 	}
 	return out, nil
 }
-func (f *fake) SaveProjectSettings(root, y string) error {
-	if strings.Contains(y, "bogus") {
-		return errors.New("config: field bogus not found")
+func (f *fake) SaveProjectSettings(root string, c ProjectConfig) error {
+	if c.OnDone != "ask" && c.OnDone != "auto" {
+		return errors.New("on_done: bogus")
 	}
-	f.settings().project[root] = y
+	f.settings().project[root] = c
 	return nil
 }
-func (f *fake) BackendSettings() (FileSettings, error) {
-	return FileSettings{Path: "/home/backends.yml", YAML: f.settings().backends}, nil
+func (f *fake) ResetProjectSettings(root string) error {
+	delete(f.settings().project, root)
+	return nil
 }
-func (f *fake) SaveBackendSettings(y string) error { f.settings().backends = y; return nil }
+func (f *fake) BackendSettings(scope string) (BackendsSettings, error) {
+	var list []BackendEntry
+	for n, s := range f.settings().backends[scope] {
+		list = append(list, BackendEntry{Name: n, Spec: s})
+	}
+	return BackendsSettings{Scope: scope, Path: "/home/backends.yml", Backends: list}, nil
+}
+func (f *fake) SaveBackendSettings(scope string, specs map[string]agent.ExecSpec) error {
+	for n, s := range specs {
+		if err := s.Validate(n); err != nil {
+			return err
+		}
+	}
+	f.settings().backends[scope] = specs
+	return nil
+}
 func (f *fake) TelegramSettings() (TelegramSettings, error) {
 	s := f.settings()
 	return TelegramSettings{Users: s.tgUsers, TokenSet: s.tgToken != ""}, nil
@@ -130,16 +148,27 @@ func TestSettingsAPI(t *testing.T) {
 		t.Fatal("reset failed")
 	}
 	// Projects.
-	if resp, _ := do(t, "PUT", ts.URL+"/api/settings/projects", `{"root":"/repo","yaml":"bogus: 1"}`, true); resp.StatusCode != 400 {
+	if resp, _ := do(t, "PUT", ts.URL+"/api/settings/projects", `{"root":"/repo","config":{"on_done":"bogus"}}`, true); resp.StatusCode != 400 {
 		t.Fatal("invalid project config accepted")
 	}
-	do(t, "PUT", ts.URL+"/api/settings/projects", `{"root":"/repo","yaml":"on_done: auto\n"}`, true)
-	if f.cfg.project["/repo"] != "on_done: auto\n" {
-		t.Fatal(f.cfg.project)
+	do(t, "PUT", ts.URL+"/api/settings/projects", `{"root":"/repo","config":{"on_done":"auto","steps":[[{"name":"review","role":"review","model":"opus"}]]}}`, true)
+	if c := f.cfg.project["/repo"]; c.OnDone != "auto" || c.Steps[0][0].Model != "opus" {
+		t.Fatalf("%+v", c)
 	}
-	// Backends.
-	do(t, "PUT", ts.URL+"/api/settings/backends", `{"yaml":"backends: {}\n"}`, true)
-	if _, m := do(t, "GET", ts.URL+"/api/settings/backends", "", false); m["yaml"] != "backends: {}\n" {
+	if _, m := do(t, "GET", ts.URL+"/api/settings/projects", "", false); m["projects"].([]any)[0].(map[string]any)["config"].(map[string]any)["on_done"] != "auto" {
+		t.Fatal(m)
+	}
+	do(t, "DELETE", ts.URL+"/api/settings/projects?root=/repo", "", true)
+	if _, ok := f.cfg.project["/repo"]; ok {
+		t.Fatal("reset failed")
+	}
+	// Backends, per scope.
+	if resp, _ := do(t, "PUT", ts.URL+"/api/settings/backends", `{"backends":{"x":{"command":""}}}`, true); resp.StatusCode != 400 {
+		t.Fatal("backend without command accepted")
+	}
+	do(t, "PUT", ts.URL+"/api/settings/backends", `{"scope":"/repo","backends":{"oc":{"command":"opencode","args":["run","{prompt}"],"input":"argument"}}}`, true)
+	_, m := do(t, "GET", ts.URL+"/api/settings/backends?scope=/repo", "", false)
+	if b := m["backends"].([]any)[0].(map[string]any); b["name"] != "oc" || b["spec"].(map[string]any)["input"] != "argument" {
 		t.Fatal(m)
 	}
 	// Telegram: the token is write-only.

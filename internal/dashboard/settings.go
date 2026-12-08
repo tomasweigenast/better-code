@@ -3,7 +3,9 @@ package dashboard
 import (
 	"net/http"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 // PromptSetting is one configurable prompt with its effective value.
@@ -16,20 +18,47 @@ type PromptSetting struct {
 	Custom      bool     `json:"custom"` // overridden in prompts.yml
 }
 
-// ProjectSettings is a project's workflow config as YAML.
+// ProjectConfig is the part of a project's workflow config the dashboard
+// edits. Steps always holds the effective steps (legacy pipeline + checks
+// are converted).
+type ProjectConfig struct {
+	Steps           []workflow.Group   `json:"steps"`
+	OnDone          string             `json:"on_done"`
+	AfterApproval   []string           `json:"after_approval"`
+	Hold            []string           `json:"hold"`
+	MaxReviewRounds int                `json:"max_review_rounds"`
+	CommitPrompt    string             `json:"commit_prompt"`
+	ReadGuard       workflow.ReadGuard `json:"read_guard"`
+}
+
+// ProjectSettings is a project's workflow config.
 type ProjectSettings struct {
-	Root string `json:"root"`
-	Name string `json:"name"`
-	Path string `json:"path"`
-	YAML string `json:"yaml"`
+	Root     string        `json:"root"`
+	Name     string        `json:"name"`
+	Path     string        `json:"path"`
+	Config   ProjectConfig `json:"config"`
+	Defaults ProjectConfig `json:"defaults"`
 	// Stored is false when the project has no config file yet (defaults shown).
 	Stored bool `json:"stored"`
 }
 
-// FileSettings is a YAML file edited as text.
-type FileSettings struct {
-	Path string `json:"path"`
-	YAML string `json:"yaml"`
+// BackendEntry is one configured CLI backend.
+type BackendEntry struct {
+	Name string         `json:"name"`
+	Spec agent.ExecSpec `json:"spec"`
+	// Installed reports whether Command is found in the daemon's PATH.
+	Installed bool `json:"installed"`
+}
+
+// BackendsSettings is the backends file of a scope: global ("") or a project root.
+type BackendsSettings struct {
+	Scope    string         `json:"scope"`
+	Path     string         `json:"path"`
+	Exists   bool           `json:"exists"`
+	Backends []BackendEntry `json:"backends"`
+	// Inherited are the global backends a project scope sees (and may override).
+	Inherited []BackendEntry `json:"inherited"`
+	Presets   []BackendEntry `json:"presets"`
 }
 
 // TelegramSettings never carries the token, only whether one is set.
@@ -49,9 +78,12 @@ type Settings interface {
 	SavePrompt(key, text string) error
 	ResetPrompt(key string) error
 	ProjectSettings() ([]ProjectSettings, error)
-	SaveProjectSettings(root, yaml string) error
-	BackendSettings() (FileSettings, error)
-	SaveBackendSettings(yaml string) error
+	SaveProjectSettings(root string, cfg ProjectConfig) error
+	// ResetProjectSettings deletes the project's config (back to defaults).
+	ResetProjectSettings(root string) error
+	BackendSettings(scope string) (BackendsSettings, error)
+	// SaveBackendSettings replaces every backend of the scope.
+	SaveBackendSettings(scope string, specs map[string]agent.ExecSpec) error
 	TelegramSettings() (TelegramSettings, error)
 	// SaveTelegramSettings stores users; an empty token keeps the current one.
 	SaveTelegramSettings(users []int64, token string) error
@@ -101,17 +133,20 @@ func (s *Server) settingsRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /api/settings/projects", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Root string `json:"root"`
-			YAML string `json:"yaml"`
+			Root   string        `json:"root"`
+			Config ProjectConfig `json:"config"`
 		}
 		if err := decode(r, &req); err != nil {
 			httpError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		save(w, s.b.SaveProjectSettings(req.Root, req.YAML))
+		save(w, s.b.SaveProjectSettings(req.Root, req.Config))
+	})
+	mux.HandleFunc("DELETE /api/settings/projects", func(w http.ResponseWriter, r *http.Request) {
+		save(w, s.b.ResetProjectSettings(r.URL.Query().Get("root")))
 	})
 	mux.HandleFunc("GET /api/settings/backends", func(w http.ResponseWriter, r *http.Request) {
-		f, err := s.b.BackendSettings()
+		f, err := s.b.BackendSettings(r.URL.Query().Get("scope"))
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -120,13 +155,14 @@ func (s *Server) settingsRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /api/settings/backends", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			YAML string `json:"yaml"`
+			Scope    string                    `json:"scope"`
+			Backends map[string]agent.ExecSpec `json:"backends"`
 		}
 		if err := decode(r, &req); err != nil {
 			httpError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		save(w, s.b.SaveBackendSettings(req.YAML))
+		save(w, s.b.SaveBackendSettings(req.Scope, req.Backends))
 	})
 	mux.HandleFunc("GET /api/settings/telegram", func(w http.ResponseWriter, r *http.Request) {
 		t, err := s.b.TelegramSettings()

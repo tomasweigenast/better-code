@@ -7,15 +7,17 @@ const CLAUDE: BackendInfo = {
 };
 const OTHER = "\u0000other";
 
-// useBackends loads the backends available to a plan's project. Until it
-// arrives (or if it fails) only the built-in claude backend is offered.
-export function useBackends(planId: string): BackendInfo[] {
+// useBackends loads the backends available to a plan's project (or a
+// project). Until it arrives (or if it fails) only the built-in claude
+// backend is offered.
+export function useBackends(q: { plan?: string; project?: string }): BackendInfo[] {
   const [list, setList] = useState<BackendInfo[]>([CLAUDE]);
   useEffect(() => {
     let live = true;
-    api.backends(planId).then((b) => live && b.length && setList(b)).catch(() => {});
+    api.backends(q).then((b) => live && b.length && setList(b)).catch(() => {});
     return () => { live = false; };
-  }, [planId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.plan, q.project]);
   return list;
 }
 

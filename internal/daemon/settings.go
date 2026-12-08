@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -53,6 +54,23 @@ func (d *Daemon) SavePrompt(key, text string) error { return prompts.Set(key, te
 // ResetPrompt restores a prompt's default.
 func (d *Daemon) ResetPrompt(key string) error { return prompts.Reset(key) }
 
+// projectConfig is the dashboard view of a workflow config.
+func projectConfig(cfg workflow.Config) dashboard.ProjectConfig {
+	steps := cfg.Groups()
+	if steps == nil {
+		steps = []workflow.Group{}
+	}
+	nz := func(v []string) []string {
+		if v == nil {
+			return []string{}
+		}
+		return v
+	}
+	return dashboard.ProjectConfig{Steps: steps, OnDone: cfg.OnDone, AfterApproval: nz(cfg.AfterApproval),
+		Hold: nz(cfg.Hold), MaxReviewRounds: cfg.Limits.MaxReviewRounds, CommitPrompt: cfg.CommitPrompt,
+		ReadGuard: cfg.ReadGuard}
+}
+
 // ProjectSettings returns the workflow config of every known project: the
 // configured ones plus the roots of current sessions and plans.
 func (d *Daemon) ProjectSettings() ([]dashboard.ProjectSettings, error) {
@@ -71,63 +89,163 @@ func (d *Daemon) ProjectSettings() ([]dashboard.ProjectSettings, error) {
 		}
 	}
 	sort.Strings(roots)
+	defaults := projectConfig(workflow.Default())
 	out := make([]dashboard.ProjectSettings, 0, len(roots))
 	for _, root := range roots {
 		cfg, err := d.Store.Load(root)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", root, err)
 		}
-		var b bytes.Buffer
-		enc := yaml.NewEncoder(&b)
-		enc.SetIndent(2)
-		if err := enc.Encode(cfg); err != nil {
-			return nil, err
-		}
 		out = append(out, dashboard.ProjectSettings{Root: root, Name: filepath.Base(root),
-			Path: d.Store.ConfigPath(root), YAML: b.String(), Stored: d.Store.Exists(root)})
+			Path: d.Store.ConfigPath(root), Config: projectConfig(cfg), Defaults: defaults,
+			Stored: d.Store.Exists(root)})
 	}
 	return out, nil
 }
 
-// SaveProjectSettings validates and stores a project's workflow config.
-func (d *Daemon) SaveProjectSettings(root, text string) error {
+func checkRoot(root string) error {
 	if !filepath.IsAbs(root) {
 		return errors.New("project root must be an absolute path")
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return fmt.Errorf("project %s does not exist", root)
 	}
-	cfg, err := workflow.Parse([]byte(text))
+	return nil
+}
+
+// SaveProjectSettings validates and stores a project's workflow config. Steps
+// replace the legacy pipeline and checks; fields the dashboard does not edit
+// are kept.
+func (d *Daemon) SaveProjectSettings(root string, pc dashboard.ProjectConfig) error {
+	if err := checkRoot(root); err != nil {
+		return err
+	}
+	cfg, err := d.Store.Load(root)
 	if err != nil {
 		return err
+	}
+	cfg.Steps = workflow.Normalize(pc.Steps)
+	cfg.Pipeline = []string{}
+	cfg.Checks = nil
+	cfg.OnDone = pc.OnDone
+	cfg.AfterApproval = pc.AfterApproval
+	cfg.Hold = pc.Hold
+	cfg.Limits.MaxReviewRounds = pc.MaxReviewRounds
+	cfg.CommitPrompt = strings.TrimSpace(pc.CommitPrompt)
+	cfg.ReadGuard = pc.ReadGuard
+	if cfg.AfterApproval == nil {
+		cfg.AfterApproval = []string{}
+	}
+	if cfg.Hold == nil {
+		cfg.Hold = []string{}
 	}
 	return d.Store.Save(root, cfg)
 }
 
-func (d *Daemon) backendsPath() string { return filepath.Join(d.Store.Home, "backends.yml") }
-
-// BackendSettings returns the global backends.yml (the commented example when
-// it does not exist yet).
-func (d *Daemon) BackendSettings() (dashboard.FileSettings, error) {
-	p := d.backendsPath()
-	b, err := os.ReadFile(p)
-	if os.IsNotExist(err) {
-		return dashboard.FileSettings{Path: p, YAML: agent.Example}, nil
+// ResetProjectSettings deletes the project's config file.
+func (d *Daemon) ResetProjectSettings(root string) error {
+	if !filepath.IsAbs(root) {
+		return errors.New("project root must be an absolute path")
 	}
-	return dashboard.FileSettings{Path: p, YAML: string(b)}, err
+	if err := os.Remove(d.Store.ConfigPath(root)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
-// SaveBackendSettings validates and stores the global backends.yml.
-func (d *Daemon) SaveBackendSettings(text string) error {
-	p := d.backendsPath()
+func (d *Daemon) backendsPath(scope string) string {
+	if scope == "" {
+		return filepath.Join(d.Store.Home, "backends.yml")
+	}
+	return filepath.Join(d.Store.ProjectDir(scope), "backends.yml")
+}
+
+// backendsOnly reads the backends of a single file (none when missing).
+func backendsOnly(path string) (map[string]agent.ExecSpec, bool, error) {
+	_, statErr := os.Stat(path)
+	specs, err := agent.LoadFile(path)
+	return specs, statErr == nil, err
+}
+
+func entries(specs map[string]agent.ExecSpec) []dashboard.BackendEntry {
+	out := []dashboard.BackendEntry{}
+	for name, s := range specs {
+		_, err := exec.LookPath(s.Command)
+		out = append(out, dashboard.BackendEntry{Name: name, Spec: s, Installed: err == nil})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// BackendSettings returns the backends of a scope: "" is the global
+// backends.yml, a project root its override file.
+func (d *Daemon) BackendSettings(scope string) (dashboard.BackendsSettings, error) {
+	if scope != "" && !filepath.IsAbs(scope) {
+		return dashboard.BackendsSettings{}, errors.New("project root must be an absolute path")
+	}
+	p := d.backendsPath(scope)
+	specs, exists, err := backendsOnly(p)
+	if err != nil {
+		return dashboard.BackendsSettings{}, err
+	}
+	out := dashboard.BackendsSettings{Scope: scope, Path: p, Exists: exists, Backends: entries(specs),
+		Inherited: []dashboard.BackendEntry{}, Presets: entries(agent.Presets)}
+	if scope != "" {
+		global, _, err := backendsOnly(d.backendsPath(""))
+		if err != nil {
+			return out, err
+		}
+		out.Inherited = entries(global)
+	}
+	return out, nil
+}
+
+const backendsHeader = `# Backends for bc delegate / workflow checks / plan stages, managed by the
+# bc dashboard (Settings > Backends). "claude" (claude -p) is built in.
+# Placeholders in args: {model} {effort} {dir} {prompt}; an argument that
+# expands to "" is dropped together with the flag before it.
+`
+
+// SaveBackendSettings validates and replaces the backends of a scope.
+func (d *Daemon) SaveBackendSettings(scope string, specs map[string]agent.ExecSpec) error {
+	if scope != "" {
+		if err := checkRoot(scope); err != nil {
+			return err
+		}
+	}
+	for name, s := range specs {
+		if err := agent.ValidName(name); err != nil {
+			return err
+		}
+		if err := s.Validate(name); err != nil {
+			return err
+		}
+	}
+	if specs == nil {
+		specs = map[string]agent.ExecSpec{}
+	}
+	var b bytes.Buffer
+	b.WriteString(backendsHeader)
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(map[string]any{"backends": specs}); err != nil {
+		return err
+	}
+	p := d.backendsPath(scope)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(tmp, b.Bytes(), 0o600); err != nil {
 		return err
 	}
-	if _, err := agent.LoadRegistry(tmp); err != nil {
+	// Validate as the daemon will load it: a project's fallbacks may name
+	// global backends.
+	files := []string{tmp}
+	if scope != "" {
+		files = []string{d.backendsPath(""), tmp}
+	}
+	if _, err := agent.LoadRegistry(files...); err != nil {
 		_ = os.Remove(tmp)
 		return errors.New(strings.ReplaceAll(err.Error(), tmp, "backends.yml"))
 	}

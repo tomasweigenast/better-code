@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { settings } from "../api";
-import type { FileSettings, GlobalSettings, ProjectSettings, PromptSetting, TelegramSettings } from "../types";
+import type { GlobalSettings, PromptSetting, TelegramSettings } from "../types";
+import { Backends } from "./settings/Backends";
+import { StatusLine, useLoad, useSave } from "./settings/controls";
+import { Projects } from "./settings/Projects";
 
 export const SETTINGS_TABS = ["general", "prompts", "projects", "backends", "telegram"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -12,36 +15,6 @@ const TAB_LABEL: Record<SettingsTab, string> = {
   backends: "Backends",
   telegram: "Telegram",
 };
-
-type Status = { ok: boolean; text: string } | null;
-
-function errText(e: unknown) {
-  return e instanceof Error ? e.message : String(e);
-}
-
-// useSave runs a save, keeping its result message until the next edit.
-function useSave() {
-  const [status, setStatus] = useState<Status>(null);
-  const [busy, setBusy] = useState(false);
-  const run = async (f: () => Promise<void>, done = "Saved") => {
-    setBusy(true);
-    setStatus(null);
-    try {
-      await f();
-      setStatus({ ok: true, text: done });
-    } catch (e) {
-      setStatus({ ok: false, text: errText(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { status, setStatus, busy, run };
-}
-
-function StatusLine({ status }: { status: Status }) {
-  if (!status) return null;
-  return <p className={status.ok ? "save-ok" : "error"} role="status">{status.text}</p>;
-}
 
 export function Settings({ tab, onTab }: { tab: SettingsTab; onTab: (t: SettingsTab) => void }) {
   return (
@@ -66,17 +39,6 @@ export function Settings({ tab, onTab }: { tab: SettingsTab; onTab: (t: Settings
       {tab === "telegram" && <Telegram />}
     </div>
   );
-}
-
-function useLoad<T>(load: () => Promise<T>, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const reload = () => load().then(setData, (e) => setError(errText(e)));
-  useEffect(() => {
-    reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return { data, error, reload };
 }
 
 function General() {
@@ -183,63 +145,6 @@ function Prompts() {
         <p className="muted small">Saved to <code>{data.path}</code>. Running agents pick it up on their next prompt.</p>
       </section>
     </div>
-  );
-}
-
-function YamlEditor({ file, onSave, children }: { file: FileSettings; onSave: (yaml: string) => Promise<void>; children?: ReactNode }) {
-  const [text, setText] = useState(file.yaml);
-  const save = useSave();
-  useEffect(() => setText(file.yaml), [file.yaml, file.path]);
-  return (
-    <section className="set-card">
-      {children}
-      <textarea className="code" value={text} spellCheck={false} rows={20}
-        onChange={(e) => { setText(e.target.value); save.setStatus(null); }} aria-label={`Contents of ${file.path}`} />
-      <div className="set-actions">
-        <button className="btn primary" disabled={text === file.yaml || save.busy} onClick={() => save.run(() => onSave(text))}>Save</button>
-        {text !== file.yaml && <button className="btn ghost" onClick={() => setText(file.yaml)}>Discard changes</button>}
-        <StatusLine status={save.status} />
-      </div>
-    </section>
-  );
-}
-
-function Projects() {
-  const { data, error, reload } = useLoad(settings.projects);
-  const [root, setRoot] = useState<string | null>(null);
-  const list = data?.projects ?? [];
-  const cur: ProjectSettings | undefined = list.find((p) => p.root === root) ?? list[0];
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  if (!cur) return <p className="muted">No projects yet. A project shows up here after its first <code>bc run</code> or <code>bc config</code>.</p>;
-  return (
-    <YamlEditor file={{ path: cur.path, yaml: cur.yaml }} onSave={async (y) => { await settings.saveProject(cur.root, y); await reload(); }}>
-      <div className="set-row">
-        <label className="field grow">
-          <span>Project</span>
-          <select value={cur.root} onChange={(e) => setRoot(e.target.value)}>
-            {list.map((p) => <option key={p.root} value={p.root}>{p.name} ({p.root})</option>)}
-          </select>
-        </label>
-      </div>
-      <p className="muted">
-        Workflow config: pipeline, approval, commit prompt, checks and read guard. {cur.stored
-          ? <>Stored in <code>{cur.path}</code>.</>
-          : "Not saved yet: these are the defaults. Saving creates the file."}
-      </p>
-    </YamlEditor>
-  );
-}
-
-function Backends() {
-  const { data, error, reload } = useLoad(settings.backends);
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  return (
-    <YamlEditor file={data} onSave={async (y) => { await settings.saveBackends(y); await reload(); }}>
-      <h2>Delegate backends</h2>
-      <p className="muted">CLI backends for <code>bc delegate</code>, workflow checks and headless plan stages. Stored in <code>{data.path}</code>.</p>
-    </YamlEditor>
   );
 }
 

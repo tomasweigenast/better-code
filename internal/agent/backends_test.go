@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestExecArgs(t *testing.T) {
@@ -159,5 +162,31 @@ func TestRegistryInfos(t *testing.T) {
 	}
 	if got[2].Models == nil || got[2].Efforts == nil || len(got[2].Models) != 0 || len(got[2].Efforts) != 0 {
 		t.Fatalf("plain: %+v", got[2])
+	}
+}
+
+func TestPresetsMatchExample(t *testing.T) {
+	var f backendsFile
+	if err := yaml.Unmarshal([]byte(Example), &f); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range f.Backends {
+		if !reflect.DeepEqual(Presets[name], s) {
+			t.Errorf("preset %s = %+v, Example has %+v", name, Presets[name], s)
+		}
+	}
+	for name, s := range Presets {
+		if err := s.Validate(name); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := ValidName("claude"); err == nil {
+		t.Error("claude accepted")
+	}
+	if err := ValidName("Bad Name"); err == nil {
+		t.Error("bad name accepted")
+	}
+	if err := ValidName("my-cli_2"); err != nil {
+		t.Error(err)
 	}
 }
