@@ -24,8 +24,8 @@ type StepSlot = { key: string; name: string; runs: Agent[]; ghost: boolean };
 
 // stepSlots groups a stage's step runs by step name (latest run last), in the
 // order they ran; before any run, the planned steps are ghosts.
-function stepSlots(runs: Agent[], planned: string[]): StepSlot[] {
-  if (!runs.length) return planned.map((n) => ({ key: `ghost-${n}`, name: n, runs: [], ghost: true }));
+function stepSlots(stage: string, runs: Agent[], planned: string[]): StepSlot[] {
+  if (!runs.length) return planned.map((n, i) => ({ key: `ghost-${stage}-${i}-${n}`, name: n, runs: [], ghost: true }));
   const by = new Map<string, Agent[]>();
   for (const a of runs) {
     const n = a.role ?? "step";
@@ -183,7 +183,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
             </defs>
             {hasSteps && plan.stages.flatMap((s) => {
               const p = pos[s.id];
-              const slots = stepSlots(stepsOf(s), planned(s)).slice(-STEPS_SHOWN);
+              const slots = stepSlots(s.id, stepsOf(s), planned(s)).slice(-STEPS_SHOWN);
               return slots.map((sl, i) => {
                 const cx = stepX(p.x, i, slots.length) + STEP_W / 2;
                 const top = p.y + NODE_H, bottom = p.y + NODE_H + STEP_TOP;
@@ -278,7 +278,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
           })}
           {hasSteps && plan.stages.flatMap((s) => {
             const p = pos[s.id];
-            const all = stepSlots(stepsOf(s), planned(s));
+            const all = stepSlots(s.id, stepsOf(s), planned(s));
             const slots = all.slice(-STEPS_SHOWN);
             const hidden = all.length - slots.length;
             // Each step: an arrow from the stage to it and one back (its

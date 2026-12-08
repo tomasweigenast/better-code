@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type MouseEvent as RMouseEvent, type MutableRefObject, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as RMouseEvent, type MutableRefObject, type PointerEvent as RPointerEvent } from "react";
 
 export type Pt = { x: number; y: number };
 
@@ -147,11 +147,24 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
     const ro = new ResizeObserver(() => {
       if (first) { first = false; return; }
       const h = el.offsetHeight;
+      if (viewRef.current.h === undefined && h === autoH.current) return; // our own sizing
       if (h !== viewRef.current.h) update({ ...viewRef.current, h });
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, [update]);
+
+  // Until the user resizes it, fill the height left below the canvas top.
+  const [avail, setAvail] = useState(0);
+  const autoH = useRef(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const calc = () => setAvail(Math.max(180, Math.round(window.innerHeight - el.getBoundingClientRect().top - 16)));
+    calc();
+    window.addEventListener("resize", calc);
+    return () => window.removeEventListener("resize", calc);
+  }, []);
 
   const [panning, setPanning] = useState(false);
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
@@ -185,10 +198,11 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
   };
 
   const g = 20 * view.k;
+  autoH.current = avail || Math.min(MAX_H, Math.max(180, fullH + 8));
   return (
     <div ref={ref} className={`canvas ${panning ? "panning" : ""}`} onPointerDown={onPointerDown}
       style={{
-        height: view.h ?? Math.min(MAX_H, Math.max(180, fullH + 8)),
+        height: view.h ?? autoH.current,
         backgroundSize: `${g}px ${g}px`,
         backgroundPosition: `${view.x}px ${view.y}px`,
       }}>
