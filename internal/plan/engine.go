@@ -947,6 +947,9 @@ type StageEdit struct {
 	Steps *[]workflow.Group `json:"steps,omitempty"`
 	// MaxParallel is a plan setting (stage ""): stages running at once.
 	MaxParallel *int `json:"max_parallel,omitempty"`
+	// Prompt replaces a stage's prompt (prompt_file is dropped: it was
+	// already inlined when the plan was loaded).
+	Prompt *string `json:"prompt,omitempty"`
 }
 
 func (ed StageEdit) apply(o *Opts) {
@@ -1042,9 +1045,15 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 		}
 		p.MaxParallel = *ed.MaxParallel
 	}
+	if ed.Prompt != nil && stage == "" {
+		return fmt.Errorf("prompt is a stage setting, not a plan one")
+	}
 	for i := range p.Stages {
 		if stage != "" && p.Stages[i].ID == stage {
 			ed.apply(&p.Stages[i].Opts)
+			if ed.Prompt != nil {
+				p.Stages[i].Prompt, p.Stages[i].PromptFile = strings.TrimSpace(*ed.Prompt), ""
+			}
 			found = true
 		}
 	}

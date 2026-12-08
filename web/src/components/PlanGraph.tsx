@@ -343,7 +343,7 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
   const editable = s.status === "pending" && !plan.complete;
   const initial = (): StageEdit => ({
     executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
-    permission_mode: s.permission_mode ?? "",
+    permission_mode: s.permission_mode ?? "", prompt: s.prompt ?? "",
   });
   const [ed, setEd] = useState<StageEdit>(initial);
   const key = JSON.stringify(initial());
@@ -420,8 +420,12 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
         <p className="muted small">Only stages that have not started can be changed.</p>
       )}
 
-      {s.prompt && (
-        <details className="stage-prompt" open={editable}>
+      {editable ? (
+        <label className="stage-prompt">{checkpoint ? "What the checks are asked" : "Prompt"}
+          <textarea rows={10} value={ed.prompt ?? ""} onChange={(e) => set("prompt", e.target.value)} />
+        </label>
+      ) : s.prompt && (
+        <details className="stage-prompt">
           <summary>{checkpoint ? "What the checks are asked" : "Prompt"}</summary>
           <pre>{s.prompt}</pre>
         </details>

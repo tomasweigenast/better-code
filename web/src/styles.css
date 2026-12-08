@@ -175,7 +175,7 @@ p { margin: 0; }
   background-color: color-mix(in srgb, var(--raise) 35%, transparent);
   background-image: radial-gradient(circle, color-mix(in srgb, var(--faint) 45%, transparent) 1px, transparent 1.2px); }
 .canvas.panning { cursor: grabbing; }
-.canvas-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.canvas-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .canvas-tools { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--raise); cursor: default; }
 .canvas-zoom { font-size: 11px; color: var(--muted); min-width: 38px; text-align: center; }
 .graph { position: relative; }
@@ -350,12 +350,12 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .clear-row { margin: 4px 0 12px; }
 
 /* ---------- stage panel ---------- */
-.stage-panel { margin-top: 16px; border-top: 1px solid var(--line-soft); padding-top: 14px; display: grid; gap: 12px; }
+.stage-panel { margin-top: 16px; border-top: 1px solid var(--line-soft); padding-top: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 /* The open stage or steps panel sits beside the graph; it floats over the
    canvas when the plan card is too narrow for two columns. */
 .plan-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; position: relative; }
 .plan-body.has-side { grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); align-items: start; }
-.plan-side { position: sticky; top: 12px; max-height: calc(100vh - 32px); overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 14px 16px; min-width: 0; }
+.plan-side { position: sticky; top: 12px; max-height: calc(100vh - 32px); overflow-y: auto; overflow-x: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 14px 16px; min-width: 0; }
 .plan-side .stage-panel { margin-top: 0; border-top: 0; padding-top: 0; }
 .settings-sub { font-size: 13px; font-weight: 600; color: var(--muted); margin-top: 4px; }
 .btn.selected { border-color: var(--wait); }
@@ -370,7 +370,9 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .stage-panel-head .muted { font-size: 13px; }
 .stage-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
 .stage-steps .step.selected { border-color: var(--wait); }
-.stage-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; align-items: end; }
+.stage-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); gap: 10px 14px; align-items: end; min-width: 0; }
+.stage-opts > * { min-width: 0; }
+.stage-opts select, .stage-opts input { width: 100%; min-width: 0; }
 .stage-opts label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .stage-opts input, .stage-opts select { font: inherit; font-size: 13.5px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
 .stage-opts input:disabled, .stage-opts select:disabled { opacity: .7; }
@@ -380,6 +382,8 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .stage-prompt > summary { cursor: pointer; font-size: 13px; color: var(--muted); width: fit-content; }
 .stage-prompt > summary:hover { color: var(--text); }
 .stage-prompt pre { margin-top: 8px; max-height: 360px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
+label.stage-prompt { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+label.stage-prompt textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; resize: vertical; width: 100%; box-sizing: border-box; white-space: pre; overflow: auto; }
 .console-prompt { padding: 0 18px 10px; }
 
 /* ---------- question choices ---------- */

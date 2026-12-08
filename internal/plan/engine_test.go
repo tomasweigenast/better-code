@@ -555,6 +555,18 @@ func TestEngineEditAndDelete(t *testing.T) {
 	if st.Executor != ExecHeadless || st.Backend != "opencode" || st.Effort != "high" {
 		t.Fatalf("%+v", st.Opts)
 	}
+	np := "new prompt"
+	if err := e.EditStage(s.ID, "B", StageEdit{Prompt: &np}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = e.Get(s.ID)
+	if st, _ := got.Plan.Stage("B"); st.Prompt != np || st.Executor != ExecHeadless {
+		t.Fatalf("prompt edit: %+v", st)
+	}
+	empty := " "
+	if err := e.EditStage(s.ID, "B", StageEdit{Prompt: &empty}, nil); err == nil {
+		t.Fatal("an empty prompt must fail")
+	}
 	bad := "bogus"
 	if err := e.EditStage(s.ID, "B", StageEdit{Executor: &bad}, nil); err == nil {
 		t.Fatal("invalid edit must fail")

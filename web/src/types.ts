@@ -104,6 +104,7 @@ export interface StageEdit {
   checks?: string[];
   max_rounds?: number;
   max_parallel?: number;
+  prompt?: string;
 }
 
 export interface StageView {
