@@ -46,15 +46,17 @@ export function useNodeDrag(key: string, base: Record<string, Pt>) {
     const p0 = pos[id];
     moved.current = false;
     let last = over;
+    let raf = 0;
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - sx) / zoom.current, dy = (ev.clientY - sy) / zoom.current;
       if (!moved.current && Math.hypot(dx, dy) < 4) return;
       moved.current = true;
-      setDragging(id);
       last = { ...last, [id]: { x: Math.max(0, Math.round(p0.x + dx)), y: Math.max(0, Math.round(p0.y + dy)) } };
-      setOver(last);
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; setDragging(id); setOver(last); });
     };
     const up = () => {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      if (moved.current) setOver(last);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       setDragging(null);
@@ -100,13 +102,22 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
   const fullH = height + PAD * 2;
   const [view, setView] = useState<View>(() => load<View>(storageKey) ?? { x: 0, y: 0, k: 1 });
   const viewRef = useRef(view);
-  viewRef.current = view;
   if (zoom) zoom.current = view.k;
 
+  // Pointer and wheel events fire faster than frames: render at most once
+  // per frame and persist once the motion settles.
+  const raf = useRef(0);
+  const saveT = useRef(0);
+  const apply = useCallback((v: View) => {
+    viewRef.current = v;
+    if (!raf.current) raf.current = requestAnimationFrame(() => { raf.current = 0; setView(viewRef.current); });
+  }, []);
   const update = useCallback((v: View) => {
-    setView(v);
-    save(storageKey, v);
-  }, [storageKey]);
+    apply(v);
+    clearTimeout(saveT.current);
+    saveT.current = window.setTimeout(() => save(storageKey, viewRef.current), 250);
+  }, [apply, storageKey]);
+  useEffect(() => () => { cancelAnimationFrame(raf.current); clearTimeout(saveT.current); }, []);
 
   // Wheel needs a non-passive listener to stop the page from scrolling.
   useEffect(() => {
@@ -150,7 +161,7 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
     e.currentTarget.setPointerCapture(e.pointerId);
     setPanning(true);
     const el = e.currentTarget;
-    const move = (ev: PointerEvent) => setView({ ...v0, x: v0.x + ev.clientX - sx, y: v0.y + ev.clientY - sy });
+    const move = (ev: PointerEvent) => apply({ ...v0, x: v0.x + ev.clientX - sx, y: v0.y + ev.clientY - sy });
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
@@ -163,14 +174,14 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
 
   const zoomBy = (f: number) => {
     const el = ref.current!;
-    const cx = el.clientWidth / 2, cy = el.clientHeight / 2, v = view;
+    const cx = el.clientWidth / 2, cy = el.clientHeight / 2, v = viewRef.current;
     const k = clampK(v.k * f);
     update({ ...v, k, x: cx - ((cx - v.x) * k) / v.k, y: cy - ((cy - v.y) * k) / v.k });
   };
   const fit = () => {
     const el = ref.current!;
     const k = clampK(Math.min(1, el.clientWidth / (width + PAD * 2), el.clientHeight / fullH));
-    update({ ...view, k, x: (el.clientWidth - (width + PAD * 2) * k) / 2, y: (el.clientHeight - fullH * k) / 2 });
+    update({ ...viewRef.current, k, x: (el.clientWidth - (width + PAD * 2) * k) / 2, y: (el.clientHeight - fullH * k) / 2 });
   };
 
   const g = 20 * view.k;
