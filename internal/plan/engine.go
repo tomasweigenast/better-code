@@ -188,6 +188,9 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 func (e *Engine) handle(ev events.Event) {
+	if ev.Name == "Stop" {
+		e.MainStopped(ev.SessionID)
+	}
 	e.mu.Lock()
 	r := e.bySession[ev.SessionID]
 	e.mu.Unlock()
@@ -310,6 +313,13 @@ func (e *Engine) schedule(s *State) {
 	idle := len(ready) == 0 && s.Started && s.Idle() && !s.Complete()
 	if complete {
 		s.MergeSent = true
+		s.InitFinish()
+		switch {
+		case len(s.Plan.FinishSteps()) == 0:
+			_ = s.SetFinish(StepHandoff, StepSkipped, "el plan no tiene pasos finales")
+		case s.MainSession == "":
+			_ = s.SetFinish(StepHandoff, StepFailed, "no hay sesión principal")
+		}
 	}
 	summary := s.Summary()
 	_ = s.Save()
@@ -331,6 +341,10 @@ func (e *Engine) runStage(ctx context.Context, r *stageRun) {
 	if ctx.Err() != nil && err != nil {
 		err = errCancelled
 	}
+	e.mu.Lock()
+	project, branch, excl := s.Project, BranchName(s.ID, r.stage), stageExcludes(s, r.stage)
+	e.mu.Unlock()
+	commits := Commits(project, branch, excl...)
 	// Nobody is left to read an answer.
 	e.Questions.Cancel(func(q ask.Question) bool { return q.Plan == s.ID && q.Stage == r.stage })
 	e.mu.Lock()
@@ -344,6 +358,7 @@ func (e *Engine) runStage(ctx context.Context, r *stageRun) {
 	} else {
 		s.Finish(r.stage, err)
 	}
+	s.Stages[r.stage].Commits = commits
 	_ = s.Save()
 	e.mu.Unlock()
 	switch {
@@ -625,7 +640,10 @@ func (e *Engine) Config(s *State, st Stage) workflow.Config {
 	cfg.Pipeline = nil
 	cfg.Steps = append([]workflow.Group(nil), *st.Steps...)
 	cfg.OnDone = st.OnDone
-	cfg.AfterApproval = []string{"commit"}
+	cfg.AfterApproval = nil
+	if s.Plan.Has(FinishCommit) {
+		cfg.AfterApproval = []string{"commit"}
+	}
 	cfg.Hold = proj.Hold
 	cfg.Compact = proj.Compact
 	if st.Compact != nil {
@@ -691,6 +709,9 @@ wait:
 		return errCancelled
 	}
 	// Safety net: commit whatever Claude left uncommitted.
+	if !s.Plan.Has(FinishCommit) {
+		return nil
+	}
 	if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
 		return err
 	} else if ok {
@@ -844,21 +865,251 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// finish hands the merge to the main session.
-func (e *Engine) finish(s *State) {
-	var branches []string
-	for _, id := range s.Plan.MergeOrder() {
-		branches = append(branches, BranchName(s.ID, id))
+// stageExcludes are the refs whose commits are not a stage's own: the plan
+// base and its dependencies' branches.
+func stageExcludes(s *State, stage string) []string {
+	excl := []string{s.Base}
+	if st, ok := s.Plan.Stage(stage); ok {
+		for _, d := range st.DependsOn {
+			excl = append(excl, BranchName(s.ID, d))
+		}
 	}
-	prompt := prompts.Render("plan.merge", map[string]any{"Plan": s.ID, "Branches": "- " + strings.Join(branches, "\n- "),
-		"Instructions": s.Plan.Merge.Instructions})
-	if s.MainSession != "" {
-		if err := e.host.Send(s.MainSession, prompt, true); err == nil {
-			e.publish(s, "", "🏁 plan terminado: le pedí el merge a la sesión "+s.MainSession)
+	return excl
+}
+
+// handoffPrompt is what the main session is asked once every stage is done.
+func (e *Engine) handoffPrompt(s *State) string {
+	p := s.Plan
+	var branches, worktrees []string
+	if p.Has(FinishCommit) {
+		for _, id := range p.MergeOrder() {
+			branches = append(branches, BranchName(s.ID, id))
+		}
+	} else {
+		for _, id := range p.MergeOrder() {
+			worktrees = append(worktrees, e.worktree(s, id))
+		}
+	}
+	list := func(xs []string) string {
+		if len(xs) == 0 {
+			return ""
+		}
+		return "- " + strings.Join(xs, "\n- ")
+	}
+	base := p.Merge.PRBase
+	if base == "" {
+		base = firstNonEmpty(CurrentBranch(s.Project), "main")
+	}
+	return prompts.Render("plan.merge", map[string]any{"Plan": s.ID, "Branches": list(branches), "Worktrees": list(worktrees),
+		"Instructions": p.Merge.Instructions, "Merge": p.Has(FinishMerge), "Tests": p.Has(FinishTests), "Push": p.Has(FinishPush),
+		"PR": p.Has(FinishPR), "Clean": p.Has(FinishClean), "PRBranch": prBranch(s), "PRBase": base})
+}
+
+// prBranch is where the stages are merged when the plan opens a PR.
+func prBranch(s *State) string {
+	return firstNonEmpty(s.Plan.Merge.Branch, "plan/"+s.ID)
+}
+
+// finish hands the finish steps to the main session (schedule already
+// listed them).
+func (e *Engine) finish(s *State) {
+	e.mu.Lock()
+	main, status := s.MainSession, s.Step(StepHandoff).Status
+	e.mu.Unlock()
+	switch status {
+	case StepSkipped:
+		e.publish(s, "", "🏁 plan terminado")
+	case StepFailed:
+		e.publish(s, "", "🏁 etapas terminadas. No hay sesión principal (bc plan handoff "+s.ID+" --session <id>); o pedile esto a Claude:\n\n"+e.handoffPrompt(s))
+	default:
+		e.handoff(s, main)
+	}
+}
+
+// handoff sends the finish steps to session.
+func (e *Engine) handoff(s *State, session string) {
+	prompt := e.handoffPrompt(s)
+	if session != "" {
+		if err := e.host.Send(session, prompt, true); err == nil {
+			e.mu.Lock()
+			s.Handoff = session
+			_ = s.SetFinish(StepHandoff, StepDone, "")
+			for i := 1; i < len(s.Final); i++ {
+				if st := s.Final[i].Status; st == StepPending || st == StepFailed {
+					s.Final[i].Status, s.Final[i].Updated = StepSent, time.Now()
+				}
+			}
+			_ = s.Save()
+			e.mu.Unlock()
+			e.publish(s, "", "🏁 etapas terminadas: le pasé los pasos finales ("+strings.Join(e.pendingSteps(s), ", ")+") a la sesión "+session)
 			return
 		}
 	}
-	e.publish(s, "", "🏁 plan terminado. No hay sesión principal activa; pedile esto a Claude:\n\n"+prompt)
+	e.mu.Lock()
+	_ = s.SetFinish(StepHandoff, StepFailed, "no hay sesión principal activa")
+	_ = s.Save()
+	e.mu.Unlock()
+	e.publish(s, "", "🏁 etapas terminadas. No hay sesión principal activa (bc plan handoff "+s.ID+" --session <id>); o pedile esto a Claude:\n\n"+prompt)
+}
+
+func (e *Engine) pendingSteps(s *State) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for _, f := range s.Final {
+		if f.Name != StepHandoff && f.Status != StepDone && f.Status != StepSkipped {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+
+// Handoff (re)sends the finish steps of a plan whose stages are done, to
+// session or, when "", to the session that got them before (else the main
+// session).
+func (e *Engine) Handoff(planID, session string) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if !s.Complete() {
+		e.mu.Unlock()
+		return fmt.Errorf("plan %s still has stages to finish (%s)", planID, s.Summary())
+	}
+	if len(s.Final) == 0 {
+		s.InitFinish()
+	}
+	s.MergeSent = true
+	if session == "" {
+		session = firstNonEmpty(s.Handoff, s.MainSession)
+	}
+	e.mu.Unlock()
+	if session == "" {
+		return fmt.Errorf("plan %s has no main session: pass one", planID)
+	}
+	e.handoff(s, session)
+	e.mu.Lock()
+	failed := s.Step(StepHandoff).Status == StepFailed
+	e.mu.Unlock()
+	if failed {
+		return fmt.Errorf("could not send the finish steps to session %s", session)
+	}
+	return nil
+}
+
+// mergeTarget is the ref the stage branches must be in once merged.
+func mergeTarget(s *State) string {
+	if s.Plan.Has(FinishPR) && branchExists(s.Project, prBranch(s)) {
+		return prBranch(s)
+	}
+	return "HEAD"
+}
+
+// verifyMerge checks in git which stage branches are in the merge target and
+// returns the missing ones; ok is false when the plan has no merge step.
+// Call without e.mu.
+func (e *Engine) verifyMerge(s *State) (missing []string, ok bool) {
+	e.mu.Lock()
+	if s.Step(FinishMerge) == nil {
+		e.mu.Unlock()
+		return nil, false
+	}
+	project, order, planID := s.Project, s.Plan.MergeOrder(), s.ID
+	e.mu.Unlock()
+	target := mergeTarget(s)
+	merged := map[string]bool{}
+	for _, id := range order {
+		b := BranchName(planID, id)
+		merged[b] = IsAncestor(project, b, target)
+		if !merged[b] {
+			missing = append(missing, b)
+		}
+	}
+	e.mu.Lock()
+	if st := s.Step(FinishMerge); st != nil {
+		st.Merged = merged
+	}
+	e.mu.Unlock()
+	return missing, true
+}
+
+// Step records a finish step reported by the main session (or the user).
+// A merge reported done is checked in git first.
+func (e *Engine) Step(planID, name, status, note string) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	if name == FinishMerge && status == StepDone {
+		if missing, ok := e.verifyMerge(s); ok && len(missing) > 0 {
+			e.mu.Lock()
+			_ = s.SetFinish(name, StepFailed, "faltan: "+strings.Join(missing, ", "))
+			_ = s.Save()
+			e.mu.Unlock()
+			e.event(s, "", "")
+			return fmt.Errorf("merge is not done: %s not merged into %s", strings.Join(missing, ", "), mergeTarget(s))
+		}
+	}
+	e.mu.Lock()
+	err = s.SetFinish(name, status, note)
+	_ = s.Save()
+	finished := s.Finished()
+	e.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	e.publish(s, "", stepNotice(name, status, note))
+	if finished {
+		e.publish(s, "", "🏁 plan "+s.ID+" completo")
+	}
+	return nil
+}
+
+func stepNotice(name, status, note string) string {
+	icon := map[string]string{StepDone: "✅", StepFailed: "❌", StepSkipped: "⏭", StepSent: "📨", StepPending: "⏳"}[status]
+	text := fmt.Sprintf("%s paso final %s: %s", icon, name, status)
+	if note != "" {
+		text += " (" + note + ")"
+	}
+	return text
+}
+
+// MainStopped is called when a session ends its turn: if it got a plan's
+// finish steps, the merge is checked in git and marked done once every
+// stage branch is in.
+func (e *Engine) MainStopped(session string) {
+	if session == "" {
+		return
+	}
+	e.mu.Lock()
+	var plans []*State
+	for _, s := range e.plans {
+		if s.Handoff != session {
+			continue
+		}
+		if st := s.Step(FinishMerge); st != nil && st.Status != StepDone && st.Status != StepSkipped {
+			plans = append(plans, s)
+		}
+	}
+	e.mu.Unlock()
+	for _, s := range plans {
+		missing, ok := e.verifyMerge(s)
+		if !ok {
+			continue
+		}
+		e.mu.Lock()
+		if len(missing) == 0 {
+			_ = s.SetFinish(FinishMerge, StepDone, "")
+		}
+		_ = s.Save()
+		e.mu.Unlock()
+		if len(missing) == 0 {
+			e.publish(s, "", stepNotice(FinishMerge, StepDone, ""))
+		} else {
+			e.event(s, "", "")
+		}
+	}
 }
 
 // Approve / Reject a stage waiting for approval.
@@ -926,7 +1177,7 @@ func (e *Engine) Retry(planID, stage string) error {
 	e.mu.Lock()
 	err = s.Retry(stage)
 	if err == nil {
-		s.MergeSent = false
+		s.MergeSent, s.Final, s.Handoff = false, nil, ""
 	}
 	e.mu.Unlock()
 	if err != nil {
@@ -954,6 +1205,11 @@ type StageEdit struct {
 	Steps *[]workflow.Group `json:"steps,omitempty"`
 	// MaxParallel is a plan setting (stage ""): stages running at once.
 	MaxParallel *int `json:"max_parallel,omitempty"`
+	// Finish, MergeBranch and PRBase are plan settings (stage ""): the steps
+	// once every stage is done, and where a PR is merged and opened against.
+	Finish      *[]string `json:"finish,omitempty"`
+	MergeBranch *string   `json:"merge_branch,omitempty"`
+	PRBase      *string   `json:"pr_base,omitempty"`
 	// Prompt replaces a stage's prompt (prompt_file is dropped: it was
 	// already inlined when the plan was loaded).
 	Prompt *string `json:"prompt,omitempty"`
@@ -1044,7 +1300,7 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	b, _ := json.Marshal(s.Plan)
 	var p Plan
 	_ = json.Unmarshal(b, &p)
-	project := s.Project
+	project, handedOff := s.Project, s.MergeSent
 	e.mu.Unlock()
 	found := stage == ""
 	if found {
@@ -1061,6 +1317,24 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	}
 	if ed.Prompt != nil && stage == "" {
 		return fmt.Errorf("prompt is a stage setting, not a plan one")
+	}
+	if ed.Finish != nil || ed.MergeBranch != nil || ed.PRBase != nil {
+		if stage != "" {
+			return fmt.Errorf("finish steps are a plan setting, not a stage one")
+		}
+		if handedOff {
+			return fmt.Errorf("plan %s already handed off its finish steps", planID)
+		}
+		if ed.Finish != nil {
+			f := append([]string{}, (*ed.Finish)...)
+			p.Finish = &f
+		}
+		if ed.MergeBranch != nil {
+			p.Merge.Branch = strings.TrimSpace(*ed.MergeBranch)
+		}
+		if ed.PRBase != nil {
+			p.Merge.PRBase = strings.TrimSpace(*ed.PRBase)
+		}
 	}
 	for i := range p.Stages {
 		if stage != "" && p.Stages[i].ID == stage {
@@ -1180,13 +1454,22 @@ func (e *Engine) Clean(planID string) error {
 		}
 	}
 	_ = os.Remove(filepath.Join(e.store.ProjectDir(s.Project), "worktrees", s.ID))
+	err = errors.Join(errs...)
 	e.mu.Lock()
 	for _, st := range s.Stages {
 		st.Worktree = ""
 	}
+	cleaned := false
+	if st := s.Step(FinishClean); st != nil && err == nil && st.Status != StepDone {
+		_ = s.SetFinish(FinishClean, StepDone, "")
+		cleaned = true
+	}
 	_ = s.Save()
 	e.mu.Unlock()
-	return errors.Join(errs...)
+	if cleaned {
+		e.publish(s, "", stepNotice(FinishClean, StepDone, ""))
+	}
+	return err
 }
 
 // List describes every plan, newest first.
@@ -1204,8 +1487,10 @@ func (e *Engine) List() string {
 	for _, s := range ps {
 		state := "stopped"
 		switch {
-		case s.Complete():
+		case s.Finished() || (s.Complete() && len(s.Final) == 0):
 			state = "done"
+		case s.Complete():
+			state = "finishing"
 		case s.Started:
 			state = "running"
 		}
@@ -1239,6 +1524,9 @@ func (e *Engine) Status(planID string) (string, error) {
 	}
 	header := fmt.Sprintf("plan %s (%s) — %s\nbase %s · proyecto %s", s.ID, map[bool]string{true: "en curso", false: "detenido"}[s.Started],
 		s.Summary(), short(s.Base), s.Project)
+	final := s.Copy().Final
+	handoff := s.Handoff
+	steps := s.Plan.FinishSteps()
 	e.mu.Unlock()
 	var sb strings.Builder
 	sb.WriteString(header + "\n\n")
@@ -1265,12 +1553,36 @@ func (e *Engine) Status(planID string) (string, error) {
 			agentLabel(r.st), dash(strings.Join(*r.st.Checks, "+")), dash(r.ss.Session))
 	}
 	w.Flush()
+	if len(final) > 0 {
+		fmt.Fprintf(&sb, "\nPasos finales%s:\n", map[bool]string{true: " (sesión " + handoff + ")", false: ""}[handoff != ""])
+		for _, f := range final {
+			line := fmt.Sprintf("  %-8s %s", f.Name, f.Status)
+			if f.Note != "" {
+				line += " · " + f.Note
+			}
+			for _, b := range sortedKeys(f.Merged) {
+				line += fmt.Sprintf("\n    %s %s", map[bool]string{true: "✓", false: "·"}[f.Merged[b]], b)
+			}
+			sb.WriteString(line + "\n")
+		}
+	} else {
+		fmt.Fprintf(&sb, "\nPasos finales: %s\n", dash(strings.Join(steps, " → ")))
+	}
 	for _, r := range rows {
 		if r.ss.Question != "" {
 			fmt.Fprintf(&sb, "\n❓ %s: %s\n   bc plan answer %s %s <respuesta>\n", r.st.ID, r.ss.Question, s.ID, r.st.ID)
 		}
 	}
 	return strings.TrimRight(sb.String(), "\n"), nil
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func agentLabel(st Stage) string {
@@ -1348,13 +1660,7 @@ func (e *Engine) Snapshot() []State {
 	e.mu.Lock()
 	out := make([]State, 0, len(e.plans))
 	for _, s := range e.plans {
-		c := *s
-		c.Stages = make(map[string]*StageState, len(s.Stages))
-		for id, st := range s.Stages {
-			cp := *st
-			c.Stages[id] = &cp
-		}
-		out = append(out, c)
+		out = append(out, s.Copy())
 	}
 	e.mu.Unlock()
 	for _, s := range out {

@@ -146,6 +146,29 @@ func CommitFiles(dir, msg string, files []string) (bool, error) {
 	return err == nil, err
 }
 
+// Commits lists the commits of branch that are not in any of excl
+// ("short-sha subject", oldest first).
+func Commits(dir, branch string, excl ...string) []string {
+	args := []string{"log", "--reverse", "--format=%h %s", branch}
+	for _, x := range excl {
+		args = append(args, "^"+x)
+	}
+	out, err := git(dir, args...)
+	if err != nil || out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
+}
+
+// CurrentBranch is the branch checked out in dir ("" when detached).
+func CurrentBranch(dir string) string {
+	out, err := git(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 // IsAncestor reports whether a is an ancestor of b.
 func IsAncestor(dir, a, b string) bool {
 	_, err := git(dir, "merge-base", "--is-ancestor", a, b)

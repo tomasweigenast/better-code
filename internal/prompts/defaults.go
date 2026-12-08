@@ -118,13 +118,23 @@ func init() {
 			"(no hay cambios sin commitear) contra lo que se pidió en cada etapa."+
 			"{{if .Plan}}\n\nPlan: {{.Plan}}{{end}}"+
 			"{{if .Stages}}\n\nLo que se pidió en cada etapa integrada:\n\n{{.Stages}}{{end}}", "Stage", "Deps", "Base", "Plan", "Stages")
-	add("plan.merge", "Sent to the main session when every stage is done, to merge the branches.",
-		"El plan {{.Plan}} terminó: todas sus etapas pasaron. Mergeá en la branch actual, en este orden, las branches:\n\n{{.Branches}}\n\n"+
+	add("plan.merge", "Sent to the main session when every stage is done: the plan's finish steps (merge, tests, push, pr, clean), each reported back with bc plan step.",
+		"El plan {{.Plan}} terminó: todas sus etapas pasaron. Hacé estos pasos en orden y, al terminar cada uno, informalo con "+
+			"`bc plan step {{.Plan}} <paso> done` (`failed --note \"<motivo>\"` si no se pudo, `skipped` si no aplica).\n\n"+
+			"{{if .Merge}}Paso merge: {{if .PR}}creá la branch {{.PRBranch}} desde la actual (`git switch -c {{.PRBranch}}`) y mergeá en ella"+
+			"{{else}}mergeá en la branch actual{{end}}, en este orden, las branches:\n\n{{.Branches}}\n\n"+
 			"Usá `git merge --no-ff` una por una; si hay conflictos resolvelos respetando la intención de cada etapa. "+
-			"No asumas nada; si algo no está claro, preguntá antes de decidir. Al final corré "+
-			"los tests y el build. No hagas push ni tag. Cuando termines, avisame y borrá los worktrees con `bc plan clean {{.Plan}}`."+
+			"No asumas nada; si algo no está claro, preguntá antes de decidir. bc verifica en git que estén todas.\n\n"+
+			"{{else if .Branches}}Las etapas quedaron commiteadas en estas branches, sin mergear:\n\n{{.Branches}}\n\n"+
+			"{{else if .Worktrees}}Las etapas quedaron sin commitear en estos worktrees:\n\n{{.Worktrees}}\n\nRevisalos con el usuario.\n\n{{end}}"+
+			"{{if .Tests}}Paso tests: corré los tests y el build del proyecto y arreglá lo que falle.\n\n{{end}}"+
+			"{{if .Push}}Paso push: hacé push de {{if .PR}}{{.PRBranch}}{{else}}la branch actual{{end}} (`git push -u origin <branch>`).\n\n{{end}}"+
+			"{{if .PR}}Paso pr: abrí un pull request de {{.PRBranch}} contra {{.PRBase}} con `gh pr create`, con un título y una descripción "+
+			"que resuman el plan. Informá la URL: `bc plan step {{.Plan}} pr done --note <url>`.\n\n{{end}}"+
+			"{{if .Clean}}Paso clean: borrá los worktrees con `bc plan clean {{.Plan}}` (eso lo marca hecho).\n\n{{end}}"+
+			"{{if .Push}}No hagas tag.{{else}}No hagas push ni tag.{{end}} Cuando termines, avisame."+
 			"{{if .Instructions}}\n\n{{.Instructions}}{{end}}",
-		"Plan", "Branches", "Instructions")
+		"Plan", "Branches", "Worktrees", "Instructions", "Merge", "Tests", "Push", "PR", "Clean", "PRBranch", "PRBase")
 	add("plan.merge_conflict", "Brief of the agent that resolves a conflict while merging a stage's dependencies.",
 		"Estás preparando la etapa {{.Stage}} de un plan. Al mergear la branch {{.Branch}} en este directorio hubo conflictos en:\n\n{{.Files}}\n\n"+
 			"Resolvé los conflictos editando esos archivos: quitá los marcadores <<<<<<< ======= >>>>>>> y combiná ambos lados "+

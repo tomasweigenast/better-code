@@ -32,7 +32,11 @@ const planUsage = `usage:
   bc plan reject <plan> <stage> [feedback...]
   bc plan answer <plan> <stage> <text...>         answer a stage's pending question (merge conflicts)
   bc plan retry <plan> <stage>
-  bc plan logs <plan> <stage> [-f]                stage output (-f follows it live)`
+  bc plan logs <plan> <stage> [-f]                stage output (-f follows it live)
+  bc plan step <plan> <step> done|failed|skipped [--note text]
+                                                  report a finish step (merge, tests, push, pr, clean);
+                                                  merge done is checked in git; pr: --note <url>
+  bc plan handoff <plan> [--session id]           (re)send the finish steps to a session (default: main)`
 
 func planCmd(args []string) error {
 	if len(args) == 0 {
@@ -73,8 +77,51 @@ func planCmd(args []string) error {
 		return planOp(ipc.Request{Action: sub, ID: rest[0], Stage: rest[1], Text: strings.Join(rest[2:], " ")})
 	case "logs":
 		return planLogs(rest)
+	case "step":
+		req, err := planStepRequest(rest)
+		if err != nil {
+			return err
+		}
+		return planOp(req)
+	case "handoff":
+		fs := flag.NewFlagSet("handoff", flag.ContinueOnError)
+		session := fs.String("session", "", "session that gets the finish steps (default: the plan's main session)")
+		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+			return fmt.Errorf("usage: bc plan handoff <plan> [--session id]")
+		}
+		if err := fs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		return planOp(ipc.Request{Action: "handoff", ID: rest[0], Name: *session})
 	}
 	return fmt.Errorf("unknown plan command %q\n\n%s", sub, planUsage)
+}
+
+// StepReport is the payload of the plan "step" action.
+type StepReport struct {
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"`
+}
+
+// planStepRequest parses `bc plan step <plan> <step> <status> [--note text]`.
+func planStepRequest(args []string) (ipc.Request, error) {
+	usage := fmt.Errorf("usage: bc plan step <plan> <step> done|failed|skipped [--note text]")
+	if len(args) < 3 {
+		return ipc.Request{}, usage
+	}
+	fs := flag.NewFlagSet("step", flag.ContinueOnError)
+	note := fs.String("note", "", "summary, failure reason or PR url")
+	if err := fs.Parse(args[3:]); err != nil {
+		return ipc.Request{}, err
+	}
+	switch args[2] {
+	case plan.StepDone, plan.StepFailed, plan.StepSkipped:
+	default:
+		return ipc.Request{}, usage
+	}
+	note2 := strings.TrimSpace(strings.Join(append([]string{*note}, fs.Args()...), " "))
+	b, _ := json.Marshal(StepReport{Status: args[2], Note: note2})
+	return ipc.Request{Action: "step", ID: args[0], Stage: args[1], Payload: b}, nil
 }
 
 func planOp(req ipc.Request) error {

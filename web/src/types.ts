@@ -107,6 +107,10 @@ export interface StageEdit {
   prompt?: string;
   // threshold -1 clears it (the project's setting applies again)
   compact?: Compact;
+  // plan settings only: steps once every stage is done
+  finish?: string[];
+  merge_branch?: string;
+  pr_base?: string;
 }
 
 // Compact: send /compact when a session's turn ends and its steps start,
@@ -140,6 +144,19 @@ export interface StageView {
   max_rounds: number;
   compact?: Compact;
   live?: LiveSession;
+  // the stage branch's own commits ("sha subject")
+  commits?: string[];
+}
+
+// FinishStep is one step after every stage is done: handoff (sending the
+// rest to the main session), merge, tests, push, pr, clean.
+export interface FinishStep {
+  name: string;
+  status: "pending" | "sent" | "done" | "failed" | "skipped";
+  note?: string;
+  // merge: stage branch -> found in the main checkout by git
+  merged?: Record<string, boolean>;
+  updated?: string;
 }
 
 export interface PlanView {
@@ -157,6 +174,14 @@ export interface PlanView {
   cost?: number;
   max_parallel: number;
   defaults?: PlanDefaults;
+  // configured finish steps (commit, merge, tests, push, pr, clean)
+  finish_cfg: string[];
+  // their progress once the stages are done (handoff first)
+  finish: FinishStep[];
+  handoff?: string;
+  finished: boolean;
+  merge_branch?: string;
+  pr_base?: string;
 }
 
 // PlanDefaults are the plan-wide stage options as written in plan.yml.

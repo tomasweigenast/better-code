@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,5 +27,21 @@ func TestResolvePlanArg(t *testing.T) {
 	// paths are not ids
 	if got := resolvePlanArg(".plan/m9/plan.yml", project); got != ".plan/m9/plan.yml" {
 		t.Fatalf("got %s", got)
+	}
+}
+
+func TestPlanStepRequest(t *testing.T) {
+	req, err := planStepRequest([]string{"p1", "pr", "done", "--note", "https://x/pr/1"})
+	if err != nil || req.Action != "step" || req.ID != "p1" || req.Stage != "pr" {
+		t.Fatal(req, err)
+	}
+	var r StepReport
+	if err := json.Unmarshal(req.Payload, &r); err != nil || r.Status != "done" || r.Note != "https://x/pr/1" {
+		t.Fatal(r, err)
+	}
+	for _, bad := range [][]string{{"p1", "merge"}, {"p1", "merge", "ok"}} {
+		if _, err := planStepRequest(bad); err == nil {
+			t.Error(bad, "accepted")
+		}
 	}
 }

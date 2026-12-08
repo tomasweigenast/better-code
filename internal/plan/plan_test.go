@@ -99,6 +99,13 @@ func TestValidate(t *testing.T) {
 		"commit msg":  "name: x\nstages:\n- {id: a, prompt: p, commit: {files: [a.go]}}\n",
 		"commit abs":  "name: x\nstages:\n- {id: a, prompt: p, commit: {message: m, files: [/etc/x]}}\n",
 		"commit up":   "name: x\nstages:\n- {id: a, prompt: p, commit: {message: m, files: [../x]}}\n",
+		"finish step": "name: x\nfinish: [deploy]\nstages:\n- {id: a, prompt: p}\n",
+		"finish dup":  "name: x\nfinish: [merge, merge, commit]\nstages:\n- {id: a, prompt: p}\n",
+		"merge nocom": "name: x\nfinish: [merge]\nstages:\n- {id: a, prompt: p}\n",
+		"pr nomerge":  "name: x\nfinish: [commit, pr]\nstages:\n- {id: a, prompt: p}\n",
+		"push nomrg":  "name: x\nfinish: [commit, push]\nstages:\n- {id: a, prompt: p}\n",
+		"deps nocom":  "name: x\nfinish: [tests]\nstages:\n- {id: a, prompt: p}\n- {id: b, prompt: p, depends_on: [a]}\n",
+		"bad branch":  "name: x\nfinish: [commit, merge, pr]\nmerge: {branch: 'a b'}\nstages:\n- {id: a, prompt: p}\n",
 	}
 	for name, y := range bad {
 		p, err := Parse([]byte(y))
@@ -255,5 +262,61 @@ stages:
 	p.Defaults.Compact.Threshold = 120
 	if err := p.Validate(); err == nil {
 		t.Fatal("threshold 120 accepted")
+	}
+}
+
+func TestFinishSteps(t *testing.T) {
+	for y, want := range map[string]string{
+		"":                                "commit,merge,tests,clean",
+		"finish: []\n":                    "",
+		"finish: [pr, commit, merge]\n":   "commit,merge,push,pr",
+		"finish: [clean, tests]\n":        "tests,clean",
+		"finish: [commit, merge, push]\n": "commit,merge,push",
+	} {
+		p := mustParse(t, "name: x\n"+y+"stages:\n- {id: a, prompt: p}\n")
+		if err := p.Validate(); err != nil {
+			t.Fatal(y, err)
+		}
+		if got := strings.Join(p.FinishSteps(), ","); got != want {
+			t.Errorf("%q: got %s, want %s", y, got, want)
+		}
+	}
+}
+
+func TestFinishState(t *testing.T) {
+	s := newTestState(t, "name: x\nfinish: [commit, merge, pr]\nstages:\n- {id: a, prompt: p}\n")
+	if err := s.SetFinish("merge", StepDone, ""); err == nil {
+		t.Fatal("no finish steps yet")
+	}
+	s.Stages["a"].Status = Done
+	s.InitFinish()
+	var names []string
+	for _, f := range s.Final {
+		names = append(names, f.Name)
+	}
+	if strings.Join(names, ",") != "handoff,merge,push,pr" {
+		t.Fatal(names)
+	}
+	if err := s.SetFinish("tests", StepDone, ""); err == nil {
+		t.Fatal("tests is not a step of this plan")
+	}
+	if err := s.SetFinish("merge", "great", ""); err == nil {
+		t.Fatal("bad status accepted")
+	}
+	for _, n := range names {
+		if s.Finished() {
+			t.Fatal("finished too early")
+		}
+		if err := s.SetFinish(n, StepDone, "n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !s.Finished() {
+		t.Fatal("every step done")
+	}
+	c := s.Copy()
+	c.Final[0].Status = StepFailed
+	if s.Final[0].Status != StepDone {
+		t.Fatal("copy shares finish steps")
 	}
 }

@@ -103,6 +103,8 @@ type StageView struct {
 	Compact *workflow.Compact `json:"compact,omitempty"`
 	// Live is the stage session's live state.
 	Live *live.Session `json:"live,omitempty"`
+	// Commits are the stage branch's own commits ("sha subject").
+	Commits []string `json:"commits,omitempty"`
 }
 
 // PlanView is a plan and its stages.
@@ -124,6 +126,16 @@ type PlanView struct {
 	MaxParallel int     `json:"max_parallel"`
 	// Defaults are the plan defaults as written (unset fields empty).
 	Defaults plan.Opts `json:"defaults"`
+	// FinishCfg are the configured finish steps (commit, merge, tests, push,
+	// pr, clean); Finish their progress once every stage is done (handoff
+	// first), Handoff the session that got them. Finished: stages and
+	// finish steps all done. MergeBranch / PRBase as set in the plan.
+	FinishCfg   []string          `json:"finish_cfg"`
+	Finish      []plan.FinishStep `json:"finish"`
+	Handoff     string            `json:"handoff,omitempty"`
+	Finished    bool              `json:"finished"`
+	MergeBranch string            `json:"merge_branch,omitempty"`
+	PRBase      string            `json:"pr_base,omitempty"`
 }
 
 // Project groups the agents and plans of one repository.
@@ -204,8 +216,16 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	for i := range plans {
 		s := &plans[i]
 		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, OnDone: s.Plan.Defaults.OnDone, Created: s.Created, Started: s.Started, Complete: s.Complete(),
-			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}, MaxParallel: s.Plan.Parallel(), Defaults: s.Plan.Defaults}
-		pv.Active = s.Started && !pv.Complete
+			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}, MaxParallel: s.Plan.Parallel(), Defaults: s.Plan.Defaults,
+			FinishCfg: s.Plan.FinishSteps(), Finish: s.Final, Handoff: s.Handoff, MergeBranch: s.Plan.Merge.Branch, PRBase: s.Plan.Merge.PRBase}
+		if pv.FinishCfg == nil {
+			pv.FinishCfg = []string{}
+		}
+		if pv.Finish == nil {
+			pv.Finish = []plan.FinishStep{}
+		}
+		pv.Finished = s.Finished() || (pv.Complete && len(s.Final) == 0 && s.MergeSent)
+		pv.Active = s.Started && !pv.Complete || (pv.Complete && len(s.Final) > 0 && !pv.Finished)
 		for _, raw := range s.Plan.Stages {
 			st := s.Plan.Resolve(raw)
 			ss := s.Stages[st.ID]
@@ -220,7 +240,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
 				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps),
-				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Compact: st.Compact, Live: liveOf(ss.Session)})
+				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Compact: st.Compact, Live: liveOf(ss.Session), Commits: ss.Commits})
 			if l := liveOf(ss.Session); l != nil {
 				pv.Cost += l.Cost
 			}

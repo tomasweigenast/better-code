@@ -193,8 +193,12 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 - A failure blocks its dependents only; the rest continues. State is persisted in
   `~/.better-code/projects/.../plans/<plan>/state.json`; after a daemon restart running stages
   are `interrupted` and resume with `bc plan retry`.
-- When every stage is done, the session that submitted the plan is asked to merge the
-  branches in `merge.order`, resolve conflicts, run the tests, and `bc plan clean`.
+- `finish` picks what happens once every stage is done: `commit` (each stage, after approval),
+  `merge`, `tests`, `push`, `pr`, `clean` (default `[commit, merge, tests, clean]`; also in the
+  dashboard's plan settings). bc hands them to the session that submitted the plan, which
+  reports each with `bc plan step <plan> <step> done|failed|skipped [--note]`; a merge is
+  checked in git (also when that session ends its turn). The dashboard shows each stage's
+  commit card and the finish steps as a column after the stages; `bc plan handoff` resends them.
 - Everything is observable: per-stage `output.log`, `bc.plan` events (state changes) and
   `bc.plan.output` events (live output) on `bc events`, and Telegram notices (`/plan [id]`).
 

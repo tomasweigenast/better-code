@@ -356,7 +356,7 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 func (s *Server) planAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	switch action {
-	case "start", "approve", "reject", "retry", "cancel", "answer", "delete":
+	case "start", "approve", "reject", "retry", "cancel", "answer", "delete", "step", "handoff":
 	default:
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown plan action %q", action))
 		return

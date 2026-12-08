@@ -651,3 +651,97 @@ stages:
 		return s.Complete()
 	})
 }
+
+func TestEngineFinishSteps(t *testing.T) {
+	var active, peak int32
+	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	s, err := e.Submit(repo, mustParse(t, `name: fin
+finish: [commit, merge, tests, pr]
+merge: {pr_base: main}
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a}
+- {id: B, prompt: b, depends_on: [A]}
+`), "main1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "handoff", func() bool { return len(h.Sent("main1")) == 1 })
+	m := h.Sent("main1")[0]
+	for _, want := range []string{"git switch -c plan/fin", "- bc/fin/A\n- bc/fin/B", "Paso tests", "Paso push", "gh pr create", "contra main", "bc plan step fin"} {
+		if !strings.Contains(m, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, m)
+		}
+	}
+	if strings.Contains(m, "Paso clean") {
+		t.Fatal("clean is not a step of this plan")
+	}
+	e.mu.Lock()
+	if c := s.Stages["B"].Commits; len(c) != 1 || !strings.HasSuffix(c[0], "agent commit") {
+		t.Fatalf("B commits (its own only): %q", c)
+	}
+	if st := s.Step(FinishMerge); s.Handoff != "main1" || st == nil || st.Status != StepSent || s.Step(StepHandoff).Status != StepDone {
+		t.Fatalf("finish: %+v", s.Final)
+	}
+	e.mu.Unlock()
+
+	// Reported done before merging: git says no.
+	if err := e.Step(s.ID, FinishMerge, StepDone, ""); err == nil {
+		t.Fatal("merge done accepted without the branches in")
+	}
+	e.mu.Lock()
+	st := s.Step(FinishMerge)
+	if st.Status != StepFailed || st.Merged["bc/fin/A"] || !strings.Contains(st.Note, "bc/fin/B") {
+		t.Fatalf("%+v", st)
+	}
+	e.mu.Unlock()
+
+	// The main session merges into plan/fin and ends its turn: bc sees it.
+	for _, args := range [][]string{{"switch", "-q", "-c", "plan/fin"}, {"merge", "-q", "--no-ff", "--no-edit", "bc/fin/B"}} {
+		if _, err := git(repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.Publish(events.Event{SessionID: "main1", Name: "Stop"})
+	waitFor(t, "merge verified", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Step(FinishMerge).Status == StepDone
+	})
+	for _, n := range []string{FinishTests, FinishPush} {
+		if err := e.Step(s.ID, n, StepDone, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.Step(s.ID, FinishPR, StepDone, "https://example.com/pr/1"); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !s.Finished() || s.Step(FinishPR).Note != "https://example.com/pr/1" {
+		t.Fatalf("%+v", s.Final)
+	}
+}
+
+func TestEngineNoCommit(t *testing.T) {
+	var active, peak int32
+	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	s, err := e.Submit(repo, mustParse(t, `name: nc
+finish: [tests]
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a}
+`), "main1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "handoff", func() bool { return len(h.Sent("main1")) == 1 })
+	if m := h.Sent("main1")[0]; !strings.Contains(m, "sin commitear") || strings.Contains(m, "git merge") {
+		t.Fatal(m)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(s.Stages["A"].Commits) != 0 || !Dirty(e.worktree(s, "A")) {
+		t.Fatal("stage must not commit", s.Stages["A"].Commits)
+	}
+}

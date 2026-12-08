@@ -509,3 +509,14 @@ select:disabled[title] { cursor: not-allowed; }
 .edge-back.b-fix { stroke: var(--wait); stroke-dasharray: 4 3; }
 .edge-back.b-failed { stroke: var(--fail); }
 .edge-back.b-working { stroke: var(--work); }
+
+/* Plan finish steps: a column after the stages. */
+.fin-node .node-main { padding-right: 96px; }
+.fin-node.n-stopped { opacity: .6; }
+.fin-branches { position: absolute; right: 10px; top: 10px; display: flex; gap: 3px; }
+.fin-branches .bdot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.fin-branches .bdot.in { background: var(--done); }
+.node-acts a.mini { text-decoration: none; color: inherit; border: 1px solid var(--line); border-radius: 6px; }
+.stage-commits { display: grid; gap: 4px; margin: 8px 0; }
+.stage-commits ul { margin: 0; padding-left: 16px; }
+.finish-opts { display: grid; gap: 4px; }

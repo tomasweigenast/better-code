@@ -29,7 +29,32 @@ function widest(stages: StageView[]): number {
 type Form = {
   max_parallel: number; on_done: string; executor: string; backend: string; model: string; effort: string;
   permission_mode: string; steps: Groups; max_rounds: number; compact: Compact | null;
+  finish: string[]; merge_branch: string; pr_base: string;
 };
+
+const FINISH = ["commit", "merge", "tests", "push", "pr", "clean"] as const;
+const FINISH_HELP: Record<string, string> = {
+  commit: "Commit each stage on its branch once approved",
+  merge: "The main session merges the stage branches",
+  tests: "The main session runs the tests and the build",
+  push: "Push the merged branch",
+  pr: "Open a pull request (merges into its own branch, pushes it)",
+  clean: "Remove the stage worktrees",
+};
+// What each step needs, and what turning it off takes with it.
+const NEEDS: Record<string, string[]> = { merge: ["commit"], push: ["commit", "merge"], pr: ["commit", "merge", "push"] };
+
+function toggleFinish(cur: string[], step: string): string[] {
+  const set = new Set(cur);
+  if (set.has(step)) {
+    set.delete(step);
+    for (const [k, needs] of Object.entries(NEEDS)) if (needs.includes(step)) set.delete(k);
+  } else {
+    set.add(step);
+    for (const n of NEEDS[step] ?? []) set.add(n);
+  }
+  return FINISH.filter((x) => set.has(x));
+}
 
 // PlanSettings edits the plan-wide options: how many stages run at once and
 // the defaults every stage that has not started (and sets nothing itself)
@@ -46,6 +71,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
     backend: d.backend ?? "", model: d.model ?? "", effort: d.effort ?? "", permission_mode: d.permission_mode ?? "",
     steps: (d.steps ?? []).map((g) => g.map((s) => ({ ...s }))), max_rounds: d.max_rounds ?? 2,
     compact: d.compact ?? null,
+    finish: [...plan.finish_cfg], merge_branch: plan.merge_branch ?? "", pr_base: plan.pr_base ?? "",
   });
   const key = JSON.stringify(initial());
   const [ed, setEd] = useState<Form>(initial);
@@ -128,6 +154,28 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
           <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>
         </label>
         <CompactPicker value={ed.compact} onChange={(c) => set("compact", c)} inherit="Project setting" />
+
+        <h5 className="settings-sub">When every stage is done</h5>
+        <p className="muted small">bc hands these to the session that started the plan, which reports each one back.</p>
+        <div className="finish-opts">
+          {FINISH.map((f) => (
+            <label key={f} className="toggle" title={FINISH_HELP[f]}>
+              <input type="checkbox" checked={ed.finish.includes(f)} onChange={() => set("finish", toggleFinish(ed.finish, f))} />
+              {f} <span className="muted small">{FINISH_HELP[f]}</span>
+            </label>
+          ))}
+        </div>
+        {!ed.finish.includes("commit") && <p className="muted small">Without commit the work stays in the worktrees, and no stage can depend on another.</p>}
+        {ed.finish.includes("pr") && (
+          <div className="stage-opts">
+            <label>PR branch
+              <input value={ed.merge_branch} placeholder={`plan/${plan.id}`} onChange={(e) => set("merge_branch", e.target.value)} />
+            </label>
+            <label>PR base
+              <input value={ed.pr_base} placeholder="the branch checked out then" onChange={(e) => set("pr_base", e.target.value)} />
+            </label>
+          </div>
+        )}
       </fieldset>
 
       {editable ? (

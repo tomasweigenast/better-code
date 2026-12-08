@@ -96,7 +96,17 @@ stages:
 merge:
   order: [M9.1, M9.5, M9.2, wave2-check, M9.8]
   instructions: "Optional extra instructions for the final merge."
+  # branch: plan/M9               # with pr: where the stages are merged (default plan/<id>)
+  # pr_base: main                 # with pr: the PR's base (default: the branch checked out then)
+finish: [commit, merge, tests, clean]   # the default; see "Finish steps"
 ```
+
+### Finish steps
+`finish` lists what happens once every stage is done: `commit` (each stage on its branch,
+after approval), `merge`, `tests`, `push`, `pr`, `clean`. Default `[commit, merge, tests, clean]`;
+`[]` does nothing. `merge` needs `commit`; `push` and `pr` need `merge` (`pr` implies `push`).
+Without `commit` no stage may depend on another. Only add `push`/`pr` when the user asked for
+them. The user can change them in the dashboard (plan settings) until the stages are done.
 
 ### Commits
 Give every task stage a `commit` with a Conventional Commits `message` (no AI attribution).
@@ -143,9 +153,12 @@ Only when the user asks to run it (or they press "Start plan" in the dashboard):
 ```sh
 bc plan start <name>
 ```
-The current session (`$BC_SESSION_ID`) receives the merge request when every stage is done.
+The current session (`$BC_SESSION_ID`) receives the finish steps when every stage is done.
 Follow progress with `bc plan status <plan>`, `bc plan logs <plan> <stage> -f`, and
 `bc attach <session>` for session stages. Approve/reject with
 `bc plan approve|reject <plan> <stage>`, retry with `bc plan retry <plan> <stage>`.
-When asked to merge: merge the listed branches in order with `git merge --no-ff`, resolve
-conflicts, run tests and build, never push/tag, then `bc plan clean <plan>`.
+When handed the finish steps: do them in order and report each one with
+`bc plan step <plan> <step> done|failed|skipped [--note text]` (the PR url as `--note`). bc
+checks a reported merge in git. Merge the listed branches in order with `git merge --no-ff`,
+resolve conflicts, never push or tag unless `push`/`pr` are among the steps, and finish with
+`bc plan clean <plan>` when `clean` is. `bc plan handoff <plan> [--session id]` resends them.

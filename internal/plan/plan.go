@@ -71,7 +71,29 @@ type CommitSpec struct {
 type MergeOpts struct {
 	Order        []string `yaml:"order,omitempty" json:"order,omitempty"`
 	Instructions string   `yaml:"instructions,omitempty" json:"instructions,omitempty"`
+	// Branch is where the stages are merged when the plan opens a PR
+	// (default plan/<id>); PRBase is the PR's base branch (default: the
+	// branch checked out when the plan finished).
+	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
+	PRBase string `yaml:"pr_base,omitempty" json:"pr_base,omitempty"`
 }
+
+// Finish steps: what happens once every stage is done. commit runs inside
+// each stage (after approval); the rest are handed to the main session.
+const (
+	FinishCommit = "commit"
+	FinishMerge  = "merge"
+	FinishTests  = "tests"
+	FinishPush   = "push"
+	FinishPR     = "pr"
+	FinishClean  = "clean"
+)
+
+// FinishOrder is every finish step in the order they run.
+var FinishOrder = []string{FinishCommit, FinishMerge, FinishTests, FinishPush, FinishPR, FinishClean}
+
+// DefaultFinish is used when a plan sets no finish steps.
+var DefaultFinish = []string{FinishCommit, FinishMerge, FinishTests, FinishClean}
 
 // Plan is a plan.yml.
 type Plan struct {
@@ -86,6 +108,91 @@ type Plan struct {
 	ConflictAgent workflow.AgentSpec `yaml:"conflict_agent,omitempty" json:"conflict_agent,omitempty"`
 	Stages        []Stage            `yaml:"stages" json:"stages"`
 	Merge         MergeOpts          `yaml:"merge,omitempty" json:"merge,omitempty"`
+	// Finish lists the steps once every stage is done (FinishOrder); nil
+	// uses DefaultFinish, [] does nothing.
+	Finish *[]string `yaml:"finish,omitempty" json:"finish,omitempty"`
+}
+
+// FinishSteps returns the plan's finish steps in run order (pr implies push).
+func (p *Plan) FinishSteps() []string {
+	set := map[string]bool{}
+	src := DefaultFinish
+	if p.Finish != nil {
+		src = *p.Finish
+	}
+	for _, f := range src {
+		set[f] = true
+	}
+	if set[FinishPR] {
+		set[FinishPush] = true
+	}
+	var out []string
+	for _, f := range FinishOrder {
+		if set[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Has reports whether the plan runs finish step f.
+func (p *Plan) Has(f string) bool {
+	for _, x := range p.FinishSteps() {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Plan) validateFinish() error {
+	if p.Finish == nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, f := range FinishOrder {
+		known[f] = true
+	}
+	seen := map[string]bool{}
+	for _, f := range *p.Finish {
+		if !known[f] {
+			return fmt.Errorf("finish: unknown step %q (%s)", f, strings.Join(FinishOrder, ", "))
+		}
+		if seen[f] {
+			return fmt.Errorf("finish: duplicate step %q", f)
+		}
+		seen[f] = true
+	}
+	if !p.Has(FinishCommit) {
+		for _, f := range []string{FinishMerge, FinishPush, FinishPR} {
+			if p.Has(f) {
+				return fmt.Errorf("finish: %s needs commit", f)
+			}
+		}
+		for _, s := range p.Stages {
+			if len(s.DependsOn) > 0 {
+				return fmt.Errorf("finish: without commit stage %s cannot depend on others (it would not see their changes)", s.ID)
+			}
+		}
+	}
+	for _, f := range []string{FinishPush, FinishPR} {
+		if p.Has(f) && !p.Has(FinishMerge) {
+			return fmt.Errorf("finish: %s needs merge", f)
+		}
+	}
+	if p.Merge.Branch != "" && !validBranch(p.Merge.Branch) {
+		return fmt.Errorf("merge.branch %q is not a valid branch name", p.Merge.Branch)
+	}
+	if p.Merge.PRBase != "" && !validBranch(p.Merge.PRBase) {
+		return fmt.Errorf("merge.pr_base %q is not a valid branch name", p.Merge.PRBase)
+	}
+	return nil
+}
+
+var branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+func validBranch(b string) bool {
+	return branchRe.MatchString(b) && !strings.Contains(b, "..") && !strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock")
 }
 
 // DefaultPermissionMode is passed to session stages that set none.
@@ -279,7 +386,7 @@ func (p *Plan) Validate() error {
 			return fmt.Errorf("merge.order: unknown stage %q", id)
 		}
 	}
-	return nil
+	return p.validateFinish()
 }
 
 // Resolve returns s with the plan defaults applied.
@@ -456,6 +563,7 @@ func (p *Plan) Table() string {
 		fmt.Fprintf(&sb, "Wave %d: %s\n", i+1, strings.Join(wave, " ║ "))
 	}
 	fmt.Fprintf(&sb, "Merge: %s\n", strings.Join(p.MergeOrder(), " → "))
+	fmt.Fprintf(&sb, "Finish: %s\n", dash(strings.Join(p.FinishSteps(), " → ")))
 	if len(p.CheckAgents) > 0 {
 		for _, role := range []string{"review", "tests"} {
 			if a, ok := p.CheckAgents[role]; ok {

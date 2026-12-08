@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -35,6 +36,31 @@ type StageState struct {
 	Attempts int       `json:"attempts,omitempty"`
 	// Question is a pending question for the user (merge conflict resolver).
 	Question string `json:"question,omitempty"`
+	// Commits are the stage branch's commits ("sha subject"), oldest first.
+	Commits []string `json:"commits,omitempty"`
+}
+
+// Finish step statuses.
+const (
+	StepPending = "pending" // not handed off yet
+	StepSent    = "sent"    // asked to the main session
+	StepDone    = "done"
+	StepFailed  = "failed"
+	StepSkipped = "skipped"
+)
+
+// StepHandoff is the first finish step: sending the work to the main session.
+const StepHandoff = "handoff"
+
+// FinishStep is the progress of one step after every stage is done.
+type FinishStep struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"` // error, summary, PR url
+	// Merged (merge step) tells, per stage branch, whether git sees it in
+	// the main checkout's HEAD.
+	Merged  map[string]bool `json:"merged,omitempty"`
+	Updated time.Time       `json:"updated,omitzero"`
 }
 
 // State is a submitted plan and its progress. It is persisted as state.json.
@@ -48,6 +74,10 @@ type State struct {
 	Created     time.Time              `json:"created"`
 	Started     bool                   `json:"started"`
 	MergeSent   bool                   `json:"merge_sent,omitempty"`
+	// Finish is the progress of the steps after the stages (handoff first).
+	Final []FinishStep `json:"finish,omitempty"`
+	// Handoff is the session that received the finish steps.
+	Handoff string `json:"handoff,omitempty"`
 
 	path string // state.json; "" disables Save
 }
@@ -221,6 +251,89 @@ func (s *State) Summary() string {
 		out += fmt.Sprintf("%d %s", n[Status(k)], k)
 	}
 	return out
+}
+
+// InitFinish lists the finish steps (handoff first, commit excluded: it runs
+// inside each stage), all pending.
+func (s *State) InitFinish() {
+	s.Final = []FinishStep{{Name: StepHandoff, Status: StepPending}}
+	for _, f := range s.Plan.FinishSteps() {
+		if f != FinishCommit {
+			s.Final = append(s.Final, FinishStep{Name: f, Status: StepPending})
+		}
+	}
+	s.Handoff = ""
+}
+
+// Step returns the finish step named name.
+func (s *State) Step(name string) *FinishStep {
+	for i := range s.Final {
+		if s.Final[i].Name == name {
+			return &s.Final[i]
+		}
+	}
+	return nil
+}
+
+// SetFinish changes a finish step's status (and note, when given).
+func (s *State) SetFinish(name, status, note string) error {
+	switch status {
+	case StepPending, StepSent, StepDone, StepFailed, StepSkipped:
+	default:
+		return fmt.Errorf("status %q (done, failed, skipped)", status)
+	}
+	st := s.Step(name)
+	if st == nil {
+		var names []string
+		for _, f := range s.Final {
+			names = append(names, f.Name)
+		}
+		if len(names) == 0 {
+			return fmt.Errorf("plan %s has not reached its finish steps", s.ID)
+		}
+		return fmt.Errorf("no finish step %q in %s (%s)", name, s.ID, strings.Join(names, ", "))
+	}
+	st.Status, st.Updated = status, time.Now()
+	if note != "" || status == StepPending || status == StepSent {
+		st.Note = note
+	}
+	return nil
+}
+
+// Finished reports whether every stage is done and every finish step done or
+// skipped.
+func (s *State) Finished() bool {
+	if !s.Complete() || len(s.Final) == 0 {
+		return false
+	}
+	for _, f := range s.Final {
+		if f.Status != StepDone && f.Status != StepSkipped {
+			return false
+		}
+	}
+	return true
+}
+
+// Copy returns a deep copy (stages and finish steps).
+func (s *State) Copy() State {
+	c := *s
+	c.Stages = make(map[string]*StageState, len(s.Stages))
+	for id, st := range s.Stages {
+		cp := *st
+		cp.Commits = append([]string(nil), st.Commits...)
+		c.Stages[id] = &cp
+	}
+	c.Final = make([]FinishStep, len(s.Final))
+	for i, f := range s.Final {
+		c.Final[i] = f
+		if f.Merged != nil {
+			c.Final[i].Merged = make(map[string]bool, len(f.Merged))
+			for k, v := range f.Merged {
+				c.Final[i].Merged[k] = v
+			}
+		}
+	}
+	return c
 }
 
 // Save writes state.json atomically.

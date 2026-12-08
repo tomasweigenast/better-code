@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/plan"
@@ -90,6 +91,21 @@ func (d *Daemon) planOp(req ipc.Request) ipc.Response {
 	case "clean":
 		err = e.Clean(req.ID)
 		msg = "worktrees borrados (las branches bc/" + req.ID + "/* quedan)"
+	case "step":
+		// CLI: JSON payload; dashboard: text "status\nnote".
+		var r struct{ Status, Note string }
+		if len(req.Payload) == 0 {
+			r.Status, r.Note, _ = strings.Cut(req.Text, "\n")
+		} else {
+			err = json.Unmarshal(req.Payload, &r)
+		}
+		if err == nil {
+			err = e.Step(req.ID, req.Stage, r.Status, r.Note)
+			msg = "paso " + req.Stage + ": " + r.Status
+		}
+	case "handoff":
+		err = e.Handoff(req.ID, req.Name)
+		msg = "pasos finales enviados"
 	case "log":
 		var s *plan.State
 		if s, err = e.Get(req.ID); err == nil {

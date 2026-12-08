@@ -6,7 +6,7 @@ import { PlanSettings } from "./PlanSettings";
 import { AgentPicker, useBackends } from "./AgentPicker";
 import { api } from "../api";
 import { Canvas, bbox, useNodeDrag, type Rect } from "./Canvas";
-import type { Agent, PlanView, StageEdit, StageView } from "../types";
+import type { Agent, FinishStep, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
 import { ago, humanize, liveLine, money } from "../format";
 import { allow, deny } from "./LivePanel";
@@ -20,7 +20,44 @@ const STEP_TOP = 40; // card top, below the node
 const STEP_CARD_H = 24;
 const STEPS_SHOWN = 3;
 
-type StepSlot = { key: string; name: string; runs: Agent[]; ghost: boolean };
+const FIN_H = 72; // finish step nodes, stacked in a column after the stages
+const FIN_GAP = 28;
+
+type StepSlot = { key: string; name: string; runs: Agent[]; ghost: boolean; commit?: boolean };
+
+// finishRows are the steps after every stage: their recorded progress once
+// the stages are done, else the configured ones (pending). commit runs
+// inside each stage, so it is not a row.
+function finishRows(plan: PlanView): FinishStep[] {
+  if (plan.finish.length) return plan.finish;
+  const rest = plan.finish_cfg.filter((x) => x !== "commit");
+  if (!rest.length) return [];
+  return ["handoff", ...rest].map((name) => ({ name, status: "pending" }));
+}
+
+const finId = (name: string) => `__fin_${name}`;
+
+const FIN_LABEL: Record<string, string> = {
+  handoff: "Hand off", merge: "Merge", tests: "Tests and build", push: "Push", pr: "Pull request", clean: "Clean up",
+};
+
+function finTone(f: FinishStep): string {
+  switch (f.status) {
+    case "sent": return "working";
+    case "done": return "done";
+    case "failed": return "failed";
+    case "skipped": return "stopped";
+    default: return "pending";
+  }
+}
+
+// commitTone is the state of a stage's commit card.
+function commitTone(s: StageView): string {
+  if (s.phase === "committing") return "working";
+  if (s.status === "done") return "done";
+  if (s.status === "failed" || s.status === "blocked") return "failed";
+  return "pending";
+}
 
 // stepSlots lists a stage's steps: the planned ones in order, then any other
 // step that ran (a fix round, say). Each slot carries its runs (latest last);
@@ -52,7 +89,7 @@ function stepX(nodeX: number, i: number, n: number) {
 }
 
 // layout assigns each stage a column: one more than its deepest dependency.
-function layout(stages: StageView[], slotH: number) {
+function layout(stages: StageView[], slotH: number, fin: FinishStep[]) {
   const depth: Record<string, number> = {};
   const byId = Object.fromEntries(stages.map((s) => [s.id, s]));
   const visit = (id: string, seen: Set<string>): number => {
@@ -68,6 +105,8 @@ function layout(stages: StageView[], slotH: number) {
   stages.forEach((s) => (cols[depth[s.id]] ??= []).push(s.id));
   const pos: Record<string, { x: number; y: number }> = {};
   cols.forEach((col, c) => col.forEach((id, r) => (pos[id] = { x: c * (NODE_W + COL_GAP), y: r * (slotH + ROW_GAP) })));
+  const finX = cols.length * (NODE_W + COL_GAP);
+  fin.forEach((f, i) => (pos[finId(f.name)] = { x: finX, y: i * (FIN_H + FIN_GAP) }));
   const rows = Math.max(1, ...cols.map((c) => c.length));
   return { pos, width: cols.length * (NODE_W + COL_GAP) - COL_GAP, height: rows * (slotH + ROW_GAP) - ROW_GAP };
 }
@@ -105,9 +144,17 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   // Workflow steps (review, tests, fix...) run as child agents of the stage session.
   const stepsOf = (st: StageView) => st.session ? agents.filter((a) => a.kind === "delegate" && a.parent === st.session) : [];
   const planned = (st: StageView) => (st.steps ?? []).flat().map((x) => x.name);
-  const hasSteps = plan.stages.some((st) => stepsOf(st).length > 0 || planned(st).length > 0);
+  const commits = plan.finish_cfg.includes("commit");
+  const hasCommit = (st: StageView) => commits && st.kind !== "checkpoint";
+  // A stage's cards: its workflow steps, then its commit.
+  const slotsOf = (st: StageView): StepSlot[] => {
+    const all = stepSlots(st.id, stepsOf(st), planned(st));
+    return hasCommit(st) ? [...all, { key: `step-${st.id}-__commit`, name: "commit", runs: [], ghost: false, commit: true }] : all;
+  };
+  const hasSteps = plan.stages.some((st) => stepsOf(st).length > 0 || planned(st).length > 0 || hasCommit(st));
   const slotH = NODE_H + (hasSteps ? STEPS_H : 0);
-  const drag = useNodeDrag(`bc.plan.${plan.id}.pos`, layout(plan.stages, slotH).pos);
+  const fin = finishRows(plan);
+  const drag = useNodeDrag(`bc.plan.${plan.id}.pos`, layout(plan.stages, slotH, fin).pos);
   const pos = drag.pos;
   const { width, height } = bbox(pos, NODE_W, slotH);
   const act = async (fn: () => Promise<unknown>) => {
@@ -137,6 +184,9 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
     return () => window.removeEventListener("keydown", onKey);
   }, [side]);
   const running = plan.stages.filter((s) => s.status === "running").length;
+  // Stages nothing depends on lead to the hand-off.
+  const sinks = plan.stages.filter((s) => !plan.stages.some((x) => (x.depends_on ?? []).includes(s.id)));
+  const handoffLive = !!plan.handoff && live.has(plan.handoff);
   // Keep the card of the agent shown in the console in view.
   let reveal: Rect | null = null;
   for (const st of plan.stages) {
@@ -144,11 +194,13 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
     if (!p || !selected) continue;
     if (st.session === selected) reveal = { x: p.x, y: p.y, w: NODE_W, h: NODE_H };
     else {
-      const slots = stepSlots(st.id, stepsOf(st), planned(st)).slice(-STEPS_SHOWN);
+      const slots = slotsOf(st).slice(-STEPS_SHOWN);
       const i = slots.findIndex((sl) => sl.runs.some((a) => a.id === selected));
       if (i >= 0) reveal = { x: stepX(p.x, i, slots.length), y: p.y + NODE_H + STEP_TOP, w: STEP_W, h: STEP_CARD_H };
     }
   }
+  const hp = pos[finId("handoff")];
+  if (selected && hp && selected === plan.handoff) reveal = { x: hp.x, y: hp.y, w: NODE_W, h: FIN_H };
 
   return (
     <div className={`plan ${big ? "plan-big" : ""}`}>
@@ -157,7 +209,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
           <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
           {plan.description && <p className="plan-desc">{plan.description}</p>}
           <p className="muted">
-            {plan.complete ? "Finished" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}
+            {plan.finished || (plan.complete && !fin.length) ? "Finished" : plan.complete ? "Stages done, finishing" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}
             {!plan.complete ? `, max ${plan.max_parallel} at once` : ""}{plan.on_done === "ask" && !plan.complete ? ", confirms each stage" : ""}
             {plan.cost ? `, ${money(plan.cost)}` : ""}
           </p>
@@ -169,8 +221,8 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
               title="Stages at once, stage defaults and steps">Settings</button>
           )}
           {!plan.started && !plan.complete && <button className="btn primary" onClick={() => plain("start")}>Start plan</button>}
-          {plan.active && <button className="btn danger-ghost" onClick={() => plain("cancel")}>Cancel plan</button>}
-          {!plan.active && (armDelete ? (
+          {plan.active && !plan.complete && <button className="btn danger-ghost" onClick={() => plain("cancel")}>Cancel plan</button>}
+          {!(plan.started && !plan.complete) && (armDelete ? (
             <>
               <button className="btn danger" onClick={() => act(() => api.plan(plan.id, "delete"))}>Delete for good</button>
               <button className="btn" onClick={() => setArmDelete(false)}>Keep</button>
@@ -196,10 +248,15 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
             </defs>
             {hasSteps && plan.stages.flatMap((s) => {
               const p = pos[s.id];
-              const slots = stepSlots(s.id, stepsOf(s), planned(s)).slice(-STEPS_SHOWN);
+              const slots = slotsOf(s).slice(-STEPS_SHOWN);
               return slots.map((sl, i) => {
                 const cx = stepX(p.x, i, slots.length) + STEP_W / 2;
                 const top = p.y + NODE_H, bottom = p.y + NODE_H + STEP_TOP;
+                if (sl.commit) {
+                  const t = commitTone(s);
+                  return <path key={`loop-${sl.key}`} d={`M${cx},${top} L${cx},${bottom - 1}`}
+                    className={`edge edge-out ${t === "pending" ? "ghost" : ""}`} markerEnd="url(#arrow)" />;
+                }
                 const last = sl.runs[sl.runs.length - 1];
                 const t = stepTone(last);
                 const back = !last || last.running ? "edge-back pending" : `edge-back b-${t}`;
@@ -225,6 +282,21 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 );
               }),
             )}
+            {fin.length > 0 && pos[finId("handoff")] && sinks.filter((s) => pos[s.id]).map((s) => {
+              const a = pos[s.id], b = pos[finId("handoff")];
+              const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + FIN_H / 2;
+              const mx = (x1 + x2) / 2;
+              return <path key={`fin-${s.id}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`}
+                className={`edge e-${finTone(fin[0])}`} markerEnd="url(#arrow)" />;
+            })}
+            {fin.slice(1).map((f, i) => {
+              const a = pos[finId(fin[i].name)], b = pos[finId(f.name)];
+              if (!a || !b) return null;
+              const x1 = a.x + NODE_W / 2, y1 = a.y + FIN_H, x2 = b.x + NODE_W / 2, y2 = b.y;
+              const my = (y1 + y2) / 2;
+              return <path key={`fin-${f.name}`} d={`M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2 - 1}`}
+                className={`edge e-${finTone(f)}`} markerEnd="url(#arrow)" />;
+            })}
           </svg>
           {plan.stages.flatMap((s) =>
             (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
@@ -295,7 +367,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
           })}
           {hasSteps && plan.stages.flatMap((s) => {
             const p = pos[s.id];
-            const all = stepSlots(s.id, stepsOf(s), planned(s));
+            const all = slotsOf(s);
             const slots = all.slice(-STEPS_SHOWN);
             const hidden = all.length - slots.length;
             // Each step: an arrow from the stage to it and one back (its
@@ -307,6 +379,19 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 const last = sl.runs[sl.runs.length - 1];
                 const t = sl.ghost ? "pending" : stepTone(last);
                 const style = { left: stepX(p.x, i, slots.length), top: p.y + NODE_H + STEP_TOP, width: STEP_W, height: STEP_CARD_H };
+                if (sl.commit) {
+                  const ct = commitTone(s);
+                  const n = s.commits?.length ?? 0;
+                  const what = ct === "working" ? "committing" : s.status === "done" ? (n ? s.commits!.join("\n") : "nothing to commit")
+                    : "bc commits the stage once it is approved";
+                  return (
+                    <button key={sl.key} className={`step-card n-${ct} ${focus === s.id ? "selected" : ""}`} style={style}
+                      onClick={() => { setBetween(null); setSettings(false); setFocus(focus === s.id ? null : s.id); }}
+                      title={`commit: ${what}`}>
+                      <span className="sdot" />commit{n > 1 && <span className="step-runs">×{n}</span>}
+                    </button>
+                  );
+                }
                 if (sl.ghost) {
                   return (
                     <button key={sl.key} className="step-card n-pending" style={style} onClick={() => openBetween(s.id)}
@@ -323,6 +408,48 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 );
               }),
             ];
+          })}
+          {fin.map((f) => {
+            const p = pos[finId(f.name)];
+            if (!p) return null;
+            const t = finTone(f);
+            const isHandoff = f.name === "handoff";
+            const merged = Object.entries(f.merged ?? {});
+            const url = f.name === "pr" && f.note?.startsWith("http") ? f.note : "";
+            const sub = isHandoff
+              ? (plan.handoff ? `to session ${plan.handoff}` : "to the session that started the plan")
+              : f.name === "merge" && merged.length ? `${merged.filter(([, v]) => v).length} of ${merged.length} branches in`
+                : url ? "" : f.note ?? "";
+            const canAct = plan.complete && !isHandoff && (f.status === "sent" || f.status === "failed" || f.status === "pending");
+            const canResend = plan.complete && isHandoff && f.status !== "skipped";
+            return (
+              <div key={finId(f.name)} className={`node fin-node n-${t} ${isHandoff && plan.handoff && plan.handoff === selected ? "selected" : ""} ${drag.dragging === finId(f.name) ? "dragging" : ""}`}
+                style={{ left: p.x, top: p.y, width: NODE_W, height: FIN_H }}
+                onPointerDown={(e) => drag.start(e, finId(f.name))} onClickCapture={drag.clickGuard}>
+                <button className="node-main" disabled={!(isHandoff && handoffLive)}
+                  onClick={() => isHandoff && plan.handoff && onSelect(plan.handoff)}
+                  title={[f.note, ...merged.map(([b, v]) => `${v ? "✓" : "·"} ${b}`)].filter(Boolean).join("\n") || FIN_LABEL[f.name] || f.name}>
+                  <span className="node-name">{FIN_LABEL[f.name] ?? f.name}</span>
+                  {sub && <span className="node-sub">{sub}</span>}
+                  <span className="node-status">{f.status === "sent" ? (isHandoff ? "Sent" : "In the main session's hands") : humanize(f.status)}</span>
+                </button>
+                {f.name === "merge" && merged.length > 0 && (
+                  <span className="fin-branches" aria-hidden>
+                    {merged.map(([b, v]) => <span key={b} className={`bdot ${v ? "in" : ""}`} title={b} />)}
+                  </span>
+                )}
+                <span className="node-acts">
+                  {url && <a className="mini" href={url} target="_blank" rel="noreferrer">Open PR</a>}
+                  {canResend && (f.status !== "done" || !handoffLive) && (
+                    <button className="mini" onClick={() => plain("handoff")} title="Send the finish steps to the main session again">Resend</button>
+                  )}
+                  {canAct && <>
+                    <button className="mini ok" onClick={() => plain("step", f.name, "done")} title={`Mark ${f.name} done${f.name === "merge" ? " (checked in git)" : ""}`}>Done</button>
+                    <button className="mini" onClick={() => plain("step", f.name, "skipped")} title={`Skip ${f.name}`}>Skip</button>
+                  </>}
+                </span>
+              </div>
+            );
           })}
       </Canvas>
       {side && (
@@ -398,6 +525,13 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
               {a.role}{a.running ? ", running" : a.exit ? ", failed" : ", done"}
             </button>
           ))}
+        </div>
+      )}
+
+      {(s.commits?.length ?? 0) > 0 && (
+        <div className="stage-commits">
+          <span className="muted">Commits</span>
+          <ul className="mono small">{s.commits!.map((c) => <li key={c}>{c}</li>)}</ul>
         </div>
       )}
 
