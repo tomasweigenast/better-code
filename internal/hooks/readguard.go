@@ -11,8 +11,8 @@ import (
 	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
-// ReadGuardMatcher is the PreToolUse matcher of the read guard.
-const ReadGuardMatcher = "Read|Bash"
+// ReadGuardMatcher is the PreToolUse matcher of the read and write guards.
+const ReadGuardMatcher = "Read|Bash|Write|Edit"
 
 // Deny builds a PreToolUse deny decision.
 func Deny(reason string) string {

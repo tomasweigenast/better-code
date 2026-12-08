@@ -1,6 +1,6 @@
 ---
 name: bc-plan
-description: Use when the user asks to plan a milestone/stage and split it into sub-stages (to run in parallel, to save context, or to assign models). Writes a better-code plan (plan.yml in the `bc plan new <name>` dir + one self-contained prompt per sub-stage) that `bc plan` executes in per-stage git worktrees, with per-stage model/backend, review/tests and a final merge.
+description: Use when the user asks to plan a milestone/stage and split it into sub-stages (to run in parallel, to save context, or to assign models). Writes a better-code plan (plan.yml + one self-contained prompt per sub-stage, stored through `bc plan new|put`) that `bc plan` executes in per-stage git worktrees, with per-stage model/backend, review/tests and a final merge.
 ---
 
 # Planning multi-stage work for `bc plan`
@@ -14,7 +14,22 @@ already done / built but not wired / missing. Record open decisions with a provi
 answer so nothing blocks; the final gate confirms them with the user.
 
 ## 2. Write the plan sources
-Run `dir=$(bc plan new <name>)`: it creates the sources dir under `~/.better-code` (outside the repo, never commit it) and prints its path. Write everything below into `$dir`.
+bc stores the plan sources (under `~/.better-code`, outside the repo). **Never write them
+yourself**: no files in `~/.better-code`, in a `.plan/` dir or anywhere in the repo (a hook
+denies it). Pass each file to bc on stdin with a heredoc:
+
+```sh
+bc plan put <name> README.md <<'EOF'
+...
+EOF
+bc plan put <name> M9.1-api-base.md <<'EOF'
+...
+EOF
+bc plan new <name> <<'EOF'      # plan.yml, last
+...
+EOF
+```
+`bc plan show <name> [file]` prints a stored file, `bc plan show -l <name>` lists them.
 
 - `README.md`: the audit, the split, decisions, risks.
 - One prompt per sub-stage, e.g. `M9.1-api-base.md`. Each prompt is **self-contained**: the

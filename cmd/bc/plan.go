@@ -17,7 +17,9 @@ import (
 )
 
 const planUsage = `usage:
-  bc plan new <name> [--dir d]                   create the plan's sources dir (~/.better-code, outside the repo) and print it
+  bc plan new <name> [--dir d] < plan.yml        store plan.yml (stdin or --file f) in the plan's sources dir and validate it
+  bc plan put <name> <file> [--dir d] < content  store a source file (stage prompt, README.md)
+  bc plan show <name> [file] [--dir d]           print plan.yml (or a source file); no file + -l lists them
   bc plan path <name> [--dir d]                  print the plan's sources dir
   bc plan validate <name|plan.yml> [--dir d]     check a plan and print its waves
   bc plan submit <name|plan.yml> [--dir d] [--session id] [--start]
@@ -42,6 +44,8 @@ func planCmd(args []string) error {
 		return planFile(sub, rest)
 	case "new", "path":
 		return planSrc(sub, rest)
+	case "put", "show":
+		return planSrcFile(sub, rest)
 	case "ls":
 		return planOp(ipc.Request{Action: "ls"})
 	case "start", "status", "cancel", "clean", "rm":
@@ -165,6 +169,7 @@ func planSrc(sub string, args []string) error {
 	name := args[0]
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	dir := fs.String("dir", ".", "project directory")
+	file := fs.String("file", "", "plan.yml to store (default stdin)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -176,13 +181,107 @@ func planSrc(sub string, args []string) error {
 		return err
 	}
 	src := plan.SourceDir(store(), abs, name)
-	if sub == "new" {
-		if err := os.MkdirAll(src, 0o700); err != nil {
+	if sub != "new" {
+		fmt.Println(src)
+		return nil
+	}
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		return err
+	}
+	data, err := readInput(*file)
+	if err != nil {
+		return err
+	}
+	if data == nil {
+		fmt.Fprintln(os.Stderr, "bc: deprecated: pass plan.yml on stdin (bc plan new <name> < plan.yml) instead of writing into the dir")
+		fmt.Println(src)
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(src, "plan.yml"), data, 0o600); err != nil {
+		return err
+	}
+	fmt.Println("plan.yml guardado en", src)
+	return nil
+}
+
+// readInput reads file (or stdin when it is not a terminal); nil when there is no input.
+func readInput(file string) ([]byte, error) {
+	if file != "" {
+		return os.ReadFile(file)
+	}
+	if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice != 0 {
+		return nil, nil
+	}
+	data, err := io.ReadAll(os.Stdin)
+	if len(data) == 0 {
+		return nil, err
+	}
+	return data, err
+}
+
+// planSrcFile implements `bc plan put|show <name> [file]`.
+func planSrcFile(sub string, args []string) error {
+	var pos []string
+	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "project directory")
+	list := fs.Bool("l", false, "list the source files")
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
 			return err
 		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
 	}
-	fmt.Println(src)
-	return nil
+	if len(pos) == 0 || len(pos) > 2 || (sub == "put" && len(pos) != 2) {
+		return fmt.Errorf("%s", planUsage)
+	}
+	if !plan.ValidID(pos[0]) {
+		return fmt.Errorf("invalid plan name %q", pos[0])
+	}
+	abs, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	src := plan.SourceDir(store(), abs, pos[0])
+	if sub == "show" && *list {
+		es, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			fmt.Println(e.Name())
+		}
+		return nil
+	}
+	name := "plan.yml"
+	if len(pos) == 2 {
+		name = pos[1]
+	}
+	if name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return fmt.Errorf("invalid file name %q (no dirs)", name)
+	}
+	if sub == "show" {
+		data, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+	data, err := readInput("")
+	if err != nil {
+		return err
+	}
+	if data == nil {
+		return fmt.Errorf("bc plan put: pass the content on stdin")
+	}
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(src, name), data, 0o600)
 }
 
 func planLogs(args []string) error {

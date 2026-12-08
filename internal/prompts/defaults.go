@@ -135,6 +135,10 @@ func init() {
 			"`bc ask \"<pregunta concreta>\"` por Bash (timeout 600000 ms); con alternativas, `--single` o `--multi` con "+
 			"`-o \"<opción>\"` por opción y `--recommended <n>`. Le llega por el dashboard y Telegram, espera la respuesta y la "+
 			"imprime; si sale con código 3, seguí esperando con `bc ask --wait <id>`. Ver la skill bc-ask.")
+	add("hooks.write_guard", "Reason shown to Claude when it tries to write into ~/.better-code or a .plan/ dir.",
+		"No escribas {{.File}}: los planes y las notas entre agentes los guarda bc. "+
+			"Plan: `bc plan new <name> < plan.yml` y `bc plan put <name> <archivo> < contenido`. "+
+			"Notas para otras etapas o agentes: `bc note add --kind info --to <stage|*> \"título\" < detalle`.", "File")
 	add("hooks.read_guard", "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
 		"Archivo grande ({{.File}}, más de {{.MinLines}} líneas). No lo leas entero: usá Read con offset/limit, "+
 			"`rg -n -C 3 <patrón> <archivo>` o `sed -n 'A,Bp'`. Si necesitás entenderlo completo, delegá: "+

@@ -346,6 +346,11 @@ func preToolUse(id string, payload []byte) string {
 		if id != "" && os.Getenv("BC_ALLOW_ASK_USER_QUESTION") == "" {
 			return hooks.DenyAsk()
 		}
+	case "Write", "Edit":
+		if id == "" || os.Getenv("BC_ALLOW_HOME_WRITES") != "" {
+			return ""
+		}
+		return hooks.WriteGuard(payload, ipc.Home())
 	case "Read", "Bash":
 		if os.Getenv("BC_ALLOW_BIG_READS") != "" || os.Getenv("BC_DELEGATED") != "" {
 			return ""
