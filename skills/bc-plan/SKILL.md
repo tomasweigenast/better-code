@@ -16,8 +16,7 @@ answer so nothing blocks; the final gate confirms them with the user.
 ## 2. Write the plan sources
 bc stores the plan sources (under `~/.better-code`, outside the repo). **Never write them
 yourself**: no plan files in `~/.better-code`, in a `.plan/` dir or anywhere in the repo (a hook
-denies `plan.yml` and `~/.better-code`). The repo's own docs (e.g. a `.plan/` with decisions or
-reports) are project records, not execution plans: stages may update them if the plan says so. Pass each file to bc on stdin with a heredoc:
+denies `plan.yml` and `~/.better-code`). Pass each file to bc on stdin with a heredoc:
 
 ```sh
 bc plan put <name> README.md <<'EOF'
@@ -124,6 +123,15 @@ Stages and their checks talk through bc, never through files: `bc note add --kin
 [--to <stage>] "<one-line title>"` (detail on stdin), `bc note ls`, `bc note get <id>`; checks end
 with `bc result ok|fail "<summary>"`. bc already tells every stage this; in a stage prompt just
 say what it must hand off (e.g. "leave a handoff note for M9.2 with the router's API").
+
+**Never ask a stage to write findings, reports, handoffs, questions or progress logs to a
+file**, in `.plan/` or anywhere else, even if the repo already keeps such files from earlier
+work. Ask for notes instead: one `bc note add --kind risk|nit|info` per finding (detail on
+stdin), `--kind handoff --to <stage>` for what a later stage needs, `bc ask` for questions. A
+stage that must gather the others' results (a checkpoint, a final gate) reads them with
+`bc note ls`. Files in the repo are only the project's deliverables: code, tests and the docs
+the user asked for. If the user explicitly wants a report file committed, make it the
+deliverable of one stage that builds it from the notes.
 
 ## 3. Choosing the split
 - **Waves without shared files**: stages in the same wave must not edit the same files, or

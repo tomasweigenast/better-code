@@ -14,10 +14,13 @@ No asumas: si falta contexto, dejalo como info en vez de inventarlo.`
 const notesHowTo = `Notas entre agentes: para dejar información útil a otras etapas o agentes (decisiones,
 contratos, mediciones, dónde quedó algo) usá ` + "`bc note add --kind info|handoff [--to <etapa>] \"<título de una línea>\"`" + `
 con el detalle por stdin. Leé las que te dejaron con ` + "`bc note ls`" + ` y ` + "`bc note get <id>`" + `.
-Las notas son el canal entre agentes: otros agentes trabajan en otros worktrees y no ven tus archivos.
-Si el repo o la etapa piden además un registro en archivos (reportes, preguntas), escribilo, pero dejá
-también la nota. Los planes de ejecución los guarda bc (` + "`bc plan new|put`" + `): nunca escribas un plan.yml
-ni nada en ~/.better-code.`
+Las notas son el único canal para eso: otros agentes trabajan en otros worktrees y no ven tus archivos.
+Hallazgos, informes, mediciones, decisiones, handoffs y registros de progreso van siempre como notas, nunca
+en archivos (ni en .plan/ ni en otra carpeta). Si el brief pide un archivo de findings o un reporte, no lo
+crees: dejá una nota por hallazgo con ` + "`--kind risk|nit|info`" + ` y el detalle por stdin. Las preguntas al usuario
+van por ` + "`bc ask`" + `. En el repo escribí solo lo que es el entregable de la tarea (código, tests, la
+documentación del proyecto que te pidieron). Los planes de ejecución los guarda bc (` + "`bc plan new|put`" + `):
+nunca escribas un plan.yml ni nada en ~/.better-code.`
 
 var registry = map[string]Prompt{}
 
