@@ -113,7 +113,7 @@ func (d *Daemon) Restore() {
 			continue
 		}
 		cmd := d.claudeCommand(plan.SessionOpts{ClaudeID: r.ClaudeID, Resume: true, Name: r.Name})
-		s, err := d.startSession(r.Dir, cmd, startOpts{id: r.ID, rows: r.Rows, cols: r.Cols, save: &r, resumed: true})
+		s, err := d.startSession(r.Dir, cmd, startOpts{id: r.ID, name: r.Name, rows: r.Rows, cols: r.Cols, save: &r, resumed: true})
 		if err != nil {
 			d.log.Warn("session not resumed", "id", r.ID, "dir", r.Dir, "err", err)
 			continue

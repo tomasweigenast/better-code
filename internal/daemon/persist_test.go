@@ -82,7 +82,7 @@ func TestSessionPersistAndResume(t *testing.T) {
 	dir := t.TempDir()
 
 	d := newTestDaemon(t, claude)
-	id, err := d.NewSession(dir, nil, 30, 100)
+	id, err := d.NewSession(dir, "", nil, 30, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,12 +151,80 @@ func TestRestoreDropsMissingDir(t *testing.T) {
 func TestCustomCommandNotPersisted(t *testing.T) {
 	t.Setenv("BC_HOME", t.TempDir())
 	d := newTestDaemon(t, fakeClaude(t))
-	id, err := d.NewSession(t.TempDir(), []string{"cat"}, 0, 0)
+	id, err := d.NewSession(t.TempDir(), "", []string{"cat"}, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Kill(id)
 	if len(savedList(t)) != 0 {
 		t.Fatal("custom command persisted")
+	}
+}
+
+func TestSessionNames(t *testing.T) {
+	t.Setenv("BC_HOME", t.TempDir())
+	claude := fakeClaude(t)
+	dir := t.TempDir()
+	d := newTestDaemon(t, claude)
+
+	id, err := d.NewSession(dir, "api", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argAfter(waitArgs(t, dir), "--name") != "api" {
+		t.Fatal("name not passed to claude")
+	}
+	// Same dir, another session: fine, but not with the same name.
+	if _, err := d.NewSession(dir, "api", []string{"cat"}, 0, 0); err == nil {
+		t.Fatal("duplicate name accepted")
+	}
+	other, err := d.NewSession(dir, "", []string{"cat"}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Kill(other)
+	for _, bad := range []string{"has space", "-x", other, strings.Repeat("a", 41)} {
+		if err := d.Rename(other, bad); err == nil {
+			t.Fatalf("name %q accepted", bad)
+		}
+	}
+	if err := d.Rename(other, "api"); err == nil {
+		t.Fatal("rename to a taken name accepted")
+	}
+
+	// Names resolve wherever an id does.
+	s, err := d.get("api")
+	if err != nil || s.ID != id {
+		t.Fatalf("get by name: %v %v", s, err)
+	}
+	if err := d.Rename("api", "web"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.get("api"); err == nil {
+		t.Fatal("old name still resolves")
+	}
+	if l := savedList(t); l[0].Name != "web" {
+		t.Fatalf("rename not persisted: %+v", l)
+	}
+
+	// The name survives a daemon restart.
+	d.Shutdown()
+	_ = d.Kill(id)
+	waitExit(t, d, id)
+	_ = os.Remove(filepath.Join(dir, "args"))
+	d2 := newTestDaemon(t, claude)
+	d2.Restore()
+	s, err = d2.get("web")
+	if err != nil || s.ID != id {
+		t.Fatalf("resumed session by name: %v %v", s, err)
+	}
+	defer s.Kill()
+	if argAfter(waitArgs(t, dir), "--name") != "web" {
+		t.Fatal("resumed without --name")
+	}
+
+	// A name freed by an exited session can be reused.
+	if err := d.Rename(other, "web"); err != nil {
+		t.Fatal(err)
 	}
 }

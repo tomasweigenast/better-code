@@ -23,6 +23,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/live"
 	"github.com/tomasweigenast/better-code/internal/plan"
+	"github.com/tomasweigenast/better-code/internal/session"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
@@ -128,6 +129,9 @@ func (b *Bot) mirror(ctx context.Context, ctl channel.Control) {
 			if text == "" {
 				continue
 			}
+			if n := sessionName(ctl, e.SessionID); n != "" {
+				text = strings.Replace(text, "["+e.SessionID+"]", "["+n+"]", 1)
+			}
 			real := isSession(ctl, e.SessionID)
 			for _, u := range b.cfg.Users {
 				if real {
@@ -139,6 +143,42 @@ func (b *Bot) mirror(ctx context.Context, ctl channel.Control) {
 			}
 		}
 	}
+}
+
+// sessionName is the name of session id ("" if unnamed or unknown).
+func sessionName(ctl channel.Control, id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, s := range ctl.Sessions() {
+		if s.ID == id {
+			return s.Name
+		}
+	}
+	return ""
+}
+
+// resolveSession finds a session by id, else by the name of a running one.
+func resolveSession(ctl channel.Control, ref string) (session.Info, bool) {
+	var byName session.Info
+	found := false
+	for _, s := range ctl.Sessions() {
+		if s.ID == ref {
+			return s, true
+		}
+		if ref != "" && s.Name == ref && (!found || s.Running) {
+			byName, found = s, true
+		}
+	}
+	return byName, found
+}
+
+// label is "name (id)" for a named session, else its id.
+func label(s session.Info) string {
+	if s.Name == "" {
+		return s.ID
+	}
+	return s.Name + " (" + s.ID + ")"
 }
 
 // isSession reports whether id is a PTY session (not a headless stage's
@@ -641,7 +681,8 @@ func firstLine(s string) string {
 }
 
 const help = `/sessions — listar sesiones
-/attach <id> — elegir sesión activa
+/attach <id|nombre> — elegir sesión activa
+/rename [nombre] — nombrar la sesión activa (sin nombre: lo borra)
 /send <texto> — enviar a la sesión activa
 /slash <cmd> — enviar /<cmd> (ej: /slash clear)
 /run — arrancar el workflow (primer prompt de la cola)
@@ -658,7 +699,7 @@ const help = `/sessions — listar sesiones
 /status — estado de la sesión activa
 /diff — git diff --stat en su directorio
 /stop — Esc (interrumpir)
-/kill <id> — matar sesión
+/kill <id|nombre> — matar sesión
 Texto libre se envía a la sesión activa.`
 
 func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text string) string {
@@ -689,22 +730,36 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 			if s.ID == cur {
 				mark = "*"
 			}
-			fmt.Fprintf(&sb, "%s %s  %s  %s\n", mark, s.ID, st, s.Dir)
+			fmt.Fprintf(&sb, "%s %s  %s  %s\n", mark, label(s), st, s.Dir)
 		}
 		if sb.Len() == 0 {
 			return "no hay sesiones (bc run en una terminal)"
 		}
 		return sb.String()
 	case "attach":
-		for _, s := range ctl.Sessions() {
-			if s.ID == arg {
-				b.mu.Lock()
-				b.active[chat] = arg
-				b.mu.Unlock()
-				return "sesión activa: " + arg
-			}
+		if s, ok := resolveSession(ctl, arg); ok {
+			b.mu.Lock()
+			b.active[chat] = s.ID
+			b.mu.Unlock()
+			return "sesión activa: " + label(s)
 		}
 		return "no existe la sesión " + strconv.Quote(arg)
+	case "rename":
+		rn, ok := ctl.(channel.Renamer)
+		if !ok {
+			return "renombrar no disponible"
+		}
+		id := b.session(chat, ctl)
+		if id == "" {
+			return "sin sesión activa"
+		}
+		if err := rn.Rename(id, arg); err != nil {
+			return "⚠️ " + err.Error()
+		}
+		if arg == "" {
+			return "sesión " + id + " sin nombre"
+		}
+		return "sesión " + id + " ahora se llama " + arg
 	case "plan":
 		pl, ok := ctl.(channel.Plans)
 		if !ok {
@@ -772,6 +827,9 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 		}
 		return "Esc enviado"
 	case "kill":
+		if s, ok := resolveSession(ctl, arg); ok {
+			arg = s.ID
+		}
 		if err := ctl.Kill(arg); err != nil {
 			return err.Error()
 		}
@@ -784,7 +842,7 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 				if !s.Running {
 					st = fmt.Sprintf("exited(%d)", s.Exit)
 				}
-				return fmt.Sprintf("%s  %s  %s  hace %s", s.ID, st, s.Dir, time.Since(s.Started).Round(time.Second))
+				return fmt.Sprintf("%s  %s  %s  hace %s", label(s), st, s.Dir, time.Since(s.Started).Round(time.Second))
 			}
 		}
 		return "sin sesión activa"

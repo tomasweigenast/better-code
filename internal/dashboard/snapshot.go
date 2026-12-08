@@ -27,6 +27,8 @@ const (
 // Agent is one running (or finished) agent in a project.
 type Agent struct {
 	ID       string    `json:"id"`
+	Name     string    `json:"name,omitempty"`    // session name (bc run --name, rename)
+	Resumed  bool      `json:"resumed,omitempty"` // brought back by a restarted daemon
 	Kind     string    `json:"kind"`
 	Dir      string    `json:"dir"`
 	Command  []string  `json:"command,omitempty"`
@@ -229,7 +231,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	sessionRoot := map[string]string{}
 	for _, si := range sessions {
 		seen[si.ID] = true
-		a := Agent{ID: si.ID, Kind: KindSession, Dir: si.Dir, Command: si.Command, Started: si.Started,
+		a := Agent{ID: si.ID, Name: si.Name, Resumed: si.Resumed, Kind: KindSession, Dir: si.Dir, Command: si.Command, Started: si.Started,
 			Running: si.Running, Exit: si.Exit, Rows: si.Rows, Cols: si.Cols, Output: si.Output, Workflow: string(wf[si.ID]),
 			Attached: si.Attached, Live: liveOf(si.ID)}
 		r := ""

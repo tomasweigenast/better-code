@@ -19,7 +19,7 @@ func submitSession(t *testing.T) (*Daemon, string, func() int) {
 	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.SubmitRetry = 150 * time.Millisecond
 	out := filepath.Join(t.TempDir(), "in")
-	id, err := d.NewSession(t.TempDir(), []string{"sh", "-c", "stty -icanon -echo; cat > " + out}, 24, 80)
+	id, err := d.NewSession(t.TempDir(), "", []string{"sh", "-c", "stty -icanon -echo; cat > " + out}, 24, 80)
 	if err != nil {
 		t.Fatal(err)
 	}

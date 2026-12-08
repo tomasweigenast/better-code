@@ -16,7 +16,7 @@ import (
 func TestPermissionPendingSetAndCleared(t *testing.T) {
 	t.Setenv("BC_HOME", t.TempDir())
 	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	id, err := d.NewSession(t.TempDir(), []string{"cat"}, 0, 0)
+	id, err := d.NewSession(t.TempDir(), "", []string{"cat"}, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestOTelFeedsLive(t *testing.T) {
 	if u == "" {
 		t.Fatal("no receiver")
 	}
-	id, err := d.NewSession(t.TempDir(), []string{"cat"}, 0, 0)
+	id, err := d.NewSession(t.TempDir(), "", []string{"cat"}, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

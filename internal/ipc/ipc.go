@@ -24,6 +24,8 @@ const (
 	OpSend   = "send"
 	OpHook   = "hook"   // a Claude hook reporting an event
 	OpEvents = "events" // stream events as JSON lines
+	OpRename = "rename" // ID (id or name) gets Name
+
 	// OpWorkflow drives the per-project workflow; Request.Action is one of
 	// start, approve, reject, status, queue-add, queue-ls.
 	OpWorkflow = "workflow"
@@ -49,6 +51,7 @@ type Request struct {
 	Op      string          `json:"op"`
 	ID      string          `json:"id,omitempty"`
 	Dir     string          `json:"dir,omitempty"`
+	Name    string          `json:"name,omitempty"` // session name (new, rename)
 	Command []string        `json:"command,omitempty"`
 	Text    string          `json:"text,omitempty"`
 	Enter   bool            `json:"enter,omitempty"`

@@ -35,7 +35,8 @@ type Backend interface {
 	WorkflowStates() map[string]workflow.State
 	Subscribe() (<-chan events.Event, func())
 	Attach(id string) (backlog []byte, out <-chan []byte, cancel func(), err error)
-	NewSession(dir string, cmd []string, rows, cols uint16) (string, error)
+	NewSession(dir, name string, cmd []string, rows, cols uint16) (string, error)
+	Rename(id, name string) error
 	Send(id, text string, enter bool) error
 	Raw(id string, b []byte) error
 	Resize(id string, rows, cols uint16) error
@@ -111,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/send", s.send)
 	mux.HandleFunc("POST /api/sessions/{id}/resize", s.resize)
 	mux.HandleFunc("POST /api/sessions/{id}/kill", s.kill)
+	mux.HandleFunc("POST /api/sessions/{id}/rename", s.rename)
 	mux.HandleFunc("POST /api/sessions/{id}/workflow", s.workflow)
 	mux.HandleFunc("POST /api/plans/{id}/{action}", s.planAction)
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.answerQuestion)
@@ -220,6 +222,7 @@ func (s *Server) headlessOutput(planID, stage string) uint64 {
 func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Dir     string   `json:"dir"`
+		Name    string   `json:"name"`
 		Command []string `json:"command"`
 		Rows    uint16   `json:"rows"`
 		Cols    uint16   `json:"cols"`
@@ -232,7 +235,7 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "dir is required")
 		return
 	}
-	id, err := s.b.NewSession(req.Dir, req.Command, req.Rows, req.Cols)
+	id, err := s.b.NewSession(req.Dir, req.Name, req.Command, req.Rows, req.Cols)
 	if err != nil {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
@@ -277,6 +280,17 @@ func (s *Server) resize(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) kill(w http.ResponseWriter, r *http.Request) {
 	reply(w, "", s.b.Kill(r.PathValue("id")))
+}
+
+func (s *Server) rename(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, "", s.b.Rename(r.PathValue("id"), req.Name))
 }
 
 func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {

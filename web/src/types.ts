@@ -2,6 +2,8 @@ export type AgentKind = "session" | "stage" | "headless" | "delegate";
 
 export interface Agent {
   id: string;
+  name?: string;
+  resumed?: boolean;
   kind: AgentKind;
   dir: string;
   command?: string[];

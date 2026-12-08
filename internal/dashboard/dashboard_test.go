@@ -99,7 +99,9 @@ func (f *fake) AttachDelegation(id string) ([]byte, <-chan []byte, func(), error
 	}
 	return nil, nil, nil, errors.New("no such delegation")
 }
-func (f *fake) NewSession(dir string, cmd []string, rows, cols uint16) (string, error) {
+func (f *fake) Rename(id, name string) error { return nil }
+
+func (f *fake) NewSession(dir, name string, cmd []string, rows, cols uint16) (string, error) {
 	return "new1", nil
 }
 func (f *fake) Send(id, text string, enter bool) error {

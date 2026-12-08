@@ -57,11 +57,12 @@ custom command (`bc run -- cmd`) and plan stages are not resumed (stages become
 
 | Command | What it does |
 |---|---|
-| `bc run [dir] [-- cmd...]` | Start a session (default: `claude` with bc hooks injected) and attach. The daemon starts automatically. |
+| `bc run [dir] [--name n] [-- cmd...]` | Start a session (default: `claude` with bc hooks injected) and attach. The daemon starts automatically. Several sessions can share a dir; `--name` gives one a name (also passed to `claude --name`). |
 | `bc ls` | List sessions. |
-| `bc attach <id>` | Attach this terminal. **Ctrl-]** detaches; the session keeps running. |
-| `bc send <id> <text>` | Paste text (bracketed paste) into a session and press Enter. |
-| `bc kill <id>` | Kill a session. |
+| `bc rename <id\|name> [name]` | Name a session (no name clears it). Names are unique among running sessions and work wherever an id does (`attach`, `send`, `kill`, Telegram `/attach`). |
+| `bc attach <id\|name>` | Attach this terminal. **Ctrl-]** detaches; the session keeps running. |
+| `bc send <id\|name> <text>` | Paste text (bracketed paste) into a session and press Enter. |
+| `bc kill <id\|name>` | Kill a session. |
 | `bc events` | Stream hook events as JSON lines. |
 | `bc install-hooks [dir]` | Merge bc hooks into `<dir>/.claude/settings.local.json` (idempotent) for sessions you start yourself. Those can be observed, not injected into. |
 | `bc delegate <role> [--brief t \| -f file] [--path p]... [--backend b] [--model m] [--effort e] [--timeout d]` | Run a headless subagent and print its answer. Roles: `review` (read-only, RISK/NIT/INFO findings), `tests` (writes and runs tests), `explore` (read-only), `read` (question about the `--path` files), `analyze` (project-wide question on a read-only snapshot of the git-visible files), `implement` (edits files). Brief can also come from stdin. |

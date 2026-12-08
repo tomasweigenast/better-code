@@ -29,14 +29,20 @@ func (d *Daemon) publishSession(action string, s *session.Session) {
 	d.Publish(events.Event{Time: time.Now(), SessionID: s.ID, Name: SessionEvent, Payload: b})
 }
 
-// NewSession starts a session; an empty cmd runs claude with bc's hooks.
-func (d *Daemon) NewSession(dir string, cmd []string, rows, cols uint16) (string, error) {
-	o := startOpts{rows: rows, cols: cols}
+// NewSession starts a session, optionally named; an empty cmd runs claude
+// with bc's hooks.
+func (d *Daemon) NewSession(dir, name string, cmd []string, rows, cols uint16) (string, error) {
+	if name != "" {
+		if err := d.checkName("", name); err != nil {
+			return "", err
+		}
+	}
+	o := startOpts{rows: rows, cols: cols, name: name}
 	if len(cmd) == 0 {
 		// Interactive claude: pin its session id so a restarted daemon can
 		// resume exactly this conversation (not the dir's most recent one).
-		o.save = &savedSession{ClaudeID: newUUID(), Rows: rows, Cols: cols, Started: time.Now()}
-		cmd = d.claudeCommand(plan.SessionOpts{ClaudeID: o.save.ClaudeID})
+		o.save = &savedSession{ClaudeID: newUUID(), Name: name, Rows: rows, Cols: cols, Started: time.Now()}
+		cmd = d.claudeCommand(plan.SessionOpts{ClaudeID: o.save.ClaudeID, Name: name})
 	}
 	s, err := d.startSession(dir, cmd, o)
 	if err != nil {

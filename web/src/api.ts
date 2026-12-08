@@ -52,7 +52,8 @@ export const api = {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   },
-  newSession: (dir: string, command: string[] | undefined) => post("/api/sessions", { dir, command }),
+  newSession: (dir: string, command: string[] | undefined, name = "") => post("/api/sessions", { dir, command, name }),
+  rename: (id: string, name: string) => post(`/api/sessions/${id}/rename`, { name }),
   input: (id: string, data: string) => post(`/api/sessions/${id}/input`, data, true),
   send: (id: string, text: string, enter: boolean) => post(`/api/sessions/${id}/send`, { text, enter }),
   resize: (id: string, rows: number, cols: number) => post(`/api/sessions/${id}/resize`, { rows, cols }),

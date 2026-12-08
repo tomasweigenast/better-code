@@ -39,11 +39,12 @@ var version = "dev"
 
 const usage = `bc — drive Claude Code sessions from anywhere
 
-  bc run [dir] [-- cmd args...]   start a session (default: claude) and attach
+  bc run [dir] [--name n] [-- cmd args...]   start a session (default: claude) and attach
   bc ls                           list sessions
-  bc attach <id>                  attach this terminal (Ctrl-] detaches)
-  bc send <id> <text>             paste text into a session and press Enter
-  bc kill <id>                    kill a session
+  bc rename <id|name> [name]      name a session (no name clears it); names work wherever an id does
+  bc attach <id|name>             attach this terminal (Ctrl-] detaches)
+  bc send <id|name> <text>        paste text into a session and press Enter
+  bc kill <id|name>               kill a session
   bc events                       stream hook events (JSON lines)
   bc delegate <role> [flags]      run a subagent (review|tests|explore|read|analyze|implement) and print its answer
   bc ask "<question>"             ask the user from an agent and print the answer (bc ask for help)
@@ -85,6 +86,15 @@ func main() {
 	case "send":
 		err = need(3, func() error {
 			_, e := client.Do(ipc.Request{Op: ipc.OpSend, ID: os.Args[2], Text: os.Args[3], Enter: true})
+			return e
+		})
+	case "rename":
+		err = need(2, func() error {
+			name := ""
+			if len(os.Args) > 3 {
+				name = os.Args[3]
+			}
+			_, e := client.Do(ipc.Request{Op: ipc.OpRename, ID: os.Args[2], Name: name})
 			return e
 		})
 	case "kill":
@@ -199,8 +209,26 @@ func runSession(args []string) error {
 			break
 		}
 	}
+	const runUsage = "usage: bc run [dir] [--name n] [-- command...]"
+	name := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--name" || a == "-n":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s needs a value (%s)", a, runUsage)
+			}
+			name = args[i+1]
+			args = append(args[:i:i], args[i+2:]...)
+			i--
+		case strings.HasPrefix(a, "--name="):
+			name = strings.TrimPrefix(a, "--name=")
+			args = append(args[:i:i], args[i+1:]...)
+			i--
+		}
+	}
 	if len(args) > 1 {
-		return fmt.Errorf("usage: bc run [dir] [-- command...]")
+		return fmt.Errorf(runUsage)
 	}
 	if len(args) == 1 {
 		switch a := args[0]; {
@@ -208,7 +236,7 @@ func runSession(args []string) error {
 			fmt.Print(usage)
 			return nil
 		case strings.HasPrefix(a, "-"):
-			return fmt.Errorf("unknown flag %q (usage: bc run [dir] [-- command...])", a)
+			return fmt.Errorf("unknown flag %q (%s)", a, runUsage)
 		}
 		dir = args[0]
 	}
@@ -228,7 +256,7 @@ func runSession(args []string) error {
 	if c, r, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
 		rows, cols = uint16(r), uint16(c)
 	}
-	resp, err := client.Do(ipc.Request{Op: ipc.OpNew, Dir: abs, Command: command, Rows: rows, Cols: cols})
+	resp, err := client.Do(ipc.Request{Op: ipc.OpNew, Dir: abs, Name: name, Command: command, Rows: rows, Cols: cols})
 	if err != nil {
 		return err
 	}
@@ -242,7 +270,7 @@ func list() error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tAGE\tDIR")
+	fmt.Fprintln(w, "ID\tNAME\tSTATE\tAGE\tDIR")
 	for _, s := range resp.Sessions {
 		state := "running"
 		if !s.Running {
@@ -250,7 +278,11 @@ func list() error {
 		} else if s.Resumed {
 			state = "running(resumed)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.ID, state, time.Since(s.Started).Round(time.Second), s.Dir)
+		name := s.Name
+		if name == "" {
+			name = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.ID, name, state, time.Since(s.Started).Round(time.Second), s.Dir)
 	}
 	return w.Flush()
 }

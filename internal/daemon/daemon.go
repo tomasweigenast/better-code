@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -222,6 +223,7 @@ type startOpts struct {
 	id         string // reuse this bc id (resume); "" picks a new one
 	rows, cols uint16
 	tee        io.Writer
+	name       string
 	save       *savedSession // record in sessions.json so it can be resumed
 	resumed    bool
 }
@@ -248,6 +250,7 @@ func (d *Daemon) startSession(dir string, cmd []string, o startOpts) (*session.S
 		return nil, err
 	}
 	s.Resumed = o.resumed
+	s.SetName(o.name)
 	d.mu.Lock()
 	d.sessions[id] = s
 	if o.save != nil {
@@ -404,14 +407,72 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// get finds a session by id, else by the name of a running session (names
+// of exited sessions can be reused, so they only resolve if nothing else does).
 func (d *Daemon) get(id string) (*session.Session, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s, ok := d.sessions[id]
-	if !ok {
-		return nil, fmt.Errorf("no such session %q", id)
+	if s, ok := d.sessions[id]; ok {
+		return s, nil
 	}
-	return s, nil
+	var exited *session.Session
+	for _, s := range d.sessions {
+		if id == "" || s.Name() != id {
+			continue
+		}
+		if s.Info().Running {
+			return s, nil
+		}
+		if exited == nil || s.Started.After(exited.Started) {
+			exited = s
+		}
+	}
+	if exited != nil {
+		return exited, nil
+	}
+	return nil, fmt.Errorf("no such session %q", id)
+}
+
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
+
+// checkName validates a session name: a word of letters, digits, '.', '_'
+// or '-', not another session's id and not used by another running session.
+func (d *Daemon) checkName(self, name string) error {
+	if !nameRe.MatchString(name) {
+		return fmt.Errorf("invalid session name %q (letters, digits, . _ -; up to 40)", name)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, s := range d.sessions {
+		if id == name {
+			return fmt.Errorf("%q is a session id", name)
+		}
+		if id == self {
+			continue
+		}
+		if s.Name() == name && s.Info().Running {
+			return fmt.Errorf("session %s is already named %q", id, name)
+		}
+	}
+	return nil
+}
+
+// Rename names a session ("" clears it). Claude's own --name is updated the
+// next time the session is resumed.
+func (d *Daemon) Rename(id, name string) error {
+	s, err := d.get(id)
+	if err != nil {
+		return err
+	}
+	if name != "" {
+		if err := d.checkName(s.ID, name); err != nil {
+			return err
+		}
+	}
+	s.SetName(name)
+	d.updateSaved(s.ID, func(r *savedSession) bool { r.Name = name; return true })
+	d.publishSession("rename", s)
+	return nil
 }
 
 // Sessions lists sessions, oldest first.
@@ -521,12 +582,18 @@ func (d *Daemon) handle(c net.Conn) {
 	case ipc.OpLs:
 		reply(c, ipc.Response{OK: true, Sessions: d.Sessions()})
 	case ipc.OpNew:
-		id, err := d.NewSession(req.Dir, req.Command, req.Rows, req.Cols)
+		id, err := d.NewSession(req.Dir, req.Name, req.Command, req.Rows, req.Cols)
 		if err != nil {
 			fail(c, err)
 			return
 		}
 		reply(c, ipc.Response{OK: true, ID: id})
+	case ipc.OpRename:
+		if err := d.Rename(req.ID, req.Name); err != nil {
+			fail(c, err)
+			return
+		}
+		reply(c, ipc.Response{OK: true})
 	case ipc.OpKill:
 		s, err := d.get(req.ID)
 		if err != nil {

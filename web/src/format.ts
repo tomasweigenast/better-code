@@ -90,6 +90,7 @@ export function money(usd: number): string {
 export function agentName(a: Agent): string {
   if (a.kind === "delegate") return `↳ ${a.role || "agent"}`;
   if (a.stage) return a.title || a.stage;
+  if (a.name) return a.name;
   const cmd = a.command ?? [];
   if (cmd[0] === "claude") return "Claude";
   return cmd.slice(0, 3).join(" ") || a.id;

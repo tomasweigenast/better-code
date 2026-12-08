@@ -48,6 +48,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
   const [enter, setEnter] = useState(true);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [armKill, setArmKill] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const delegate = agent.kind === "delegate";
   const headless = agent.kind === "headless" || delegate; // no PTY: read-only output
   const interactive = !headless && agent.running;
@@ -199,7 +200,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
           <p className="muted">
             {agentRole(agent)}{agent.workflow || agent.phase ? `, ${humanize(agent.workflow || agent.phase)}` : ""}
           </p>
-          <p className="console-dir mono" title={agent.dir}>{agent.id} in {agent.dir}</p>
+          <p className="console-dir mono" title={agent.dir}>{agent.id} in {agent.dir}{agent.resumed ? " (resumed)" : ""}</p>
         </div>
         <div className="row">
           {agent.plan && agent.dir && (
@@ -282,6 +283,18 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
               </button>
             )}
             <button className="mini" onClick={fitPty} title="Resize the terminal to this panel (affects attached terminals too)">Fit to panel</button>
+            {agent.kind === "session" && (renaming === null ? (
+              <button className="mini" onClick={() => setRenaming(agent.name ?? "")} title="Name this session (usable instead of its id)">Rename</button>
+            ) : (
+              <form className="row" onSubmit={(e) => {
+                e.preventDefault();
+                run(() => api.rename(agent.id, renaming.trim()), renaming.trim() ? "Renamed" : "Name cleared").then((ok) => ok && setRenaming(null));
+              }}>
+                <input className="mini-input" autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setRenaming(null)} placeholder="name" aria-label="Session name" />
+                <button className="mini">Save</button>
+              </form>
+            ))}
             <span className="spacer" />
             <button className={`mini danger ${armKill ? "armed" : ""}`}
               onClick={() => (armKill ? run(() => api.kill(agent.id), "Killed") : setArmKill(true))}

@@ -48,6 +48,11 @@ type Plans interface {
 	PlanStates() []plan.State
 }
 
+// Renamer is the optional surface to name sessions.
+type Renamer interface {
+	Rename(id, name string) error
+}
+
 // Questions is the optional surface for agent questions (`bc ask`).
 type Questions interface {
 	AnswerQuestion(id, text string) error

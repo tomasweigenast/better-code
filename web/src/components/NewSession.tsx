@@ -6,6 +6,7 @@ export function NewSession({ suggestions, initial, onClose, onCreated }: {
 }) {
   const [dir, setDir] = useState(initial);
   const [cmd, setCmd] = useState("");
+  const [name, setName] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement>(null);
@@ -23,7 +24,7 @@ export function NewSession({ suggestions, initial, onClose, onCreated }: {
     setErr(null);
     try {
       const command = cmd.trim() ? cmd.trim().split(/\s+/) : undefined;
-      const r = await api.newSession(dir.trim(), command);
+      const r = await api.newSession(dir.trim(), command, name.trim());
       onCreated(dir.trim(), r.id!);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -39,6 +40,10 @@ export function NewSession({ suggestions, initial, onClose, onCreated }: {
           <span>Directory</span>
           <input ref={first} value={dir} onChange={(e) => setDir(e.target.value)} list="bc-dirs" placeholder="/path/to/repo" required />
           <datalist id="bc-dirs">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
+        </label>
+        <label className="field">
+          <span>Name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional, e.g. backend-refactor (usable instead of the id)" />
         </label>
         <label className="field">
           <span>Command</span>

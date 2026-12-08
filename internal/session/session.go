@@ -17,6 +17,7 @@ const ringSize = 256 << 10
 // Info is a serializable snapshot of a session.
 type Info struct {
 	ID      string    `json:"id"`
+	Name    string    `json:"name,omitempty"`
 	Dir     string    `json:"dir"`
 	Command []string  `json:"command"`
 	Started time.Time `json:"started"`
@@ -46,6 +47,7 @@ type Session struct {
 	tee  io.Writer
 
 	mu      sync.Mutex
+	name    string
 	subs    map[chan []byte]struct{}
 	done    chan struct{}
 	exit    int
@@ -185,10 +187,24 @@ func (s *Session) Kill() {
 
 func (s *Session) Done() <-chan struct{} { return s.done }
 
+// Name is the session's display name ("" if unnamed).
+func (s *Session) Name() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.name
+}
+
+// SetName changes the session's display name.
+func (s *Session) SetName(name string) {
+	s.mu.Lock()
+	s.name = name
+	s.mu.Unlock()
+}
+
 func (s *Session) Info() Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Info{ID: s.ID, Dir: s.Dir, Command: s.Command, Started: s.Started, Running: s.running, Exit: s.exit,
+	return Info{ID: s.ID, Name: s.name, Dir: s.Dir, Command: s.Command, Started: s.Started, Running: s.running, Exit: s.exit,
 		Rows: s.rows, Cols: s.cols, Output: s.output.Load(), Attached: int(s.attached.Load()), Resumed: s.Resumed}
 }
 
