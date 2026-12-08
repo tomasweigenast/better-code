@@ -61,7 +61,8 @@ export function SubagentGraph({ root, kids, traces, now, selected, onSelect }: {
         </div>
       </div>
       <Canvas width={width} height={height} storageKey={`bc.sess.${root.id}.view`} zoom={drag.zoom}
-        onResetLayout={drag.reset} customized={drag.customized}>
+        onResetLayout={drag.reset} customized={drag.customized}
+        reveal={selected && pos[selected] ? { ...pos[selected], w: NODE_W, h: NODE_H } : null}>
         <svg className="edges" width={width} height={height} aria-hidden>
           {kids.map((k) => {
             const a = pos[root.id], b = pos[k.id];

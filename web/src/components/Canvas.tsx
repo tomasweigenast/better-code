@@ -94,9 +94,13 @@ export function bbox(pos: Record<string, Pt>, w: number, h: number) {
 
 // Canvas is a pannable, zoomable, vertically resizable viewport with a dot grid.
 // Drag the background (or scroll) to move, ctrl/⌘ + wheel to zoom.
-export function Canvas({ width, height, storageKey, zoom, onResetLayout, customized, children }: {
+export type Rect = { x: number; y: number; w: number; h: number };
+
+export function Canvas({ width, height, storageKey, zoom, onResetLayout, customized, reveal, children }: {
   width: number; height: number; storageKey: string; zoom?: MutableRefObject<number>;
-  onResetLayout?: () => void; customized?: boolean; children: ReactNode;
+  onResetLayout?: () => void; customized?: boolean;
+  // reveal is a box in graph coordinates kept in view (the selected card).
+  reveal?: Rect | null; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const fullH = height + PAD * 2;
@@ -117,7 +121,37 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
     clearTimeout(saveT.current);
     saveT.current = window.setTimeout(() => save(storageKey, viewRef.current), 250);
   }, [apply, storageKey]);
-  useEffect(() => () => { cancelAnimationFrame(raf.current); clearTimeout(saveT.current); }, []);
+  // While the view moves, CSS animations pause: repainting animated edges
+  // and dots inside a transformed layer every frame is what made panning lag.
+  const [moving, setMoving] = useState(false);
+  const moveT = useRef(0);
+  const nudge = useCallback(() => {
+    setMoving(true);
+    clearTimeout(moveT.current);
+    moveT.current = window.setTimeout(() => setMoving(false), 200);
+  }, []);
+  useEffect(() => () => { cancelAnimationFrame(raf.current); clearTimeout(saveT.current); clearTimeout(moveT.current); }, []);
+
+  // showRect pans the least needed to bring r (graph coordinates) into view.
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  const showRect = useCallback((r: Rect | null | undefined) => {
+    const el = ref.current;
+    if (!r || !el) return;
+    const v = viewRef.current, m = 16;
+    const W = el.clientWidth, H = el.clientHeight;
+    const left = v.x + (PAD + r.x) * v.k, top = v.y + (PAD + r.y) * v.k;
+    const w = r.w * v.k, h = r.h * v.k;
+    let dx = 0, dy = 0;
+    if (w + 2 * m > W || left < m) dx = m - left;
+    else if (left + w > W - m) dx = W - m - (left + w);
+    if (h + 2 * m > H || top < m) dy = m - top;
+    else if (top + h > H - m) dy = H - m - (top + h);
+    if (dx || dy) update({ ...v, x: v.x + dx, y: v.y + dy });
+  }, [update]);
+  const rk = reveal ? `${reveal.x},${reveal.y},${reveal.w},${reveal.h}` : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => showRect(revealRef.current), [rk, showRect]);
 
   // Wheel needs a non-passive listener to stop the page from scrolling.
   useEffect(() => {
@@ -134,17 +168,27 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
       } else {
         update({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY });
       }
+      nudge();
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [update]);
+  }, [update, nudge]);
 
   // Remember the height the user resized the viewport to.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     let first = true;
+    let w0 = el.clientWidth;
     const ro = new ResizeObserver(() => {
+      // When a side panel narrows the canvas, keep what was centered centered
+      // and the selected card in view.
+      const w = el.clientWidth;
+      if (w !== w0 && w0 > 0 && w > 0) {
+        apply({ ...viewRef.current, x: viewRef.current.x + (w - w0) / 2 });
+        showRect(revealRef.current);
+      }
+      w0 = w;
       if (first) { first = false; return; }
       const h = el.offsetHeight;
       if (viewRef.current.h === undefined && h === autoH.current) return; // our own sizing
@@ -152,7 +196,7 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [update]);
+  }, [update, apply, showRect]);
 
   // Until the user resizes it, fill the height left below the canvas top.
   const [avail, setAvail] = useState(0);
@@ -200,7 +244,7 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
   const g = 20 * view.k;
   autoH.current = avail || Math.min(MAX_H, Math.max(180, fullH + 8));
   return (
-    <div ref={ref} className={`canvas ${panning ? "panning" : ""}`} onPointerDown={onPointerDown}
+    <div ref={ref} className={`canvas ${panning ? "panning" : ""} ${panning || moving ? "moving" : ""}`} onPointerDown={onPointerDown}
       style={{
         height: view.h ?? autoH.current,
         backgroundSize: `${g}px ${g}px`,

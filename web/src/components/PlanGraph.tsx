@@ -5,7 +5,7 @@ import { StepsEditor } from "./StepsEditor";
 import { PlanSettings } from "./PlanSettings";
 import { AgentPicker, useBackends } from "./AgentPicker";
 import { api } from "../api";
-import { Canvas, bbox, useNodeDrag } from "./Canvas";
+import { Canvas, bbox, useNodeDrag, type Rect } from "./Canvas";
 import type { Agent, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
 import { ago, humanize, liveLine, money } from "../format";
@@ -22,16 +22,17 @@ const STEPS_SHOWN = 3;
 
 type StepSlot = { key: string; name: string; runs: Agent[]; ghost: boolean };
 
-// stepSlots groups a stage's step runs by step name (latest run last), in the
-// order they ran; before any run, the planned steps are ghosts.
+// stepSlots lists a stage's steps: the planned ones in order, then any other
+// step that ran (a fix round, say). Each slot carries its runs (latest last);
+// a slot without runs is a ghost. Keys stay stable as runs arrive.
 function stepSlots(stage: string, runs: Agent[], planned: string[]): StepSlot[] {
-  if (!runs.length) return planned.map((n, i) => ({ key: `ghost-${stage}-${i}-${n}`, name: n, runs: [], ghost: true }));
   const by = new Map<string, Agent[]>();
+  for (const n of planned) by.set(n, []);
   for (const a of runs) {
     const n = a.role ?? "step";
     by.set(n, [...(by.get(n) ?? []), a]);
   }
-  return [...by.entries()].map(([n, rs]) => ({ key: rs[rs.length - 1].id, name: n, runs: rs, ghost: false }));
+  return [...by.entries()].map(([n, rs]) => ({ key: `step-${stage}-${n}`, name: n, runs: rs, ghost: rs.length === 0 }));
 }
 
 function stepTone(a?: Agent): string {
@@ -136,6 +137,18 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
     return () => window.removeEventListener("keydown", onKey);
   }, [side]);
   const running = plan.stages.filter((s) => s.status === "running").length;
+  // Keep the card of the agent shown in the console in view.
+  let reveal: Rect | null = null;
+  for (const st of plan.stages) {
+    const p = pos[st.id];
+    if (!p || !selected) continue;
+    if (st.session === selected) reveal = { x: p.x, y: p.y, w: NODE_W, h: NODE_H };
+    else {
+      const slots = stepSlots(st.id, stepsOf(st), planned(st)).slice(-STEPS_SHOWN);
+      const i = slots.findIndex((sl) => sl.runs.some((a) => a.id === selected));
+      if (i >= 0) reveal = { x: stepX(p.x, i, slots.length), y: p.y + NODE_H + STEP_TOP, w: STEP_W, h: STEP_CARD_H };
+    }
+  }
 
   return (
     <div className={`plan ${big ? "plan-big" : ""}`}>
@@ -174,7 +187,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       ))}
       <div className={`plan-body ${side ? "has-side" : ""}`}>
       <Canvas width={width} height={height} storageKey={`bc.plan.${plan.id}.view`} zoom={drag.zoom}
-        onResetLayout={drag.reset} customized={drag.customized}>
+        onResetLayout={drag.reset} customized={drag.customized} reveal={reveal}>
           <svg className="edges" width={width} height={height} aria-hidden>
             <defs>
               <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -239,10 +252,14 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
                 onPointerDown={(e) => drag.start(e, s.id)} onClickCapture={drag.clickGuard}>
                 <button className="node-main" onClick={() => {
-                  setFocus(focus === s.id ? null : s.id);
+                  // A live stage opens in the console (which shows its prompt
+                  // and options); any other stage opens its detail here.
                   setBetween(null);
                   setSettings(false);
-                  if (hasLive) onSelect(s.session!);
+                  if (hasLive) {
+                    setFocus(null);
+                    onSelect(s.session!);
+                  } else setFocus(focus === s.id ? null : s.id);
                 }} title={s.error || s.title || s.id} aria-expanded={focus === s.id}>
                   <span className="node-name">{s.title || s.id}</span>
                   <span className="node-sub">
