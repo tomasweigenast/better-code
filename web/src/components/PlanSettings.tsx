@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { AgentPicker, useBackends } from "./AgentPicker";
+import { PipelineEditor, type Groups } from "./PipelineEditor";
+import type { PlanView, StageEdit, StageView } from "../types";
+
+// widest returns how many stages share a dependency level at most: a rough
+// count of the stages that could run at the same time.
+function widest(stages: StageView[]): number {
+  const byId = Object.fromEntries(stages.map((s) => [s.id, s]));
+  const depth: Record<string, number> = {};
+  const visit = (id: string, seen: Set<string>): number => {
+    if (depth[id] !== undefined) return depth[id];
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    const deps = byId[id]?.depends_on ?? [];
+    depth[id] = deps.length ? Math.max(...deps.map((d) => visit(d, seen) + 1)) : 0;
+    return depth[id];
+  };
+  const count: Record<number, number> = {};
+  stages.forEach((s) => {
+    const lvl = visit(s.id, new Set());
+    count[lvl] = (count[lvl] ?? 0) + 1;
+  });
+  return Math.max(1, ...Object.values(count));
+}
+
+type Form = {
+  max_parallel: number; on_done: string; executor: string; backend: string; model: string; effort: string;
+  permission_mode: string; steps: Groups; max_rounds: number;
+};
+
+// PlanSettings edits the plan-wide options: how many stages run at once and
+// the defaults every stage that has not started (and sets nothing itself)
+// uses. Shown before starting a plan, and while it runs.
+export function PlanSettings({ plan, onClose, onStart, act }: {
+  plan: PlanView; onClose: () => void; onStart?: () => void;
+  act: (fn: () => Promise<unknown>) => Promise<void>;
+}) {
+  const backends = useBackends({ plan: plan.id });
+  const d = plan.defaults ?? {};
+  const stepsSet = d.steps !== undefined;
+  const initial = (): Form => ({
+    max_parallel: plan.max_parallel, on_done: d.on_done || "auto", executor: d.executor || "session",
+    backend: d.backend ?? "", model: d.model ?? "", effort: d.effort ?? "", permission_mode: d.permission_mode ?? "",
+    steps: (d.steps ?? []).map((g) => g.map((s) => ({ ...s }))), max_rounds: d.max_rounds ?? 2,
+  });
+  const key = JSON.stringify(initial());
+  const [ed, setEd] = useState<Form>(initial);
+  const [stepsTouched, setStepsTouched] = useState(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setEd(initial()); setStepsTouched(false); }, [key]);
+  const base = initial();
+  const dirty = JSON.stringify(ed) !== key;
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setEd({ ...ed, [k]: v });
+  const width = widest(plan.stages);
+  const editable = !plan.complete;
+
+  // Only the fields that changed are sent, so untouched defaults stay unset.
+  const save = () => {
+    const out: StageEdit = {};
+    (Object.keys(ed) as (keyof Form)[]).forEach((k) => {
+      if (JSON.stringify(ed[k]) !== JSON.stringify(base[k])) (out as Record<string, unknown>)[k] = ed[k];
+    });
+    return act(() => api.editDefaults(plan.id, out));
+  };
+
+  return (
+    <section className="stage-panel plan-settings" aria-label={`Settings of ${plan.title || plan.id}`}>
+      <header className="stage-panel-head">
+        <div>
+          <h4>Plan settings</h4>
+          <p className="muted">{plan.started ? "Changes apply to stages that have not started." : "Set it up, then start the plan."}</p>
+        </div>
+        <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+      </header>
+
+      <fieldset className="steps-form" disabled={!editable}>
+        <div className="stage-opts">
+          <label>Stages at once
+            <input type="number" min={1} max={20} value={ed.max_parallel}
+              onChange={(e) => set("max_parallel", Math.max(1, Number(e.target.value) || 1))} />
+          </label>
+        </div>
+        <p className="muted small">
+          Up to {width} stage{width === 1 ? "" : "s"} of this plan can run side by side.
+          {ed.max_parallel > 4 && " Each one is a full Claude session: more at once spends tokens and rate limit faster."}
+        </p>
+
+        <label className="toggle">
+          <input type="checkbox" checked={ed.on_done === "ask"} onChange={() => set("on_done", ed.on_done === "ask" ? "auto" : "ask")} />
+          Wait for my OK after every stage
+        </label>
+
+        <h5 className="settings-sub">Stage defaults</h5>
+        <div className="stage-opts">
+          <label>Runs as
+            <select value={ed.executor} onChange={(e) => set("executor", e.target.value)}>
+              <option value="session">Interactive Claude session</option>
+              <option value="headless">Headless backend</option>
+            </select>
+          </label>
+          <AgentPicker backends={backends} defaultLabel="default" backendDefault="claude"
+            showBackend={ed.executor === "headless"}
+            value={{ backend: ed.executor === "session" ? "" : ed.backend, model: ed.model, effort: ed.effort }}
+            onChange={(p) => setEd({ ...ed, ...p })} />
+          {ed.executor === "session" && (
+            <label>Permissions
+              <select value={ed.permission_mode} onChange={(e) => set("permission_mode", e.target.value)}>
+                <option value="">default (auto)</option>
+                {["auto", "acceptEdits", "dontAsk", "bypassPermissions", "manual"].map((x) => <option key={x}>{x}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <h5 className="settings-sub">Steps after each stage</h5>
+        {!stepsSet && !stepsTouched && (
+          <p className="muted small">Not set: stages use their own steps, or the project's.</p>
+        )}
+        <PipelineEditor groups={ed.steps} onChange={(g) => { setStepsTouched(true); set("steps", g); }} backends={backends}
+          empty="No steps: stages move on as soon as their turn ends." />
+        <label className="rounds">Fix rounds
+          <input type="number" min={0} max={10} value={ed.max_rounds} onChange={(e) => set("max_rounds", Number(e.target.value))} />
+          <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>
+        </label>
+      </fieldset>
+
+      {editable ? (
+        <div className="set-actions">
+          <button className="btn primary" disabled={!dirty} onClick={save}>Save settings</button>
+          {dirty && <button className="btn" onClick={() => { setEd(initial()); setStepsTouched(false); }}>Undo</button>}
+          {onStart && <button className="btn primary" disabled={dirty} onClick={onStart}
+            title={dirty ? "Save or undo your changes first" : "Start the plan"}>Start plan</button>}
+        </div>
+      ) : (
+        <p className="muted small">The plan finished, its settings can no longer change.</p>
+      )}
+    </section>
+  );
+}

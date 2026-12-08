@@ -114,7 +114,10 @@ type PlanView struct {
 	Base     string      `json:"base"`
 	Stages   []StageView `json:"stages"`
 	// Cost is the sum of the stage sessions' costs (USD) bc knows of.
-	Cost float64 `json:"cost,omitempty"`
+	Cost        float64 `json:"cost,omitempty"` // MaxParallel is how many stages may run at once (effective value).
+	MaxParallel int     `json:"max_parallel"`
+	// Defaults are the plan defaults as written (unset fields empty).
+	Defaults plan.Opts `json:"defaults"`
 }
 
 // Project groups the agents and plans of one repository.
@@ -195,7 +198,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	for i := range plans {
 		s := &plans[i]
 		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, OnDone: s.Plan.Defaults.OnDone, Created: s.Created, Started: s.Started, Complete: s.Complete(),
-			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}}
+			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}, MaxParallel: s.Plan.Parallel(), Defaults: s.Plan.Defaults}
 		pv.Active = s.Started && !pv.Complete
 		for _, raw := range s.Plan.Stages {
 			st := s.Plan.Resolve(raw)

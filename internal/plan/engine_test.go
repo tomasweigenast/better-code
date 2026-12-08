@@ -574,6 +574,19 @@ func TestEngineEditAndDelete(t *testing.T) {
 	if st, _ := got.Plan.Stage("B"); got.Plan.Resolve(st).OnDone != workflow.OnDoneAsk {
 		t.Fatal("plan default on_done must reach pending stages")
 	}
+	four, zero := 4, 0
+	if err := e.EditStage(s.ID, "B", StageEdit{MaxParallel: &four}, nil); err == nil {
+		t.Fatal("max_parallel on a stage must fail")
+	}
+	if err := e.EditStage(s.ID, "", StageEdit{MaxParallel: &zero}, nil); err == nil {
+		t.Fatal("max_parallel 0 must fail")
+	}
+	if err := e.EditStage(s.ID, "", StageEdit{MaxParallel: &four}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = e.Get(s.ID); got.Plan.Parallel() != 4 {
+		t.Fatal("max_parallel not applied:", got.Plan.Parallel())
+	}
 	dir := filepath.Dir(got.path)
 	if err := e.Delete(s.ID); err != nil {
 		t.Fatal(err)
@@ -584,4 +597,45 @@ func TestEngineEditAndDelete(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("state dir must be removed")
 	}
+}
+
+func TestEngineRaiseMaxParallelStartsWaiting(t *testing.T) {
+	release := make(chan struct{})
+	var active int32
+	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
+		if d.Role != "implement" {
+			return fakeDelegate(new(int32), new(int32))(ctx, d)
+		}
+		atomic.AddInt32(&active, 1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		name := strings.Fields(d.Brief)[0]
+		return "hecho", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
+	}
+	e, _, _, repo := setup(t, del)
+	s, err := e.Submit(repo, mustParse(t, `name: mp
+max_parallel: 1
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a}
+- {id: B, prompt: b}
+- {id: C, prompt: c}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "one stage running", func() bool { return atomic.LoadInt32(&active) == 1 })
+	three := 3
+	if err := e.EditStage(s.ID, "", StageEdit{MaxParallel: &three}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "every stage running", func() bool { return atomic.LoadInt32(&active) == 3 })
+	close(release)
+	waitFor(t, "plan complete", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Complete()
+	})
 }

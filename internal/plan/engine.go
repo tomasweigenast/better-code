@@ -945,6 +945,8 @@ type StageEdit struct {
 	MaxRounds      *int      `json:"max_rounds,omitempty"`
 	// Steps replaces the steps that run after each turn (and clears Checks).
 	Steps *[]workflow.Group `json:"steps,omitempty"`
+	// MaxParallel is a plan setting (stage ""): stages running at once.
+	MaxParallel *int `json:"max_parallel,omitempty"`
 }
 
 func (ed StageEdit) apply(o *Opts) {
@@ -1031,6 +1033,15 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	if found {
 		ed.apply(&p.Defaults)
 	}
+	if ed.MaxParallel != nil {
+		if stage != "" {
+			return fmt.Errorf("max_parallel is a plan setting, not a stage one")
+		}
+		if *ed.MaxParallel < 1 {
+			return fmt.Errorf("max_parallel must be at least 1")
+		}
+		p.MaxParallel = *ed.MaxParallel
+	}
 	for i := range p.Stages {
 		if stage != "" && p.Stages[i].ID == stage {
 			ed.apply(&p.Stages[i].Opts)
@@ -1055,6 +1066,7 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	}
 	s.Plan = &p
 	err := s.Save()
+	waiting := s.Started && len(s.Ready()) > 0
 	e.mu.Unlock()
 	if err != nil {
 		return err
@@ -1063,6 +1075,10 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 		_ = os.WriteFile(filepath.Join(filepath.Dir(s.path), "plan.yml"), b, 0o600)
 	}
 	e.event(s, stage, "")
+	if waiting {
+		// A higher limit lets waiting stages start now.
+		e.schedule(s)
+	}
 	return nil
 }
 

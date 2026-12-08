@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { QuestionBox } from "./QuestionBox";
 import { Trace } from "./Trace";
 import { StepsEditor } from "./StepsEditor";
+import { PlanSettings } from "./PlanSettings";
 import { AgentPicker, useBackends } from "./AgentPicker";
 import { api } from "../api";
 import { Canvas, bbox, useNodeDrag } from "./Canvas";
@@ -63,7 +64,9 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   const [err, setErr] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [between, setBetween] = useState<string | null>(null); // stage whose outgoing steps are edited
-  const openBetween = (id: string) => { setFocus(null); setBetween(between === id ? null : id); };
+  // Plan settings open by default until the plan starts: configure, then start.
+  const [settings, setSettings] = useState(() => !plan.started && !plan.complete);
+  const openBetween = (id: string) => { setFocus(null); setSettings(false); setBetween(between === id ? null : id); };
   const [armDelete, setArmDelete] = useState(false);
   const live = new Set(agents.map((a) => a.id));
   // Workflow steps (review, tests, fix...) run as child agents of the stage session.
@@ -86,7 +89,8 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   const plain = (action: string, stage = "", text = "") => act(() => api.plan(plan.id, action, stage, text));
   const focused = plan.stages.find((s) => s.id === focus);
   const betweenStage = between ? plan.stages.find((x) => x.id === between) : undefined;
-  const side = !!betweenStage || !!focused;
+  const showSettings = settings && !plan.complete;
+  const side = !!betweenStage || !!focused || showSettings;
   // Esc closes the open stage or steps panel.
   useEffect(() => {
     if (!side) return;
@@ -94,11 +98,11 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       if (e.key !== "Escape") return;
       setFocus(null);
       setBetween(null);
+      setSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [side]);
-  const confirmEach = plan.on_done === "ask";
   const running = plan.stages.filter((s) => s.status === "running").length;
 
   return (
@@ -108,16 +112,16 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
           <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
           {plan.description && <p className="plan-desc">{plan.description}</p>}
           <p className="muted">
-            {plan.complete ? "Finished" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}{plan.cost ? `, ${money(plan.cost)}` : ""}
+            {plan.complete ? "Finished" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}
+            {!plan.complete ? `, max ${plan.max_parallel} at once` : ""}{plan.on_done === "ask" && !plan.complete ? ", confirms each stage" : ""}
+            {plan.cost ? `, ${money(plan.cost)}` : ""}
           </p>
         </div>
         <div className="plan-actions">
           {!plan.complete && (
-            <label className="toggle" title="Wait for your OK after every stage before moving on (stages not started yet)">
-              <input type="checkbox" checked={confirmEach}
-                onChange={() => act(() => api.editDefaults(plan.id, { on_done: confirmEach ? "auto" : "ask" }))} />
-              Confirm each stage
-            </label>
+            <button className={`btn ${showSettings ? "selected" : ""}`} aria-expanded={showSettings}
+              onClick={() => { setFocus(null); setBetween(null); setSettings(!settings); }}
+              title="Stages at once, stage defaults and steps">Settings</button>
           )}
           {!plan.started && !plan.complete && <button className="btn primary" onClick={() => plain("start")}>Start plan</button>}
           {plan.active && <button className="btn danger-ghost" onClick={() => plain("cancel")}>Cancel plan</button>}
@@ -183,6 +187,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 <button className="node-main" onClick={() => {
                   setFocus(focus === s.id ? null : s.id);
                   setBetween(null);
+                  setSettings(false);
                   if (hasLive) onSelect(s.session!);
                 }} title={s.error || s.title || s.id} aria-expanded={focus === s.id}>
                   <span className="node-name">{s.title || s.id}</span>
@@ -247,6 +252,10 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       </Canvas>
       {side && (
         <aside className="plan-side">
+          {showSettings && (
+            <PlanSettings plan={plan} onClose={() => setSettings(false)} act={act}
+              onStart={!plan.started ? () => { setSettings(false); plain("start"); } : undefined} />
+          )}
           {betweenStage && (
             <StepsEditor key={betweenStage.id} plan={plan} from={betweenStage}
               next={plan.stages.filter((x) => (x.depends_on ?? []).includes(betweenStage.id))}

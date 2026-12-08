@@ -41,6 +41,7 @@ export function useNodeDrag(key: string, base: Record<string, Pt>) {
   const start = (e: RPointerEvent, id: string) => {
     if (e.button !== 0) return;
     e.stopPropagation(); // don't pan the canvas
+    window.getSelection()?.removeAllRanges();
     const sx = e.clientX, sy = e.clientY;
     const p0 = pos[id];
     moved.current = false;
@@ -144,6 +145,7 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
   const [panning, setPanning] = useState(false);
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button, .node, .canvas-tools, a, input, select")) return;
+    window.getSelection()?.removeAllRanges();
     const sx = e.clientX, sy = e.clientY, v0 = viewRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     setPanning(true);

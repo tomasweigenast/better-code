@@ -99,6 +99,7 @@ export interface StageEdit {
   on_done?: string;
   checks?: string[];
   max_rounds?: number;
+  max_parallel?: number;
 }
 
 export interface StageView {
@@ -142,6 +143,21 @@ export interface PlanView {
   base: string;
   stages: StageView[];
   cost?: number;
+  max_parallel: number;
+  defaults?: PlanDefaults;
+}
+
+// PlanDefaults are the plan-wide stage options as written in plan.yml.
+export interface PlanDefaults {
+  executor?: string;
+  backend?: string;
+  model?: string;
+  effort?: string;
+  permission_mode?: string;
+  checks?: string[];
+  steps?: Step[][];
+  on_done?: string;
+  max_rounds?: number;
 }
 
 export interface Project {
