@@ -34,7 +34,7 @@ export function SubagentGraph({ root, kids, traces, now, selected, onSelect }: {
     const st = agentState(a);
     const p = pos[a.id];
     return (
-      <div key={a.id} className={`node n-${tone(st)} ${a.id === selected ? "selected" : ""} ${drag.dragging === a.id ? "dragging" : ""}`}
+      <div key={a.id} className={`node n-${tone(st)} ${a.id === selected ? "selected" : ""} ${drag.dragging.has(a.id) ? "dragging" : ""} ${drag.picked.has(a.id) ? "picked" : ""}`}
         style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
         onPointerDown={(e) => drag.start(e, a.id)} onClickCapture={drag.clickGuard}>
         <button className="node-main" onClick={() => onSelect(a.id)} title="Show its output">
@@ -61,7 +61,11 @@ export function SubagentGraph({ root, kids, traces, now, selected, onSelect }: {
         </div>
       </div>
       <Canvas width={width} height={height} storageKey={`bc.sess.${root.id}.view`} zoom={drag.zoom}
-        onResetLayout={drag.reset} customized={drag.customized}
+        onResetLayout={drag.reset} customized={drag.customized} onBackgroundClick={drag.clearPicked}
+        onMarquee={(r, additive) => drag.pick(Object.keys(pos).filter((id) => {
+          const p = pos[id];
+          return p.x < r.x + r.w && p.x + NODE_W > r.x && p.y < r.y + r.h && p.y + NODE_H > r.y;
+        }), additive)}
         reveal={selected && pos[selected] ? { ...pos[selected], w: NODE_W, h: NODE_H } : null}>
         <svg className="edges" width={width} height={height} aria-hidden>
           {kids.map((k) => {

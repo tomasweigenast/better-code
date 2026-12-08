@@ -28,38 +28,69 @@ function save(key: string, v: unknown) {
 
 const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
 
+const NONE: ReadonlySet<string> = new Set();
+
 // useNodeDrag overlays user-moved positions (persisted under key) on the
 // computed layout. Pass `zoom` to the Canvas so drags follow the scale.
+// It also keeps the picked cards (shift/⌘ click, or a marquee through
+// `pick`): dragging one of them moves them all.
 export function useNodeDrag(key: string, base: Record<string, Pt>) {
   const [over, setOver] = useState<Record<string, Pt>>(() => load(key) ?? {});
-  const [dragging, setDragging] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<ReadonlySet<string>>(NONE);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(NONE);
   const zoom = useRef(1);
   const moved = useRef(false);
   const pos: Record<string, Pt> = {};
   for (const id of Object.keys(base)) pos[id] = over[id] ?? base[id];
 
+  const clearPicked = useCallback(() => setPicked(NONE), []);
+  const pick = (ids: string[], additive = false) => setPicked(new Set(additive ? [...picked, ...ids] : ids));
+  // Esc drops the selection.
+  const any = picked.size > 0;
+  useEffect(() => {
+    if (!any) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(NONE); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [any]);
+
   const start = (e: RPointerEvent, id: string) => {
     if (e.button !== 0) return;
     e.stopPropagation(); // don't pan the canvas
     window.getSelection()?.removeAllRanges();
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      const next = new Set(picked);
+      if (!next.delete(id)) next.add(id);
+      setPicked(next);
+      moved.current = true; // the click that follows must not open the card
+      return;
+    }
+    const ids = picked.has(id) ? [...picked].filter((i) => pos[i]) : [id];
+    if (!picked.has(id) && picked.size) setPicked(NONE);
+    const group = new Set(ids);
     const sx = e.clientX, sy = e.clientY;
-    const p0 = pos[id];
+    const p0 = Object.fromEntries(ids.map((i) => [i, pos[i]]));
+    // The group stops as one at the top and left edges, keeping its shape.
+    const minX = Math.min(...ids.map((i) => p0[i].x)), minY = Math.min(...ids.map((i) => p0[i].y));
     moved.current = false;
     let last = over;
     let raf = 0;
     const move = (ev: PointerEvent) => {
-      const dx = (ev.clientX - sx) / zoom.current, dy = (ev.clientY - sy) / zoom.current;
+      let dx = (ev.clientX - sx) / zoom.current, dy = (ev.clientY - sy) / zoom.current;
       if (!moved.current && Math.hypot(dx, dy) < 4) return;
       moved.current = true;
-      last = { ...last, [id]: { x: Math.max(0, Math.round(p0.x + dx)), y: Math.max(0, Math.round(p0.y + dy)) } };
-      if (!raf) raf = requestAnimationFrame(() => { raf = 0; setDragging(id); setOver(last); });
+      dx = Math.round(Math.max(dx, -minX));
+      dy = Math.round(Math.max(dy, -minY));
+      last = { ...last };
+      for (const i of ids) last[i] = { x: p0[i].x + dx, y: p0[i].y + dy };
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; setDragging(group); setOver(last); });
     };
     const up = () => {
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       if (moved.current) setOver(last);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      setDragging(null);
+      setDragging(NONE);
       if (moved.current) save(key, last);
     };
     window.addEventListener("pointermove", move);
@@ -80,7 +111,7 @@ export function useNodeDrag(key: string, base: Record<string, Pt>) {
     try { localStorage.removeItem(key); } catch { /* ignore */ }
   };
 
-  return { pos, start, clickGuard, dragging, reset, zoom, customized: Object.keys(over).length > 0 };
+  return { pos, start, clickGuard, dragging, picked, pick, clearPicked, reset, zoom, customized: Object.keys(over).length > 0 };
 }
 
 // bbox returns the content size for positioned boxes.
@@ -96,9 +127,12 @@ export function bbox(pos: Record<string, Pt>, w: number, h: number) {
 // Drag the background (or scroll) to move, ctrl/⌘ + wheel to zoom.
 export type Rect = { x: number; y: number; w: number; h: number };
 
-export function Canvas({ width, height, storageKey, zoom, onResetLayout, customized, reveal, children }: {
+export function Canvas({ width, height, storageKey, zoom, onResetLayout, customized, reveal, onMarquee, onBackgroundClick, children }: {
   width: number; height: number; storageKey: string; zoom?: MutableRefObject<number>;
   onResetLayout?: () => void; customized?: boolean;
+  // onMarquee gets the box (graph coordinates) drawn with shift + drag;
+  // additive when ⌘/ctrl was held too.
+  onMarquee?: (r: Rect, additive: boolean) => void; onBackgroundClick?: () => void;
   // reveal is a box in graph coordinates kept in view (the selected card).
   reveal?: Rect | null; children: ReactNode;
 }) {
@@ -211,19 +245,47 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
   }, []);
 
   const [panning, setPanning] = useState(false);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button, .node, .canvas-tools, a, input, select")) return;
     window.getSelection()?.removeAllRanges();
     const sx = e.clientX, sy = e.clientY, v0 = viewRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setPanning(true);
     const el = e.currentTarget;
-    const move = (ev: PointerEvent) => apply({ ...v0, x: v0.x + ev.clientX - sx, y: v0.y + ev.clientY - sy });
+    if (e.shiftKey && onMarquee) {
+      // Shift + drag draws a selection box instead of panning.
+      const box = el.getBoundingClientRect();
+      const at = (cx: number, cy: number) => ({ x: (cx - box.left - v0.x) / v0.k - PAD, y: (cy - box.top - v0.y) / v0.k - PAD });
+      const p0 = at(sx, sy);
+      const additive = e.metaKey || e.ctrlKey;
+      let r: Rect | null = null;
+      const move = (ev: PointerEvent) => {
+        const p = at(ev.clientX, ev.clientY);
+        r = { x: Math.min(p0.x, p.x), y: Math.min(p0.y, p.y), w: Math.abs(p.x - p0.x), h: Math.abs(p.y - p0.y) };
+        setMarquee(r);
+      };
+      const up = () => {
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        setMarquee(null);
+        if (r && (r.w > 3 || r.h > 3)) onMarquee(r, additive);
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      return;
+    }
+    setPanning(true);
+    let far = false;
+    const move = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 3) far = true;
+      apply({ ...v0, x: v0.x + ev.clientX - sx, y: v0.y + ev.clientY - sy });
+    };
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       setPanning(false);
       save(storageKey, viewRef.current);
+      if (!far) onBackgroundClick?.();
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -251,9 +313,13 @@ export function Canvas({ width, height, storageKey, zoom, onResetLayout, customi
         backgroundPosition: `${view.x}px ${view.y}px`,
       }}>
       <div className="canvas-inner" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, padding: PAD }}>
-        <div className="graph" style={{ width, height }}>{children}</div>
+        <div className="graph" style={{ width, height }}>
+          {children}
+          {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
+        </div>
       </div>
       <div className="canvas-tools">
+        {onMarquee && <span className="canvas-hint" title="Shift + drag the background to select cards, shift + click to add or remove one. Drag a selected card to move them all.">Shift + drag to select</span>}
         <button className="mini icon" onClick={() => zoomBy(1 / 1.2)} title="Zoom out (ctrl/⌘ + wheel)" aria-label="Zoom out">−</button>
         <span className="canvas-zoom mono">{Math.round(view.k * 100)}%</span>
         <button className="mini icon" onClick={() => zoomBy(1.2)} title="Zoom in (ctrl/⌘ + wheel)" aria-label="Zoom in">+</button>

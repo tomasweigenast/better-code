@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { QuestionBox } from "./QuestionBox";
 import { Trace } from "./Trace";
 import { StepsEditor } from "./StepsEditor";
 import { PlanSettings } from "./PlanSettings";
 import { AgentPicker, useBackends } from "./AgentPicker";
 import { api } from "../api";
-import { Canvas, bbox, useNodeDrag, type Rect } from "./Canvas";
+import { Canvas, bbox, useNodeDrag, type Pt, type Rect } from "./Canvas";
+import { layoutGraph, routeKey, type LNode } from "./planLayout";
 import type { Agent, FinishStep, PlanView, StageEdit, StageView } from "../types";
 import type { Traces } from "../live";
 import { ago, humanize, liveLine, money } from "../format";
@@ -13,8 +14,7 @@ import { allow, deny } from "./LivePanel";
 
 const NODE_W = 248;
 const NODE_H = 104;
-const COL_GAP = 56;
-const ROW_GAP = 16;
+const ROW_GAP = 28;
 const STEPS_H = 72; // lane of workflow-step cards under each node
 const STEP_TOP = 40; // card top, below the node
 const STEP_CARD_H = 24;
@@ -36,6 +36,7 @@ function finishRows(plan: PlanView): FinishStep[] {
 }
 
 const finId = (name: string) => `__fin_${name}`;
+const FIN = "__fin"; // the finish column as one layout node, fed by the sinks
 
 const FIN_LABEL: Record<string, string> = {
   handoff: "Hand off", merge: "Merge", tests: "Tests and build", push: "Push", pr: "Pull request", clean: "Clean up",
@@ -88,27 +89,26 @@ function stepX(nodeX: number, i: number, n: number) {
   return nodeX + (NODE_W - total) / 2 + i * (STEP_W + gap);
 }
 
-// layout assigns each stage a column: one more than its deepest dependency.
-function layout(stages: StageView[], slotH: number, fin: FinishStep[]) {
-  const depth: Record<string, number> = {};
-  const byId = Object.fromEntries(stages.map((s) => [s.id, s]));
-  const visit = (id: string, seen: Set<string>): number => {
-    if (depth[id] !== undefined) return depth[id];
-    if (seen.has(id)) return 0;
-    seen.add(id);
-    const deps = byId[id]?.depends_on ?? [];
-    depth[id] = deps.length ? Math.max(...deps.map((d) => visit(d, seen) + 1)) : 0;
-    return depth[id];
+// edgePath curves from one card to the next, running straight through the
+// lanes (via) the layout left free in the columns in between. Lanes a moved
+// card has left behind are skipped.
+function edgePath(x1: number, y1: number, x2: number, y2: number, via: Pt[] = []) {
+  let d = `M${x1},${y1}`;
+  let cx = x1, cy = y1;
+  const curve = (x: number, y: number) => {
+    const mx = (cx + x) / 2;
+    d += ` C${mx},${cy} ${mx},${y} ${x},${y}`;
+    cx = x;
+    cy = y;
   };
-  stages.forEach((s) => visit(s.id, new Set()));
-  const cols: string[][] = [];
-  stages.forEach((s) => (cols[depth[s.id]] ??= []).push(s.id));
-  const pos: Record<string, { x: number; y: number }> = {};
-  cols.forEach((col, c) => col.forEach((id, r) => (pos[id] = { x: c * (NODE_W + COL_GAP), y: r * (slotH + ROW_GAP) })));
-  const finX = cols.length * (NODE_W + COL_GAP);
-  fin.forEach((f, i) => (pos[finId(f.name)] = { x: finX, y: i * (FIN_H + FIN_GAP) }));
-  const rows = Math.max(1, ...cols.map((c) => c.length));
-  return { pos, width: cols.length * (NODE_W + COL_GAP) - COL_GAP, height: rows * (slotH + ROW_GAP) - ROW_GAP };
+  for (const p of via) {
+    if (p.x < cx || p.x + NODE_W > x2) continue;
+    curve(p.x, p.y);
+    d += ` L${p.x + NODE_W},${p.y}`;
+    cx = p.x + NODE_W;
+  }
+  curve(x2, y2);
+  return d;
 }
 
 function tone(s: StageView): string {
@@ -154,8 +154,33 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   const hasSteps = plan.stages.some((st) => stepsOf(st).length > 0 || planned(st).length > 0 || hasCommit(st));
   const slotH = NODE_H + (hasSteps ? STEPS_H : 0);
   const fin = finishRows(plan);
-  const drag = useNodeDrag(`bc.plan.${plan.id}.pos`, layout(plan.stages, slotH, fin).pos);
+  // Stages nothing depends on lead to the hand-off.
+  const sinks = plan.stages.filter((s) => !plan.stages.some((x) => (x.depends_on ?? []).includes(s.id)));
+  // Each stage takes the room of its card plus its steps lane, if it has one.
+  const nodes: LNode[] = plan.stages.map((st) => ({
+    id: st.id, deps: st.depends_on ?? [],
+    h: NODE_H + (stepsOf(st).length > 0 || planned(st).length > 0 || hasCommit(st) ? STEPS_H : 0),
+  }));
+  if (fin.length) nodes.push({ id: FIN, deps: sinks.map((s) => s.id), h: fin.length * (FIN_H + FIN_GAP) - FIN_GAP });
+  const shape = JSON.stringify(nodes);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const auto = useMemo(() => {
+    const l = layoutGraph(nodes, NODE_W, ROW_GAP);
+    const at = l.pos[FIN];
+    if (at) {
+      delete l.pos[FIN];
+      fin.forEach((f, i) => (l.pos[finId(f.name)] = { x: at.x, y: at.y + i * (FIN_H + FIN_GAP) }));
+    }
+    return l;
+  }, [shape, fin.map((f) => f.name).join()]);
+  // pos2: positions saved against the older, tighter layout don't carry over.
+  const drag = useNodeDrag(`bc.plan.${plan.id}.pos2`, auto.pos);
   const pos = drag.pos;
+  const sizeOf = (id: string) => (id.startsWith(FIN) ? FIN_H : NODE_H);
+  const onMarquee = (r: Rect, additive: boolean) => drag.pick(Object.keys(pos).filter((id) => {
+    const p = pos[id];
+    return p.x < r.x + r.w && p.x + NODE_W > r.x && p.y < r.y + r.h && p.y + sizeOf(id) > r.y;
+  }), additive);
   const { width, height } = bbox(pos, NODE_W, slotH);
   const act = async (fn: () => Promise<unknown>) => {
     setErr(null);
@@ -175,17 +200,15 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   useEffect(() => {
     if (!side) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || drag.picked.size) return; // Esc drops a selection first
       setFocus(null);
       setBetween(null);
       setSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [side]);
+  }, [side, drag.picked.size]);
   const running = plan.stages.filter((s) => s.status === "running").length;
-  // Stages nothing depends on lead to the hand-off.
-  const sinks = plan.stages.filter((s) => !plan.stages.some((x) => (x.depends_on ?? []).includes(s.id)));
   const handoffLive = !!plan.handoff && live.has(plan.handoff);
   // Keep the card of the agent shown in the console in view.
   let reveal: Rect | null = null;
@@ -239,7 +262,8 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       ))}
       <div className={`plan-body ${side ? "has-side" : ""}`}>
       <Canvas width={width} height={height} storageKey={`bc.plan.${plan.id}.view`} zoom={drag.zoom}
-        onResetLayout={drag.reset} customized={drag.customized} reveal={reveal}>
+        onResetLayout={drag.reset} customized={drag.customized} reveal={reveal}
+        onMarquee={onMarquee} onBackgroundClick={drag.clearPicked}>
           <svg className="edges" width={width} height={height} aria-hidden>
             <defs>
               <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -272,8 +296,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
               (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
                 const a = pos[d], b = pos[s.id];
                 const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
-                const mx = (x1 + x2) / 2;
-                const path = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+                const path = edgePath(x1, y1, x2, y2, auto.routes[routeKey(d, s.id)]);
                 return (
                   <g key={`${d}-${s.id}`}>
                     <path d={path} className={`edge e-${tone(s)} ${between === d ? "edge-sel" : ""}`} />
@@ -285,8 +308,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
             {fin.length > 0 && pos[finId("handoff")] && sinks.filter((s) => pos[s.id]).map((s) => {
               const a = pos[s.id], b = pos[finId("handoff")];
               const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + FIN_H / 2;
-              const mx = (x1 + x2) / 2;
-              return <path key={`fin-${s.id}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`}
+              return <path key={`fin-${s.id}`} d={edgePath(x1, y1, x2, y2, auto.routes[routeKey(s.id, FIN)])}
                 className={`edge e-${finTone(fin[0])}`} markerEnd="url(#arrow)" />;
             })}
             {fin.slice(1).map((f, i) => {
@@ -298,29 +320,27 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                 className={`edge e-${finTone(f)}`} markerEnd="url(#arrow)" />;
             })}
           </svg>
-          {plan.stages.flatMap((s) =>
-            (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
-              const a = pos[d], b = pos[s.id];
-              const src = plan.stages.find((x) => x.id === d)!;
-              const n = (src.steps ?? []).flat().length;
-              const gate = src.on_done === "ask";
-              return (
-                <button key={`gate-${d}-${s.id}`} className={`gate ${gate ? "gate-ask" : ""} ${between === d ? "selected" : ""}`}
-                  style={{ left: (a.x + NODE_W + b.x) / 2 - 12, top: (a.y + b.y + NODE_H) / 2 - 12 }}
-                  onClick={() => openBetween(d)} aria-expanded={between === d}
-                  title={`Between ${d} and ${s.id}: ${n} step${n === 1 ? "" : "s"}${gate ? ", waits for your OK" : ""}. Click to change`}>
-                  {gate ? "⏸" : n}
-                </button>
-              );
-            }),
-          )}
+          {plan.stages.filter((src) => pos[src.id] && plan.stages.some((x) => (x.depends_on ?? []).includes(src.id))).map((src) => {
+            // One gate per stage, where its edges leave the card.
+            const a = pos[src.id];
+            const n = (src.steps ?? []).flat().length;
+            const gate = src.on_done === "ask";
+            return (
+              <button key={`gate-${src.id}`} className={`gate ${gate ? "gate-ask" : ""} ${between === src.id ? "selected" : ""}`}
+                style={{ left: a.x + NODE_W + 10, top: a.y + NODE_H / 2 - 12 }}
+                onClick={() => openBetween(src.id)} aria-expanded={between === src.id}
+                title={`After ${src.id}: ${n} step${n === 1 ? "" : "s"}${gate ? ", waits for your OK" : ""}. Click to change`}>
+                {gate ? "⏸" : n}
+              </button>
+            );
+          })}
           {plan.stages.map((s) => {
             const t = tone(s);
             const p = pos[s.id];
             const hasLive = !!s.session && live.has(s.session);
             const isSel = focus === s.id || (!!s.session && s.session === selected);
             return (
-              <div key={s.id} className={`node n-${t} ${isSel ? "selected" : ""} ${drag.dragging === s.id ? "dragging" : ""}`}
+              <div key={s.id} className={`node n-${t} ${isSel ? "selected" : ""} ${drag.dragging.has(s.id) ? "dragging" : ""} ${drag.picked.has(s.id) ? "picked" : ""}`}
                 style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
                 onPointerDown={(e) => drag.start(e, s.id)} onClickCapture={drag.clickGuard}>
                 <button className="node-main" onClick={() => {
@@ -341,6 +361,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                   <span className="node-status">
                     {s.ask ? "Needs your answer" : s.live?.permission ? `Needs permission: ${s.live.permission.tool}` : humanize(s.phase && s.status === "running" ? s.phase : s.status)}
                     {s.started && <span className="node-time"> · {elapsed(s, now)}</span>}
+                    {s.status === "running" && s.session && <span className="node-sess mono" title="Session id"> · {s.session}</span>}
                   </span>
                   {s.status === "running" && liveLine(s.live, now) && <span className="node-sub mono" title={s.live?.permission?.summary || s.live?.todos?.current}>{liveLine(s.live, now)}</span>}
                   {s.status === "running" && s.session && <Trace data={traces[s.session]} state={t === "waiting" ? "waiting" : "working"} />}
@@ -423,7 +444,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
             const canAct = plan.complete && !isHandoff && (f.status === "sent" || f.status === "failed" || f.status === "pending");
             const canResend = plan.complete && isHandoff && f.status !== "skipped";
             return (
-              <div key={finId(f.name)} className={`node fin-node n-${t} ${isHandoff && plan.handoff && plan.handoff === selected ? "selected" : ""} ${drag.dragging === finId(f.name) ? "dragging" : ""}`}
+              <div key={finId(f.name)} className={`node fin-node n-${t} ${isHandoff && plan.handoff && plan.handoff === selected ? "selected" : ""} ${drag.dragging.has(finId(f.name)) ? "dragging" : ""} ${drag.picked.has(finId(f.name)) ? "picked" : ""}`}
                 style={{ left: p.x, top: p.y, width: NODE_W, height: FIN_H }}
                 onPointerDown={(e) => drag.start(e, finId(f.name))} onClickCapture={drag.clickGuard}>
                 <button className="node-main" disabled={!(isHandoff && handoffLive)}

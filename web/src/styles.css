@@ -179,7 +179,10 @@ p { margin: 0; }
 .canvas-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .canvas-tools { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--raise); cursor: default; }
 .canvas-zoom { font-size: 11px; color: var(--muted); min-width: 38px; text-align: center; }
+.canvas-hint { font-size: 11px; color: var(--faint); padding: 0 6px; }
 .graph { position: relative; }
+.marquee { position: absolute; z-index: 3; pointer-events: none; border: 1px dashed var(--wait); border-radius: 4px; background: color-mix(in srgb, var(--wait) 12%, transparent); }
+.node.picked { border-color: var(--wait); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wait) 45%, transparent); }
 .node { cursor: grab; }
 .node.dragging { cursor: grabbing; box-shadow: 0 8px 24px rgb(0 0 0 / .25); z-index: 2; }
 .lane-kids { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px 28px; }
@@ -195,7 +198,8 @@ p { margin: 0; }
 .node-main:disabled { opacity: 1; cursor: default; }
 .node-name { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-sub { font-size: 12px; color: var(--faint); }
-.node-status { font-size: 12px; color: var(--muted); }
+.node-status { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-sess { font-size: 11px; color: var(--faint); user-select: text; -webkit-user-select: text; }
 .node::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--line); }
 .node.n-working::before { background: var(--work); }
 .node.n-working .node-status { color: var(--work); }
