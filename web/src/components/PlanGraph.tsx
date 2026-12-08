@@ -85,6 +85,19 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   };
   const plain = (action: string, stage = "", text = "") => act(() => api.plan(plan.id, action, stage, text));
   const focused = plan.stages.find((s) => s.id === focus);
+  const betweenStage = between ? plan.stages.find((x) => x.id === between) : undefined;
+  const side = !!betweenStage || !!focused;
+  // Esc closes the open stage or steps panel.
+  useEffect(() => {
+    if (!side) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setFocus(null);
+      setBetween(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [side]);
   const confirmEach = plan.on_done === "ask";
   const running = plan.stages.filter((s) => s.status === "running").length;
 
@@ -123,6 +136,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       {plan.stages.filter((s) => s.ask).map((s) => (
         <QuestionBox key={s.ask!.id} who={s.title || s.id} q={s.ask!} onReply={(r) => act(() => api.answer(s.ask!.id, r))} />
       ))}
+      <div className={`plan-body ${side ? "has-side" : ""}`}>
       <Canvas width={width} height={height} storageKey={`bc.plan.${plan.id}.view`} zoom={drag.zoom}
         onResetLayout={drag.reset} customized={drag.customized}>
           <svg className="edges" width={width} height={height} aria-hidden>
@@ -231,17 +245,22 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
             );
           })}
       </Canvas>
-      {between && plan.stages.some((x) => x.id === between) && (
-        <StepsEditor key={between} plan={plan} from={plan.stages.find((x) => x.id === between)!}
-          next={plan.stages.filter((x) => (x.depends_on ?? []).includes(between))}
-          onClose={() => setBetween(null)} act={act} />
+      {side && (
+        <aside className="plan-side">
+          {betweenStage && (
+            <StepsEditor key={betweenStage.id} plan={plan} from={betweenStage}
+              next={plan.stages.filter((x) => (x.depends_on ?? []).includes(betweenStage.id))}
+              onClose={() => setBetween(null)} act={act} />
+          )}
+          {focused && (
+            <StagePanel key={focused.id} plan={plan} stage={focused} now={now} live={!!focused.session && live.has(focused.session)}
+              steps={focused.session ? agents.filter((a) => a.kind === "delegate" && a.parent === focused.session) : []}
+              selected={selected} onSelect={onSelect} onSteps={() => openBetween(focused.id)}
+              onOutput={() => focused.session && onSelect(focused.session)} onClose={() => setFocus(null)} act={act} />
+          )}
+        </aside>
       )}
-      {focused && (
-        <StagePanel key={focused.id} plan={plan} stage={focused} now={now} live={!!focused.session && live.has(focused.session)}
-          steps={focused.session ? agents.filter((a) => a.kind === "delegate" && a.parent === focused.session) : []}
-          selected={selected} onSelect={onSelect} onSteps={() => openBetween(focused.id)}
-          onOutput={() => focused.session && onSelect(focused.session)} onClose={() => setFocus(null)} act={act} />
-      )}
+      </div>
     </div>
   );
 }

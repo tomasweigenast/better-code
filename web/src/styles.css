@@ -119,7 +119,7 @@ p { margin: 0; }
 .flash { color: var(--work); font-size: 13px; padding: 6px 0; }
 
 /* ---------- project ---------- */
-.project-view { padding: 28px 36px 60px; max-width: 1180px; }
+.project-view { padding: 28px 36px 60px; }
 .phead { flex-wrap: wrap; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding-bottom: 22px; border-bottom: 1px solid var(--line-soft); }
 .phead h1 { font-size: 30px; line-height: 1.15; }
 .ppath { color: var(--faint); font-family: var(--mono); font-size: 12.5px; margin-top: 4px; word-break: break-all; }
@@ -165,7 +165,7 @@ p { margin: 0; }
 }
 
 /* ---------- plans ---------- */
-.plan { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); padding: 16px 18px 18px; }
+.plan { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); padding: 16px 18px 18px; container: plan / inline-size; }
 .plan + .plan { margin-top: 14px; }
 .plan-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 14px; }
 .plan-head h3 { font-size: 16px; }
@@ -351,6 +351,18 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 
 /* ---------- stage panel ---------- */
 .stage-panel { margin-top: 16px; border-top: 1px solid var(--line-soft); padding-top: 14px; display: grid; gap: 12px; }
+/* The open stage or steps panel sits beside the graph; it floats over the
+   canvas when the plan card is too narrow for two columns. */
+.plan-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; position: relative; }
+.plan-body.has-side { grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); align-items: start; }
+.plan-side { position: sticky; top: 12px; max-height: calc(100vh - 32px); overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 14px 16px; min-width: 0; }
+.plan-side .stage-panel { margin-top: 0; border-top: 0; padding-top: 0; }
+.plan-side .rounds { grid-template-columns: auto 80px; }
+.plan-side .rounds .muted { grid-column: 1 / -1; }
+@container plan (max-width: 900px) {
+  .plan-body.has-side { grid-template-columns: minmax(0, 1fr); }
+  .plan-side { position: absolute; right: 8px; top: 48px; width: min(380px, calc(100% - 16px)); max-height: calc(100% - 56px); z-index: 4; box-shadow: 0 12px 32px var(--shadow); }
+}
 .stage-panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .stage-panel-head h4 { font-size: 15px; font-weight: 600; }
 .stage-panel-head .muted { font-size: 13px; }
