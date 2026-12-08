@@ -41,6 +41,9 @@ type Opts struct {
 	MaxRounds *int              `yaml:"max_rounds,omitempty" json:"max_rounds,omitempty"` // fix rounds per check
 	// PermissionMode is passed to session stages (claude --permission-mode).
 	PermissionMode string `yaml:"permission_mode,omitempty" json:"permission_mode,omitempty"`
+	// Compact sends /compact to a session stage while its steps run (by
+	// threshold or always); unset uses the project's setting.
+	Compact *workflow.Compact `yaml:"compact,omitempty" json:"compact,omitempty"`
 }
 
 // Stage is one unit of work.
@@ -174,6 +177,9 @@ func (o Opts) validate() error {
 	}
 	if o.MaxRounds != nil && *o.MaxRounds < 0 {
 		return fmt.Errorf("max_rounds must be >= 0")
+	}
+	if o.Compact != nil && (o.Compact.Threshold < 0 || o.Compact.Threshold > 100) {
+		return fmt.Errorf("compact.threshold must be between 0 and 100")
 	}
 	if o.Executor == ExecSession && o.Backend != "" && o.Backend != "claude" {
 		return fmt.Errorf("executor session only runs claude (backend %q needs executor headless)", o.Backend)
@@ -335,6 +341,9 @@ func (p *Plan) Resolve(s Stage) Stage {
 	s.Steps, s.Checks = &groups, &checks
 	if s.MaxRounds == nil {
 		s.MaxRounds = d.MaxRounds
+	}
+	if s.Compact == nil {
+		s.Compact = d.Compact
 	}
 	if s.MaxRounds == nil {
 		n := 2

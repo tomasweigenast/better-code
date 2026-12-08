@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { AgentPicker, useBackends } from "./AgentPicker";
+import { CompactPicker } from "./CompactPicker";
 import { PipelineEditor, type Groups } from "./PipelineEditor";
-import type { PlanView, StageEdit, StageView } from "../types";
+import type { Compact, PlanView, StageEdit, StageView } from "../types";
 
 // widest returns how many stages share a dependency level at most: a rough
 // count of the stages that could run at the same time.
@@ -27,7 +28,7 @@ function widest(stages: StageView[]): number {
 
 type Form = {
   max_parallel: number; on_done: string; executor: string; backend: string; model: string; effort: string;
-  permission_mode: string; steps: Groups; max_rounds: number;
+  permission_mode: string; steps: Groups; max_rounds: number; compact: Compact | null;
 };
 
 // PlanSettings edits the plan-wide options: how many stages run at once and
@@ -44,6 +45,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
     max_parallel: plan.max_parallel, on_done: d.on_done || "auto", executor: d.executor || "session",
     backend: d.backend ?? "", model: d.model ?? "", effort: d.effort ?? "", permission_mode: d.permission_mode ?? "",
     steps: (d.steps ?? []).map((g) => g.map((s) => ({ ...s }))), max_rounds: d.max_rounds ?? 2,
+    compact: d.compact ?? null,
   });
   const key = JSON.stringify(initial());
   const [ed, setEd] = useState<Form>(initial);
@@ -62,6 +64,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
     (Object.keys(ed) as (keyof Form)[]).forEach((k) => {
       if (JSON.stringify(ed[k]) !== JSON.stringify(base[k])) (out as Record<string, unknown>)[k] = ed[k];
     });
+    if ("compact" in out && !out.compact) out.compact = { after_steps: false, threshold: -1 };
     return act(() => api.editDefaults(plan.id, out));
   };
 
@@ -124,6 +127,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
           <input type="number" min={0} max={10} value={ed.max_rounds} onChange={(e) => set("max_rounds", Number(e.target.value))} />
           <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>
         </label>
+        <CompactPicker value={ed.compact} onChange={(c) => set("compact", c)} inherit="Project setting" />
       </fieldset>
 
       {editable ? (

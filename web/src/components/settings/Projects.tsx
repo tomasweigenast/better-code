@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { settings } from "../../api";
 import { useBackends } from "../AgentPicker";
+import { CompactPicker } from "../CompactPicker";
 import { PipelineEditor } from "../PipelineEditor";
 import type { ProjectConfig, ProjectSettings } from "../../types";
 import { Choice, OrderedChecklist, Section, StatusLine, useLoad, useSave } from "./controls";
@@ -149,19 +150,9 @@ function ProjectForm({ project, reload }: { project: ProjectSettings; reload: ()
         )}
       </Section>
 
-      <Section title="Compact context" help="While a session's review, tests or other steps run, the session is idle: bc can send /compact then, so fix rounds and later prompts start with a lighter context.">
-        <label className="toggle">
-          <input type="checkbox" checked={!!form.compact?.after_steps}
-            onChange={(e) => edit({ compact: { threshold: form.compact?.threshold ?? 50, after_steps: e.target.checked } })} />
-          <span>Always compact when the steps start</span>
-        </label>
-        {!form.compact?.after_steps && (
-          <label className="field inline">
-            <input type="number" min={0} max={100} step={5} value={form.compact?.threshold ?? 50}
-              onChange={(e) => edit({ compact: { after_steps: false, threshold: Math.min(100, Math.max(0, Number(e.target.value))) } })} />
-            <span>% of context used or more triggers it (0 = never, default {def.compact?.threshold ?? 50})</span>
-          </label>
-        )}
+      <Section title="Compact context" help="When a turn ends and its review, tests or other steps start, the session is idle: bc can send /compact then, so fix rounds start with a lighter context. Plans use this unless they set their own.">
+        <CompactPicker value={form.compact ?? { after_steps: false, threshold: def.compact?.threshold ?? 50 }}
+          onChange={(c) => c && edit({ compact: c })} />
       </Section>
 
       <div className="set-actions">

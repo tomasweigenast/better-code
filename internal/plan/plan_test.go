@@ -229,3 +229,31 @@ stages:
 		t.Fatalf("%+v", *c.Steps)
 	}
 }
+
+func TestResolveCompact(t *testing.T) {
+	p, err := Parse([]byte(`name: c
+defaults:
+  compact: {threshold: 70}
+stages:
+  - id: a
+    prompt: x
+  - id: b
+    prompt: y
+    compact: {after_steps: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := p.Stage("a")
+	b, _ := p.Stage("b")
+	if a.Compact == nil || a.Compact.Threshold != 70 || a.Compact.AfterSteps {
+		t.Fatalf("a: %+v", a.Compact)
+	}
+	if b.Compact == nil || !b.Compact.AfterSteps {
+		t.Fatalf("b: %+v", b.Compact)
+	}
+	p.Defaults.Compact.Threshold = 120
+	if err := p.Validate(); err == nil {
+		t.Fatal("threshold 120 accepted")
+	}
+}

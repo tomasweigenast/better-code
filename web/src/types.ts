@@ -105,7 +105,13 @@ export interface StageEdit {
   max_rounds?: number;
   max_parallel?: number;
   prompt?: string;
+  // threshold -1 clears it (the project's setting applies again)
+  compact?: Compact;
 }
+
+// Compact: send /compact when a session's turn ends and its steps start,
+// always (after_steps) or when context used >= threshold % (0 = never).
+export interface Compact { after_steps: boolean; threshold: number }
 
 export interface StageView {
   id: string;
@@ -132,6 +138,7 @@ export interface StageView {
   checks: string[];
   on_done?: string;
   max_rounds: number;
+  compact?: Compact;
   live?: LiveSession;
 }
 
@@ -163,6 +170,7 @@ export interface PlanDefaults {
   steps?: Step[][];
   on_done?: string;
   max_rounds?: number;
+  compact?: Compact;
 }
 
 export interface Project {
@@ -221,7 +229,7 @@ export interface ProjectConfig {
   max_review_rounds: number;
   commit_prompt: string;
   read_guard: ReadGuard;
-  compact?: { after_steps: boolean; threshold: number };
+  compact?: Compact;
 }
 
 export interface ProjectSettings {

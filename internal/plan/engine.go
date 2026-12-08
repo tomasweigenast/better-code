@@ -627,6 +627,10 @@ func (e *Engine) Config(s *State, st Stage) workflow.Config {
 	cfg.OnDone = st.OnDone
 	cfg.AfterApproval = []string{"commit"}
 	cfg.Hold = proj.Hold
+	cfg.Compact = proj.Compact
+	if st.Compact != nil {
+		cfg.Compact = *st.Compact
+	}
 	cfg.Limits.MaxReviewRounds = *st.MaxRounds
 	cfg.Checks = s.Plan.CheckAgents
 	cfg.CommitPrompt = prompts.Render("plan.commit", map[string]any{"Stage": st.ID, "Branch": BranchName(s.ID, st.ID)})
@@ -943,6 +947,9 @@ type StageEdit struct {
 	OnDone         *string   `json:"on_done,omitempty"`
 	Checks         *[]string `json:"checks,omitempty"`
 	MaxRounds      *int      `json:"max_rounds,omitempty"`
+	// Compact sets when the stage's session is compacted while its steps run;
+	// a threshold of -1 clears it (the project's setting applies again).
+	Compact *workflow.Compact `json:"compact,omitempty"`
 	// Steps replaces the steps that run after each turn (and clears Checks).
 	Steps *[]workflow.Group `json:"steps,omitempty"`
 	// MaxParallel is a plan setting (stage ""): stages running at once.
@@ -971,6 +978,13 @@ func (ed StageEdit) apply(o *Opts) {
 	if ed.MaxRounds != nil {
 		n := *ed.MaxRounds
 		o.MaxRounds = &n
+	}
+	if ed.Compact != nil {
+		c := *ed.Compact
+		o.Compact = &c
+		if c.Threshold < 0 {
+			o.Compact = nil
+		}
 	}
 	if ed.Steps != nil {
 		g := workflow.Normalize(*ed.Steps)

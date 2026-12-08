@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useBackends } from "./AgentPicker";
+import { CompactPicker } from "./CompactPicker";
 import { PipelineEditor, type Groups } from "./PipelineEditor";
-import type { PlanView, StageView } from "../types";
+import type { Compact, PlanView, StageView } from "../types";
 
 // StepsEditor edits what happens between a stage and the ones after it: the
 // steps that run once its turn ends (groups in series, steps of a group in
@@ -17,6 +18,7 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
     steps: (from.steps ?? []).map((g) => g.map((s) => ({ ...s }))) as Groups,
     on_done: from.on_done || "auto",
     max_rounds: from.max_rounds ?? 2,
+    compact: (from.compact ?? null) as Compact | null,
   });
   const key = JSON.stringify(initial());
   const [ed, setEd] = useState(initial);
@@ -52,12 +54,14 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
           <input type="number" min={0} max={10} value={ed.max_rounds} onChange={(e) => setEd({ ...ed, max_rounds: Number(e.target.value) })} />
           <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>
         </label>
+        <CompactPicker value={ed.compact} onChange={(c) => setEd({ ...ed, compact: c })} inherit="Plan or project setting" />
       </fieldset>
 
       {editable ? (
         <div className="set-actions">
           <button className="btn primary" disabled={!dirty}
-            onClick={() => act(() => api.editStage(plan.id, from.id, ed))}>Save steps</button>
+            onClick={() => act(() => api.editStage(plan.id, from.id,
+              { ...ed, compact: ed.compact ?? { after_steps: false, threshold: -1 } }))}>Save steps</button>
           {dirty && <button className="btn" onClick={() => setEd(initial())}>Undo</button>}
         </div>
       ) : (

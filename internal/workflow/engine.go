@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -387,6 +388,14 @@ func (e *Engine) exec(r *run, acts []Action) {
 func (e *Engine) maybeCompact(r *run) {
 	e.mu.Lock()
 	cfg, first := r.m.Cfg.Compact, r.m.stage == 0
+	var steps []string
+	if len(r.m.Cfg.Steps) > 0 {
+		for _, g := range r.m.Cfg.Steps {
+			for _, s := range g {
+				steps = append(steps, s.Name)
+			}
+		}
+	}
 	e.mu.Unlock()
 	if !first {
 		return
@@ -399,7 +408,7 @@ func (e *Engine) maybeCompact(r *run) {
 		return
 	}
 	e.notify(r, fmt.Sprintf("🗜 compactando el contexto mientras corren los checks (%.0f%% usado)", used), false)
-	if err := e.host.Send(r.id, "/compact "+prompts.Render("workflow.compact", nil), true); err != nil {
+	if err := e.host.Send(r.id, "/compact "+prompts.Render("workflow.compact", map[string]any{"Steps": stepsLabel(steps)}), true); err != nil {
 		e.log.Warn("compact", "session", r.id, "err", err)
 	}
 }
@@ -449,4 +458,12 @@ func (e *Engine) States() map[string]State {
 		out[id] = r.m.State
 	}
 	return out
+}
+
+// stepsLabel names the steps for the compact prompt.
+func stepsLabel(steps []string) string {
+	if len(steps) == 0 {
+		return "los checks"
+	}
+	return strings.Join(steps, ", ")
 }

@@ -99,6 +99,8 @@ type StageView struct {
 	Steps     []workflow.Group `json:"steps"`
 	OnDone    string           `json:"on_done,omitempty"`
 	MaxRounds int              `json:"max_rounds"`
+	// Compact is the stage's (or plan default's) compact setting; nil = project's.
+	Compact *workflow.Compact `json:"compact,omitempty"`
 	// Live is the stage session's live state.
 	Live *live.Session `json:"live,omitempty"`
 }
@@ -218,7 +220,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
 				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps),
-				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Live: liveOf(ss.Session)})
+				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Compact: st.Compact, Live: liveOf(ss.Session)})
 			if l := liveOf(ss.Session); l != nil {
 				pv.Cost += l.Cost
 			}
