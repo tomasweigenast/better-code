@@ -9,8 +9,10 @@ func TestWriteGuard(t *testing.T) {
 	home := "/h/.better-code"
 	cases := map[string]bool{
 		"/h/.better-code/projects/x/plans/m1/src/plan.yml": true,
-		"/repo/.plan/m10/notes.md":                         true,
-		".plan/a.md":                                       true,
+		"/repo/.plan/m10/plan.yml":                         true,
+		"plan.yaml":                                        true,
+		"/repo/.plan/m10/M10.2-report.md":                  false,
+		".plan/QUESTIONS.md":                               false,
 		"/repo/main.go":                                    false,
 		"/h/.better-codex/a":                               false,
 	}

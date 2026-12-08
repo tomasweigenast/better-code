@@ -9,8 +9,9 @@ import (
 )
 
 // WriteGuard denies Write/Edit calls into bc's home (plans, config, state) and
-// into ad-hoc `.plan/` dirs: plan sources and inter-agent notes go through bc
-// commands. It returns the deny JSON or "".
+// writes of execution plan sources (plan.yml) anywhere: plans go through
+// `bc plan new|put`. A repo's own docs dirs (e.g. `.plan/`) stay writable, so
+// agents can keep project records there. It returns the deny JSON or "".
 func WriteGuard(payload []byte, home string) string {
 	var c toolCall
 	if json.Unmarshal(payload, &c) != nil || c.ToolInput.FilePath == "" {
@@ -21,13 +22,9 @@ func WriteGuard(payload []byte, home string) string {
 		f = filepath.Join(c.Cwd, f)
 	}
 	f = filepath.Clean(f)
-	planDir := false
-	for _, p := range strings.Split(filepath.ToSlash(f), "/") {
-		if p == ".plan" {
-			planDir = true
-		}
-	}
-	if !planDir && (home == "" || !inside(filepath.Clean(home), f)) {
+	base := strings.ToLower(filepath.Base(f))
+	planSource := base == "plan.yml" || base == "plan.yaml"
+	if !planSource && (home == "" || !inside(filepath.Clean(home), f)) {
 		return ""
 	}
 	return Deny(prompts.Render("hooks.write_guard", map[string]any{"File": c.ToolInput.FilePath}))

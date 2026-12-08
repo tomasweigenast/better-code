@@ -15,8 +15,9 @@ answer so nothing blocks; the final gate confirms them with the user.
 
 ## 2. Write the plan sources
 bc stores the plan sources (under `~/.better-code`, outside the repo). **Never write them
-yourself**: no files in `~/.better-code`, in a `.plan/` dir or anywhere in the repo (a hook
-denies it). Pass each file to bc on stdin with a heredoc:
+yourself**: no plan files in `~/.better-code`, in a `.plan/` dir or anywhere in the repo (a hook
+denies `plan.yml` and `~/.better-code`). The repo's own docs (e.g. a `.plan/` with decisions or
+reports) are project records, not execution plans: stages may update them if the plan says so. Pass each file to bc on stdin with a heredoc:
 
 ```sh
 bc plan put <name> README.md <<'EOF'

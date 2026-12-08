@@ -14,8 +14,10 @@ No asumas: si falta contexto, dejalo como info en vez de inventarlo.`
 const notesHowTo = `Notas entre agentes: para dejar información útil a otras etapas o agentes (decisiones,
 contratos, mediciones, dónde quedó algo) usá ` + "`bc note add --kind info|handoff [--to <etapa>] \"<título de una línea>\"`" + `
 con el detalle por stdin. Leé las que te dejaron con ` + "`bc note ls`" + ` y ` + "`bc note get <id>`" + `.
-Nunca escribas notas ni planes en archivos (.plan/, ~/.better-code): otros agentes trabajan en otros
-worktrees y no los ven.`
+Las notas son el canal entre agentes: otros agentes trabajan en otros worktrees y no ven tus archivos.
+Si el repo o la etapa piden además un registro en archivos (reportes, preguntas), escribilo, pero dejá
+también la nota. Los planes de ejecución los guarda bc (` + "`bc plan new|put`" + `): nunca escribas un plan.yml
+ni nada en ~/.better-code.`
 
 var registry = map[string]Prompt{}
 
@@ -154,8 +156,8 @@ func init() {
 			"`bc ask \"<pregunta concreta>\"` por Bash (timeout 600000 ms); con alternativas, `--single` o `--multi` con "+
 			"`-o \"<opción>\"` por opción y `--recommended <n>`. Le llega por el dashboard y Telegram, espera la respuesta y la "+
 			"imprime; si sale con código 3, seguí esperando con `bc ask --wait <id>`. Ver la skill bc-ask.")
-	add("hooks.write_guard", "Reason shown to Claude when it tries to write into ~/.better-code or a .plan/ dir.",
-		"No escribas {{.File}}: los planes y las notas entre agentes los guarda bc. "+
+	add("hooks.write_guard", "Reason shown to Claude when it tries to write into ~/.better-code or a plan.yml file.",
+		"No escribas {{.File}}: los planes de ejecución y las notas entre agentes los guarda bc. "+
 			"Plan: `bc plan new <name> < plan.yml` y `bc plan put <name> <archivo> < contenido`. "+
 			"Notas para otras etapas o agentes: `bc note add --kind info --to <stage|*> \"título\" < detalle`.", "File")
 	add("hooks.read_guard", "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
