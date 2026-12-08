@@ -56,6 +56,13 @@ type Daemon struct {
 	otelOnce  sync.Once
 	otelAddr  string
 	claudeIDs sync.Map // Claude session id -> bc session id
+
+	// Claude is the claude binary (tests replace it with a fake script).
+	Claude string
+	// saved are the interactive sessions recorded in sessions.json (by bc
+	// id); closing is set by Shutdown so their exit does not forget them.
+	saved   map[string]*savedSession
+	closing bool
 }
 
 // submitTries is how many extra Enters Send presses at most.
@@ -63,7 +70,7 @@ const submitTries = 3
 
 func New(log *slog.Logger) *Daemon {
 	exe, _ := os.Executable()
-	d := &Daemon{sessions: map[string]*session.Session{}, log: log, Bus: events.NewBus(), BCPath: exe,
+	d := &Daemon{sessions: map[string]*session.Session{}, saved: map[string]*savedSession{}, Claude: "claude", log: log, Bus: events.NewBus(), BCPath: exe,
 		Delegations: delegation.NewRegistry(), SubmitRetry: 3 * time.Second, Live: live.New(nil)}
 	d.Store = workflow.Store{Home: ipc.Home()}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
@@ -150,6 +157,7 @@ func (w *delegationOut) Write(p []byte) (int, error) {
 
 // Run starts the background workflow and plan engines; it returns when ctx is done.
 func (d *Daemon) Run(ctx context.Context) {
+	d.Restore()
 	if err := d.Plans.Load(); err != nil {
 		d.log.Warn("plans", "err", err)
 	}
@@ -169,9 +177,18 @@ func (d *Daemon) claudeCommand(o plan.SessionOpts) []string {
 	// renders cleanly in the dashboard's terminal and in bc attach.
 	settings["tui"] = "fullscreen"
 	sj, _ := json.Marshal(settings)
-	cmd := []string{"claude", "--settings", string(sj),
+	cmd := []string{d.Claude, "--settings", string(sj),
 		// asking the user never needs a permission prompt
 		"--allowedTools", "Bash(bc ask:*)"}
+	switch {
+	case o.ClaudeID != "" && o.Resume:
+		cmd = append(cmd, "--resume", o.ClaudeID)
+	case o.ClaudeID != "":
+		cmd = append(cmd, "--session-id", o.ClaudeID)
+	}
+	if o.Name != "" {
+		cmd = append(cmd, "--name", o.Name)
+	}
 	if o.Model != "" {
 		cmd = append(cmd, "--model", o.Model)
 	}
@@ -193,33 +210,51 @@ func (d *Daemon) StartSession(dir string, o plan.SessionOpts, out io.Writer) (st
 	if SessionCommand != nil {
 		cmd = SessionCommand(o)
 	}
-	s, err := d.startSession(dir, cmd, 0, 0, out)
+	s, err := d.startSession(dir, cmd, startOpts{tee: out})
 	if err != nil {
 		return "", nil, err
 	}
 	return s.ID, s.Done(), nil
 }
 
-func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee io.Writer) (*session.Session, error) {
+// startOpts are the optional parts of startSession.
+type startOpts struct {
+	id         string // reuse this bc id (resume); "" picks a new one
+	rows, cols uint16
+	tee        io.Writer
+	save       *savedSession // record in sessions.json so it can be resumed
+	resumed    bool
+}
+
+func (d *Daemon) startSession(dir string, cmd []string, o startOpts) (*session.Session, error) {
 	// Without this, a missing dir surfaces as "fork/exec <claude>: no such
 	// file or directory", which blames the binary instead of the dir.
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", dir)
 	}
-	id := newID()
+	id := o.id
+	if id == "" {
+		id = newID()
+	}
 	var s *session.Session
 	var err error
 	env := otelEnv(os.Environ(), d.otelURL(), id)
-	if tee != nil {
-		s, err = session.Start(id, dir, cmd, env, rows, cols, tee)
+	if o.tee != nil {
+		s, err = session.Start(id, dir, cmd, env, o.rows, o.cols, o.tee)
 	} else {
-		s, err = session.Start(id, dir, cmd, env, rows, cols)
+		s, err = session.Start(id, dir, cmd, env, o.rows, o.cols)
 	}
 	if err != nil {
 		return nil, err
 	}
+	s.Resumed = o.resumed
 	d.mu.Lock()
 	d.sessions[id] = s
+	if o.save != nil {
+		o.save.ID, o.save.Dir = id, dir
+		d.saved[id] = o.save
+		d.persistLocked()
+	}
 	d.mu.Unlock()
 	d.log.Info("session started", "id", id, "dir", dir, "cmd", cmd[0])
 	d.publishSession("start", s)
@@ -227,6 +262,7 @@ func (d *Daemon) startSession(dir string, cmd []string, rows, cols uint16, tee i
 		<-s.Done()
 		d.log.Info("session exited", "id", id, "exit", s.Info().Exit)
 		d.publishSession("exit", s)
+		d.forgetSaved(id)
 		d.Questions.Cancel(func(q ask.Question) bool { return q.Session == id })
 	}()
 	return s, nil

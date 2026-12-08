@@ -43,7 +43,15 @@ pre-release suffix (`v0.2.0-rc.1`) publish under the npm `next` tag.
 Local dry run: `node scripts/release.mjs 0.1.0 --publish --dry-run`.
 
 State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
-`daemon.log`, `events.jsonl`, `config.yml` (global settings), optional `telegram.json`.
+`daemon.log`, `events.jsonl`, `config.yml` (global settings), optional `telegram.json`,
+`sessions.json`.
+
+Sessions die with the daemon (their PTYs close), but interactive `claude` sessions are
+recorded in `sessions.json` with their Claude session id (pinned with `--session-id`,
+updated after `/clear`). When the daemon starts again it resumes each one with
+`claude --resume <id>` under the same bc id, so the conversation continues. Sessions with a
+custom command (`bc run -- cmd`) and plan stages are not resumed (stages become
+`interrupted`, see [Plans](#plans)).
 
 ## Usage
 

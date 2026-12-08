@@ -27,6 +27,8 @@ type Info struct {
 	Output  uint64    `json:"output"` // total bytes of output so far
 	// Attached counts terminal clients (bc attach) connected right now.
 	Attached int `json:"attached"`
+	// Resumed is set when a restarted daemon brought the session back.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // Session is a process attached to a PTY with fan-out of its output.
@@ -36,6 +38,7 @@ type Session struct {
 	Dir      string
 	Command  []string
 	Started  time.Time
+	Resumed  bool // set before the session is shared
 
 	cmd  *exec.Cmd
 	ptmx *os.File
@@ -186,7 +189,7 @@ func (s *Session) Info() Info {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Info{ID: s.ID, Dir: s.Dir, Command: s.Command, Started: s.Started, Running: s.running, Exit: s.exit,
-		Rows: s.rows, Cols: s.cols, Output: s.output.Load(), Attached: int(s.attached.Load())}
+		Rows: s.rows, Cols: s.cols, Output: s.output.Load(), Attached: int(s.attached.Load()), Resumed: s.Resumed}
 }
 
 // AddAttached tracks terminal clients (bc attach) connecting and leaving.

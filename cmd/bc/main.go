@@ -162,8 +162,10 @@ func runDaemon() error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { <-sig; cancel(); _ = ln.Close() }()
 	d := daemon.New(log)
+	// Sessions die with the daemon (their PTYs close); Shutdown keeps them in
+	// sessions.json so the next daemon resumes them.
+	go func() { <-sig; d.Shutdown(); cancel(); _ = ln.Close() }()
 	cfg, ok, err := telegram.LoadConfig()
 	if err != nil {
 		return err
@@ -245,6 +247,8 @@ func list() error {
 		state := "running"
 		if !s.Running {
 			state = fmt.Sprintf("exited(%d)", s.Exit)
+		} else if s.Resumed {
+			state = "running(resumed)"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.ID, state, time.Since(s.Started).Round(time.Second), s.Dir)
 	}

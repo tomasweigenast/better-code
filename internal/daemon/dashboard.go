@@ -31,10 +31,14 @@ func (d *Daemon) publishSession(action string, s *session.Session) {
 
 // NewSession starts a session; an empty cmd runs claude with bc's hooks.
 func (d *Daemon) NewSession(dir string, cmd []string, rows, cols uint16) (string, error) {
+	o := startOpts{rows: rows, cols: cols}
 	if len(cmd) == 0 {
-		cmd = d.claudeCommand(plan.SessionOpts{})
+		// Interactive claude: pin its session id so a restarted daemon can
+		// resume exactly this conversation (not the dir's most recent one).
+		o.save = &savedSession{ClaudeID: newUUID(), Rows: rows, Cols: cols, Started: time.Now()}
+		cmd = d.claudeCommand(plan.SessionOpts{ClaudeID: o.save.ClaudeID})
 	}
-	s, err := d.startSession(dir, cmd, rows, cols, nil)
+	s, err := d.startSession(dir, cmd, o)
 	if err != nil {
 		return "", err
 	}

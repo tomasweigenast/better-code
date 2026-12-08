@@ -79,6 +79,14 @@ func (d *Daemon) noteClaudeID(bcID string, payload json.RawMessage) {
 	}
 	if json.Unmarshal(payload, &p) == nil && p.SessionID != "" {
 		d.claudeIDs.Store(p.SessionID, bcID)
+		// /clear starts a new claude session: resume that one from now on.
+		d.updateSaved(bcID, func(r *savedSession) bool {
+			if r.ClaudeID == p.SessionID {
+				return false
+			}
+			r.ClaudeID = p.SessionID
+			return true
+		})
 	}
 }
 

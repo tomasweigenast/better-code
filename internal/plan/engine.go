@@ -46,6 +46,11 @@ type Notice struct {
 // SessionOpts configures a session stage's claude process.
 type SessionOpts struct {
 	Model, Effort, PermissionMode string
+	// ClaudeID pins claude's session id (--session-id), or with Resume
+	// continues that conversation (--resume).
+	ClaudeID string
+	Resume   bool
+	Name     string // claude --name
 }
 
 // Host is what the engine needs from the daemon.
