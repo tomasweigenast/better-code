@@ -62,7 +62,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
   bc hook <Event>                 (internal) called by Claude hooks
   bc statusline                   (internal) status line of bc sessions (reports context and cost)
-  bc daemon                       run the daemon in the foreground
+  bc resume <claude-session-id> [dir] [--name n]   resume a Claude conversation as a bc session
+  bc daemon [stop|restart|status]  run the daemon in the foreground / stop, restart or show it
   bc version                      print the bc version
 `
 
@@ -71,13 +72,16 @@ func main() {
 		fmt.Print(usage)
 		os.Exit(2)
 	}
+	client.Version = version
 	firstRun(os.Args[1])
 	// Prompt overrides (prompts.yml) apply to every command: daemon, hooks, delegate.
 	prompts.Use(filepath.Join(ipc.Home(), "prompts.yml"))
 	var err error
 	switch os.Args[1] {
 	case "daemon":
-		err = runDaemon()
+		err = daemonCmd(os.Args[2:])
+	case "resume":
+		err = resume(os.Args[2:])
 	case "run":
 		err = runSession(os.Args[2:])
 	case "ls":
@@ -165,7 +169,73 @@ func need(n int, f func() error) error {
 	return f()
 }
 
+func daemonCmd(args []string) error {
+	if len(args) == 0 {
+		return runDaemon()
+	}
+	switch args[0] {
+	case "stop":
+		return client.StopDaemon()
+	case "restart":
+		if err := client.StopDaemon(); err != nil {
+			return err
+		}
+		if err := client.EnsureDaemon(); err != nil {
+			return err
+		}
+		fmt.Println("daemon restarted")
+		return nil
+	case "status":
+		resp, err := client.Do(ipc.Request{Op: ipc.OpVersion})
+		if err != nil {
+			fmt.Println("daemon not running")
+			return nil
+		}
+		v := resp.Version
+		if v == "" {
+			v = "unknown (older than this command)"
+		}
+		fmt.Printf("daemon running, version %s, %d sessions (this bc: %s)\n", v, len(resp.Sessions), version)
+		return nil
+	}
+	return fmt.Errorf("usage: bc daemon [stop|restart|status]")
+}
+
+// resume starts a bc session that resumes a Claude conversation:
+// shorthand for bc run [dir] [--name n] -- claude --resume <id>.
+func resume(args []string) error {
+	const u = "usage: bc resume <claude-session-id> [dir] [--name n]"
+	var id string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--name" || a == "-n":
+			if i+1 >= len(args) {
+				return fmt.Errorf(u)
+			}
+			rest = append(rest, a, args[i+1])
+			i++
+		case strings.HasPrefix(a, "-"):
+			if a == "-h" || a == "--help" {
+				fmt.Println(u)
+				return nil
+			}
+			rest = append(rest, a)
+		case id == "":
+			id = a
+		default:
+			rest = append(rest, a)
+		}
+	}
+	if id == "" {
+		return fmt.Errorf(u)
+	}
+	return runSession(append(rest, "--", "claude", "--resume", id))
+}
+
 func runDaemon() error {
+	daemon.Version = version
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ln, err := daemon.Listen(ipc.SocketPath())
 	if err != nil {

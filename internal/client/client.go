@@ -26,7 +26,9 @@ func dial() (net.Conn, error) { return net.Dial("unix", ipc.SocketPath()) }
 func EnsureDaemon() error {
 	if c, err := dial(); err == nil {
 		_ = c.Close()
-		return nil
+		if !outdated() {
+			return nil
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -54,6 +56,59 @@ func EnsureDaemon() error {
 		}
 	}
 	return fmt.Errorf("daemon did not start; see %s/daemon.log", ipc.Home())
+}
+
+// Version is this binary's bc version (set by main).
+var Version = "dev"
+
+// outdated reports whether the running daemon is from another bc version and
+// stops it so the caller starts the new one. With sessions running it only
+// warns: restarting would interrupt them (bc daemon restart does it anyway).
+func outdated() bool {
+	if Version == "dev" {
+		return false
+	}
+	resp, err := Do(ipc.Request{Op: ipc.OpVersion})
+	if err != nil || resp.Version == Version {
+		return false
+	}
+	for _, s := range resp.Sessions {
+		if s.Running {
+			fmt.Fprintf(os.Stderr, "bc: the daemon runs bc %s, this is %s; run `bc daemon restart` to update it (running sessions are resumed)\n", orUnknown(resp.Version), Version)
+			return false
+		}
+	}
+	fmt.Fprintf(os.Stderr, "bc: restarting the daemon (%s -> %s)\n", orUnknown(resp.Version), Version)
+	return StopDaemon() == nil
+}
+
+func orUnknown(v string) string {
+	if v == "" {
+		return "an older version"
+	}
+	return v
+}
+
+// StopDaemon asks the daemon to exit and waits until it is gone. It returns
+// nil if no daemon was running.
+func StopDaemon() error {
+	if c, err := dial(); err != nil {
+		return nil
+	} else {
+		_ = c.Close()
+	}
+	if _, err := Do(ipc.Request{Op: ipc.OpStop}); err != nil {
+		return err
+	}
+	for i := 0; i < 100; i++ {
+		time.Sleep(100 * time.Millisecond)
+		c, err := dial()
+		if err != nil {
+			return nil
+		}
+		_ = c.Close()
+	}
+	return fmt.Errorf("daemon did not stop; see %s/daemon.log", ipc.Home())
 }
 
 // Do performs a one-shot request.

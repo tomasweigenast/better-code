@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/tomasweigenast/better-code/internal/agent"
@@ -574,6 +575,9 @@ func reply(c net.Conn, r ipc.Response) {
 
 func fail(c net.Conn, err error) { reply(c, ipc.Response{Error: err.Error()}) }
 
+// Version is the bc version of this daemon (set by main).
+var Version = "dev"
+
 func (d *Daemon) handle(c net.Conn) {
 	defer c.Close()
 	br := bufio.NewReader(c)
@@ -587,6 +591,12 @@ func (d *Daemon) handle(c net.Conn) {
 		return
 	}
 	switch req.Op {
+	case ipc.OpVersion:
+		reply(c, ipc.Response{OK: true, Version: Version, Sessions: d.Sessions()})
+	case ipc.OpStop:
+		reply(c, ipc.Response{OK: true})
+		// Same path as Ctrl-C: Shutdown keeps sessions for the next daemon.
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	case ipc.OpLs:
 		reply(c, ipc.Response{OK: true, Sessions: d.Sessions()})
 	case ipc.OpNew:

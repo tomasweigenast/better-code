@@ -25,6 +25,10 @@ const (
 	OpHook   = "hook"   // a Claude hook reporting an event
 	OpEvents = "events" // stream events as JSON lines
 	OpRename = "rename" // ID (id or name) gets Name
+	// OpVersion returns the daemon version (and its sessions); OpStop
+	// shuts the daemon down (sessions are kept and resumed by the next one).
+	OpVersion = "version"
+	OpStop    = "stop"
 
 	// OpWorkflow drives the per-project workflow; Request.Action is one of
 	// start, approve, reject, status, queue-add, queue-ls.
@@ -76,6 +80,8 @@ type Response struct {
 	Message string `json:"message,omitempty"`
 	// Output is printed to stdout by `bc hook` (a hook decision), if set.
 	Output json.RawMessage `json:"output,omitempty"`
+	// Version is the daemon's bc version (OpVersion).
+	Version string `json:"version,omitempty"`
 }
 
 // Frame types for attached connections.
