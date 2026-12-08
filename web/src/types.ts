@@ -29,6 +29,10 @@ export interface Agent {
   answer?: string;
   error?: string;
   ended?: string;
+  // workflow steps: group, fix round and verdict
+  group?: number;
+  round?: number;
+  verdict?: "ok" | "fix" | "fail";
   attached?: number;
   prompt?: string;
   // pending bc ask question

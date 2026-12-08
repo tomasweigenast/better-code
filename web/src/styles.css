@@ -394,7 +394,7 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .link:hover { color: var(--text); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .steps { position: absolute; display: flex; align-items: flex-end; gap: 6px; padding-bottom: 2px; border-left: 1px solid var(--line); padding-left: 8px; }
-.step-card { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--raise); color: var(--muted); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.step-card { position: absolute; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--raise); color: var(--muted); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
 .step-card .sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .step-card.n-working { color: var(--work); border-color: color-mix(in srgb, var(--work) 45%, transparent); }
 .step-card.n-working .sdot { background: var(--work); animation: beacon 1.6s infinite; }
@@ -492,3 +492,15 @@ select:disabled[title] { cursor: not-allowed; }
 .btn.armed { background: var(--fail); color: var(--on-fail); }
 .problems { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: 13px; }
 .set-section textarea.code { width: 100%; min-height: 100px; }
+
+.step-card.n-fix { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 45%, transparent); }
+.step-card.n-fix .sdot { background: var(--wait); }
+.step-runs { font-size: 10px; color: var(--faint); margin-left: 2px; }
+.step-more { position: absolute; font-size: 11px; color: var(--faint); }
+.arrow-head { fill: var(--muted); fill: context-stroke; }
+.edge.edge-out { stroke: var(--line); }
+.edge.ghost, .edge-back.pending { stroke-dasharray: 3 3; opacity: .6; }
+.edge-back.b-done { stroke: var(--done); opacity: .7; }
+.edge-back.b-fix { stroke: var(--wait); stroke-dasharray: 4 3; }
+.edge-back.b-failed { stroke: var(--fail); }
+.edge-back.b-working { stroke: var(--work); }

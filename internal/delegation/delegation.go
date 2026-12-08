@@ -46,6 +46,11 @@ type Info struct {
 	Error   string    `json:"error,omitempty"`
 	Answer  string    `json:"answer,omitempty"`
 	Output  uint64    `json:"output"` // bytes of output so far
+	// Workflow steps only: Group is the step group (0-based), Round the fix
+	// round it checked (0 = first pass), Verdict ok|fix|fail once ended.
+	Group   int    `json:"group,omitempty"`
+	Round   int    `json:"round,omitempty"`
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // Notice is the payload of EventName.
@@ -150,6 +155,9 @@ func (r *Registry) end(i Info) {
 	e := r.entries[i.ID]
 	if e == nil {
 		return
+	}
+	if i.Verdict != "" {
+		e.info.Verdict = i.Verdict
 	}
 	r.finish(e, i.OK, i.Error, i.Answer, i.Ended)
 	r.prune()

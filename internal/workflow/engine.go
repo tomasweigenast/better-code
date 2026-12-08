@@ -41,6 +41,8 @@ type Delegation struct {
 	Out     io.Writer // optional live output
 	Session string    // session whose workflow launched it (empty for headless stages)
 	Name    string    // step name shown to the user (defaults to Role)
+	Group   int       // workflow steps: group index and fix round
+	Round   int
 }
 
 // StepDelegation maps a step to the agent role that runs it: presets use
@@ -385,6 +387,9 @@ func (e *Engine) runDelegate(r *run, st Step, brief string) {
 	}
 	d := StepDelegation(st, brief)
 	d.Dir, d.Project, d.Out, d.Session = r.dir, r.project, r.out, r.id
+	e.mu.Lock()
+	d.Group, d.Round = r.m.stage, r.m.rounds
+	e.mu.Unlock()
 	out, err := e.delegate(ctx, d)
 	e.mu.Lock()
 	acts := r.m.Result(st.Name, out, err)

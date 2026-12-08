@@ -54,6 +54,10 @@ type Agent struct {
 	Answer string    `json:"answer,omitempty"`
 	Error  string    `json:"error,omitempty"`
 	Ended  time.Time `json:"ended,omitzero"`
+	// Workflow steps: group, fix round and verdict (ok|fix|fail).
+	Group   int    `json:"group,omitempty"`
+	Round   int    `json:"round,omitempty"`
+	Verdict string `json:"verdict,omitempty"`
 	// Attached counts bc attach terminals; the dashboard only resizes the
 	// PTY to its panel when there are none.
 	Attached int `json:"attached,omitempty"`
@@ -258,7 +262,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		}
 		a := Agent{ID: d.ID, Kind: KindDelegate, Dir: d.Dir, Started: d.Started, Running: d.Running, Output: d.Output,
 			Backend: d.Backend, Model: d.Model, Parent: d.Parent, Role: d.Role, Effort: d.Effort, Brief: d.Brief,
-			Answer: d.Answer, Error: d.Error, Ended: d.Ended}
+			Answer: d.Answer, Error: d.Error, Ended: d.Ended, Group: d.Group, Round: d.Round, Verdict: d.Verdict}
 		if !d.Running && !d.OK {
 			a.Exit = 1
 		}

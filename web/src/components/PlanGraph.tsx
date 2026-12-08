@@ -15,8 +15,40 @@ const NODE_W = 248;
 const NODE_H = 104;
 const COL_GAP = 56;
 const ROW_GAP = 16;
-const STEPS_H = 36; // strip of workflow-step cards under each node
+const STEPS_H = 72; // lane of workflow-step cards under each node
+const STEP_TOP = 40; // card top, below the node
+const STEP_CARD_H = 24;
 const STEPS_SHOWN = 3;
+
+type StepSlot = { key: string; name: string; runs: Agent[]; ghost: boolean };
+
+// stepSlots groups a stage's step runs by step name (latest run last), in the
+// order they ran; before any run, the planned steps are ghosts.
+function stepSlots(runs: Agent[], planned: string[]): StepSlot[] {
+  if (!runs.length) return planned.map((n) => ({ key: `ghost-${n}`, name: n, runs: [], ghost: true }));
+  const by = new Map<string, Agent[]>();
+  for (const a of runs) {
+    const n = a.role ?? "step";
+    by.set(n, [...(by.get(n) ?? []), a]);
+  }
+  return [...by.entries()].map(([n, rs]) => ({ key: rs[rs.length - 1].id, name: n, runs: rs, ghost: false }));
+}
+
+function stepTone(a?: Agent): string {
+  if (!a) return "pending";
+  if (a.running) return "working";
+  if (a.exit || a.verdict === "fail") return "failed";
+  return a.verdict === "fix" ? "fix" : "done";
+}
+
+const STEP_W = 76;
+
+// stepX is the left of the i-th of n step cards, centered under the node.
+function stepX(nodeX: number, i: number, n: number) {
+  const gap = 8;
+  const total = n * STEP_W + (n - 1) * gap;
+  return nodeX + (NODE_W - total) / 2 + i * (STEP_W + gap);
+}
 
 // layout assigns each stage a column: one more than its deepest dependency.
 function layout(stages: StageView[], slotH: number) {
@@ -144,6 +176,28 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
       <Canvas width={width} height={height} storageKey={`bc.plan.${plan.id}.view`} zoom={drag.zoom}
         onResetLayout={drag.reset} customized={drag.customized}>
           <svg className="edges" width={width} height={height} aria-hidden>
+            <defs>
+              <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L8,4 L0,8 z" className="arrow-head" />
+              </marker>
+            </defs>
+            {hasSteps && plan.stages.flatMap((s) => {
+              const p = pos[s.id];
+              const slots = stepSlots(stepsOf(s), planned(s)).slice(-STEPS_SHOWN);
+              return slots.map((sl, i) => {
+                const cx = stepX(p.x, i, slots.length) + STEP_W / 2;
+                const top = p.y + NODE_H, bottom = p.y + NODE_H + STEP_TOP;
+                const last = sl.runs[sl.runs.length - 1];
+                const t = stepTone(last);
+                const back = !last || last.running ? "edge-back pending" : `edge-back b-${t}`;
+                return (
+                  <g key={`loop-${sl.key}`}>
+                    <path d={`M${cx - 9},${top} L${cx - 9},${bottom - 1}`} className={`edge edge-out ${sl.ghost ? "ghost" : ""}`} markerEnd="url(#arrow)" />
+                    <path d={`M${cx + 9},${bottom} L${cx + 9},${top + 1}`} className={`edge ${back}`} markerEnd="url(#arrow)" />
+                  </g>
+                );
+              });
+            })}
             {plan.stages.flatMap((s) =>
               (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
                 const a = pos[d], b = pos[s.id];
@@ -222,32 +276,36 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
               </div>
             );
           })}
-          {hasSteps && plan.stages.map((s) => {
+          {hasSteps && plan.stages.flatMap((s) => {
             const p = pos[s.id];
-            const steps = stepsOf(s);
-            const shown = steps.slice(-STEPS_SHOWN);
-            const hidden = steps.length - shown.length;
-            const ghosts = steps.length === 0 ? planned(s) : [];
-            if (!shown.length && !ghosts.length) return null;
-            // Shown steps are the ones that ran; ghosts the ones planned.
-            return (
-              <div key={`steps-${s.id}`} className="steps" style={{ left: p.x + 14, top: p.y + NODE_H, width: NODE_W - 14, height: STEPS_H }}>
-                {hidden > 0 && <span className="step-more" title={`${hidden} earlier steps`}>+{hidden}</span>}
-                {shown.map((a) => {
-                  const st = a.running ? "working" : a.exit ? "failed" : "done";
+            const all = stepSlots(stepsOf(s), planned(s));
+            const slots = all.slice(-STEPS_SHOWN);
+            const hidden = all.length - slots.length;
+            // Each step: an arrow from the stage to it and one back (its
+            // findings feed the stage; dashed amber when they asked for a fix).
+            return [
+              hidden > 0 && <span key={`more-${s.id}`} className="step-more" style={{ left: p.x - 4, top: p.y + NODE_H + STEP_TOP + 4 }}
+                title={`${hidden} more steps`}>+{hidden}</span>,
+              ...slots.map((sl, i) => {
+                const last = sl.runs[sl.runs.length - 1];
+                const t = sl.ghost ? "pending" : stepTone(last);
+                const style = { left: stepX(p.x, i, slots.length), top: p.y + NODE_H + STEP_TOP, width: STEP_W, height: STEP_CARD_H };
+                if (sl.ghost) {
                   return (
-                    <button key={a.id} className={`step-card n-${st} ${a.id === selected ? "selected" : ""}`} onClick={() => onSelect(a.id)}
-                      title={`${a.role}: ${a.running ? "running" : a.exit ? "failed" : "done"}. Show its output`} aria-pressed={a.id === selected}>
-                      <span className="sdot" />{a.role}
-                    </button>
+                    <button key={sl.key} className="step-card n-pending" style={style} onClick={() => openBetween(s.id)}
+                      title={`${sl.name} runs after this stage's turn. Click to change the steps`}>{sl.name}</button>
                   );
-                })}
-                {ghosts.map((r) => (
-                  <button key={r} className="step-card n-pending" onClick={() => openBetween(s.id)}
-                    title={`${r} runs after this stage's turn. Click to change the steps`}>{r}</button>
-                ))}
-              </div>
-            );
+                }
+                const verdict = last.running ? "running" : last.exit ? "failed" : last.verdict === "fix" ? "sent fixes back" : "passed";
+                return (
+                  <button key={sl.key} className={`step-card n-${t} ${last.id === selected ? "selected" : ""}`} style={style}
+                    onClick={() => onSelect(last.id)} aria-pressed={last.id === selected}
+                    title={`${sl.name}: ${verdict}${sl.runs.length > 1 ? `, run ${sl.runs.length} times` : ""}. Show its output`}>
+                    <span className="sdot" />{sl.name}{sl.runs.length > 1 && <span className="step-runs">×{sl.runs.length}</span>}
+                  </button>
+                );
+              }),
+            ];
           })}
       </Canvas>
       {side && (

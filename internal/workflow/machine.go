@@ -84,6 +84,18 @@ func ParseFindings(text string) (risk, nit, info int) {
 
 var resultRe = regexp.MustCompile(`(?mi)^[\s*]*RESULTADO:?\**\s*(OK|FALLA)`)
 
+// Verdict classifies a step's answer: "fail" (the run failed), "fix" (RISK
+// findings or failing tests, sent back to the stage) or "ok".
+func Verdict(text string, err error) string {
+	if err != nil {
+		return "fail"
+	}
+	if risk, _, _ := ParseFindings(text); risk > 0 || testsFailed(text) {
+		return "fix"
+	}
+	return "ok"
+}
+
 // testsFailed reports whether a tests answer declares failure.
 func testsFailed(text string) bool {
 	ms := resultRe.FindAllStringSubmatch(text, -1)
