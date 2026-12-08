@@ -24,8 +24,20 @@ func WriteGuard(payload []byte, home string) string {
 	f = filepath.Clean(f)
 	base := strings.ToLower(filepath.Base(f))
 	planSource := base == "plan.yml" || base == "plan.yaml"
-	if !planSource && (home == "" || !inside(filepath.Clean(home), f)) {
+	if !planSource && (home == "" || !inside(filepath.Clean(home), f) || inWorktree(filepath.Clean(home), f)) {
 		return ""
 	}
 	return Deny(prompts.Render("hooks.write_guard", map[string]any{"File": c.ToolInput.FilePath}))
+}
+
+// inWorktree reports whether f is inside a plan stage's worktree
+// (<home>/projects/<project>/worktrees/<plan>/<stage>/...): that is the
+// stage's checkout, not bc state.
+func inWorktree(home, f string) bool {
+	rel, err := filepath.Rel(home, f)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	return len(parts) > 5 && parts[0] == "projects" && parts[2] == "worktrees"
 }
