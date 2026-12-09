@@ -3,6 +3,7 @@
 package delegation
 
 import (
+	"bytes"
 	"encoding/json"
 	"sort"
 	"sync"
@@ -139,7 +140,12 @@ func (r *Registry) output(id string, p []byte) {
 	e.info.Output += uint64(len(p))
 	e.buf = append(e.buf, p...)
 	if over := len(e.buf) - BufferMax; over > 0 {
-		e.buf = append([]byte(nil), e.buf[over:]...)
+		b := e.buf[over:]
+		// Output is JSON lines: drop the cut one.
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
+		e.buf = append([]byte(nil), b...)
 	}
 	for ch := range e.subs {
 		select {

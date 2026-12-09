@@ -1,4 +1,5 @@
 import { QuestionBox } from "./QuestionBox";
+import { Transcript } from "./Transcript";
 import { LiveInfo, PermissionBanner } from "./LivePanel";
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -54,14 +55,15 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
   const interactive = !headless && agent.running;
   const st = agentState(agent);
 
-  // Terminal + output stream. Keyed by agent id in the parent, so this runs once per agent.
+  // Terminal + output stream for PTY sessions (headless agents use
+  // Transcript). Keyed by agent id in the parent, so this runs once per agent.
   useEffect(() => {
+    if (headless) return;
     const term = new Terminal({
       fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
       fontSize: 12.5,
       lineHeight: 1.15,
       theme: termTheme(theme),
-      convertEol: headless,
       scrollback: 5000,
       cursorBlink: interactive,
       disableStdin: !interactive,
@@ -73,7 +75,6 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     term.open(box.current!);
     termRef.current = term;
     fitRef.current = fit;
-    if (headless) fit.fit();
 
     // Keystrokes go straight to the PTY, batched per frame.
     let pending = "";
@@ -110,14 +111,11 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     };
     open();
 
-    const onResize = () => headless && fit.fit();
-    window.addEventListener("resize", onResize);
     return () => {
       done = true;
       es?.close();
       window.clearTimeout(retry);
       window.clearTimeout(flush);
-      window.removeEventListener("resize", onResize);
       sub.dispose();
       term.dispose();
     };
@@ -244,10 +242,14 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </div>
       )}
 
-      <div className={`term-wrap ${ended ? "ended" : ""}`} onClick={() => termRef.current?.focus()}>
-        <div ref={box} className="term" />
-        {ended && <div className="term-ended">{delegate ? "Delegation finished" : headless ? "Stage finished" : `Process exited (${agent.exit})`}</div>}
-      </div>
+      {headless ? (
+        <Transcript id={agent.id} running={agent.running} endedLabel={delegate ? "Delegation finished" : "Stage finished"} />
+      ) : (
+        <div className={`term-wrap ${ended ? "ended" : ""}`} onClick={() => termRef.current?.focus()}>
+          <div ref={box} className="term" />
+          {ended && <div className="term-ended">{`Process exited (${agent.exit})`}</div>}
+        </div>
+      )}
 
       {interactive ? (
         <div className="composer">

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/prompts"
+	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
 var errArmed = errors.New("workflow already armed")
@@ -426,7 +427,7 @@ func (e *Engine) runDelegate(r *run, st Step, brief string) {
 	ctx := e.ctx
 	e.mu.Unlock()
 	if r.out != nil {
-		fmt.Fprintf(r.out, "\n[bc] ── %s ──\n", st.Name)
+		tlog.Emit(r.out, tlog.Entry{Kind: tlog.KindPhase, Text: st.Name})
 	}
 	d := StepDelegation(st, brief)
 	d.Dir, d.Project, d.Out, d.Session = r.dir, r.project, r.out, r.id

@@ -22,6 +22,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/prompts"
+	"github.com/tomasweigenast/better-code/internal/tlog"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
@@ -140,6 +141,11 @@ func (e *Engine) SourceDir(project, name string) string {
 
 func (e *Engine) worktree(p *State, stage string) string {
 	return filepath.Join(e.store.ProjectDir(p.Project), "worktrees", p.ID, stage)
+}
+
+// EntriesPath is the structured transcript of a stage (tlog JSON lines).
+func EntriesPath(s *State, stage string) string {
+	return filepath.Join(s.Dir(), "stages", stage, "output.jsonl")
 }
 
 // LogPath is the output log of a stage.
@@ -393,11 +399,16 @@ func (e *Engine) execStage(ctx context.Context, r *stageRun, st Stage) error {
 		return err
 	}
 	defer f.Close()
-	out := &logWriter{f: f, e: e, plan: s.ID, stage: st.ID}
+	jf, err := os.OpenFile(EntriesPath(s, st.ID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer jf.Close()
+	out := &logWriter{f: f, jf: jf, e: e, plan: s.ID, stage: st.ID}
 	e.mu.Lock()
 	attempt := s.Stages[st.ID].Attempts
 	e.mu.Unlock()
-	fmt.Fprintf(out, "\n[bc] ═══ %s %s (%s, %s) intento %d ═══\n", st.ID, st.Title, st.Executor, st.Kind, attempt)
+	tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("%s %s (%s, %s) intento %d", st.ID, st.Title, st.Executor, st.Kind, attempt)})
 
 	e.setPhase(r, "worktree")
 	wt := e.worktree(s, st.ID)
@@ -466,7 +477,7 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 			return errCancelled
 		}
 		e.setPhase(r, "merge_conflict")
-		fmt.Fprintf(out, "\n[bc] ── conflicto al mergear %s: %s ──\n", branch, strings.Join(files, ", "))
+		tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("conflicto al mergear %s: %s", branch, strings.Join(files, ", "))})
 		brief := prompts.Render("plan.merge_conflict", map[string]any{
 			"Stage": st.ID, "Branch": branch, "Files": "- " + strings.Join(files, "\n- "), "Prompt": st.Prompt,
 			"Remaining": remaining, "Ask": prompts.Render("agent.ask", nil),
@@ -484,7 +495,7 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 			if err := CommitMerge(wt); err != nil {
 				return fmt.Errorf("commit del merge de %s: %w", branch, err)
 			}
-			fmt.Fprintf(out, "\n[bc] conflicto con %s resuelto\n", branch)
+			tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: fmt.Sprintf("conflicto con %s resuelto", branch)})
 			e.publish(s, st.ID, "✅ conflicto con "+branch+" resuelto")
 			return nil
 		}
@@ -498,7 +509,7 @@ func (e *Engine) resolveConflict(ctx context.Context, r *stageRun, st Stage, wt,
 // run delegates d after writing its brief to the stage log, so the log (and
 // the dashboard) shows what every headless agent was asked.
 func (e *Engine) run(ctx context.Context, out io.Writer, d workflow.Delegation) (string, error) {
-	fmt.Fprintf(out, "\n[bc] brief (%s):\n%s\n[bc] ─────\n", d.Role, indent(d.Brief))
+	tlog.Emit(out, tlog.Entry{Kind: tlog.KindSent, Role: d.Role, Text: d.Brief})
 	return e.delegate(ctx, d)
 }
 
@@ -622,7 +633,7 @@ func (e *Engine) commitStage(r *stageRun, st Stage, wt string, out io.Writer) (h
 		}
 		if ok {
 			committed = st.Commit.Message
-			fmt.Fprintf(out, "\n[bc] commit: %s\n", committed)
+			tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "commit: " + committed})
 		}
 	}
 	if !Dirty(wt) {
@@ -715,7 +726,7 @@ wait:
 	if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
 		return err
 	} else if ok {
-		fmt.Fprintln(out, "\n[bc] quedaban cambios sin commitear: commit automático")
+		tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "quedaban cambios sin commitear: commit automático"})
 	}
 	return nil
 }
@@ -758,19 +769,19 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 						return err
 					}
 					if !handled {
-						fmt.Fprintf(out, "\n[bc] ── commit (%s) ──\n", st.Backend)
+						tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("commit (%s)", st.Backend)})
 						if _, err := e.run(ctx, out, workflow.Delegation{Role: "commit", Brief: prompt, Dir: wt,
 							Project: s.Project, Agent: agentSpec, Out: out}); err != nil {
 							if ctx.Err() != nil {
 								return errCancelled
 							}
-							fmt.Fprintf(out, "\n[bc] el agente no pudo commitear: %v\n", err)
+							tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: fmt.Sprintf("el agente no pudo commitear: %v", err), Error: true})
 						}
 					}
 					if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
 						return err
 					} else if ok {
-						fmt.Fprintln(out, "\n[bc] quedaban cambios sin commitear: commit automático")
+						tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "quedaban cambios sin commitear: commit automático"})
 					}
 					acts = append(m.Stop(""), acts...)
 					continue
@@ -785,7 +796,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				}
 				first = false
 				e.setPhase(r, phase)
-				fmt.Fprintf(out, "\n[bc] ── %s (%s) ──\n", phase, st.Backend)
+				tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("%s (%s)", phase, st.Backend)})
 				ans, err := e.run(ctx, out, workflow.Delegation{Role: "implement", Brief: brief, Dir: wt,
 					Project: s.Project, Agent: agentSpec, Out: out})
 				if err != nil {
@@ -812,9 +823,9 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 						defer wg.Done()
 						w := out
 						if len(group) > 1 {
-							w = &prefixWriter{w: out, prefix: "[" + g.Role + "] "}
+							w = tlog.WithStep(out, g.Role)
 						}
-						fmt.Fprintf(out, "\n[bc] ── %s ──\n", g.Role)
+						tlog.Emit(w, tlog.Entry{Kind: tlog.KindPhase, Text: g.Role})
 						d := workflow.StepDelegation(g.Step, g.Text)
 						d.Dir, d.Project, d.Out = wt, s.Project, w
 						answers[i], errs[i] = e.run(ctx, w, d)
@@ -1248,31 +1259,6 @@ func (ed StageEdit) apply(o *Opts) {
 	}
 }
 
-// prefixWriter tags each line of a parallel step's output with its name.
-type prefixWriter struct {
-	mu     sync.Mutex
-	w      io.Writer
-	prefix string
-	mid    bool // inside a line
-}
-
-func (p *prefixWriter) Write(b []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var buf []byte
-	for _, c := range b {
-		if !p.mid {
-			buf = append(buf, p.prefix...)
-		}
-		buf = append(buf, c)
-		p.mid = c != '\n'
-	}
-	if _, err := p.w.Write(buf); err != nil {
-		return 0, err
-	}
-	return len(b), nil
-}
-
 // EditStage changes the options of a stage that has not started yet, or,
 // with stage "", the plan defaults (they apply to the stages not started
 // yet, e.g. on_done: ask to confirm before every stage). check, if set,
@@ -1637,21 +1623,29 @@ func (e *Engine) notice(s *State, stage, session, text string, ask bool) {
 	e.host.Publish(events.Event{Time: time.Now(), SessionID: session, Name: workflow.EventName, Payload: b})
 }
 
-// logWriter appends stage output to its log file and broadcasts it live.
+// logWriter is a stage's transcript sink: it appends readable text to
+// output.log, entries to output.jsonl and broadcasts each entry (a JSON line)
+// live. Raw writes become output entries.
 type logWriter struct {
 	mu          sync.Mutex
-	f           *os.File
+	f, jf       *os.File
 	e           *Engine
 	plan, stage string
 }
 
-func (w *logWriter) Write(p []byte) (int, error) {
+func (w *logWriter) Emit(x tlog.Entry) {
+	line := tlog.Line(x)
 	w.mu.Lock()
-	n, err := w.f.Write(p)
+	_, _ = io.WriteString(w.f, tlog.Text(x))
+	_, _ = w.jf.Write(line)
 	w.mu.Unlock()
-	b, _ := json.Marshal(Notice{Plan: w.plan, Stage: w.stage, Data: string(p)})
+	b, _ := json.Marshal(Notice{Plan: w.plan, Stage: w.stage, Data: string(line)})
 	w.e.host.Broadcast(events.Event{Time: time.Now(), Name: OutputEvent, Payload: b})
-	return n, err
+}
+
+func (w *logWriter) Write(p []byte) (int, error) {
+	w.Emit(tlog.Entry{Kind: tlog.KindOutput, Text: string(p)})
+	return len(p), nil
 }
 
 // Snapshot returns a copy of every plan's state, newest first. Session stages

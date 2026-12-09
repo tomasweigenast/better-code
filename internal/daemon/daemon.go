@@ -31,6 +31,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/notes"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
+	"github.com/tomasweigenast/better-code/internal/tlog"
 	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
@@ -157,11 +158,14 @@ type delegationOut struct {
 	next io.Writer
 }
 
+// Emit sends a transcript entry to the delegation (as a JSON line) and on.
+func (w *delegationOut) Emit(e tlog.Entry) {
+	w.d.delegationEvent(delegation.OutputEvent, delegation.Chunk{ID: w.id, Data: string(tlog.Line(e))})
+	tlog.Emit(w.next, e)
+}
+
 func (w *delegationOut) Write(p []byte) (int, error) {
-	w.d.delegationEvent(delegation.OutputEvent, delegation.Chunk{ID: w.id, Data: string(p)})
-	if w.next != nil {
-		return w.next.Write(p)
-	}
+	w.Emit(tlog.Entry{Kind: tlog.KindOutput, Text: string(p)})
 	return len(p), nil
 }
 

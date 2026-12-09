@@ -10,6 +10,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
 const (
@@ -82,16 +83,22 @@ func (e reportErr) Error() string { return string(e) }
 
 const errNotOK = reportErr("daemon rejected report")
 
-// Write buffers backend output for the next flush.
-func (r *delegateReporter) Write(p []byte) (int, error) {
+// Emit buffers a transcript entry (a JSON line) for the next flush.
+func (r *delegateReporter) Emit(e tlog.Entry) {
+	line := tlog.Line(e)
 	r.mu.Lock()
 	if !r.off {
-		r.pending = append(r.pending, p...)
+		r.pending = append(r.pending, line...)
 		if over := len(r.pending) - delegation.BufferMax; over > 0 {
 			r.pending = r.pending[over:]
 		}
 	}
 	r.mu.Unlock()
+}
+
+// Write buffers raw backend output as an output entry.
+func (r *delegateReporter) Write(p []byte) (int, error) {
+	r.Emit(tlog.Entry{Kind: tlog.KindOutput, Text: string(p)})
 	return len(p), nil
 }
 

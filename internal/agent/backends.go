@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
 // ExecSpec describes a headless CLI backend (opencode, cmd, codex, gemini...).
@@ -313,9 +315,7 @@ func (c Chain) Run(ctx context.Context, r Request) (string, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		if r.Out != nil {
-			fmt.Fprintf(r.Out, "\n[bc] backend %s falló: %v\n", b.Name(), err)
-		}
+		tlog.Emit(r.Out, tlog.Entry{Kind: tlog.KindBC, Text: fmt.Sprintf("backend %s falló: %v", b.Name(), err), Error: true})
 	}
 	return "", errors.Join(errs...)
 }

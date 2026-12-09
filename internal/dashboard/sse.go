@@ -202,7 +202,7 @@ func (s *Server) streamHeadless(w http.ResponseWriter, r *http.Request, id strin
 	if !ok {
 		return
 	}
-	if b := tail(plan.LogPath(p, stage), backlogMax); len(b) > 0 && out.chunk(b) != nil {
+	if b := stageBacklog(p, stage); len(b) > 0 && out.chunk(b) != nil {
 		return
 	}
 	tick := time.NewTicker(s.Heartbeat)
@@ -246,6 +246,22 @@ func stageEvent(e events.Event, planID, stage string) bool {
 	}
 	var n plan.Notice
 	return json.Unmarshal(e.Payload, &n) == nil && n.Plan == planID && n.Stage == stage
+}
+
+// stageBacklog is the end of a stage's transcript (JSON lines, starting at a
+// whole line), or of its plain output.log for stages run before transcripts.
+func stageBacklog(p *plan.State, stage string) []byte {
+	path := plan.EntriesPath(p, stage)
+	if _, err := os.Stat(path); err != nil {
+		return tail(plan.LogPath(p, stage), backlogMax)
+	}
+	b := tail(path, backlogMax)
+	if fi, err := os.Stat(path); err == nil && fi.Size() > backlogMax {
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
+	}
+	return b
 }
 
 // tail returns at most max bytes from the end of a file.
