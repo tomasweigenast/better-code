@@ -225,7 +225,10 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	if e.Spec.Input != "argument" {
 		cmd.Stdin = strings.NewReader(Prompt(r))
 	}
-	out, err := runCmd(cmd, r.Out)
+	// Structured stdout (json/jsonl) is raw protocol noise: show only the
+	// parsed answer, not the lines. Text output streams as it comes.
+	structured := e.Spec.Response.Format == "json" || e.Spec.Response.Format == "jsonl"
+	out, err := runCmd(cmd, r.Out, structured)
 	if err != nil {
 		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, err)
 	}
@@ -233,14 +236,18 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	if perr != nil {
 		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, perr)
 	}
+	if structured {
+		tlog.Emit(r.Out, tlog.Entry{Kind: tlog.KindAgent, Text: ans})
+	}
 	return ans, nil
 }
 
-// runCmd runs cmd, teeing stdout to tee (if set). Errors carry stderr.
-func runCmd(cmd *exec.Cmd, tee io.Writer) (string, error) {
+// runCmd runs cmd, teeing stdout to tee (if set and not quiet) and stderr to
+// tee. Errors carry stderr.
+func runCmd(cmd *exec.Cmd, tee io.Writer, quietStdout bool) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
-	if tee != nil {
+	if tee != nil && !quietStdout {
 		cmd.Stdout = io.MultiWriter(&out, tee)
 	}
 	cmd.Stderr = &errb
