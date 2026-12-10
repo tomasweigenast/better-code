@@ -133,34 +133,23 @@ func setup(t *testing.T, del workflow.DelegateFunc) (*Engine, *fakeHost, *workfl
 
 // fakeDelegate implements stages by writing <stage>.txt (named in the brief's
 // first line) and passes every check.
-func fakeDelegate(active, peak *int32) workflow.DelegateFunc {
-	return func(ctx context.Context, d workflow.Delegation) (string, error) {
-		switch d.Role {
-		case "implement":
-			n := atomic.AddInt32(active, 1)
-			for {
-				p := atomic.LoadInt32(peak)
-				if n <= p || atomic.CompareAndSwapInt32(peak, p, n) {
-					break
-				}
-			}
-			time.Sleep(50 * time.Millisecond)
-			atomic.AddInt32(active, -1)
-			name := strings.Fields(d.Brief)[0]
-			if d.Out != nil {
-				fmt.Fprintln(d.Out, "escribiendo", name)
-			}
-			return "hecho\nBC_READY", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
-		case "review":
-			return "SIN HALLAZGOS", nil
-		case "tests":
-			return "RESULTADO: OK", nil
-		case "commit":
-			_, err := CommitAll(d.Dir, "agent commit")
-			return "commiteado", err
+func fakeDelegate(_ context.Context, d workflow.Delegation) (string, error) {
+	switch d.Role {
+	case "implement":
+		name := strings.Fields(d.Brief)[0]
+		if d.Out != nil {
+			fmt.Fprintln(d.Out, "escribiendo", name)
 		}
-		return "", errors.New("unexpected role " + d.Role)
+		return "hecho\nBC_READY", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
+	case "review":
+		return "SIN HALLAZGOS", nil
+	case "tests":
+		return "RESULTADO: OK", nil
+	case "commit":
+		_, err := CommitAll(d.Dir, "agent commit")
+		return "commiteado", err
 	}
+	return "", errors.New("unexpected role " + d.Role)
 }
 
 func mustParse(t *testing.T, y string) *Plan {
@@ -173,8 +162,20 @@ func mustParse(t *testing.T, y string) *Plan {
 }
 
 func TestEngineHeadlessPlan(t *testing.T) {
-	var active, peak int32
-	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
+		if d.Role == "implement" && (strings.HasPrefix(d.Brief, "b\n") || strings.HasPrefix(d.Brief, "c\n")) {
+			started <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		return fakeDelegate(ctx, d)
+	}
+	e, h, _, repo := setup(t, del)
 	p := mustParse(t, `name: m9
 max_parallel: 2
 defaults: {executor: headless, checks: [review]}
@@ -188,14 +189,13 @@ stages:
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "B and C implementing at the same time", func() bool { return len(started) == 2 })
+	close(release)
 	waitFor(t, "plan complete", func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		return s.Complete()
 	})
-	if peak < 2 {
-		t.Error("B and C should have run in parallel, peak =", peak)
-	}
 	// the checkpoint branch has every stage's work
 	out, err := git(repo, "ls-tree", "--name-only", BranchName(s.ID, "gate"))
 	if err != nil || strings.Join(strings.Fields(out), ",") != "a.txt,b.txt,c.txt" {
@@ -235,15 +235,13 @@ stages:
 }
 
 func TestEngineApprovalFailureRetry(t *testing.T) {
-	var active, peak int32
-	ok := fakeDelegate(&active, &peak)
 	var fail atomic.Bool
 	fail.Store(true)
 	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
 		if d.Role == "implement" && strings.HasPrefix(d.Brief, "b\n") && fail.Load() {
 			return "", errors.New("backend caído")
 		}
-		return ok(ctx, d)
+		return fakeDelegate(ctx, d)
 	}
 	e, _, _, repo := setup(t, del)
 	s, err := e.Submit(repo, mustParse(t, `name: p
@@ -286,8 +284,7 @@ stages:
 }
 
 func TestEngineSessionStage(t *testing.T) {
-	var active, peak int32
-	e, h, wf, repo := setup(t, fakeDelegate(&active, &peak))
+	e, h, wf, repo := setup(t, fakeDelegate)
 	s, err := e.Submit(repo, mustParse(t, `name: s
 stages:
 - {id: A, prompt: implementá A, model: opus, checks: [review]}
@@ -336,8 +333,7 @@ stages:
 }
 
 func TestSnapshotIsACopy(t *testing.T) {
-	var active, peak int32
-	e, _, _, repo := setup(t, fakeDelegate(&active, &peak))
+	e, _, _, repo := setup(t, fakeDelegate)
 	p := mustParse(t, `name: snap
 defaults: {executor: headless, checks: []}
 stages:
@@ -498,8 +494,7 @@ stages:
 }
 
 func TestEngineSessionStagePlannedCommit(t *testing.T) {
-	var active, peak int32
-	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	e, h, _, repo := setup(t, fakeDelegate)
 	s, err := e.Submit(repo, mustParse(t, `name: sc
 stages:
 - {id: A, prompt: implementá A, checks: [], commit: {message: "feat(a): add a"}}
@@ -620,7 +615,7 @@ func TestEngineRaiseMaxParallelStartsWaiting(t *testing.T) {
 	var active int32
 	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
 		if d.Role != "implement" {
-			return fakeDelegate(new(int32), new(int32))(ctx, d)
+			return fakeDelegate(ctx, d)
 		}
 		atomic.AddInt32(&active, 1)
 		select {
@@ -657,8 +652,7 @@ stages:
 }
 
 func TestEngineFinishSteps(t *testing.T) {
-	var active, peak int32
-	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	e, h, _, repo := setup(t, fakeDelegate)
 	s, err := e.Submit(repo, mustParse(t, `name: fin
 finish: [commit, merge, tests, pr]
 merge: {pr_base: main}
@@ -728,8 +722,7 @@ stages:
 }
 
 func TestEngineNoCommit(t *testing.T) {
-	var active, peak int32
-	e, h, _, repo := setup(t, fakeDelegate(&active, &peak))
+	e, h, _, repo := setup(t, fakeDelegate)
 	s, err := e.Submit(repo, mustParse(t, `name: nc
 finish: [tests]
 defaults: {executor: headless, checks: []}
