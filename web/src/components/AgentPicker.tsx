@@ -78,7 +78,8 @@ export function AgentPicker({ backends, value, onChange, disabled, showBackend =
       <label>Effort
         <select disabled={disabled || effortOff} value={value.effort} onChange={(e) => onChange({ effort: e.target.value })}
           title={effortOff ? `${info.name} has no effort setting (its args do not use {effort})` : undefined}>
-          <option value="">{defaultLabel}</option>
+          <option value="">{info.default_effort ? `${defaultLabel} (${info.default_effort})` : defaultLabel}</option>
+          {value.effort && !efforts.includes(value.effort) && <option value={value.effort}>{value.effort} (unavailable)</option>}
           {efforts.map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
       </label>

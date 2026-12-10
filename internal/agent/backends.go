@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,16 +27,18 @@ import (
 // expands to "" is dropped together with the flag right before it, so
 // `[--model, "{model}"]` disappears when no model is set.
 type ExecSpec struct {
-	Command  string            `yaml:"command" json:"command"`
-	Args     []string          `yaml:"args,omitempty" json:"args,omitempty"`
-	EditArgs []string          `yaml:"edit_args,omitempty" json:"edit_args,omitempty"` // appended when the role may edit files
-	Input    string            `yaml:"input,omitempty" json:"input,omitempty"`         // stdin (default) | argument
-	Model    string            `yaml:"model,omitempty" json:"model,omitempty"`         // used when the request sets none
-	Models   map[string]string `yaml:"models,omitempty" json:"models,omitempty"`       // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
-	Timeout  string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	Env      EnvSpec           `yaml:"env,omitempty" json:"env"`
-	Response ResponseSpec      `yaml:"response,omitempty" json:"response"`
-	Fallback []string          `yaml:"fallback,omitempty" json:"fallback,omitempty"`
+	Command       string            `yaml:"command" json:"command"`
+	Args          []string          `yaml:"args,omitempty" json:"args,omitempty"`
+	EditArgs      []string          `yaml:"edit_args,omitempty" json:"edit_args,omitempty"` // appended when the role may edit files
+	Input         string            `yaml:"input,omitempty" json:"input,omitempty"`         // stdin (default) | argument
+	Model         string            `yaml:"model,omitempty" json:"model,omitempty"`         // used when the request sets none
+	Models        map[string]string `yaml:"models,omitempty" json:"models,omitempty"`       // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
+	Efforts       []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
+	DefaultEffort string            `yaml:"default_effort,omitempty" json:"default_effort,omitempty"`
+	Timeout       string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Env           EnvSpec           `yaml:"env,omitempty" json:"env"`
+	Response      ResponseSpec      `yaml:"response,omitempty" json:"response"`
+	Fallback      []string          `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 }
 
 // EnvSpec controls the child environment. With no Inherit list everything is
@@ -83,6 +86,21 @@ func (s ExecSpec) Validate(name string) error {
 	if s.Response.Take != "" && s.Response.Take != "last" && s.Response.Take != "concat" {
 		return fmt.Errorf("backend %s: response.take %q (last, concat)", name, s.Response.Take)
 	}
+	if len(s.Efforts) > 0 || s.DefaultEffort != "" {
+		if !s.usesEffort() {
+			return fmt.Errorf("backend %s: efforts and default_effort require {effort} in args", name)
+		}
+		seen := map[string]bool{}
+		for _, effort := range s.Efforts {
+			if effort == "" || strings.TrimSpace(effort) != effort || seen[effort] {
+				return fmt.Errorf("backend %s: empty, duplicate or untrimmed effort %q", name, effort)
+			}
+			seen[effort] = true
+		}
+		if s.DefaultEffort != "" && !seen[s.DefaultEffort] {
+			return fmt.Errorf("backend %s: default_effort %q must be listed in efforts", name, s.DefaultEffort)
+		}
+	}
 	if s.Timeout != "" {
 		if _, err := time.ParseDuration(s.Timeout); err != nil {
 			return fmt.Errorf("backend %s: timeout: %w", name, err)
@@ -119,18 +137,37 @@ func Prompt(r Request) string {
 	return sys + "\n\n---\n\n" + r.Brief
 }
 
+func (s ExecSpec) usesEffort() bool {
+	for _, arg := range s.Args {
+		if strings.Contains(arg, "{effort}") {
+			return true
+		}
+	}
+	return false
+}
+
+func (e Exec) effort(r Request) string {
+	if r.Effort != "" {
+		return r.Effort
+	}
+	if e.Spec.DefaultEffort != "" {
+		return e.Spec.DefaultEffort
+	}
+	if len(e.Spec.Efforts) == 0 || slices.Contains(e.Spec.Efforts, r.Role.Effort) {
+		return r.Role.Effort
+	}
+	return ""
+}
+
 // Args expands the spec's arguments for r.
 func (e Exec) Args(r Request) []string {
-	effort := r.Effort
-	if effort == "" {
-		effort = r.Role.Effort
-	}
+	effort := e.effort(r)
 	repl := strings.NewReplacer("{model}", e.model(r), "{effort}", effort, "{dir}", r.Dir, "{prompt}", Prompt(r))
 	var out []string
 	for _, a := range e.Spec.Args {
 		v := repl.Replace(a)
-		if v == "" && a != "" {
-			if n := len(out); n > 0 && strings.HasPrefix(out[n-1], "-") {
+		if (v == "" && a != "") || (effort == "" && strings.Contains(a, "{effort}")) {
+			if n := len(out); n > 0 && !strings.HasPrefix(a, "-") && strings.HasPrefix(out[n-1], "-") {
 				out = out[:n-1]
 			}
 			continue
@@ -165,7 +202,17 @@ func (e Exec) env() []string {
 	return append(env, "NO_COLOR=1")
 }
 
+func (e Exec) validateEffort(effort string) error {
+	if effort != "" && len(e.Spec.Efforts) > 0 && !slices.Contains(e.Spec.Efforts, effort) {
+		return fmt.Errorf("backend %s: unsupported effort %q (allowed: %s)", e.ID, effort, strings.Join(e.Spec.Efforts, ", "))
+	}
+	return nil
+}
+
 func (e Exec) Run(ctx context.Context, r Request) (string, error) {
+	if err := e.validateEffort(r.Effort); err != nil {
+		return "", err
+	}
 	if e.Spec.Timeout != "" {
 		d, _ := time.ParseDuration(e.Spec.Timeout)
 		var cancel context.CancelFunc
@@ -306,8 +353,22 @@ func (c Chain) Name() string { return c[0].Name() }
 
 func (c Chain) Run(ctx context.Context, r Request) (string, error) {
 	var errs []error
-	for _, b := range c {
-		out, err := b.Run(ctx, r)
+	for i, b := range c {
+		req := r
+		switch backend := b.(type) {
+		case Exec:
+			if err := backend.validateEffort(req.Effort); err != nil {
+				if i == 0 {
+					return "", err
+				}
+				req.Effort = ""
+			}
+		case Claude:
+			if i > 0 && !slices.Contains(ClaudeEfforts, req.Effort) {
+				req.Effort = ""
+			}
+		}
+		out, err := b.Run(ctx, req)
 		if err == nil {
 			return out, nil
 		}
@@ -453,6 +514,8 @@ func (g *Registry) Get(name string) (Backend, error) {
 const Example = `# Backends for bc delegate / workflow checks / plan stages.
 # "claude" (claude -p) is built in. Placeholders: {model} {effort} {dir} {prompt}.
 # An argument that expands to "" is dropped together with the flag before it.
+# For args containing {effort}, optional efforts lists native values and
+# default_effort picks one when the caller does not set effort.
 backends:
   opencode:
     command: opencode
@@ -504,10 +567,11 @@ var (
 
 // BackendInfo describes what a backend accepts, for pickers.
 type BackendInfo struct {
-	Name         string   `json:"name"`
-	Models       []string `json:"models"`
-	DefaultModel string   `json:"default_model,omitempty"`
-	Efforts      []string `json:"efforts"`
+	Name          string   `json:"name"`
+	Models        []string `json:"models"`
+	DefaultModel  string   `json:"default_model,omitempty"`
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"default_effort,omitempty"`
 }
 
 // Info is the picker description of an exec backend: the model aliases plus
@@ -526,13 +590,13 @@ func (s ExecSpec) Info(name string) BackendInfo {
 		models = append([]string{s.Model}, models...)
 	}
 	efforts := []string{}
-	for _, a := range s.Args {
-		if strings.Contains(a, "{effort}") {
+	if s.usesEffort() {
+		efforts = append(efforts, s.Efforts...)
+		if len(s.Efforts) == 0 {
 			efforts = append(efforts, ClaudeEfforts...)
-			break
 		}
 	}
-	return BackendInfo{Name: name, Models: models, DefaultModel: s.Model, Efforts: efforts}
+	return BackendInfo{Name: name, Models: models, DefaultModel: s.Model, Efforts: efforts, DefaultEffort: s.DefaultEffort}
 }
 
 // Infos describes every available backend, claude first.

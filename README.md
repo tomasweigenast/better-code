@@ -49,9 +49,8 @@ State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
 Sessions die with the daemon (their PTYs close), but interactive `claude` sessions are
 recorded in `sessions.json` with their Claude session id (pinned with `--session-id`,
 updated after `/clear`). When the daemon starts again it resumes each one with
-`claude --resume <id>` under the same bc id, so the conversation continues. Sessions with a
-custom command (`bc run -- cmd`) and plan stages are not resumed (stages become
-`interrupted`, see [Plans](#plans)).
+`claude --resume <id>` under the same bc id, so the conversation continues. Sessions with a custom command (`bc run -- cmd`) end with the daemon. Plan stages
+become `interrupted` and can be resumed with `bc plan retry` (see [Plans](#plans)).
 
 ## Usage
 
@@ -125,6 +124,8 @@ backends:
     fallback: [claude]                            # tried in order when it fails
 ```
 
+For a backend whose `args` use `{effort}`, set `efforts` to the values its CLI accepts and optionally set `default_effort` to one of them. A stage, check or `bc delegate --effort` can override that default. If the backend has no default, bc uses the role's effort when supported and otherwise leaves the CLI argument unset. Legacy backends without an effort list keep their previous behavior.
+
 Children get `BC_DELEGATED=1` (no nested delegation, no read guard) and never
 `BC_SESSION_ID`. Choose the backend of the workflow checks in the project config:
 
@@ -155,6 +156,7 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 - Each stage runs in its own worktree (`~/.better-code/projects/.../worktrees/<plan>/<stage>`)
   on branch `bc/<plan>/<stage>`, started from the plan base or from its dependencies
   (the first one's branch with the others merged in). Up to `max_parallel` stages run at once.
+  Use `max_parallel: 1` for independent stages that should run one at a time.
 - `executor: session` stages are interactive `claude` sessions (`bc attach <id>`), with the
   stage's model/effort, driven by the workflow engine: prompt → checks → fixes → approval →
   commit. `executor: headless` stages run the `implement` role on any backend
@@ -179,7 +181,7 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   approval with every change in the stage's worktree; stages without `commit` are committed by
   their agent.
 - Clicking the line (or the round marker) between two stages opens what happens between them: the
-  steps that run once the first stage's turn ends, whether bc waits for your OK before moving on,
+  steps that run once the first stage's agent confirms completion, whether bc waits for your OK before moving on,
   and the fix rounds. Steps are presets (review, tests) or custom agents with your own instructions
   (read-only, or allowed to edit files), each with its own backend/model/effort; add them in series
   ("then") or in parallel ("at the same time"). In plan.yml this is `steps`, a list of groups run in
@@ -192,7 +194,7 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
   `ask` waits for `bc plan approve` / Telegram buttons.
 - A failure blocks its dependents only; the rest continues. State is persisted in
   `~/.better-code/projects/.../plans/<plan>/state.json`; after a daemon restart running stages
-  are `interrupted` and resume with `bc plan retry`.
+  are `interrupted` and can be resumed with `bc plan retry`. Retrying uses the same worktree and resumes a Claude conversation when available. A fresh run gets the original task and saved progress. Checks are rerun if the agent had already confirmed completion before the interruption.
 - `finish` picks what happens once every stage is done: `commit` (each stage, after approval),
   `merge`, `tests`, `push`, `pr`, `clean` (default `[commit, merge, tests, clean]`; also in the
   dashboard's plan settings). bc hands them to the session that submitted the plan, which
@@ -283,15 +285,14 @@ and opens the dashboard.
   come first; finished ones are collapsed at the end.
 - A live activity feed with prompts, replies, notifications, workflow decisions
   and plan changes.
-- A console per agent: a live terminal you can type into, a message box (bracketed
-  paste), Esc / Ctrl-C, approve / reject, queue a prompt, start the workflow,
+- A console per agent: a live terminal you can type into, Esc / Ctrl-C, approve / reject with optional feedback, queue a prompt, start the workflow,
   resize, and kill.
 - Settings (sidebar → Settings) edits every config file, validated before saving:
   General (dashboard on/off, port, bind), Prompts (every agent prompt, with restore
-  default), Projects (each project's workflow `config.yml`: checks after each turn,
+  default), Projects (each project's workflow `config.yml`: checks after the agent confirms completion,
   approval, after-approval steps, never-automatic actions, commit prompt, read guard)
   and Backends (`backends.yml`, shared or per project, from presets or blank: command,
-  arguments with placeholders, models, timeout, environment, answer parsing, fallback)
+  arguments with placeholders, models, reasoning effort, timeout, environment, answer parsing, fallback)
   as forms, no YAML editing,
   and Telegram (allowed users and a write-only token). Prompts, projects and backends
   apply right away; the dashboard address and Telegram after a daemon restart.
@@ -318,7 +319,7 @@ bc config --list           # configured projects
 Options (defaults shown):
 
 ```yaml
-pipeline: [review, tests]               # run via `bc delegate` after every Stop
+pipeline: [review, tests]               # run via `bc delegate` after explicit agent confirmation
 on_done: ask                            # auto | ask (wait for your OK)
 after_approval: [commit, clear, next]   # commit prompt, /clear, next queued prompt
 hold: [push, tag, merge]                # told to Claude in the commit prompt; never automatic
@@ -335,7 +336,9 @@ bc workflow approve|reject <id> [text]  # answer a pending approval (Telegram: b
 bc workflow status <id>
 ```
 
-Loop: `running -> (Stop) -> checking (review, tests) -> fixing (RISK or failing tests, up to max_review_rounds) -> awaiting_approval | auto-approved -> committing -> clearing -> next`.
+Loop: `running -> (BC_READY at end of turn) -> checking (review, tests) -> fixing (RISK or failing tests, up to max_review_rounds) -> awaiting_approval | auto-approved -> committing -> clearing -> next`.
+The agent ends its final response with a standalone `BC_READY` when the work is ready for checks. A normal end of turn leaves the workflow waiting for that signal. Approve accepts the result and runs `after_approval`. Reject sends the feedback back for a correction.
+
 A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the queue is empty the session goes idle; a prompt you type yourself while armed also triggers the pipeline. Telegram: `/run`, `/queue [add ...]`, `/approve`, `/reject <feedback>`, `/wf`.
 
 ## Layout

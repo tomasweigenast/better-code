@@ -66,8 +66,8 @@ type Host interface {
 
 // Workflow is the part of workflow.Engine used for session stages.
 type Workflow interface {
-	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func(), commit workflow.CommitHook) error
-	Begin(id, prompt string) error
+	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func(), commit workflow.CommitHook, checkpoint func(workflow.Progress)) error
+	Resume(id, prompt, continuation string, progress workflow.Progress) error
 	State(id string) workflow.State
 	Approve(id string) error
 	Reject(id, feedback string) error
@@ -80,14 +80,15 @@ type decision struct {
 }
 
 type stageRun struct {
-	plan     *State
-	stage    string
-	session  string
-	headless bool
-	cancel   context.CancelFunc
-	booted   chan struct{}
-	boot     sync.Once
-	decide   chan decision // headless approvals
+	plan         *State
+	stage        string
+	session      string
+	headless     bool
+	cancel       context.CancelFunc
+	booted       chan struct{}
+	boot         *sync.Once
+	decide       chan decision // headless approvals
+	decisionSent bool
 }
 
 // Engine schedules and runs plans.
@@ -199,14 +200,18 @@ func (e *Engine) handle(ev events.Event) {
 	}
 	e.mu.Lock()
 	r := e.bySession[ev.SessionID]
+	if r != nil && ev.Name == "SessionStart" && !r.headless {
+		if id := ev.Field("session_id"); id != "" {
+			r.plan.Stages[r.stage].ClaudeID = id
+			_ = r.plan.Save()
+		}
+		r.boot.Do(func() { close(r.booted) })
+	}
 	e.mu.Unlock()
 	if r == nil {
 		return
 	}
-	switch ev.Name {
-	case "SessionStart":
-		r.boot.Do(func() { close(r.booted) })
-	case workflow.EventName:
+	if ev.Name == workflow.EventName {
 		var n workflow.Notice
 		if json.Unmarshal(ev.Payload, &n) == nil && n.Text != "" {
 			e.emit(r.plan, r.stage, strings.TrimPrefix(n.Text, fmt.Sprintf("[%s/%s] ", r.plan.ID, r.stage)), true)
@@ -310,7 +315,7 @@ func (e *Engine) schedule(s *State) {
 	for _, id := range ready {
 		s.Begin(id)
 		ctx, cancel := context.WithCancel(e.ctx)
-		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), decide: make(chan decision, 1)}
+		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), boot: &sync.Once{}, decide: make(chan decision, 1)}
 		e.runs[key(s.ID, id)] = r
 		runs = append(runs, r)
 		go e.runStage(ctx, r)
@@ -341,6 +346,7 @@ func (e *Engine) schedule(s *State) {
 }
 
 func (e *Engine) runStage(ctx context.Context, r *stageRun) {
+	defer r.cancel()
 	s := r.plan
 	st, _ := s.Plan.Stage(r.stage)
 	err := e.execStage(ctx, r, st)
@@ -358,26 +364,40 @@ func (e *Engine) runStage(ctx context.Context, r *stageRun) {
 	if r.session != "" {
 		delete(e.bySession, r.session)
 	}
-	if errors.Is(err, errCancelled) {
+	if errors.Is(err, errInterrupted) || (err != nil && e.ctx.Err() != nil) {
+		ss := s.Stages[r.stage]
+		ss.Status, ss.Ended, ss.Error = Interrupted, time.Now(), err.Error()
+		s.block(r.stage)
+	} else if errors.Is(err, errCancelled) {
 		ss := s.Stages[r.stage]
 		ss.Status, ss.Ended, ss.Phase = Cancelled, time.Now(), ""
 	} else {
 		s.Finish(r.stage, err)
 	}
-	s.Stages[r.stage].Commits = commits
+	ss := s.Stages[r.stage]
+	ss.Commits = commits
+	if err == nil {
+		ss.Progress, ss.CommitBase = nil, ""
+	}
 	_ = s.Save()
+	status := ss.Status
 	e.mu.Unlock()
 	switch {
 	case err == nil:
 		e.publish(s, r.stage, "✅ etapa terminada")
+	case status == Interrupted:
+		e.publish(s, r.stage, "⏸ etapa interrumpida: "+err.Error())
 	case errors.Is(err, errCancelled):
 		e.publish(s, r.stage, "⏹ etapa cancelada")
 	default:
 		e.publish(s, r.stage, "❌ etapa falló: "+err.Error())
 	}
-	e.schedule(s)
+	if e.ctx.Err() == nil {
+		e.schedule(s)
+	}
 }
 
+var errInterrupted = errors.New("stage interrupted")
 var errCancelled = errors.New("cancelled")
 
 func (e *Engine) setPhase(r *stageRun, phase string) {
@@ -625,6 +645,17 @@ func (e *Engine) Answer(planID, stage, text string) error {
 // (message and files) itself; handled is false when changes remain (or the
 // plan has no message): prompt then asks the agent to commit them.
 func (e *Engine) commitStage(r *stageRun, st Stage, wt string, out io.Writer) (handled bool, prompt string, err error) {
+	head, err := RevParse(wt, "HEAD")
+	if err != nil {
+		return false, "", err
+	}
+	e.mu.Lock()
+	r.plan.Stages[r.stage].CommitBase = head
+	err = r.plan.Save()
+	e.mu.Unlock()
+	if err != nil {
+		return false, "", err
+	}
 	committed := ""
 	if st.Commit != nil && strings.TrimSpace(st.Commit.Message) != "" {
 		ok, err := CommitFiles(wt, st.Commit.Message, st.Commit.Files)
@@ -666,30 +697,111 @@ func (e *Engine) Config(s *State, st Stage) workflow.Config {
 	return cfg
 }
 
+func (e *Engine) checkpoint(r *stageRun, progress workflow.Progress) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.runs[key(r.plan.ID, r.stage)] == r {
+		ss := r.plan.Stages[r.stage]
+		ss.Progress = &progress
+		if !r.headless {
+			ss.Phase = string(progress.State)
+		}
+		if err := r.plan.Save(); err != nil {
+			e.log.Error("save workflow progress", "plan", r.plan.ID, "stage", r.stage, "err", err)
+		}
+	}
+}
+
+func (e *Engine) recovery(r *stageRun, prompt string) (string, workflow.Progress, string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ss := r.plan.Stages[r.stage]
+	progress := workflow.Progress{}
+	if ss.Progress != nil {
+		progress = *ss.Progress
+	}
+	if ss.Attempts <= 1 {
+		return prompt, progress, ""
+	}
+	continuation := prompts.Render("plan.resume", map[string]any{
+		"State": progress.State, "Summary": progress.Summary, "Fix": progress.Fix, "Prompt": prompt,
+	})
+	if progress.State == workflow.Committing || progress.State == workflow.Idle {
+		// An unfinished commit is retried through fresh checks and approval.
+		progress.State = workflow.Checking
+	}
+	return continuation, progress, ss.ClaudeID
+}
+
+func (e *Engine) recoveredCommit(r *stageRun, wt string) bool {
+	e.mu.Lock()
+	ss := r.plan.Stages[r.stage]
+	base := ss.CommitBase
+	progress := ss.Progress
+	e.mu.Unlock()
+	if base == "" || progress == nil || (progress.State != workflow.Committing && progress.State != workflow.Idle) {
+		return false
+	}
+	head, err := RevParse(wt, "HEAD")
+	if err != nil || head == base || !IsAncestor(wt, base, head) {
+		return false
+	}
+	status, err := git(wt, "status", "--porcelain")
+	return err == nil && status == ""
+}
+
 func (e *Engine) runSession(ctx context.Context, r *stageRun, st Stage, wt string, out io.Writer) error {
+	if e.recoveredCommit(r, wt) {
+		return nil
+	}
+	prompt := stagePrompt(st)
+	continuation, progress, claudeID := e.recovery(r, prompt)
+	opts := SessionOpts{Model: st.Model, Effort: st.Effort, PermissionMode: st.PermissionMode, ClaudeID: claudeID, Resume: claudeID != ""}
+	if opts.Resume {
+		err := e.runSessionAttempt(ctx, r, st, wt, out, opts, prompt, continuation, progress)
+		if !errors.Is(err, errResumeUnavailable) {
+			return err
+		}
+		tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "No se pudo retomar la conversación de Claude. Se abre una sesión con el contexto recuperado."})
+	}
+	opts.ClaudeID, opts.Resume = newClaudeID(), false
+	return e.runSessionAttempt(ctx, r, st, wt, out, opts, prompt, continuation, progress)
+}
+
+var errResumeUnavailable = errors.New("Claude conversation unavailable")
+
+func (e *Engine) runSessionAttempt(ctx context.Context, r *stageRun, st Stage, wt string, out io.Writer, opts SessionOpts, prompt, continuation string, progress workflow.Progress) error {
 	s := r.plan
 	e.setPhase(r, "starting")
-	id, done, err := e.host.StartSession(wt, SessionOpts{Model: st.Model, Effort: st.Effort, PermissionMode: st.PermissionMode}, out)
+	id, done, err := e.host.StartSession(wt, opts, out)
 	if err != nil {
+		if opts.Resume {
+			return fmt.Errorf("%w: %v", errResumeUnavailable, err)
+		}
 		return err
 	}
 	finished := make(chan struct{})
 	var once sync.Once
 	e.mu.Lock()
 	r.session = id
+	r.booted, r.boot = make(chan struct{}), &sync.Once{}
 	e.bySession[id] = r
 	s.Stages[st.ID].Session = id
+	s.Stages[st.ID].ClaudeID = opts.ClaudeID
 	_ = s.Save()
 	e.mu.Unlock()
 	defer func() {
-		e.wf.Disarm(id)
 		_ = e.host.Kill(id)
+		e.wf.Disarm(id)
+		e.mu.Lock()
+		delete(e.bySession, id)
+		e.mu.Unlock()
 	}()
 	commit := func() (bool, string, error) {
 		e.setPhase(r, "committing")
 		return e.commitStage(r, st, wt, out)
 	}
-	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func() { once.Do(func() { close(finished) }) }, commit); err != nil {
+	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func() { once.Do(func() { close(finished) }) }, commit, func(p workflow.Progress) { e.checkpoint(r, p) }); err != nil {
 		return err
 	}
 	e.publish(s, st.ID, "🖥 sesión "+id+" (bc attach "+id+")")
@@ -701,21 +813,31 @@ wait:
 		case <-r.booted:
 			break wait
 		case <-warn.C:
+			if opts.Resume {
+				return errResumeUnavailable
+			}
 			e.publish(s, st.ID, "⏳ la sesión "+id+" no arrancó todavía (¿diálogo de confianza?). Revisala con: bc attach "+id)
 		case <-done:
-			return fmt.Errorf("la sesión %s terminó antes de empezar", id)
+			if opts.Resume {
+				return errResumeUnavailable
+			}
+			return fmt.Errorf("%w: la sesión %s terminó antes de empezar", errInterrupted, id)
 		case <-ctx.Done():
 			return errCancelled
 		}
 	}
 	e.setPhase(r, "running")
-	if err := e.wf.Begin(id, stagePrompt(st)); err != nil {
+	if err := e.wf.Resume(id, prompt, continuation, progress); err != nil {
 		return err
 	}
 	select {
 	case <-finished:
 	case <-done:
-		return fmt.Errorf("la sesión %s terminó sin completar la etapa", id)
+		select {
+		case <-finished:
+		default:
+			return fmt.Errorf("%w: la sesión %s terminó sin completar la etapa", errInterrupted, id)
+		}
 	case <-ctx.Done():
 		return errCancelled
 	}
@@ -743,16 +865,26 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 	_ = s.Save()
 	e.mu.Unlock()
 
+	if e.recoveredCommit(r, wt) {
+		return nil
+	}
 	m := workflow.NewMachine(e.Config(s, st))
 	agentSpec := workflow.AgentSpec{Backend: st.Backend, Model: st.Model, Effort: st.Effort}
+	prompt := stagePrompt(st)
+	continuation, progress, _ := e.recovery(r, prompt)
 	var acts []workflow.Action
-	if st.Kind == KindCheckpoint {
+	first := st.Kind != KindCheckpoint
+	switch {
+	case st.Kind == KindCheckpoint:
 		m.Begin("")
 		acts = m.Stop(CheckpointBrief(s, st))
-	} else {
-		acts = m.Begin(stagePrompt(st))
+	case progress.State == workflow.Checking || progress.State == workflow.AwaitingApproval:
+		acts = m.ResumeChecks(prompt, progress)
+		first = false
+	default:
+		acts = m.ResumeWork(prompt, continuation, progress)
 	}
-	first := st.Kind != KindCheckpoint
+	e.checkpoint(r, m.Progress())
 	for {
 		for len(acts) > 0 {
 			a := acts[0]
@@ -788,21 +920,26 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				}
 				brief := a.Text
 				phase := "implementing"
-				if !first {
+				if !first || m.State == workflow.Fixing {
 					phase = "fixing"
-					if st.Prompt != "" {
+					if !first && st.Prompt != "" {
 						brief = prompts.Render("plan.fix_context", map[string]any{"Prompt": st.Prompt, "Text": a.Text})
 					}
 				}
 				first = false
 				e.setPhase(r, phase)
 				tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("%s (%s)", phase, st.Backend)})
-				ans, err := e.run(ctx, out, workflow.Delegation{Role: "implement", Brief: brief, Dir: wt,
+				ans, err := e.run(ctx, out, workflow.Delegation{Role: "implement", Brief: workflow.WithReadyInstruction(brief), Dir: wt,
 					Project: s.Project, Agent: agentSpec, Out: out})
 				if err != nil {
 					return fmt.Errorf("implement: %w", err)
 				}
-				acts = append(m.Stop(ans), acts...)
+				summary, ready := workflow.Confirmed(ans)
+				if !ready {
+					return fmt.Errorf("%w: el agente headless terminó sin confirmar con %s", errInterrupted, workflow.ReadyMarker)
+				}
+				acts = append(m.Stop(summary), acts...)
+				e.checkpoint(r, m.Progress())
 			case workflow.Delegate:
 				// A group's steps arrive together: run them in parallel.
 				group := []workflow.Action{a}
@@ -840,6 +977,7 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 					next = append(next, m.Result(g.Role, answers[i], errs[i])...)
 				}
 				acts = append(next, acts...)
+				e.checkpoint(r, m.Progress())
 			case workflow.Notify:
 				e.notice(s, st.ID, id, a.Text, a.Ask)
 			case workflow.Done:
@@ -849,14 +987,19 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 		if m.State != workflow.AwaitingApproval {
 			return fmt.Errorf("etapa detenida en estado %s", m.State)
 		}
+		e.mu.Lock()
+		r.decisionSent = false
+		e.mu.Unlock()
 		e.setPhase(r, "awaiting_approval")
 		select {
 		case d := <-r.decide:
+			e.setPhase(r, "")
 			if d.approve {
 				acts = m.Approve()
 			} else {
 				acts = m.Reject(d.feedback)
 			}
+			e.checkpoint(r, m.Progress())
 		case <-ctx.Done():
 			return errCancelled
 		}
@@ -868,6 +1011,14 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func newClaudeID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 func newID() string {
@@ -1144,26 +1295,26 @@ func (e *Engine) decideStage(planID, stage string, d decision) error {
 func (e *Engine) decideRun(r *stageRun, d decision) error {
 	e.mu.Lock()
 	sess, headless := r.session, r.headless
-	waiting := r.plan.Stages[r.stage].Phase == "awaiting_approval"
-	e.mu.Unlock()
-	if headless && !waiting {
-		return fmt.Errorf("stage %s is not waiting for approval", r.stage)
-	}
-	if !headless {
-		if sess == "" {
+	if headless {
+		defer e.mu.Unlock()
+		if e.runs[key(r.plan.ID, r.stage)] != r || r.plan.Stages[r.stage].Phase != string(workflow.AwaitingApproval) {
 			return fmt.Errorf("stage %s is not waiting for approval", r.stage)
 		}
-		if d.approve {
-			return e.wf.Approve(sess)
+		if r.decisionSent {
+			return fmt.Errorf("stage %s already has a pending decision", r.stage)
 		}
-		return e.wf.Reject(sess, d.feedback)
-	}
-	select {
-	case r.decide <- d:
+		r.decisionSent = true
+		r.decide <- d
 		return nil
-	default:
-		return fmt.Errorf("stage %s already has a pending decision", r.stage)
 	}
+	e.mu.Unlock()
+	if sess == "" {
+		return fmt.Errorf("stage %s is not waiting for approval", r.stage)
+	}
+	if d.approve {
+		return e.wf.Approve(sess)
+	}
+	return e.wf.Reject(sess, d.feedback)
 }
 
 // DecideSession approves or rejects the headless stage with pseudo-session

@@ -14,6 +14,7 @@ export interface Agent {
   cols?: number;
   output: number;
   workflow?: string;
+  approval?: { reason?: string; after?: string[] };
   plan?: string;
   stage?: string;
   title?: string;
@@ -268,6 +269,8 @@ export interface ProjectSettings {
 
 // ExecSpec is a CLI backend from backends.yml.
 export interface ExecSpec {
+  efforts?: string[];
+  default_effort?: string;
   command: string;
   args?: string[];
   edit_args?: string[];
@@ -307,4 +310,5 @@ export interface BackendInfo {
   models: string[];
   default_model?: string;
   efforts: string[];
+  default_effort?: string;
 }

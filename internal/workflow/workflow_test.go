@@ -222,13 +222,25 @@ func TestEngineEndToEnd(t *testing.T) {
 	if _, err := e.Start("s1", dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Sent(); len(got) != 1 || got[0] != "prompt uno" {
+	if got := h.Sent(); len(got) != 1 || !strings.HasPrefix(got[0], "prompt uno\n") {
 		t.Fatal(got)
 	}
 	ev := func(name, payload string) events.Event {
 		return events.Event{SessionID: "s1", Name: name, Payload: json.RawMessage(payload)}
 	}
-	e.Handle(ev("Stop", `{"last_assistant_message":"hecho"}`))
+	e.Handle(ev("Stop", `{"last_assistant_message":"todavía trabajando"}`))
+	if got := e.State("s1"); got != WaitingConfirmation {
+		t.Fatalf("incomplete turn: %s", got)
+	}
+	if err := e.Approve("s1"); err == nil {
+		t.Fatal("an incomplete turn cannot be approved")
+	}
+	e.Handle(ev("Stop", `{"last_assistant_message":"duplicate\nBC_READY"}`))
+	if got := e.State("s1"); got != WaitingConfirmation {
+		t.Fatalf("duplicate stop: %s", got)
+	}
+	e.Handle(ev("UserPromptSubmit", `{"prompt":"seguí trabajando"}`))
+	e.Handle(ev("Stop", `{"last_assistant_message":"hecho\nBC_READY"}`))
 	waitFor(t, "approval request", func() bool { return strings.HasPrefix(e.Status("s1"), "workflow: awaiting_approval") })
 	if err := e.Approve("s1"); err != nil {
 		t.Fatal(err)
@@ -236,12 +248,13 @@ func TestEngineEndToEnd(t *testing.T) {
 	if got := h.Sent(); len(got) != 2 || !strings.Contains(got[1], "Conventional Commits") {
 		t.Fatal(got)
 	}
+	e.Handle(ev("UserPromptSubmit", `{"prompt":"commit"}`))
 	e.Handle(ev("Stop", `{}`)) // commit finished -> /clear
 	if got := h.Sent(); got[len(got)-1] != "/clear" {
 		t.Fatal(got)
 	}
 	e.Handle(ev("SessionStart", `{"source":"clear"}`)) // -> next prompt
-	if got := h.Sent(); got[len(got)-1] != "prompt dos" {
+	if got := h.Sent(); !strings.HasPrefix(got[len(got)-1], "prompt dos\n") {
 		t.Fatal(got)
 	}
 	if err := e.Approve("s1"); err == nil {
@@ -322,7 +335,7 @@ func TestEngineCompactsWhileChecksRun(t *testing.T) {
 			if _, err := e.Start("s1", dir); err != nil {
 				t.Fatal(err)
 			}
-			e.Handle(events.Event{SessionID: "s1", Name: "Stop", Payload: json.RawMessage(`{}`)})
+			e.Handle(events.Event{SessionID: "s1", Name: "Stop", Payload: json.RawMessage(`{"last_assistant_message":"BC_READY"}`)})
 			waitFor(t, "approval", func() bool { return strings.HasPrefix(e.Status("s1"), "workflow: awaiting_approval") })
 			got := false
 			for _, s := range h.Sent() {

@@ -12,13 +12,14 @@ import (
 type State string
 
 const (
-	Idle             State = "idle"              // armed, no prompt in flight
-	Running          State = "running"           // Claude is working on a prompt
-	Checking         State = "checking"          // a delegated review/tests agent is running
-	Fixing           State = "fixing"            // Claude is fixing findings
-	AwaitingApproval State = "awaiting_approval" // waiting for the user's OK
-	Committing       State = "committing"        // Claude is committing
-	Clearing         State = "clearing"          // /clear sent, waiting for the new session
+	Idle                State = "idle"                 // armed, no prompt in flight
+	WaitingConfirmation State = "waiting_confirmation" // stopped before reporting completion
+	Running             State = "running"              // Claude is working on a prompt
+	Checking            State = "checking"             // a delegated review/tests agent is running
+	Fixing              State = "fixing"               // Claude is fixing findings
+	AwaitingApproval    State = "awaiting_approval"    // waiting for the user's OK
+	Committing          State = "committing"           // Claude is committing
+	Clearing            State = "clearing"             // /clear sent, waiting for the new session
 )
 
 // ActionKind is what the engine must do after a transition.
@@ -47,15 +48,91 @@ type Machine struct {
 	Cfg   Config
 	State State
 
-	stage   int     // index into the step groups
-	groups  []Group // Cfg.Groups(), fixed when the checks start
-	results map[string]stepResult
-	rounds  int      // fix rounds used for the current prompt
-	step    int      // index into Cfg.AfterApproval
-	risk    bool     // an unresolved RISK blocks auto-approval
-	notes   []string // per-stage summaries for the approval message
-	lastMsg string   // last assistant message, used to brief delegates
-	prompt  string
+	stage         int     // index into the step groups
+	groups        []Group // Cfg.Groups(), fixed when the checks start
+	results       map[string]stepResult
+	rounds        int      // fix rounds used for the current prompt
+	step          int      // index into Cfg.AfterApproval
+	risk          bool     // an unresolved RISK blocks auto-approval
+	notes         []string // per-stage summaries for the approval message
+	lastMsg       string   // last assistant message, used to brief delegates
+	prompt        string
+	fix           string
+	decision      string
+	answerAllowed bool
+}
+
+// Progress is the part of a stage's workflow needed across process exits.
+type Progress struct {
+	State    State  `json:"state,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+	Fix      string `json:"fix,omitempty"`
+	Decision string `json:"decision,omitempty"`
+	Rounds   int    `json:"rounds,omitempty"`
+}
+
+func (m *Machine) Progress() Progress {
+	return Progress{State: m.State, Summary: m.lastMsg, Fix: m.fix, Decision: m.decision, Rounds: m.rounds}
+}
+
+// ResumeChecks restarts the checks with the last confirmed answer.
+func (m *Machine) ResumeChecks(prompt string, progress Progress) []Action {
+	m.Begin(prompt)
+	m.rounds = progress.Rounds
+	return m.Stop(progress.Summary)
+}
+
+// ResumeWork starts a fresh turn and carries over the pending correction.
+func (m *Machine) ResumeWork(prompt, continuation string, progress Progress) []Action {
+	actions := m.Begin(prompt)
+	m.lastMsg, m.fix, m.rounds = progress.Summary, progress.Fix, progress.Rounds
+	if m.fix != "" {
+		m.State = Fixing
+	}
+	actions[0].Text = continuation
+	return actions
+}
+
+const ReadyMarker = "BC_READY"
+
+// Confirmed removes the completion marker only when it is the final line.
+func Confirmed(message string) (string, bool) {
+	text := strings.TrimRight(message, " \t\r\n")
+	before, last := "", text
+	if at := strings.LastIndexByte(text, '\n'); at >= 0 {
+		before, last = text[:at], text[at+1:]
+	}
+	if last != ReadyMarker {
+		return message, false
+	}
+	return strings.TrimRight(before, " \t\r\n"), true
+}
+
+func WithReadyInstruction(prompt string) string {
+	return prompt + "\n\n" + prompts.Render("workflow.ready", nil)
+}
+
+// AgentStop handles a normal agent turn, which may have ended mid-task.
+func (m *Machine) AgentStop(message string) []Action {
+	switch m.State {
+	case Running, Fixing, WaitingConfirmation:
+		if !m.answerAllowed {
+			return nil
+		}
+		m.answerAllowed = false
+		if answer, ok := Confirmed(message); ok {
+			return m.Stop(answer)
+		}
+		m.State = WaitingConfirmation
+		return []Action{{Kind: Notify, Text: "Waiting for agent confirmation"}}
+	case Committing:
+		if !m.answerAllowed {
+			return nil
+		}
+		m.answerAllowed = false
+		return m.Stop(message)
+	}
+	return nil
 }
 
 type stepResult struct {
@@ -105,15 +182,24 @@ func testsFailed(text string) bool {
 // Begin starts a prompt: Idle (or finished) -> Running.
 func (m *Machine) Begin(prompt string) []Action {
 	m.State, m.prompt = Running, prompt
+	m.lastMsg, m.fix, m.decision, m.answerAllowed = "", "", "", true
 	m.stage, m.rounds, m.step, m.risk, m.notes = 0, 0, 0, false, nil
 	return []Action{{Kind: Inject, Text: prompt}}
 }
 
 // Observe notes a prompt the user typed themselves while armed.
-func (m *Machine) Observe() {
-	if m.State == Idle {
+func (m *Machine) Observe(prompt string) {
+	switch m.State {
+	case Idle:
+		m.Begin(prompt)
+	case WaitingConfirmation:
 		m.State = Running
-		m.stage, m.rounds, m.step, m.risk, m.notes = 0, 0, 0, false, nil
+		if m.fix != "" {
+			m.State = Fixing
+		}
+		m.answerAllowed = true
+	case Running, Fixing, Committing:
+		m.answerAllowed = true
 	}
 }
 
@@ -129,8 +215,8 @@ func (m *Machine) NextPrompt(prompt string, ok bool) []Action {
 // Stop is Claude finishing a turn.
 func (m *Machine) Stop(lastMsg string) []Action {
 	switch m.State {
-	case Running, Fixing:
-		m.lastMsg = lastMsg
+	case Running, Fixing, WaitingConfirmation:
+		m.lastMsg, m.fix, m.decision = lastMsg, "", ""
 		m.stage = 0
 		m.notes = nil
 		m.risk = false
@@ -216,6 +302,7 @@ func (m *Machine) Result(name, text string, err error) []Action {
 	}
 	if len(failedSteps) > 0 {
 		m.State = AwaitingApproval
+		m.decision = fmt.Sprintf("Check failed: %s", strings.Join(failedSteps, "; "))
 		return []Action{{Kind: Notify, Ask: true,
 			Text: fmt.Sprintf("⚠️ falló: %s\n\nNo se puede auto-aprobar. ¿Aprobar igual o rechazar?", strings.Join(failedSteps, "; "))}}
 	}
@@ -229,9 +316,10 @@ func (m *Machine) Result(name, text string, err error) []Action {
 		if m.rounds < m.Cfg.Limits.MaxReviewRounds {
 			m.rounds++
 			m.State = Fixing
+			m.fix = prompts.Render("workflow.fix", map[string]any{"Role": who, "Findings": text})
 			return []Action{
 				{Kind: Notify, Text: fmt.Sprintf("🔧 %s encontró problemas, ronda de fix %d/%d", who, m.rounds, m.Cfg.Limits.MaxReviewRounds)},
-				{Kind: Inject, Text: prompts.Render("workflow.fix", map[string]any{"Role": who, "Findings": text})},
+				{Kind: Inject, Text: m.fix},
 			}
 		}
 		m.risk = true
@@ -253,6 +341,7 @@ func (m *Machine) pipelineDone() []Action {
 	m.State = AwaitingApproval
 	why := ""
 	if m.risk {
+		m.decision = "Blocking check findings remain after the configured fix rounds."
 		why = "\n\n⚠️ hay RISK sin resolver: no se auto-aprueba."
 	}
 	return []Action{{Kind: Notify, Ask: true, Text: "⏸ listo para tu OK\n\n" + summary + why}}
@@ -260,6 +349,7 @@ func (m *Machine) pipelineDone() []Action {
 
 func (m *Machine) approve() []Action {
 	m.step = 0
+	m.decision = ""
 	return m.runAfter()
 }
 
@@ -283,6 +373,7 @@ func (m *Machine) Reject(feedback string) []Action {
 	} else {
 		feedback = prompts.Render("workflow.reject", map[string]any{"Feedback": feedback})
 	}
+	m.fix, m.decision = feedback, ""
 	return []Action{{Kind: Inject, Text: feedback}}
 }
 

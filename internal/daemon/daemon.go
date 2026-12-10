@@ -124,6 +124,9 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 	start := time.Now()
 	if del.Session == "" {
 		out, err := be.Run(ctx, req)
+		if del.Role == "implement" {
+			return out, err
+		}
 		return d.withNotes(out, del.Dir, name, start), err
 	}
 	// A session's workflow step (review, tests, fix...): show it as a child
@@ -637,7 +640,15 @@ func (d *Daemon) handle(c net.Conn) {
 		reply(c, ipc.Response{OK: true})
 	case ipc.OpHook:
 		d.onHook(req)
-		reply(c, ipc.Response{OK: true})
+		var output []byte
+		if req.Event == "UserPromptSubmit" {
+			if instruction := d.Engine.ReadyInstruction(req.ID); instruction != "" {
+				output, _ = json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+					"hookEventName": "UserPromptSubmit", "additionalContext": instruction,
+				}})
+			}
+		}
+		reply(c, ipc.Response{OK: true, Output: output})
 	case ipc.OpDelegate:
 		if !d.onDelegate(req) {
 			fail(c, fmt.Errorf("bad delegate event %q", req.Event))

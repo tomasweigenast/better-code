@@ -148,7 +148,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
           <p className="muted small">Not set: stages use their own steps, or the project's.</p>
         )}
         <PipelineEditor groups={ed.steps} onChange={(g) => { setStepsTouched(true); set("steps", g); }} backends={backends}
-          empty="No steps: stages move on as soon as their turn ends." />
+          empty="No steps: stages move on after the agent confirms completion." />
         <label className="rounds">Fix rounds
           <input type="number" min={0} max={10} value={ed.max_rounds} onChange={(e) => set("max_rounds", Number(e.target.value))} />
           <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>

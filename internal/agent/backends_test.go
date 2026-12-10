@@ -190,3 +190,54 @@ func TestPresetsMatchExample(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestBackendEffortConfiguration(t *testing.T) {
+	spec := ExecSpec{
+		Command:       "sh",
+		Args:          []string{"-c", `printf '%s' "$1"`, "check", "--effort={effort}"},
+		Efforts:       []string{"fast", "deep"},
+		DefaultEffort: "fast",
+	}
+	if err := spec.Validate("custom"); err != nil {
+		t.Fatal(err)
+	}
+	info := spec.Info("custom")
+	if info.DefaultEffort != "fast" || !reflect.DeepEqual(info.Efforts, []string{"fast", "deep"}) {
+		t.Fatal(info)
+	}
+	backend := Exec{ID: "custom", Spec: spec}
+	req := Request{Role: Roles["review"], Dir: t.TempDir()}
+	for _, tc := range []struct{ effort, want string }{{"", "--effort=fast"}, {"deep", "--effort=deep"}} {
+		req.Effort = tc.effort
+		got, err := backend.Run(context.Background(), req)
+		if err != nil || got != tc.want {
+			t.Fatalf("effort %q: got %q, %v", tc.effort, got, err)
+		}
+	}
+	req.Effort = "high"
+	if _, err := backend.Run(context.Background(), req); err == nil {
+		t.Fatal("explicit unsupported effort should fail")
+	}
+	first := backend
+	first.Spec.Args = []string{"-c", "exit 1", "check", "{effort}"}
+	fallback := backend
+	fallback.Spec.Efforts = []string{"normal"}
+	fallback.Spec.DefaultEffort = "normal"
+	req.Effort = "deep"
+	if got, err := (Chain{first, fallback}).Run(context.Background(), req); err != nil || got != "--effort=normal" {
+		t.Fatalf("fallback effort: %q, %v", got, err)
+	}
+	spec.DefaultEffort = ""
+	spec.Args = []string{"--effort", "{effort}"}
+	if got := (Exec{Spec: spec}).Args(Request{Role: Roles["review"]}); len(got) != 0 {
+		t.Fatal("unsupported role effort should drop the flag:", got)
+	}
+	spec.DefaultEffort = "unknown"
+	if err := spec.Validate("custom"); err == nil {
+		t.Fatal("default must be in the list")
+	}
+	spec.DefaultEffort, spec.Args = "", []string{"run"}
+	if err := spec.Validate("custom"); err == nil {
+		t.Fatal("efforts require a placeholder")
+	}
+}

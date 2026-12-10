@@ -89,6 +89,8 @@ func (d *Daemon) PlanStates() []plan.State { return d.Plans.Snapshot() }
 // WorkflowStates returns the workflow state of every armed session.
 func (d *Daemon) WorkflowStates() map[string]workflow.State { return d.Engine.States() }
 
+func (d *Daemon) WorkflowApprovals() map[string]workflow.Approval { return d.Engine.Approvals() }
+
 // WorkflowAction runs a workflow action (start, approve, reject, queue-add...).
 func (d *Daemon) WorkflowAction(id, action, text string) (string, error) {
 	return result(d.workflowOp(ipc.Request{ID: id, Action: action, Text: text}))

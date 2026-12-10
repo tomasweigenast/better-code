@@ -46,6 +46,9 @@ func (h *fakeHost) StartSession(dir string, o SessionOpts, out io.Writer) (strin
 	h.sessions[id] = dir
 	h.done[id] = make(chan struct{})
 	fmt.Fprintf(out, "claude --model %s\n", o.Model)
+	if o.Resume {
+		fmt.Fprintf(out, "claude --resume %s\n", o.ClaudeID)
+	}
 	return id, h.done[id], nil
 }
 func (h *fakeHost) Send(id, text string, enter bool) error {
@@ -147,7 +150,7 @@ func fakeDelegate(active, peak *int32) workflow.DelegateFunc {
 			if d.Out != nil {
 				fmt.Fprintln(d.Out, "escribiendo", name)
 			}
-			return "hecho", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
+			return "hecho\nBC_READY", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
 		case "review":
 			return "SIN HALLAZGOS", nil
 		case "tests":
@@ -237,7 +240,7 @@ func TestEngineApprovalFailureRetry(t *testing.T) {
 	var fail atomic.Bool
 	fail.Store(true)
 	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
-		if d.Role == "implement" && strings.HasPrefix(d.Brief, "b") && fail.Load() {
+		if d.Role == "implement" && strings.HasPrefix(d.Brief, "b\n") && fail.Load() {
 			return "", errors.New("backend caído")
 		}
 		return ok(ctx, d)
@@ -307,12 +310,13 @@ stages:
 		t.Fatal(h.Sent(id))
 	}
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o644)
-	ev("Stop", `{"last_assistant_message":"listo"}`)
+	ev("Stop", `{"last_assistant_message":"listo\nBC_READY"}`)
 	// review passes, on_done auto -> commit prompt
 	waitFor(t, "commit prompt", func() bool { return len(h.Sent(id)) == 2 })
 	if !strings.Contains(h.Sent(id)[1], "etapa A") || wf.State(id) != workflow.Committing {
 		t.Fatal(h.Sent(id), wf.State(id))
 	}
+	ev("UserPromptSubmit", `{"prompt":"commit"}`)
 	ev("Stop", `{}`) // Claude "committed" (it didn't: the safety net commits)
 	waitFor(t, "done", func() bool {
 		e.mu.Lock()
@@ -361,9 +365,9 @@ func conflictDelegate(briefs *[]string, mu *sync.Mutex, eng func() *Engine) work
 		case "implement":
 			name := strings.Fields(d.Brief)[0]
 			if name == "c" {
-				return "ok", os.WriteFile(filepath.Join(d.Dir, "c.txt"), []byte("c"), 0o644)
+				return "ok\nBC_READY", os.WriteFile(filepath.Join(d.Dir, "c.txt"), []byte("c"), 0o644)
 			}
-			return "ok", os.WriteFile(filepath.Join(d.Dir, "shared.txt"), []byte(name+"\n"), 0o644)
+			return "ok\nBC_READY", os.WriteFile(filepath.Join(d.Dir, "shared.txt"), []byte(name+"\n"), 0o644)
 		case "merge":
 			mu.Lock()
 			*briefs = append(*briefs, d.Brief)
@@ -458,7 +462,7 @@ func TestEngineCommitLeftoversGoToAgent(t *testing.T) {
 		switch d.Role {
 		case "implement":
 			os.WriteFile(filepath.Join(d.Dir, "listed.txt"), []byte("1"), 0o644)
-			return "ok", os.WriteFile(filepath.Join(d.Dir, "extra.txt"), []byte("2"), 0o644)
+			return "ok\nBC_READY", os.WriteFile(filepath.Join(d.Dir, "extra.txt"), []byte("2"), 0o644)
 		case "commit":
 			mu.Lock()
 			prompts = append(prompts, d.Brief)
@@ -508,7 +512,7 @@ stages:
 	h.Publish(events.Event{SessionID: id, Name: "SessionStart", Payload: json.RawMessage(`{"source":"startup"}`)})
 	waitFor(t, "prompt", func() bool { return len(h.Sent(id)) == 1 })
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o644)
-	h.Publish(events.Event{SessionID: id, Name: "Stop", Payload: json.RawMessage(`{}`)})
+	h.Publish(events.Event{SessionID: id, Name: "Stop", Payload: json.RawMessage(`{"last_assistant_message":"BC_READY"}`)})
 	waitFor(t, "done", func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -624,7 +628,7 @@ func TestEngineRaiseMaxParallelStartsWaiting(t *testing.T) {
 		case <-ctx.Done():
 		}
 		name := strings.Fields(d.Brief)[0]
-		return "hecho", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
+		return "hecho\nBC_READY", os.WriteFile(filepath.Join(d.Dir, name+".txt"), []byte(name), 0o644)
 	}
 	e, _, _, repo := setup(t, del)
 	s, err := e.Submit(repo, mustParse(t, `name: mp
@@ -744,4 +748,154 @@ stages:
 	if len(s.Stages["A"].Commits) != 0 || !Dirty(e.worktree(s, "A")) {
 		t.Fatal("stage must not commit", s.Stages["A"].Commits)
 	}
+}
+
+func TestEngineHeadlessRetryUsesUnconfirmedWork(t *testing.T) {
+	var calls atomic.Int32
+	del := func(ctx context.Context, d workflow.Delegation) (string, error) {
+		if d.Role != "implement" {
+			return "", fmt.Errorf("unexpected role %s", d.Role)
+		}
+		file := filepath.Join(d.Dir, "partial")
+		if calls.Add(1) == 1 {
+			return "progress update", os.WriteFile(file, []byte("draft"), 0o644)
+		}
+		b, err := os.ReadFile(file)
+		if err != nil || string(b) != "draft" || !strings.Contains(d.Brief, "Pedido original:\nwrite draft") {
+			return "", fmt.Errorf("recovery context missing: file %q, %v, brief %q", b, err, d.Brief)
+		}
+		return "completed\nBC_READY", nil
+	}
+	e, _, _, repo := setup(t, del)
+	s, err := e.Submit(repo, mustParse(t, `name: retry-context
+finish: []
+defaults: {executor: headless, checks: [], on_done: ask}
+stages:
+- {id: A, prompt: write draft}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "interrupted stage", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["A"].Status == Interrupted
+	})
+	if err := e.Approve(s.ID, "A"); err == nil {
+		t.Fatal("unconfirmed work was offered for approval")
+	}
+	if err := e.Retry(s.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "approval after retry", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Stages["A"].Phase == string(workflow.AwaitingApproval)
+	})
+	if err := e.Approve(s.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "retry completion", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Complete()
+	})
+}
+
+func TestEngineRetryAfterRestartRechecksConfirmedWork(t *testing.T) {
+	var checked atomic.Bool
+	e, h, wf, repo := setup(t, func(_ context.Context, d workflow.Delegation) (string, error) {
+		if d.Role != "review" || !strings.Contains(d.Brief, "confirmed summary") || strings.Contains(d.Brief, "BC_READY") {
+			return "", fmt.Errorf("wrong recovery brief: %s %s", d.Role, d.Brief)
+		}
+		checked.Store(true)
+		return "SIN HALLAZGOS", nil
+	})
+	s, err := e.Submit(repo, mustParse(t, `name: restart
+finish: []
+defaults: {executor: headless, checks: [review], on_done: ask}
+stages:
+- {id: A, prompt: original task}
+`), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	s.Begin("A")
+	s.Stages["A"].Progress = &workflow.Progress{State: workflow.AwaitingApproval, Summary: "confirmed summary"}
+	err = s.Save()
+	e.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := NewEngine(h, wf, e.delegate, e.store, e.log)
+	if err := next.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Retry(s.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "fresh review and approval", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		return next.plans[s.ID].Stages["A"].Phase == string(workflow.AwaitingApproval)
+	})
+	if !checked.Load() {
+		t.Fatal("the resumed stage did not run review")
+	}
+	if err := next.Approve(s.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "resumed stage completion", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		return next.plans[s.ID].Complete()
+	})
+}
+
+func TestEngineSessionRetryResumesClaude(t *testing.T) {
+	e, h, wf, repo := setup(t, nil)
+	s, err := e.Submit(repo, mustParse(t, `name: resume-session
+finish: []
+defaults: {checks: []}
+stages:
+- {id: A, prompt: original task}
+`), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := func() StageState {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return *s.Stages["A"]
+	}
+	waitFor(t, "first session", func() bool { return current().Session == "s1" && wf.State("s1") != "" })
+	h.Publish(events.Event{SessionID: "s1", Name: "SessionStart", Payload: json.RawMessage(`{"session_id":"first-conversation"}`)})
+	waitFor(t, "initial prompt", func() bool { return len(h.Sent("s1")) == 1 })
+	status := current()
+	if err := os.WriteFile(filepath.Join(status.Worktree, "draft.txt"), []byte("my changes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Kill("s1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "interrupted session", func() bool { return current().Status == Interrupted })
+	if err := e.Retry(s.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "resumed session", func() bool { return current().Session == "s2" && wf.State("s2") != "" })
+	h.Publish(events.Event{SessionID: "s2", Name: "SessionStart"})
+	waitFor(t, "continuation prompt", func() bool { return len(h.Sent("s2")) == 1 })
+	log, err := os.ReadFile(LogPath(s, "A"))
+	if err != nil || !strings.Contains(string(log), "claude --resume first-conversation") {
+		t.Fatalf("did not attempt to resume first conversation: %s, %v", log, err)
+	}
+	if text := h.Sent("s2")[0]; !strings.Contains(text, "Retomá esta etapa") || !strings.Contains(text, "original task") {
+		t.Fatalf("missing recovery context: %q", text)
+	}
+	if b, err := os.ReadFile(filepath.Join(status.Worktree, "draft.txt")); err != nil || string(b) != "my changes" {
+		t.Fatalf("retry lost worktree changes: %q, %v", b, err)
+	}
+	h.Publish(events.Event{SessionID: "s2", Name: "Stop", Payload: json.RawMessage(`{"last_assistant_message":"BC_READY"}`)})
+	waitFor(t, "resumed session completion", func() bool { return current().Status == Done })
 }

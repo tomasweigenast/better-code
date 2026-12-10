@@ -164,7 +164,8 @@ bc plan start <name>
 The current session (`$BC_SESSION_ID`) receives the finish steps when every stage is done.
 Follow progress with `bc plan status <plan>`, `bc plan logs <plan> <stage> -f`, and
 `bc attach <session>` for session stages. Approve/reject with
-`bc plan approve|reject <plan> <stage>`, retry with `bc plan retry <plan> <stage>`.
+`bc plan approve|reject <plan> <stage>`. Use `bc plan retry <plan> <stage>` to resume an
+interrupted stage in its existing worktree.
 When handed the finish steps: do them in order and report each one with
 `bc plan step <plan> <step> done|failed|skipped [--note text]` (the PR url as `--note`). bc
 checks a reported merge in git. Merge the listed branches in order with `git merge --no-ff`,

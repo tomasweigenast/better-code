@@ -372,12 +372,13 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                     <button className="mini" onClick={() => act(() => deny(s.session!))}>Deny</button>
                   </span>
                 )}
-                {s.phase === "awaiting_approval" && (
+                {s.status === "running" && s.phase === "awaiting_approval" && (
                   <span className="node-acts">
                     <button className="mini ok icon" onClick={() => plain("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>
                     <button className="mini icon" onClick={() => plain("reject", s.id)} title="Reject this stage" aria-label={`Reject ${s.id}`}>✕</button>
                   </span>
                 )}
+                {s.status === "running" && s.phase === "waiting_confirmation" && <span className="node-sub muted">Waiting for agent confirmation</span>}
                 {(t === "failed" || t === "stopped") && (
                   <span className="node-acts">
                     <button className="mini" onClick={() => plain("retry", s.id)}>Retry</button>
@@ -578,7 +579,7 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
           </label>
         )}
         <div className="opt-steps">
-          <span className="muted small">After its turn: {(s.steps ?? []).map((g) => g.map((x) => x.name).join(" + ")).join(", then ") || "no steps"}
+          <span className="muted small">After the agent confirms completion: {(s.steps ?? []).map((g) => g.map((x) => x.name).join(" + ")).join(", then ") || "no steps"}
             {s.on_done === "ask" ? ", then waits for your OK" : ""}</span>
           <button className="btn" onClick={onSteps}>Change steps</button>
         </div>

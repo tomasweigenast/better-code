@@ -185,7 +185,21 @@ func reply(w http.ResponseWriter, msg string, err error) {
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList(), s.b.QuestionList(), s.b.LiveStates()))
+	snap := build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList(), s.b.QuestionList(), s.b.LiveStates())
+	if provider, ok := s.b.(interface {
+		WorkflowApprovals() map[string]workflow.Approval
+	}); ok {
+		approvals := provider.WorkflowApprovals()
+		for i := range snap.Projects {
+			for j := range snap.Projects[i].Agents {
+				agent := &snap.Projects[i].Agents[j]
+				if approval, ok := approvals[agent.ID]; ok {
+					agent.Approval = &approval
+				}
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, snap)
 }
 
 // countOutput tallies headless stage output so their activity can be drawn.

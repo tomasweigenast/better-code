@@ -80,10 +80,14 @@ type run struct {
 	m       *Machine
 	// Set by ArmWith (plan stages): the project root, an output log for
 	// delegates and a callback when the after-approval steps finish.
-	project string
-	out     io.Writer
-	onDone  func()
-	commit  CommitHook
+	project    string
+	out        io.Writer
+	onDone     func()
+	commit     CommitHook
+	checkpoint func(Progress)
+	ctx        context.Context
+	cancel     context.CancelFunc
+	actions    sync.WaitGroup
 }
 
 // Engine drives armed sessions from hook events.
@@ -142,14 +146,15 @@ func (e *Engine) Arm(id, dir string) error {
 	if _, ok := e.runs[id]; ok {
 		return fmt.Errorf("%w for %s", errArmed, id)
 	}
-	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(dir), m: NewMachine(cfg)}
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(dir), m: NewMachine(cfg), ctx: ctx, cancel: cancel}
 	return nil
 }
 
 // ArmWith enables the workflow for a session with an explicit config (used by
 // plan stages). out receives delegate output; onDone runs when the
 // after-approval steps finish; commit (optional) runs before the commit prompt.
-func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func(), commit CommitHook) error {
+func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func(), commit CommitHook, checkpoint func(Progress)) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -158,27 +163,47 @@ func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onD
 	if _, ok := e.runs[id]; ok {
 		return fmt.Errorf("%w for %s", errArmed, id)
 	}
+	ctx, cancel := context.WithCancel(e.ctx)
 	e.runs[id] = &run{id: id, dir: dir, q: e.store.Queue(project), m: NewMachine(cfg),
-		project: project, out: out, onDone: onDone, commit: commit}
+		project: project, out: out, onDone: onDone, commit: commit, checkpoint: checkpoint, ctx: ctx, cancel: cancel}
 	return nil
 }
 
 // Begin starts prompt in an armed, idle session.
 func (e *Engine) Begin(id, prompt string) error {
-	r := e.get(id)
+	return e.Resume(id, prompt, prompt, Progress{})
+}
+
+// Resume restores an armed workflow before executing any new actions.
+func (e *Engine) Resume(id, prompt, continuation string, progress Progress) error {
+	e.mu.Lock()
+	r := e.runs[id]
 	if r == nil {
+		e.mu.Unlock()
 		return fmt.Errorf("workflow not armed for %s", id)
 	}
-	e.mu.Lock()
 	if r.m.State != Idle {
 		st := r.m.State
 		e.mu.Unlock()
 		return fmt.Errorf("session %s is %s, not idle", id, st)
 	}
-	acts := r.m.Begin(prompt)
+	var acts []Action
+	switch progress.State {
+	case Checking, AwaitingApproval:
+		acts = r.m.ResumeChecks(prompt, progress)
+	default:
+		acts = r.m.ResumeWork(prompt, continuation, progress)
+	}
+	r.saveProgress()
 	e.mu.Unlock()
 	e.exec(r, acts)
 	return nil
+}
+
+func (r *run) saveProgress() {
+	if r.checkpoint != nil && r.ctx.Err() == nil {
+		r.checkpoint(r.m.Progress())
+	}
 }
 
 // State returns the machine state of a session ("" if not armed).
@@ -188,6 +213,33 @@ func (e *Engine) State(id string) State {
 		return ""
 	}
 	return e.state(r)
+}
+
+// ReadyInstruction supplies context to Claude for manually entered prompts.
+func (e *Engine) ReadyInstruction(id string) string {
+	switch e.State(id) {
+	case Idle, Running, Fixing, WaitingConfirmation:
+		return prompts.Render("workflow.ready", nil)
+	default:
+		return ""
+	}
+}
+
+type Approval struct {
+	Reason string   `json:"reason,omitempty"`
+	After  []string `json:"after,omitempty"`
+}
+
+func (e *Engine) Approvals() map[string]Approval {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]Approval{}
+	for id, r := range e.runs {
+		if r.ctx.Err() == nil && r.m.State == AwaitingApproval {
+			out[id] = Approval{Reason: r.m.Progress().Decision, After: append([]string(nil), r.m.Cfg.AfterApproval...)}
+		}
+	}
+	return out
 }
 
 // Start arms the session if needed and begins the first queued prompt.
@@ -212,14 +264,40 @@ func (e *Engine) Start(id, dir string) (string, error) {
 // Disarm disarms a session.
 func (e *Engine) Disarm(id string) {
 	e.mu.Lock()
-	delete(e.runs, id)
+	r := e.runs[id]
+	if r != nil {
+		r.cancel()
+	}
 	e.mu.Unlock()
+	if r == nil {
+		return
+	}
+	r.actions.Wait()
+	e.mu.Lock()
+	if e.runs[id] == r {
+		delete(e.runs, id)
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) enter(r *run) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if r.ctx.Err() != nil {
+		return false
+	}
+	r.actions.Add(1)
+	return true
 }
 
 func (e *Engine) get(id string) *run {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.runs[id]
+	r := e.runs[id]
+	if r != nil && r.ctx.Err() != nil {
+		return nil
+	}
+	return r
 }
 
 func (e *Engine) state(r *run) State {
@@ -260,6 +338,7 @@ func (e *Engine) decide(id string, f func(*Machine) []Action) error {
 		return fmt.Errorf("nothing to decide: workflow is %s", st)
 	}
 	acts := f(r.m)
+	r.saveProgress()
 	e.mu.Unlock()
 	e.exec(r, acts)
 	return nil
@@ -277,11 +356,20 @@ func (e *Engine) Handle(ev events.Event) {
 	var acts []Action
 	settle := false
 	e.mu.Lock()
+	if r.ctx.Err() != nil {
+		e.mu.Unlock()
+		return
+	}
+	before := r.m.Progress()
 	switch ev.Name {
 	case "UserPromptSubmit":
-		r.m.Observe()
+		prompt := ev.Field("prompt")
+		command, _, _ := strings.Cut(strings.TrimSpace(prompt), " ")
+		if command != "/compact" && command != "/clear" {
+			r.m.Observe(prompt)
+		}
 	case "Stop":
-		acts = r.m.Stop(ev.Field("last_assistant_message"))
+		acts = r.m.AgentStop(ev.Field("last_assistant_message"))
 	case "SessionStart":
 		if ev.Field("source") == "clear" {
 			acts = e.cleared(r)
@@ -289,8 +377,12 @@ func (e *Engine) Handle(ev events.Event) {
 		}
 	case "SessionEnd":
 		if ev.Field("reason") != "clear" {
-			delete(e.runs, ev.SessionID)
+			r.cancel()
+			go e.Disarm(ev.SessionID)
 		}
+	}
+	if r.m.Progress() != before {
+		r.saveProgress()
 	}
 	e.mu.Unlock()
 	if settle {
@@ -314,8 +406,12 @@ func (e *Engine) notify(r *run, text string, ask bool) {
 }
 
 func (e *Engine) exec(r *run, acts []Action) {
+	if len(acts) == 0 || !e.enter(r) {
+		return
+	}
+	defer r.actions.Done()
 	compacted := false
-	for len(acts) > 0 {
+	for len(acts) > 0 && r.ctx.Err() == nil {
 		a := acts[0]
 		acts = acts[1:]
 		switch a.Kind {
@@ -340,6 +436,9 @@ func (e *Engine) exec(r *run, acts []Action) {
 					a.Text = prompt
 				}
 			}
+			if !committing {
+				a.Text = WithReadyInstruction(a.Text)
+			}
 			if err := e.host.Send(r.id, a.Text, true); err != nil {
 				e.fail(r, err)
 				return
@@ -351,7 +450,9 @@ func (e *Engine) exec(r *run, acts []Action) {
 				compacted = true
 				e.maybeCompact(r)
 			}
-			go e.runDelegate(r, a.Step, a.Text)
+			if e.enter(r) {
+				go e.runDelegate(r, a.Step, a.Text)
+			}
 		case Done:
 			if r.onDone != nil {
 				go r.onDone()
@@ -375,6 +476,7 @@ func (e *Engine) exec(r *run, acts []Action) {
 			}
 			e.mu.Lock()
 			next := r.m.NextPrompt(text, ok)
+			r.saveProgress()
 			e.mu.Unlock()
 			if ok {
 				e.notify(r, "▶️ siguiente prompt: "+name, false)
@@ -423,9 +525,10 @@ func (e *Engine) settleAndExec(r *run, acts []Action) {
 }
 
 func (e *Engine) runDelegate(r *run, st Step, brief string) {
-	e.mu.Lock()
-	ctx := e.ctx
-	e.mu.Unlock()
+	defer r.actions.Done()
+	if r.ctx.Err() != nil {
+		return
+	}
 	if r.out != nil {
 		tlog.Emit(r.out, tlog.Entry{Kind: tlog.KindPhase, Text: st.Name})
 	}
@@ -434,9 +537,14 @@ func (e *Engine) runDelegate(r *run, st Step, brief string) {
 	e.mu.Lock()
 	d.Group, d.Round = r.m.stage, r.m.rounds
 	e.mu.Unlock()
-	out, err := e.delegate(ctx, d)
+	out, err := e.delegate(r.ctx, d)
 	e.mu.Lock()
+	if r.ctx.Err() != nil {
+		e.mu.Unlock()
+		return
+	}
 	acts := r.m.Result(st.Name, out, err)
+	r.saveProgress()
 	e.mu.Unlock()
 	e.exec(r, acts)
 }
@@ -456,7 +564,9 @@ func (e *Engine) States() map[string]State {
 	defer e.mu.Unlock()
 	out := make(map[string]State, len(e.runs))
 	for id, r := range e.runs {
-		out[id] = r.m.State
+		if r.ctx.Err() == nil {
+			out[id] = r.m.State
+		}
 	}
 	return out
 }

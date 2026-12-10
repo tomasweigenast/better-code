@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 // Status of a stage.
@@ -19,21 +21,24 @@ const (
 	Done        Status = "done"
 	Failed      Status = "failed"
 	Blocked     Status = "blocked"     // a dependency failed or was cancelled
-	Interrupted Status = "interrupted" // the daemon stopped while it ran
+	Interrupted Status = "interrupted" // the agent or daemon stopped while the stage ran
 	Cancelled   Status = "cancelled"
 )
 
 // StageState is the runtime state of one stage.
 type StageState struct {
-	Status   Status    `json:"status"`
-	Phase    string    `json:"phase,omitempty"`   // e.g. implementing, review, awaiting_approval
-	Session  string    `json:"session,omitempty"` // PTY session id, or the headless pseudo-id
-	Branch   string    `json:"branch,omitempty"`
-	Worktree string    `json:"worktree,omitempty"`
-	Started  time.Time `json:"started,omitempty"`
-	Ended    time.Time `json:"ended,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Attempts int       `json:"attempts,omitempty"`
+	Status     Status             `json:"status"`
+	Phase      string             `json:"phase,omitempty"`   // e.g. implementing, review, awaiting_approval
+	Session    string             `json:"session,omitempty"` // PTY session id, or the headless pseudo-id
+	Branch     string             `json:"branch,omitempty"`
+	Worktree   string             `json:"worktree,omitempty"`
+	Started    time.Time          `json:"started,omitempty"`
+	Ended      time.Time          `json:"ended,omitempty"`
+	Error      string             `json:"error,omitempty"`
+	Attempts   int                `json:"attempts,omitempty"`
+	ClaudeID   string             `json:"claude_id,omitempty"`
+	Progress   *workflow.Progress `json:"workflow_progress,omitempty"`
+	CommitBase string             `json:"commit_base,omitempty"`
 	// Question is a pending question for the user (merge conflict resolver).
 	Question string `json:"question,omitempty"`
 	// Commits are the stage branch's commits ("sha subject"), oldest first.
@@ -206,7 +211,8 @@ func (s *State) Retry(id string) error {
 func (s *State) Interrupt() {
 	for id, st := range s.Stages {
 		if st.Status == Running {
-			st.Status, st.Error, st.Phase = Interrupted, "el daemon se detuvo", ""
+			st.Status, st.Error = Interrupted, "el daemon se detuvo"
+			st.Ended = time.Now()
 			s.block(id)
 		}
 	}
@@ -320,6 +326,10 @@ func (s *State) Copy() State {
 	c.Stages = make(map[string]*StageState, len(s.Stages))
 	for id, st := range s.Stages {
 		cp := *st
+		if st.Progress != nil {
+			progress := *st.Progress
+			cp.Progress = &progress
+		}
 		cp.Commits = append([]string(nil), st.Commits...)
 		c.Stages[id] = &cp
 	}

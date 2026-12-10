@@ -70,6 +70,14 @@ func init() {
 			"No agregues atribución de IA ni Co-Authored-By. No hagas push, tag ni merge.")
 
 	// Workflow (per-session loop).
+	add("workflow.ready", "Completion signal for an implementation or correction in an armed workflow.",
+		"Cuando hayas terminado el trabajo solicitado y esté listo para los checks, terminá tu respuesta con una línea que diga exactamente BC_READY. "+
+			"Usá esa línea solo al entregar el trabajo, después del resumen. Si falta trabajo, estás esperando una respuesta o solo estás informando progreso, omitila.")
+	add("plan.resume", "Context sent when resuming an unfinished plan stage.",
+		"Retomá esta etapa en su worktree existente. Revisá git status y los cambios contra HEAD antes de editar. "+
+			"Leé las notas previas con bc note ls y bc note get. Conservá lo que ya está correcto y completá el trabajo pendiente. "+
+			"Intento anterior: {{.State}}.{{if .Summary}}\n\nÚltimo resumen confirmado:\n{{.Summary}}{{end}}"+
+			"{{if .Fix}}\n\nCorrección pendiente:\n{{.Fix}}{{end}}\n\nPedido original:\n{{.Prompt}}", "State", "Summary", "Fix", "Prompt")
 	add("workflow.review_brief", "Brief sent to the review check after Claude finishes a prompt.",
 		"Revisá los cambios sin commitear del repositorio."+
 			"{{if .Prompt}}\n\nPrompt original:\n{{.Prompt}}{{end}}"+

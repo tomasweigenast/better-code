@@ -272,6 +272,7 @@ func render(e events.Event, managed bool) (string, [][]button) {
 				msg = lastText(p)
 			}
 		}
+		msg, _ = workflow.Confirmed(msg)
 		head := tag + "✅ turno terminado"
 		if d := diffLine(e); d != "" {
 			head += " · " + d

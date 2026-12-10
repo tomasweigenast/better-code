@@ -45,8 +45,9 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const [ended, setEnded] = useState(!agent.running);
-  const [text, setText] = useState("");
-  const [enter, setEnter] = useState(true);
+  const [feedback, setFeedback] = useState("");
+  const [queuedPrompt, setQueuedPrompt] = useState("");
+  const [isQueueOpen, setQueueOpen] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [armKill, setArmKill] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -175,12 +176,6 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     }
   };
 
-  const send = async () => {
-    if (!text.trim()) return;
-    if (await run(() => api.send(agent.id, text, enter))) setText("");
-    termRef.current?.focus();
-  };
-
   const fitPty = () => {
     const dims = fitRef.current?.proposeDimensions();
     if (!dims || !dims.cols || !dims.rows) return;
@@ -188,7 +183,17 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
     run(() => api.resize(agent.id, dims.rows, dims.cols), `Resized to ${dims.cols}×${dims.rows}`);
   };
 
-  const waiting = st === "waiting";
+  const phase = agent.workflow || agent.phase;
+  const waiting = agent.running && phase === "awaiting_approval";
+  const actions = (agent.approval?.after ?? []).map((action) =>
+    ({ commit: "commit the changes", clear: "clear the session context", next: "run the next queued prompt" })[action] ?? action
+  );
+  const approvalAction = actions.length
+    ? `Approve to ${actions.join(", ")}.`
+    : agent.stage ? "Approve to complete this stage." : "Approve to accept this result.";
+  useEffect(() => {
+    if (!waiting) setFeedback("");
+  }, [waiting]);
   return (
     <section className="console" aria-label={`Agent ${agent.id}`}>
       <header className="console-head">
@@ -232,11 +237,16 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
 
       {waiting && !agent.ask && !agent.live?.permission && (
         <div className="decide">
-          <p>This agent finished its checks and is waiting for your decision. Feedback in the box below goes along with a rejection.</p>
+          <p>{approvalAction}</p>
+          {agent.approval?.reason && <p className="error">{agent.approval.reason}</p>}
+          <label className="field">
+            <span>Rejection feedback (optional)</span>
+            <textarea value={feedback} rows={3} onChange={(e) => setFeedback(e.target.value)} />
+          </label>
           <div className="row">
             <button className="btn ok" onClick={() => run(() => api.workflow(agent.id, "approve"), "Approved")}>Approve</button>
-            <button className="btn" onClick={() => run(() => api.workflow(agent.id, "reject", text), "Rejected").then((ok) => ok && setText(""))}>
-              Reject with feedback
+            <button className="btn" onClick={() => run(() => api.workflow(agent.id, "reject", feedback), "Rejected").then((ok) => ok && setFeedback(""))}>
+              Reject
             </button>
           </div>
         </div>
@@ -253,32 +263,28 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
 
       {interactive ? (
         <div className="composer">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            placeholder="Message this agent. Enter sends, Shift+Enter adds a line."
-            rows={3}
-          />
-          <div className="composer-bar">
-            <label className="toggle">
-              <input type="checkbox" checked={enter} onChange={(e) => setEnter(e.target.checked)} />
-              <span>Press Enter after pasting</span>
-            </label>
-            <div className="row">
-              <button className="btn primary" onClick={send} disabled={!text.trim()}>Send</button>
-            </div>
-          </div>
+          {isQueueOpen && (
+            <form className="queue-form" onSubmit={(e) => {
+              e.preventDefault();
+              if (!queuedPrompt.trim()) return;
+              run(() => api.workflow(agent.id, "queue-add", queuedPrompt), "Added to the queue").then((ok) => {
+                if (ok) {
+                  setQueuedPrompt("");
+                  setQueueOpen(false);
+                }
+              });
+            }}>
+              <label className="field">
+                <span>Prompt to queue</span>
+                <textarea rows={3} autoFocus value={queuedPrompt} onChange={(e) => setQueuedPrompt(e.target.value)} />
+              </label>
+              <button className="btn primary" disabled={!queuedPrompt.trim()}>Add to queue</button>
+            </form>
+          )}
           <div className="tools">
             <button className="mini" onClick={() => api.input(agent.id, "\x1b")} title="Send Escape (interrupts Claude)">Esc</button>
             <button className="mini" onClick={() => api.input(agent.id, "\x03")} title="Send Ctrl-C">Ctrl-C</button>
-            <button className="mini" onClick={() => run(() => api.workflow(agent.id, "queue-add", text), "Added to the queue").then((ok) => ok && setText(""))}
-              disabled={!text.trim()} title="Add the message to the project's prompt queue">Queue it</button>
+            <button className="mini" onClick={() => setQueueOpen(!isQueueOpen)} aria-expanded={isQueueOpen}>Queue prompt</button>
             {!agent.workflow && agent.kind === "session" && (
               <button className="mini" onClick={() => run(() => api.workflow(agent.id, "start"))} title="Arm the workflow and run the next queued prompt">
                 Start workflow

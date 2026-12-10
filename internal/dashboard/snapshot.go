@@ -26,26 +26,27 @@ const (
 
 // Agent is one running (or finished) agent in a project.
 type Agent struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name,omitempty"`    // session name (bc run --name, rename)
-	Resumed  bool      `json:"resumed,omitempty"` // brought back by a restarted daemon
-	Kind     string    `json:"kind"`
-	Dir      string    `json:"dir"`
-	Command  []string  `json:"command,omitempty"`
-	Started  time.Time `json:"started"`
-	Running  bool      `json:"running"`
-	Exit     int       `json:"exit"`
-	Rows     uint16    `json:"rows,omitempty"`
-	Cols     uint16    `json:"cols,omitempty"`
-	Output   uint64    `json:"output"`             // bytes of output so far (activity traces)
-	Workflow string    `json:"workflow,omitempty"` // workflow machine state
-	Plan     string    `json:"plan,omitempty"`
-	Stage    string    `json:"stage,omitempty"`
-	Title    string    `json:"title,omitempty"`
-	Status   string    `json:"status,omitempty"` // plan stage status
-	Phase    string    `json:"phase,omitempty"`
-	Backend  string    `json:"backend,omitempty"`
-	Model    string    `json:"model,omitempty"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name,omitempty"`    // session name (bc run --name, rename)
+	Resumed  bool               `json:"resumed,omitempty"` // brought back by a restarted daemon
+	Kind     string             `json:"kind"`
+	Dir      string             `json:"dir"`
+	Command  []string           `json:"command,omitempty"`
+	Started  time.Time          `json:"started"`
+	Running  bool               `json:"running"`
+	Exit     int                `json:"exit"`
+	Rows     uint16             `json:"rows,omitempty"`
+	Cols     uint16             `json:"cols,omitempty"`
+	Output   uint64             `json:"output"` // bytes of output so far (activity traces)
+	Approval *workflow.Approval `json:"approval,omitempty"`
+	Workflow string             `json:"workflow,omitempty"` // workflow machine state
+	Plan     string             `json:"plan,omitempty"`
+	Stage    string             `json:"stage,omitempty"`
+	Title    string             `json:"title,omitempty"`
+	Status   string             `json:"status,omitempty"` // plan stage status
+	Phase    string             `json:"phase,omitempty"`
+	Backend  string             `json:"backend,omitempty"`
+	Model    string             `json:"model,omitempty"`
 	// Delegations only (kind "delegate").
 	Parent string    `json:"parent,omitempty"` // session that launched it
 	Role   string    `json:"role,omitempty"`
@@ -397,4 +398,14 @@ func fillStage(a *Agent, s *plan.State, st plan.Stage, ss *plan.StageState) {
 	a.Prompt = stagePrompt(s, st)
 	a.Status, a.Phase = string(ss.Status), ss.Phase
 	a.Backend, a.Model = st.Backend, st.Model
+	if ss.Phase == string(workflow.AwaitingApproval) {
+		approval := workflow.Approval{}
+		if ss.Progress != nil {
+			approval.Reason = ss.Progress.Decision
+		}
+		if s.Plan.Has(plan.FinishCommit) {
+			approval.After = []string{plan.FinishCommit}
+		}
+		a.Approval = &approval
+	}
 }

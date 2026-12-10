@@ -13,7 +13,7 @@ const PRESET_HELP: Record<string, string> = {
 const PLACEHOLDERS = [
   { value: "{prompt}", help: "The full prompt (role instructions + brief). Needed when the prompt is sent as an argument." },
   { value: "{model}", help: "The model the step asks for, translated by the aliases below (or the default model)." },
-  { value: "{effort}", help: "The reasoning effort the step asks for (low … max). Using it enables the Effort picker." },
+  { value: "{effort}", help: "The reasoning effort for this backend. Using it enables the Effort picker." },
   { value: "{dir}", help: "The directory the agent works in." },
 ];
 
@@ -186,7 +186,7 @@ function BackendRow({ entry, badge, children }: { entry: BackendEntry; badge?: s
 
 // preview expands the args like the daemon does, with sample values.
 function preview(s: ExecSpec): string {
-  const sample: Record<string, string> = { "{model}": s.model || "", "{effort}": "high", "{dir}": "/path/to/repo", "{prompt}": "<prompt>" };
+  const sample: Record<string, string> = { "{model}": s.model || "", "{effort}": s.default_effort || s.efforts?.[0] || "high", "{dir}": "/path/to/repo", "{prompt}": "<prompt>" };
   const out: string[] = [];
   for (const a of s.args ?? []) {
     const v = a.replace(/\{model\}|\{effort\}|\{dir\}|\{prompt\}/g, (m) => sample[m]);
@@ -226,6 +226,11 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
   if (!s.command.trim()) problems.push("Command is required.");
   if (s.input === "argument" && prompts !== 1) problems.push("When the prompt is sent as an argument, exactly one argument must contain {prompt}.");
   if (fmt !== "text" && !s.response.pointer?.trim()) problems.push("Say where the answer is (JSON pointer).");
+
+  const usesEffort = (s.args ?? []).some((arg) => arg.includes("{effort}"));
+  const efforts = s.efforts ?? [];
+  if (!usesEffort && efforts.length) problems.push("Effort levels require {effort} in Arguments.");
+  if (s.default_effort && !efforts.includes(s.default_effort)) problems.push("Choose a default from the configured effort levels.");
 
   return (
     <section className="set-card backend-form" aria-label={`Backend ${name}`}>
@@ -279,6 +284,21 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
         <KeyValueRows value={s.models ?? {}} onChange={(models) => edit({ models })} keyLabel="Alias" valueLabel="Model id"
           keyPlaceholder="opus" valuePlaceholder="anthropic/claude-opus-5-5" />
       </Section>
+
+      {(usesEffort || efforts.length > 0) && (
+        <Section title="Reasoning effort" help="Use the values accepted by this CLI. Leave the list empty to keep the existing effort options.">
+          <ChipList label="Effort levels" value={efforts}
+            onChange={(values) => edit({ efforts: values, default_effort: values.includes(s.default_effort ?? "") ? s.default_effort : "" })}
+            placeholder="Effort level" />
+          <label className="field">
+            <span>Default effort</span>
+            <select value={s.default_effort ?? ""} onChange={(e) => edit({ default_effort: e.target.value })}>
+              <option value="">Use role default when supported</option>
+              {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+            </select>
+          </label>
+        </Section>
+      )}
 
       <Section title="Time limit" help="The run is stopped if it takes longer.">
         <Choice name="timeout" value={timeout ? "limit" : "none"} onChange={(v) => edit({ timeout: v === "none" ? "" : "30m" })} options={[
