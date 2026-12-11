@@ -82,7 +82,7 @@ type run struct {
 	// delegates and a callback when the after-approval steps finish.
 	project    string
 	out        io.Writer
-	onDone     func()
+	onDone     func(error)
 	commit     CommitHook
 	checkpoint func(Progress)
 	ctx        context.Context
@@ -153,8 +153,9 @@ func (e *Engine) Arm(id, dir string) error {
 
 // ArmWith enables the workflow for a session with an explicit config (used by
 // plan stages). out receives delegate output; onDone runs when the
-// after-approval steps finish; commit (optional) runs before the commit prompt.
-func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func(), commit CommitHook, checkpoint func(Progress)) error {
+// after-approval steps finish or a commit action fails. The optional commit
+// hook runs before the commit prompt.
+func (e *Engine) ArmWith(id, dir, project string, cfg Config, out io.Writer, onDone func(error), commit CommitHook, checkpoint func(Progress)) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -189,6 +190,8 @@ func (e *Engine) Resume(id, prompt, continuation string, progress Progress) erro
 	}
 	var acts []Action
 	switch progress.State {
+	case Committing:
+		acts = r.m.ResumeCommit(prompt, progress)
 	case Checking, AwaitingApproval:
 		acts = r.m.ResumeChecks(prompt, progress)
 	default:
@@ -455,7 +458,7 @@ func (e *Engine) exec(r *run, acts []Action) {
 			}
 		case Done:
 			if r.onDone != nil {
-				go r.onDone()
+				go r.onDone(nil)
 			}
 		case ClearCtx:
 			if err := e.host.Send(r.id, "/clear", true); err != nil {
@@ -553,9 +556,13 @@ func (e *Engine) runDelegate(r *run, st Step, brief string) {
 func (e *Engine) fail(r *run, err error) {
 	e.log.Warn("workflow", "session", r.id, "err", err)
 	e.mu.Lock()
+	committing := r.m.State == Committing
 	r.m.State = Idle
 	e.mu.Unlock()
 	e.notify(r, fmt.Sprintf("⚠️ workflow detenido: %v", err), false)
+	if committing && r.onDone != nil {
+		go r.onDone(err)
+	}
 }
 
 // States returns the machine state of every armed session.

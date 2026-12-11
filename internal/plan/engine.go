@@ -66,7 +66,7 @@ type Host interface {
 
 // Workflow is the part of workflow.Engine used for session stages.
 type Workflow interface {
-	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func(), commit workflow.CommitHook, checkpoint func(workflow.Progress)) error
+	ArmWith(id, dir, project string, cfg workflow.Config, out io.Writer, onDone func(error), commit workflow.CommitHook, checkpoint func(workflow.Progress)) error
 	Resume(id, prompt, continuation string, progress workflow.Progress) error
 	State(id string) workflow.State
 	Approve(id string) error
@@ -650,24 +650,39 @@ func (e *Engine) commitStage(r *stageRun, st Stage, wt string, out io.Writer) (h
 		return false, "", err
 	}
 	e.mu.Lock()
-	r.plan.Stages[r.stage].CommitBase = head
-	err = r.plan.Save()
+	ss := r.plan.Stages[r.stage]
+	base := ss.CommitBase
+	if base == "" {
+		ss.CommitBase = head
+		err = r.plan.Save()
+		if err != nil {
+			ss.CommitBase = ""
+		}
+	}
 	e.mu.Unlock()
 	if err != nil {
 		return false, "", err
 	}
 	committed := ""
 	if st.Commit != nil && strings.TrimSpace(st.Commit.Message) != "" {
-		ok, err := CommitFiles(wt, st.Commit.Message, st.Commit.Files)
-		if err != nil {
-			return false, "", err
-		}
-		if ok {
+		if base != "" && base != head && IsAncestor(wt, base, head) {
 			committed = st.Commit.Message
-			tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "commit: " + committed})
+		} else {
+			ok, err := CommitFiles(wt, st.Commit.Message, st.Commit.Files)
+			if err != nil {
+				return false, "", err
+			}
+			if ok {
+				committed = st.Commit.Message
+				tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "commit: " + committed})
+			}
 		}
 	}
-	if !Dirty(wt) {
+	status, err := git(wt, "status", "--porcelain")
+	if err != nil {
+		return false, "", err
+	}
+	if status == "" {
 		return true, "", nil
 	}
 	return false, prompts.Render("plan.commit", map[string]any{
@@ -726,11 +741,13 @@ func (e *Engine) recovery(r *stageRun, prompt string) (string, workflow.Progress
 	continuation := prompts.Render("plan.resume", map[string]any{
 		"State": progress.State, "Summary": progress.Summary, "Fix": progress.Fix, "Prompt": prompt,
 	})
-	if progress.State == workflow.Committing || progress.State == workflow.Idle {
-		// An unfinished commit is retried through fresh checks and approval.
-		progress.State = workflow.Checking
-	}
 	return continuation, progress, ss.ClaudeID
+}
+
+func (e *Engine) hasCommitBase(r *stageRun) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return r.plan.Stages[r.stage].CommitBase != ""
 }
 
 func (e *Engine) recoveredCommit(r *stageRun, wt string) bool {
@@ -756,6 +773,9 @@ func (e *Engine) runSession(ctx context.Context, r *stageRun, st Stage, wt strin
 	}
 	prompt := stagePrompt(st)
 	continuation, progress, claudeID := e.recovery(r, prompt)
+	if progress.State == workflow.Idle && e.hasCommitBase(r) {
+		return e.commitPending(r, st, wt, out)
+	}
 	opts := SessionOpts{Model: st.Model, Effort: st.Effort, PermissionMode: st.PermissionMode, ClaudeID: claudeID, Resume: claudeID != ""}
 	if opts.Resume {
 		err := e.runSessionAttempt(ctx, r, st, wt, out, opts, prompt, continuation, progress)
@@ -780,7 +800,7 @@ func (e *Engine) runSessionAttempt(ctx context.Context, r *stageRun, st Stage, w
 		}
 		return err
 	}
-	finished := make(chan struct{})
+	finished := make(chan error, 1)
 	var once sync.Once
 	e.mu.Lock()
 	r.session = id
@@ -801,7 +821,7 @@ func (e *Engine) runSessionAttempt(ctx context.Context, r *stageRun, st Stage, w
 		e.setPhase(r, "committing")
 		return e.commitStage(r, st, wt, out)
 	}
-	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func() { once.Do(func() { close(finished) }) }, commit, func(p workflow.Progress) { e.checkpoint(r, p) }); err != nil {
+	if err := e.wf.ArmWith(id, wt, s.Project, e.Config(s, st), out, func(err error) { once.Do(func() { finished <- err }) }, commit, func(p workflow.Progress) { e.checkpoint(r, p) }); err != nil {
 		return err
 	}
 	e.publish(s, st.ID, "🖥 sesión "+id+" (bc attach "+id+")")
@@ -831,20 +851,25 @@ wait:
 		return err
 	}
 	select {
-	case <-finished:
+	case err = <-finished:
 	case <-done:
 		select {
-		case <-finished:
+		case err = <-finished:
 		default:
 			return fmt.Errorf("%w: la sesión %s terminó sin completar la etapa", errInterrupted, id)
 		}
 	case <-ctx.Done():
 		return errCancelled
 	}
-	// Safety net: commit whatever Claude left uncommitted.
-	if !s.Plan.Has(FinishCommit) {
-		return nil
+	if err != nil || !s.Plan.Has(FinishCommit) {
+		return err
 	}
+	return e.commitPending(r, st, wt, out)
+}
+
+// commitPending commits whatever the agent left uncommitted.
+func (e *Engine) commitPending(r *stageRun, st Stage, wt string, out io.Writer) error {
+	e.setPhase(r, "committing")
 	if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
 		return err
 	} else if ok {
@@ -872,9 +897,14 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 	agentSpec := workflow.AgentSpec{Backend: st.Backend, Model: st.Model, Effort: st.Effort}
 	prompt := stagePrompt(st)
 	continuation, progress, _ := e.recovery(r, prompt)
+	if progress.State == workflow.Idle && e.hasCommitBase(r) {
+		return e.commitPending(r, st, wt, out)
+	}
 	var acts []workflow.Action
 	first := st.Kind != KindCheckpoint
 	switch {
+	case progress.State == workflow.Committing:
+		acts = m.ResumeCommit(prompt, progress)
 	case st.Kind == KindCheckpoint:
 		m.Begin("")
 		acts = m.Stop(CheckpointBrief(s, st))
@@ -910,12 +940,11 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 							tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: fmt.Sprintf("el agente no pudo commitear: %v", err), Error: true})
 						}
 					}
-					if ok, err := CommitAll(wt, fmt.Sprintf("chore(%s): cambios pendientes de la etapa", st.ID)); err != nil {
-						return err
-					} else if ok {
-						tlog.Emit(out, tlog.Entry{Kind: tlog.KindBC, Text: "quedaban cambios sin commitear: commit automático"})
-					}
 					acts = append(m.Stop(""), acts...)
+					e.checkpoint(r, m.Progress())
+					if err := e.commitPending(r, st, wt, out); err != nil {
+						return err
+					}
 					continue
 				}
 				brief := a.Text

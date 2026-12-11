@@ -892,3 +892,71 @@ stages:
 	h.Publish(events.Event{SessionID: "s2", Name: "Stop", Payload: json.RawMessage(`{"last_assistant_message":"BC_READY"}`)})
 	waitFor(t, "resumed session completion", func() bool { return current().Status == Done })
 }
+
+func TestEngineRetryResumesCommit(t *testing.T) {
+	var implements, reviews, commits atomic.Int32
+	delegate := func(ctx context.Context, d workflow.Delegation) (string, error) {
+		switch d.Role {
+		case "implement":
+			implements.Add(1)
+		case "review":
+			reviews.Add(1)
+		case "commit":
+			commits.Add(1)
+		}
+		return fakeDelegate(ctx, d)
+	}
+	for _, planned := range []bool{true, false} {
+		t.Run(fmt.Sprintf("planned=%t", planned), func(t *testing.T) {
+			implements.Store(0)
+			reviews.Store(0)
+			commits.Store(0)
+			e, _, _, repo := setup(t, delegate)
+			hooks := t.TempDir()
+			hook := filepath.Join(hooks, "pre-commit")
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := git(repo, "config", "core.hooksPath", hooks); err != nil {
+				t.Fatal(err)
+			}
+			definition := `name: retry-commit
+defaults: {executor: headless, checks: [review], on_done: ask}
+stages:
+- id: A
+  prompt: a
+`
+			if planned {
+				definition += "  commit: {message: 'feat: add a'}\n"
+			}
+			s, err := e.Submit(repo, mustParse(t, definition), "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stage := func() StageState {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return *s.Stages["A"]
+			}
+			waitFor(t, "approval", func() bool { return stage().Phase == "awaiting_approval" })
+			if err := e.Approve(s.ID, "A"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "commit failure", func() bool { return stage().Status == Failed })
+			if err := os.Remove(hook); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Retry(s.ID, "A"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "commit retry completes without approval", func() bool { return stage().Status == Done })
+			if implements.Load() != 1 || reviews.Load() != 1 || commits.Load() > 1 {
+				t.Fatalf("retry repeated work: implement=%d review=%d commit agent=%d",
+					implements.Load(), reviews.Load(), commits.Load())
+			}
+			if Dirty(stage().Worktree) {
+				t.Fatal("retry left uncommitted changes")
+			}
+		})
+	}
+}

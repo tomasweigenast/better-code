@@ -85,6 +85,13 @@ func (m *Machine) ResumeChecks(prompt string, progress Progress) []Action {
 	return m.Stop(progress.Summary)
 }
 
+// ResumeCommit continues the commit that was already approved.
+func (m *Machine) ResumeCommit(prompt string, progress Progress) []Action {
+	m.Begin(prompt)
+	m.lastMsg, m.rounds = progress.Summary, progress.Rounds
+	return m.approve()
+}
+
 // ResumeWork starts a fresh turn and carries over the pending correction.
 func (m *Machine) ResumeWork(prompt, continuation string, progress Progress) []Action {
 	actions := m.Begin(prompt)
