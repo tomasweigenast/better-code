@@ -27,6 +27,10 @@ function clean(s: ExecSpec): ExecSpec {
   if (s.input && s.input !== "stdin") out.input = s.input;
   if (s.model?.trim()) out.model = s.model.trim();
   if (s.models && Object.keys(s.models).length) out.models = s.models;
+  if (s.args?.some((arg) => arg.includes("{effort}"))) {
+    if (s.efforts?.length) out.efforts = s.efforts;
+    if (s.default_effort) out.default_effort = s.default_effort;
+  }
   if (s.timeout) out.timeout = s.timeout;
   if (s.env.inherit?.length) out.env.inherit = s.env.inherit;
   if (s.env.values && Object.keys(s.env.values).length) out.env.values = s.env.values;
