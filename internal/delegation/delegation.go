@@ -32,21 +32,22 @@ const (
 
 // Info is one delegation.
 type Info struct {
-	ID      string    `json:"id"`
-	Role    string    `json:"role"`
-	Backend string    `json:"backend"`
-	Model   string    `json:"model,omitempty"`
-	Effort  string    `json:"effort,omitempty"`
-	Brief   string    `json:"brief,omitempty"`
-	Dir     string    `json:"dir,omitempty"`
-	Parent  string    `json:"parent,omitempty"` // session that launched it
-	Started time.Time `json:"started"`
-	Ended   time.Time `json:"ended,omitzero"`
-	Running bool      `json:"running"`
-	OK      bool      `json:"ok,omitempty"`
-	Error   string    `json:"error,omitempty"`
-	Answer  string    `json:"answer,omitempty"`
-	Output  uint64    `json:"output"` // bytes of output so far
+	ID        string    `json:"id"`
+	Role      string    `json:"role"`
+	Backend   string    `json:"backend"`
+	Model     string    `json:"model,omitempty"`
+	Effort    string    `json:"effort,omitempty"`
+	Brief     string    `json:"brief,omitempty"`
+	Dir       string    `json:"dir,omitempty"`
+	Parent    string    `json:"parent,omitempty"` // session that launched it
+	Started   time.Time `json:"started"`
+	Ended     time.Time `json:"ended,omitzero"`
+	Running   bool      `json:"running"`
+	Stoppable bool      `json:"stoppable,omitempty"`
+	OK        bool      `json:"ok,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	Answer    string    `json:"answer,omitempty"`
+	Output    uint64    `json:"output"` // bytes of output so far
 	// Workflow steps only: Group is the step group (0-based), Round the fix
 	// round it checked (0 = first pass), Verdict ok|fix|fail once ended.
 	Group   int    `json:"group,omitempty"`
@@ -203,7 +204,7 @@ func (r *Registry) prune() {
 
 func (r *Registry) expire() {
 	for _, e := range r.entries {
-		if e.info.Running && r.now().Sub(e.last) > StaleAfter {
+		if e.info.Running && !e.info.Stoppable && r.now().Sub(e.last) > StaleAfter {
 			r.finish(e, false, "lost: no report from bc delegate", "", time.Time{})
 		}
 	}

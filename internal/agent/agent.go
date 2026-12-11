@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/tomasweigenast/better-code/internal/prompts"
 )
@@ -72,6 +74,24 @@ type Request struct {
 	Out io.Writer
 	// Name identifies the agent to bc commands it runs (BC_ROLE); default Role.Name.
 	Name string
+	// ProcessGroup lets the daemon stop a check and the subprocesses it started.
+	ProcessGroup bool
+}
+
+func agentCommand(ctx context.Context, group bool, bin string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if group {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error {
+			err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			if err == syscall.ESRCH {
+				return os.ErrProcessDone
+			}
+			return err
+		}
+		cmd.WaitDelay = 2 * time.Second
+	}
+	return cmd
 }
 
 // env is what bc tells a delegated agent about itself.
@@ -132,7 +152,7 @@ func (c Claude) Run(ctx context.Context, r Request) (string, error) {
 	if bin == "" {
 		bin = "claude"
 	}
-	cmd := exec.CommandContext(ctx, bin, c.Args(r)...)
+	cmd := agentCommand(ctx, r.ProcessGroup, bin, c.Args(r)...)
 	cmd.Dir = r.Dir
 	cmd.Stdin = strings.NewReader(r.Brief)
 	cmd.Env = append(childEnv(os.Environ()), r.env()...)

@@ -58,6 +58,7 @@ export const api = {
   send: (id: string, text: string, enter: boolean) => post(`/api/sessions/${id}/send`, { text, enter }),
   resize: (id: string, rows: number, cols: number) => post(`/api/sessions/${id}/resize`, { rows, cols }),
   kill: (id: string) => post(`/api/sessions/${id}/kill`),
+  stopDelegation: (id: string) => post(`/api/delegations/${encodeURIComponent(id)}/stop`),
   workflow: (id: string, action: string, text = "") => post(`/api/sessions/${id}/workflow`, { action, text }),
   plan: (id: string, action: string, stage = "", text = "") => post(`/api/plans/${id}/${action}`, { stage, text }),
   answer: (id: string, reply: Reply) => post(`/api/questions/${id}/answer`, reply),

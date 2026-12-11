@@ -126,6 +126,8 @@ backends:
 
 For a backend whose `args` use `{effort}`, set `efforts` to the values its CLI accepts and optionally set `default_effort` to one of them. A stage, check or `bc delegate --effort` can override that default. If the backend has no default, bc uses the role's effort when supported and otherwise leaves the CLI argument unset. Legacy backends without an effort list keep their previous behavior.
 
+For Command Code, add `--output-format json` to `args` and set `response: { format: jsonl, pointer: /finalText, match: { "/type": result } }` to see model requests, tool calls and answers in the transcript. Use **Stop check** in the transcript of a running workflow check to end that check. A stopped check requires a workflow decision once the other checks in its group finish.
+
 Children get `BC_DELEGATED=1` (no nested delegation, no read guard) and never
 `BC_SESSION_ID`. Choose the backend of the workflow checks in the project config:
 

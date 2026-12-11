@@ -93,3 +93,65 @@ func TestWorkflowStepIsChildDelegation(t *testing.T) {
 		t.Fatalf("%d delegations", n)
 	}
 }
+
+func TestStopWorkflowCheckLeavesSiblingRunning(t *testing.T) {
+	t.Setenv("BC_HOME", t.TempDir())
+	d := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	config := `backends:
+  blocked:
+    command: sh
+    args: [-c, 'echo started; sleep 60 & wait']
+`
+	if err := os.WriteFile(filepath.Join(d.Store.Home, "backends.yml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ch, unsubscribe := d.Subscribe()
+	defer unsubscribe()
+	dir := t.TempDir()
+	results := make(chan error, 2)
+	for _, role := range []string{"review", "tests"} {
+		go func() {
+			_, err := d.delegateAgent(ctx, workflow.Delegation{Role: role, Dir: dir,
+				Session: "parent", Agent: workflow.AgentSpec{Backend: "blocked"}})
+			results <- err
+		}()
+	}
+	started := 0
+	for started < 2 {
+		select {
+		case e := <-ch:
+			if e.Name == delegation.OutputEvent {
+				started++
+			}
+		case <-ctx.Done():
+			t.Fatal("checks did not start")
+		}
+	}
+	for _, run := range d.DelegationList() {
+		if run.Role == "review" {
+			if !run.Stoppable {
+				t.Fatal("running review has no stop control")
+			}
+			if err := d.StopDelegation(run.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	select {
+	case err := <-results:
+		if err != errCheckStopped {
+			t.Fatalf("review returned %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("stopped review still holds subprocess pipes open")
+	}
+	for _, run := range d.DelegationList() {
+		if run.Running != (run.Role == "tests") {
+			t.Fatalf("unexpected state: %+v", run)
+		}
+	}
+	cancel()
+	<-results
+}

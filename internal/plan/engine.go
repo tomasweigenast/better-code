@@ -965,6 +965,8 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 						tlog.Emit(w, tlog.Entry{Kind: tlog.KindPhase, Text: g.Role})
 						d := workflow.StepDelegation(g.Step, g.Text)
 						d.Dir, d.Project, d.Out = wt, s.Project, w
+						d.Session = id
+						d.Group, d.Round = m.CheckPosition()
 						answers[i], errs[i] = e.run(ctx, w, d)
 					}()
 				}

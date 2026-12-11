@@ -45,7 +45,8 @@ type Daemon struct {
 	Plans    *plan.Engine
 	Store    workflow.Store
 	// Delegations tracks `bc delegate` runs reported over IPC.
-	Delegations *delegation.Registry
+	Delegations       *delegation.Registry
+	delegationCancels sync.Map // delegation id -> context.CancelCauseFunc
 	// Questions holds what agents ask the user with `bc ask` (shared with
 	// the plan engine, which maps them to stages).
 	Questions *ask.Registry
@@ -129,14 +130,22 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		}
 		return d.withNotes(out, del.Dir, name, start), err
 	}
-	// A session's workflow step (review, tests, fix...): show it as a child
-	// agent of that session, since its output never reaches the session's PTY.
+	// Show workflow checks as child agents of the session or headless stage.
 	info := delegation.Info{ID: "wf-" + newID(), Role: name, Backend: be.Name(),
 		Model: del.Agent.Model, Effort: del.Agent.Effort, Dir: del.Dir, Parent: del.Session,
-		Brief: delegation.Truncate(del.Brief, delegation.BriefMax), Started: time.Now(), Group: del.Group, Round: del.Round}
+		Brief: delegation.Truncate(del.Brief, delegation.BriefMax), Started: time.Now(), Group: del.Group, Round: del.Round, Stoppable: true}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	d.delegationCancels.Store(info.ID, cancel)
 	d.delegationEvent(delegation.EventName, delegation.Notice{Action: "start", Info: info})
 	req.Out = &delegationOut{d: d, id: info.ID, next: del.Out}
+	req.ProcessGroup = true
 	out, err := be.Run(ctx, req)
+	d.delegationCancels.Delete(info.ID)
+	if errors.Is(context.Cause(ctx), errCheckStopped) {
+		err = errCheckStopped
+		tlog.Emit(req.Out, tlog.Entry{Kind: tlog.KindBC, Text: err.Error(), Error: true})
+	}
 	out = d.withNotes(out, del.Dir, name, start)
 	info.Ended, info.OK, info.Answer = time.Now(), err == nil, delegation.Truncate(out, delegation.AnswerMax)
 	info.Verdict = workflow.Verdict(out, err)

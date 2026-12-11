@@ -62,6 +62,7 @@ func (f *fake) Attach(id string) ([]byte, <-chan []byte, func(), error) {
 	return nil, nil, nil, errors.New("no such session")
 }
 func (f *fake) DelegationList() []delegation.Info { return f.delegs }
+func (f *fake) StopDelegation(string) error       { return nil }
 func (f *fake) QuestionList() []ask.Question      { return f.questions }
 func (f *fake) OpenInEditor(dir string) (string, error) {
 	f.mu.Lock()

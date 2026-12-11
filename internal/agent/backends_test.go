@@ -241,3 +241,28 @@ func TestBackendEffortConfiguration(t *testing.T) {
 		t.Fatal("efforts require a placeholder")
 	}
 }
+
+func TestCommandCodeTranscript(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "cmd")
+	err := os.WriteFile(bin, []byte(`#!/bin/sh
+printf '%s\n' '{"type":"event","event":{"type":"model_request_start","model":"deepseek/test"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Reading test.go"}}'
+printf '%s\n' '{"type":"event","event":{"type":"message_end","content":[{"type":"text","text":"Final answer"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
+`), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := Presets["cmd"]
+	spec.Command = bin
+	var out bytes.Buffer
+	answer, err := (Exec{ID: "cmd", Spec: spec}).Run(context.Background(), Request{Out: &out})
+	if err != nil || answer != "Final answer" {
+		t.Fatalf("answer %q: %v", answer, err)
+	}
+	log := out.String()
+	if !strings.Contains(log, "Waiting for deepseek/test") || !strings.Contains(log, "Reading test.go") ||
+		strings.Count(log, "Final answer") != 1 || strings.Contains(log, "message_end") {
+		t.Fatalf("unexpected transcript: %q", log)
+	}
+}

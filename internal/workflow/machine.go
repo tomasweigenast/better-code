@@ -75,6 +75,9 @@ func (m *Machine) Progress() Progress {
 	return Progress{State: m.State, Summary: m.lastMsg, Fix: m.fix, Decision: m.decision, Rounds: m.rounds}
 }
 
+// CheckPosition identifies the current check group and fix round.
+func (m *Machine) CheckPosition() (group, round int) { return m.stage, m.rounds }
+
 // ResumeChecks restarts the checks with the last confirmed answer.
 func (m *Machine) ResumeChecks(prompt string, progress Progress) []Action {
 	m.Begin(prompt)

@@ -48,7 +48,7 @@ type Delegation struct {
 	Project string    // project root (for per-project backends); defaults to Dir
 	Agent   AgentSpec // backend/model/effort; empty uses the role defaults
 	Out     io.Writer // optional live output
-	Session string    // session whose workflow launched it (empty for headless stages)
+	Session string    // parent session or headless stage id for workflow checks
 	Name    string    // step name shown to the user (defaults to Role)
 	Group   int       // workflow steps: group index and fix round
 	Round   int
@@ -535,7 +535,7 @@ func (e *Engine) runDelegate(r *run, st Step, brief string) {
 	d := StepDelegation(st, brief)
 	d.Dir, d.Project, d.Out, d.Session = r.dir, r.project, r.out, r.id
 	e.mu.Lock()
-	d.Group, d.Round = r.m.stage, r.m.rounds
+	d.Group, d.Round = r.m.CheckPosition()
 	e.mu.Unlock()
 	out, err := e.delegate(r.ctx, d)
 	e.mu.Lock()

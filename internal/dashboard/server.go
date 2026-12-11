@@ -42,6 +42,7 @@ type Backend interface {
 	Resize(id string, rows, cols uint16) error
 	Kill(id string) error
 	DelegationList() []delegation.Info
+	StopDelegation(id string) error
 	AttachDelegation(id string) (backlog []byte, out <-chan []byte, cancel func(), err error)
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
@@ -112,6 +113,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/send", s.send)
 	mux.HandleFunc("POST /api/sessions/{id}/resize", s.resize)
 	mux.HandleFunc("POST /api/sessions/{id}/kill", s.kill)
+	mux.HandleFunc("POST /api/delegations/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, "", s.b.StopDelegation(r.PathValue("id")))
+	})
 	mux.HandleFunc("POST /api/sessions/{id}/rename", s.rename)
 	mux.HandleFunc("POST /api/sessions/{id}/workflow", s.workflow)
 	mux.HandleFunc("POST /api/plans/{id}/{action}", s.planAction)

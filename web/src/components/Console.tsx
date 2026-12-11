@@ -311,10 +311,19 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
             </button>
           </div>
         </div>
+      ) : delegate && agent.stoppable && agent.running ? (
+        <div className="composer">
+          <div className="tools">
+            <span className="spacer" />
+            <button className="mini danger" onClick={() => run(() => api.stopDelegation(agent.id), "Stop requested")}>
+              Stop check
+            </button>
+          </div>
+        </div>
       ) : (
         <p className="console-note muted">
           {delegate
-            ? "Delegated agents run outside bc's control; their output is shown read-only."
+            ? "Delegation output is read-only."
             : headless ? "Headless stages run without a terminal; their output is shown read-only." : "This session has ended."}
         </p>
       )}

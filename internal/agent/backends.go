@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -219,7 +220,7 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 		ctx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()
 	}
-	cmd := exec.CommandContext(ctx, e.Spec.Command, e.Args(r)...)
+	cmd := agentCommand(ctx, r.ProcessGroup, e.Spec.Command, e.Args(r)...)
 	cmd.Dir = r.Dir
 	cmd.Env = append(e.env(), r.env()...)
 	if e.Spec.Input != "argument" {
@@ -228,15 +229,25 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	// Structured stdout (json/jsonl) is raw protocol noise: show only the
 	// parsed answer, not the lines. Text output streams as it comes.
 	structured := e.Spec.Response.Format == "json" || e.Spec.Response.Format == "jsonl"
-	out, err := runCmd(cmd, r.Out, structured)
+	var progress *commandCodeStream
+	if e.Spec.Response.Format == "jsonl" && filepath.Base(e.Spec.Command) == "cmd" && r.Out != nil {
+		progress = &commandCodeStream{out: r.Out}
+	}
+	out, err := runCmd(cmd, r.Out, structured, progress)
+	if progress != nil && len(progress.pending) > 0 {
+		progress.render(progress.pending)
+	}
 	if err != nil {
+		if progress != nil {
+			return progress.lastMessage, fmt.Errorf("%s: %w", e.ID, err)
+		}
 		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, err)
 	}
 	ans, perr := ParseResponse(e.Spec.Response, []byte(out))
 	if perr != nil {
 		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, perr)
 	}
-	if structured {
+	if structured && (progress == nil || progress.lastMessage != ans) {
 		tlog.Emit(r.Out, tlog.Entry{Kind: tlog.KindAgent, Text: ans})
 	}
 	return ans, nil
@@ -244,7 +255,7 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 
 // runCmd runs cmd, teeing stdout to tee (if set and not quiet) and stderr to
 // tee. Errors carry stderr.
-func runCmd(cmd *exec.Cmd, tee io.Writer, quietStdout bool) (string, error) {
+func runCmd(cmd *exec.Cmd, tee io.Writer, quietStdout bool, progress *commandCodeStream) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	if tee != nil && !quietStdout {
@@ -253,6 +264,10 @@ func runCmd(cmd *exec.Cmd, tee io.Writer, quietStdout bool) (string, error) {
 	cmd.Stderr = &errb
 	if tee != nil {
 		cmd.Stderr = io.MultiWriter(&errb, tee)
+	}
+	if progress != nil {
+		cmd.Stdout = io.MultiWriter(&out, progress)
+		cmd.Stderr = io.MultiWriter(&errb, commandCodeStderr{stream: progress})
 	}
 	if err := cmd.Run(); err != nil {
 		return out.String(), fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
@@ -534,10 +549,11 @@ backends:
     timeout: 30m
   cmd:
     command: cmd
-    args: [-p, --skip-onboarding, --no-session, --model, "{model}", --effort, "{effort}"]
+    args: [-p, --skip-onboarding, --no-session, --output-format, json, --model, "{model}", --effort, "{effort}"]
     edit_args: [--accept-edits]
     input: stdin
     timeout: 30m
+    response: { format: jsonl, pointer: /finalText, match: { "/type": result } }
 #  codex:
 #    command: codex
 #    args: [exec, --json, --ephemeral, "-"]
@@ -557,8 +573,9 @@ backends:
 var Presets = map[string]ExecSpec{
 	"opencode": {Command: "opencode", Args: []string{"run", "--model", "{model}", "{prompt}"}, EditArgs: []string{"--auto"},
 		Input: "argument", Model: "opencode-go/deepseek-v4-pro", Timeout: "30m"},
-	"cmd": {Command: "cmd", Args: []string{"-p", "--skip-onboarding", "--no-session", "--model", "{model}", "--effort", "{effort}"},
-		EditArgs: []string{"--accept-edits"}, Input: "stdin", Timeout: "30m"},
+	"cmd": {Command: "cmd", Args: []string{"-p", "--skip-onboarding", "--no-session", "--output-format", "json", "--model", "{model}", "--effort", "{effort}"},
+		EditArgs: []string{"--accept-edits"}, Input: "stdin", Timeout: "30m",
+		Response: ResponseSpec{Format: "jsonl", Pointer: "/finalText", Match: map[string]string{"/type": "result"}}},
 	"codex": {Command: "codex", Args: []string{"exec", "--json", "--ephemeral", "-"},
 		Response: ResponseSpec{Format: "jsonl", Match: map[string]string{"/type": "item.completed", "/item/type": "agent_message"}, Pointer: "/item/text"}},
 	"gemini": {Command: "gemini", Args: []string{"--output-format", "json", "--model", "{model}"},

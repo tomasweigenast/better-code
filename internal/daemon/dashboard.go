@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,18 @@ func (d *Daemon) Resize(id string, rows, cols uint16) error {
 
 // DelegationList lists active and recent `bc delegate` runs.
 func (d *Daemon) DelegationList() []delegation.Info { return d.Delegations.List() }
+
+var errCheckStopped = errors.New("check stopped by user")
+
+// StopDelegation stops one check without cancelling its workflow or siblings.
+func (d *Daemon) StopDelegation(id string) error {
+	cancel, ok := d.delegationCancels.Load(id)
+	if !ok {
+		return fmt.Errorf("check %q is no longer running or cannot be stopped", id)
+	}
+	cancel.(context.CancelCauseFunc)(errCheckStopped)
+	return nil
+}
 
 // AttachDelegation subscribes to a delegation's output (backlog first); the
 // channel closes when it ends.

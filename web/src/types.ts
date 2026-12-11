@@ -24,6 +24,7 @@ export interface Agent {
   model?: string;
   // delegations (kind "delegate")
   parent?: string;
+  stoppable?: boolean;
   role?: string;
   effort?: string;
   brief?: string;
