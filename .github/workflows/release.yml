@@ -3,6 +3,12 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to resume
+        required: true
+        type: string
 
 permissions:
   contents: write # GitHub release
@@ -11,8 +17,15 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - uses: actions/setup-go@v5
         with:
@@ -31,16 +44,35 @@ jobs:
           go vet ./...
           go test ./...
 
-      - name: Build and publish to npm
+      - name: Build artifacts
+        run: node scripts/release.mjs "$RELEASE_TAG"
+
+      - name: Publish missing npm packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_PUBLISH_FLAGS: --provenance
-        run: node scripts/release.mjs "${GITHUB_REF_NAME}" --publish
+        run: |
+          version="${RELEASE_TAG#v}"
+          tag=latest
+          case "$version" in *-*) tag=next ;; esac
+          for package in darwin-arm64 darwin-x64 linux-arm64 linux-x64 better-code; do
+            dir="dist/npm/$package"
+            name=$(node -p 'require("./" + process.argv[1] + "/package.json").name' "$dir")
+            encoded="${name//\//%2f}"
+            status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$encoded/$version")
+            case "$status" in
+              200) echo "$name@$version is already published" ;;
+              404) (cd "$dir" && npm publish --access public --provenance --tag "$tag") ;;
+              *) echo "npm registry returned HTTP $status for $name@$version" >&2; exit 1 ;;
+            esac
+          done
 
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
-          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/release/* --generate-notes $prerelease
+          case "$RELEASE_TAG" in *-*) prerelease="--prerelease" ;; esac
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" dist/release/* --verify-tag --generate-notes $prerelease
