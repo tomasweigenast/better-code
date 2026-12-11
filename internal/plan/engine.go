@@ -318,7 +318,8 @@ func (e *Engine) schedule(s *State) {
 		r := &stageRun{plan: s, stage: id, cancel: cancel, booted: make(chan struct{}), boot: &sync.Once{}, decide: make(chan decision, 1)}
 		e.runs[key(s.ID, id)] = r
 		runs = append(runs, r)
-		go e.runStage(ctx, r)
+		st, _ := s.Plan.Stage(id)
+		go e.runStage(ctx, r, st)
 	}
 	complete := s.Complete() && !s.MergeSent
 	idle := len(ready) == 0 && s.Started && s.Idle() && !s.Complete()
@@ -345,10 +346,9 @@ func (e *Engine) schedule(s *State) {
 	}
 }
 
-func (e *Engine) runStage(ctx context.Context, r *stageRun) {
+func (e *Engine) runStage(ctx context.Context, r *stageRun, st Stage) {
 	defer r.cancel()
 	s := r.plan
-	st, _ := s.Plan.Stage(r.stage)
 	err := e.execStage(ctx, r, st)
 	if ctx.Err() != nil && err != nil {
 		err = errCancelled
@@ -1352,14 +1352,15 @@ func (e *Engine) Retry(planID, stage string) error {
 // StageEdit changes a stage's options before it runs. Nil fields are kept;
 // an empty string clears the option (the plan default applies again).
 type StageEdit struct {
-	Executor       *string   `json:"executor,omitempty"`
-	Backend        *string   `json:"backend,omitempty"`
-	Model          *string   `json:"model,omitempty"`
-	Effort         *string   `json:"effort,omitempty"`
-	PermissionMode *string   `json:"permission_mode,omitempty"`
-	OnDone         *string   `json:"on_done,omitempty"`
-	Checks         *[]string `json:"checks,omitempty"`
-	MaxRounds      *int      `json:"max_rounds,omitempty"`
+	CheckAgents    map[string]CheckAgentEdit `json:"check_agents,omitempty"`
+	Executor       *string                   `json:"executor,omitempty"`
+	Backend        *string                   `json:"backend,omitempty"`
+	Model          *string                   `json:"model,omitempty"`
+	Effort         *string                   `json:"effort,omitempty"`
+	PermissionMode *string                   `json:"permission_mode,omitempty"`
+	OnDone         *string                   `json:"on_done,omitempty"`
+	Checks         *[]string                 `json:"checks,omitempty"`
+	MaxRounds      *int                      `json:"max_rounds,omitempty"`
 	// Compact sets when the stage's session is compacted while its steps run;
 	// a threshold of -1 clears it (the project's setting applies again).
 	Compact *workflow.Compact `json:"compact,omitempty"`
@@ -1437,7 +1438,7 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	b, _ := json.Marshal(s.Plan)
 	var p Plan
 	_ = json.Unmarshal(b, &p)
-	project, handedOff := s.Project, s.MergeSent
+	project, handedOff, original := s.Project, s.MergeSent, s.Plan
 	e.mu.Unlock()
 	found := stage == ""
 	if found {
@@ -1485,28 +1486,47 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	if !found {
 		return fmt.Errorf("no stage %q in %s", stage, planID)
 	}
-	if err := p.Validate(); err != nil {
-		return err
-	}
-	if check != nil {
-		if err := check(project, &p); err != nil {
+	e.mu.Lock()
+	err := func() error {
+		if e.plans[planID] != s || s.Plan != original {
+			return fmt.Errorf("plan %s changed meanwhile", planID)
+		}
+		if stage != "" && s.Stages[stage].Status != Pending {
+			return fmt.Errorf("stage %s started meanwhile", stage)
+		}
+		if stage == "" && (s.Complete() || handedOff != s.MergeSent) {
+			return fmt.Errorf("plan %s advanced meanwhile", planID)
+		}
+		if len(ed.CheckAgents) > 0 {
+			if stage != "" {
+				return fmt.Errorf("check_agents is a plan setting")
+			}
+			if err := applyCheckEdits(&p, s, ed.CheckAgents); err != nil {
+				return err
+			}
+		}
+		if err := p.Validate(); err != nil {
 			return err
 		}
-	}
-	e.mu.Lock()
-	if stage != "" && s.Stages[stage].Status != Pending {
-		e.mu.Unlock()
-		return fmt.Errorf("stage %s started meanwhile", stage)
-	}
-	s.Plan = &p
-	err := s.Save()
-	waiting := s.Started && len(s.Ready()) > 0
+		if check != nil {
+			if err := check(project, &p); err != nil {
+				return err
+			}
+		}
+		s.Plan = &p
+		if err := s.Save(); err != nil {
+			s.Plan = original
+			return err
+		}
+		if b, err := yaml.Marshal(&p); err == nil {
+			_ = os.WriteFile(filepath.Join(filepath.Dir(s.path), "plan.yml"), b, 0o600)
+		}
+		return nil
+	}()
+	waiting := err == nil && s.Started && len(s.Ready()) > 0
 	e.mu.Unlock()
 	if err != nil {
 		return err
-	}
-	if b, err := yaml.Marshal(&p); err == nil {
-		_ = os.WriteFile(filepath.Join(filepath.Dir(s.path), "plan.yml"), b, 0o600)
 	}
 	e.event(s, stage, "")
 	if waiting {

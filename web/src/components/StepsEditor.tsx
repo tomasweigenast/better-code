@@ -15,7 +15,7 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
   const backends = useBackends({ plan: plan.id });
   const editable = from.status === "pending" && !plan.complete;
   const initial = () => ({
-    steps: (from.steps ?? []).map((g) => g.map((s) => ({ ...s }))) as Groups,
+    steps: (from.step_settings ?? from.steps ?? []).map((g) => g.map((s) => ({ ...s }))) as Groups,
     on_done: from.on_done || "auto",
     max_rounds: from.max_rounds ?? 2,
     compact: (from.compact ?? null) as Compact | null,
@@ -25,6 +25,7 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setEd(initial()), [key]);
   const dirty = JSON.stringify(ed) !== key;
+  const stepsChanged = JSON.stringify(ed.steps) !== JSON.stringify(initial().steps);
   const after = next.length ? next.map((s) => s.title || s.id).join(", ") : "the end of the plan";
 
   return (
@@ -61,7 +62,7 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
         <div className="set-actions">
           <button className="btn primary" disabled={!dirty}
             onClick={() => act(() => api.editStage(plan.id, from.id,
-              { ...ed, compact: ed.compact ?? { after_steps: false, threshold: -1 } }))}>Save steps</button>
+              { ...ed, steps: stepsChanged ? ed.steps : undefined, compact: ed.compact ?? { after_steps: false, threshold: -1 } }))}>Save steps</button>
           {dirty && <button className="btn" onClick={() => setEd(initial())}>Undo</button>}
         </div>
       ) : (

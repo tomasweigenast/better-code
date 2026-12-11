@@ -97,9 +97,10 @@ type StageView struct {
 	PermissionMode string   `json:"permission_mode,omitempty"`
 	Checks         []string `json:"checks"`
 	// Steps run after each turn: groups in series, steps of a group in parallel.
-	Steps     []workflow.Group `json:"steps"`
-	OnDone    string           `json:"on_done,omitempty"`
-	MaxRounds int              `json:"max_rounds"`
+	Steps        []workflow.Group `json:"steps"`
+	StepSettings []workflow.Group `json:"step_settings"`
+	OnDone       string           `json:"on_done,omitempty"`
+	MaxRounds    int              `json:"max_rounds"`
 	// Compact is the stage's (or plan default's) compact setting; nil = project's.
 	Compact *workflow.Compact `json:"compact,omitempty"`
 	// Live is the stage session's live state.
@@ -109,10 +110,17 @@ type StageView struct {
 }
 
 // PlanView is a plan and its stages.
+type CheckCounts struct {
+	Inherited int `json:"inherited"`
+	Explicit  int `json:"explicit"`
+}
+
 type PlanView struct {
-	ID          string `json:"id"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
+	CheckAgents   map[string]workflow.AgentSpec `json:"check_agents,omitempty"`
+	PendingChecks map[string]CheckCounts        `json:"pending_checks"`
+	ID            string                        `json:"id"`
+	Title         string                        `json:"title,omitempty"`
+	Description   string                        `json:"description,omitempty"`
 	// OnDone is the plan default (ask: confirm before moving on from every stage).
 	OnDone   string      `json:"on_done,omitempty"`
 	Created  time.Time   `json:"created"`
@@ -217,7 +225,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 	for i := range plans {
 		s := &plans[i]
 		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, OnDone: s.Plan.Defaults.OnDone, Created: s.Created, Started: s.Started, Complete: s.Complete(),
-			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}, MaxParallel: s.Plan.Parallel(), Defaults: s.Plan.Defaults,
+			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}, MaxParallel: s.Plan.Parallel(), Defaults: s.Plan.Defaults, CheckAgents: s.Plan.CheckAgents, PendingChecks: map[string]CheckCounts{},
 			FinishCfg: s.Plan.FinishSteps(), Finish: s.Final, Handoff: s.Handoff, MergeBranch: s.Plan.Merge.Branch, PRBase: s.Plan.Merge.PRBase}
 		if pv.FinishCfg == nil {
 			pv.FinishCfg = []string{}
@@ -233,6 +241,23 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			if ss == nil {
 				continue
 			}
+			stepSettings := s.Plan.StepGroups(raw)
+			if ss.Status == plan.Pending {
+				for _, group := range stepSettings {
+					for _, step := range group {
+						if step.Role == workflow.StepCustom {
+							continue
+						}
+						count := pv.PendingChecks[step.Role]
+						if step.AgentSpec == (workflow.AgentSpec{}) {
+							count.Inherited++
+						} else {
+							count.Explicit++
+						}
+						pv.PendingChecks[step.Role] = count
+					}
+				}
+			}
 			kind := st.Kind
 			if kind == "" {
 				kind = plan.KindTask
@@ -240,7 +265,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			pv.Stages = append(pv.Stages, StageView{ID: st.ID, Title: st.Title, Kind: kind, Executor: st.Executor,
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
-				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps),
+				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps), StepSettings: stepSettings,
 				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Compact: st.Compact, Live: liveOf(ss.Session), Commits: ss.Commits})
 			if l := liveOf(ss.Session); l != nil {
 				pv.Cost += l.Cost

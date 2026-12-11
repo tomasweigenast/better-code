@@ -94,7 +94,12 @@ export interface Step {
   effort?: string;
 }
 
+export type CheckRole = "review" | "tests";
+export type CheckAgent = { backend?: string; model?: string; effort?: string };
+export type CheckAgentEdit = CheckAgent & { all?: boolean };
+
 export interface StageEdit {
+  check_agents?: Partial<Record<CheckRole, CheckAgentEdit>>;
   steps?: Step[][];
   executor?: string;
   backend?: string;
@@ -119,6 +124,7 @@ export interface StageEdit {
 export interface Compact { after_steps: boolean; threshold: number }
 
 export interface StageView {
+  step_settings?: Step[][];
   id: string;
   steps?: Step[][];
   title?: string;
@@ -175,6 +181,8 @@ export interface PlanView {
   cost?: number;
   max_parallel: number;
   defaults?: PlanDefaults;
+  check_agents?: Partial<Record<CheckRole, CheckAgent>>;
+  pending_checks: Partial<Record<CheckRole, { inherited: number; explicit: number }>>;
   // configured finish steps (commit, merge, tests, push, pr, clean)
   finish_cfg: string[];
   // their progress once the stages are done (handoff first)

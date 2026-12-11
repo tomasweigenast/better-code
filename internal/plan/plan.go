@@ -389,6 +389,22 @@ func (p *Plan) Validate() error {
 	return p.validateFinish()
 }
 
+// StepGroups returns the stage pipeline before agent defaults are applied.
+func (p *Plan) StepGroups(s Stage) []workflow.Group {
+	switch {
+	case s.Steps != nil:
+		return workflow.Normalize(*s.Steps)
+	case s.Checks != nil:
+		return workflow.GroupsFrom(*s.Checks, nil)
+	case p.Defaults.Steps != nil:
+		return workflow.Normalize(*p.Defaults.Steps)
+	case p.Defaults.Checks != nil:
+		return workflow.GroupsFrom(*p.Defaults.Checks, nil)
+	default:
+		return workflow.GroupsFrom([]string{workflow.StepReview, workflow.StepTests}, nil)
+	}
+}
+
 // Resolve returns s with the plan defaults applied.
 func (p *Plan) Resolve(s Stage) Stage {
 	d := p.Defaults
@@ -420,20 +436,7 @@ func (p *Plan) Resolve(s Stage) Stage {
 	// Stages run unattended: auto lets Claude's classifier approve safe tool
 	// calls instead of blocking on a permission prompt nobody sees.
 	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, DefaultPermissionMode)
-	var groups []workflow.Group
-	switch {
-	case s.Steps != nil:
-		groups = *s.Steps
-	case s.Checks != nil:
-		groups = workflow.GroupsFrom(*s.Checks, nil)
-	case d.Steps != nil:
-		groups = *d.Steps
-	case d.Checks != nil:
-		groups = workflow.GroupsFrom(*d.Checks, nil)
-	default:
-		groups = workflow.GroupsFrom([]string{"review", "tests"}, nil)
-	}
-	groups = workflow.Normalize(groups)
+	groups := p.StepGroups(s)
 	checks := []string{}
 	for gi, g := range groups {
 		g = append(workflow.Group(nil), g...)

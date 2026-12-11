@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { AgentPicker, useBackends } from "./AgentPicker";
+import { AgentPicker, useBackends, type AgentValue } from "./AgentPicker";
 import { CompactPicker } from "./CompactPicker";
 import { PipelineEditor, type Groups } from "./PipelineEditor";
-import type { Compact, PlanView, StageEdit, StageView } from "../types";
+import type { CheckAgentEdit, CheckRole, Compact, PlanView, StageEdit, StageView } from "../types";
 
 // widest returns how many stages share a dependency level at most: a rough
 // count of the stages that could run at the same time.
@@ -31,6 +31,9 @@ type Form = {
   permission_mode: string; steps: Groups; max_rounds: number; compact: Compact | null;
   finish: string[]; merge_branch: string; pr_base: string;
 };
+
+const CHECK_ROLES = ["review", "tests"] as const;
+const AGENT_FIELDS = ["backend", "model", "effort"] as const;
 
 const FINISH = ["commit", "merge", "tests", "push", "pr", "clean"] as const;
 const FINISH_HELP: Record<string, string> = {
@@ -76,10 +79,31 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
   const key = JSON.stringify(initial());
   const [ed, setEd] = useState<Form>(initial);
   const [stepsTouched, setStepsTouched] = useState(false);
+  const [checkEdits, setCheckEdits] = useState<Partial<Record<CheckRole, CheckAgentEdit>>>({});
+  const checkKey = JSON.stringify(plan.check_agents ?? {});
+  useEffect(() => setCheckEdits({}), [checkKey]);
+  const agentValue = (role: CheckRole): AgentValue => {
+    const agent = { ...plan.check_agents?.[role], ...checkEdits[role] };
+    return { backend: agent.backend ?? "", model: agent.model ?? "", effort: agent.effort ?? "" };
+  };
+  const updateCheck = (role: CheckRole, patch: CheckAgentEdit) =>
+    setCheckEdits((prev) => ({ ...prev, [role]: { ...prev[role], ...patch } }));
+  const checkChanges: NonNullable<StageEdit["check_agents"]> = {};
+  for (const role of CHECK_ROLES) {
+    const edit = checkEdits[role];
+    if (!edit) continue;
+    const patch: CheckAgentEdit = {};
+    for (const field of AGENT_FIELDS) {
+      if (edit[field] !== undefined && (edit.all || edit[field] !== (plan.check_agents?.[role]?.[field] ?? ""))) {
+        patch[field] = edit[field];
+      }
+    }
+    if (Object.keys(patch).length) checkChanges[role] = { ...patch, all: edit.all };
+  }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setEd(initial()); setStepsTouched(false); }, [key]);
   const base = initial();
-  const dirty = JSON.stringify(ed) !== key;
+  const dirty = JSON.stringify(ed) !== key || Object.keys(checkChanges).length > 0;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setEd({ ...ed, [k]: v });
   const width = widest(plan.stages);
   const editable = !plan.complete;
@@ -87,11 +111,16 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
   // Only the fields that changed are sent, so untouched defaults stay unset.
   const save = () => {
     const out: StageEdit = {};
+    if (Object.keys(checkChanges).length) out.check_agents = checkChanges;
     (Object.keys(ed) as (keyof Form)[]).forEach((k) => {
       if (JSON.stringify(ed[k]) !== JSON.stringify(base[k])) (out as Record<string, unknown>)[k] = ed[k];
     });
     if ("compact" in out && !out.compact) out.compact = { after_steps: false, threshold: -1 };
-    return act(() => api.editDefaults(plan.id, out));
+    return act(async () => {
+      const reply = await api.editDefaults(plan.id, out);
+      setCheckEdits({});
+      return reply;
+    });
   };
 
   return (
@@ -143,6 +172,41 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
           )}
         </div>
 
+        <h5 className="settings-sub">Check agents</h5>
+        {CHECK_ROLES.map((role) => {
+          const label = role === "review" ? "Review" : "Tests";
+          const count = plan.pending_checks?.[role] ?? { inherited: 0, explicit: 0 };
+          const value = agentValue(role);
+          const edit = checkEdits[role];
+          return (
+            <section key={role} aria-label={label}>
+              <strong>{label}</strong>
+              <p className="muted small">{count.inherited} pending steps inherit this agent · {count.explicit} have their own settings</p>
+              <div className="stage-opts">
+                <AgentPicker backends={backends} value={value} onChange={(patch) => updateCheck(role, patch)} />
+              </div>
+              {count.explicit > 0 && (
+                <label className="toggle">
+                  <input type="checkbox" checked={!!edit?.all}
+                    onChange={(e) => updateCheck(role, { all: e.target.checked })} />
+                  Apply to all pending {label} steps
+                </label>
+              )}
+              {edit?.all && (
+                <div className="stage-opts" aria-label={`${label} fields to apply`}>
+                  {AGENT_FIELDS.map((field) => (
+                    <label key={field} className="toggle">
+                      <input type="checkbox" checked={edit[field] !== undefined}
+                        onChange={(e) => updateCheck(role, { [field]: e.target.checked ? value[field] : undefined })} />
+                      Apply {field}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })}
+
         <h5 className="settings-sub">Steps after each stage</h5>
         {!stepsSet && !stepsTouched && (
           <p className="muted small">Not set: stages use their own steps, or the project's.</p>
@@ -181,7 +245,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
       {editable ? (
         <div className="set-actions">
           <button className="btn primary" disabled={!dirty} onClick={save}>Save settings</button>
-          {dirty && <button className="btn" onClick={() => { setEd(initial()); setStepsTouched(false); }}>Undo</button>}
+          {dirty && <button className="btn" onClick={() => { setEd(initial()); setStepsTouched(false); setCheckEdits({}); }}>Undo</button>}
           {onStart && <button className="btn primary" disabled={dirty} onClick={onStart}
             title={dirty ? "Save or undo your changes first" : "Start the plan"}>Start plan</button>}
         </div>
