@@ -97,7 +97,7 @@ export function PipelineEditor({ groups, onChange, backends, empty, defaultLabel
                 <textarea rows={5} value={editing.prompt ?? ""} placeholder="What should this agent check or do once the turn ends?"
                   onChange={(e) => update(editing.name, { prompt: e.target.value })} />
               </label>
-              <label className="toggle">
+              <label className="toggle wide">
                 <input type="checkbox" checked={!!editing.edits} onChange={() => update(editing.name, { edits: !editing.edits })} />
                 Can edit files
               </label>
