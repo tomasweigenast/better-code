@@ -1,45 +1,13 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"strings"
-	"sync"
 
 	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
-// commandCodeStream renders selected Command Code NDJSON events as they arrive.
-// The final answer is still extracted according to the backend's response spec.
-type commandCodeStream struct {
-	out         io.Writer
-	mu          sync.Mutex // stdout and stderr share the transcript
-	pending     []byte
-	lastMessage string
-}
-
-func (s *commandCodeStream) Write(p []byte) (int, error) {
-	size := len(p)
-	for len(p) > 0 {
-		end := bytes.IndexByte(p, '\n')
-		if end < 0 {
-			s.pending = append(s.pending, p...)
-			break
-		}
-		if len(s.pending) == 0 {
-			s.render(p[:end])
-		} else {
-			s.pending = append(s.pending, p[:end]...)
-			s.render(s.pending)
-			s.pending = s.pending[:0]
-		}
-		p = p[end+1:]
-	}
-	return size, nil
-}
-
-func (s *commandCodeStream) render(line []byte) {
+func renderCommandCode(s *backendStream, line []byte) {
 	var frame struct {
 		Type  string `json:"type"`
 		Event struct {
@@ -82,15 +50,5 @@ func (s *commandCodeStream) render(line []byte) {
 	default:
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tlog.Emit(s.out, entry)
-}
-
-type commandCodeStderr struct{ stream *commandCodeStream }
-
-func (w commandCodeStderr) Write(p []byte) (int, error) {
-	w.stream.mu.Lock()
-	defer w.stream.mu.Unlock()
-	return w.stream.out.Write(p)
+	s.emit(entry)
 }

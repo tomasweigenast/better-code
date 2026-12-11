@@ -266,3 +266,42 @@ printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
 		t.Fatalf("unexpected transcript: %q", log)
 	}
 }
+
+func TestCodexTranscriptKeepsDiagnosticsSeparate(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "codex")
+	err := os.WriteFile(bin, []byte(`#!/bin/sh
+echo 'MCP server unavailable' >&2
+printf '%s\n' '{"type":"thread.started"}' '{"type":"turn.started"}'
+printf '%s\n' '{"type":"item.started","item":{"id":"1","type":"command_execution","command":"git status"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"1","type":"command_execution","exit_code":0,"aggregated_output":"clean"}}'
+printf '%s\n' '{"type":"item.completed","item":{"id":"2","type":"agent_message","text":"Finished"}}'
+if [ "$1" = fail ]; then
+	printf '%s\n' '{"type":"turn.failed","error":{"message":"Model request failed"}}'
+	exit 1
+fi
+printf '%s\n' '{"type":"turn.completed"}'
+`), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := Presets["codex"]
+	spec.Command = bin
+	var out bytes.Buffer
+	answer, err := (Exec{ID: "codex", Spec: spec}).Run(context.Background(), Request{Out: &out})
+	if err != nil || answer != "Finished" {
+		t.Fatalf("answer %q: %v", answer, err)
+	}
+	log := out.String()
+	if !strings.Contains(log, "Waiting for Codex") || !strings.Contains(log, "git status") ||
+		strings.Count(log, "Finished") != 1 || strings.Contains(log, "MCP server unavailable") {
+		t.Fatalf("unexpected transcript: %q", log)
+	}
+
+	spec.Args = []string{"fail"}
+	out.Reset()
+	answer, err = (Exec{ID: "codex", Spec: spec}).Run(context.Background(), Request{Out: &out})
+	if err == nil || answer != "Finished" || !strings.Contains(err.Error(), "Model request failed") ||
+		!strings.Contains(err.Error(), "MCP server unavailable") || strings.Contains(out.String(), "MCP server unavailable") {
+		t.Fatalf("answer %q, error %v, transcript %q", answer, err, out.String())
+	}
+}

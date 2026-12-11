@@ -226,18 +226,29 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	if e.Spec.Input != "argument" {
 		cmd.Stdin = strings.NewReader(Prompt(r))
 	}
-	// Structured stdout (json/jsonl) is raw protocol noise: show only the
-	// parsed answer, not the lines. Text output streams as it comes.
+	// Structured backends can render progress while the final answer still
+	// comes from the configured response selector.
 	structured := e.Spec.Response.Format == "json" || e.Spec.Response.Format == "jsonl"
-	var progress *commandCodeStream
-	if e.Spec.Response.Format == "jsonl" && filepath.Base(e.Spec.Command) == "cmd" && r.Out != nil {
-		progress = &commandCodeStream{out: r.Out}
+	var progress *backendStream
+	if e.Spec.Response.Format == "jsonl" {
+		switch filepath.Base(e.Spec.Command) {
+		case "cmd":
+			progress = &backendStream{out: r.Out, render: renderCommandCode}
+		case "codex":
+			progress = &backendStream{out: r.Out, render: renderCodex, quietStderr: true}
+		}
 	}
-	out, err := runCmd(cmd, r.Out, structured, progress)
-	if progress != nil && len(progress.pending) > 0 {
-		progress.render(progress.pending)
+	out, stderr, err := runCmd(cmd, r.Out, structured, progress)
+	if progress != nil {
+		progress.flush()
+		if progress.failure != "" {
+			err = errors.Join(err, errors.New(progress.failure))
+		}
 	}
 	if err != nil {
+		if stderr != "" {
+			err = fmt.Errorf("%w: %s", err, stderr)
+		}
 		if progress != nil {
 			return progress.lastMessage, fmt.Errorf("%s: %w", e.ID, err)
 		}
@@ -245,6 +256,12 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	}
 	ans, perr := ParseResponse(e.Spec.Response, []byte(out))
 	if perr != nil {
+		if progress != nil && progress.quietStderr {
+			if stderr != "" {
+				perr = fmt.Errorf("%w: %s", perr, stderr)
+			}
+			return progress.lastMessage, fmt.Errorf("%s: %w", e.ID, perr)
+		}
 		return strings.TrimSpace(out), fmt.Errorf("%s: %w", e.ID, perr)
 	}
 	if structured && (progress == nil || progress.lastMessage != ans) {
@@ -253,26 +270,25 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	return ans, nil
 }
 
-// runCmd runs cmd, teeing stdout to tee (if set and not quiet) and stderr to
-// tee. Errors carry stderr.
-func runCmd(cmd *exec.Cmd, tee io.Writer, quietStdout bool, progress *commandCodeStream) (string, error) {
+// runCmd captures stdout and stderr and forwards output for live rendering.
+func runCmd(cmd *exec.Cmd, tee io.Writer, quietStdout bool, progress *backendStream) (stdout, stderr string, err error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	if tee != nil && !quietStdout {
 		cmd.Stdout = io.MultiWriter(&out, tee)
 	}
 	cmd.Stderr = &errb
-	if tee != nil {
+	if tee != nil && progress == nil {
 		cmd.Stderr = io.MultiWriter(&errb, tee)
 	}
 	if progress != nil {
 		cmd.Stdout = io.MultiWriter(&out, progress)
-		cmd.Stderr = io.MultiWriter(&errb, commandCodeStderr{stream: progress})
+		if tee != nil && !progress.quietStderr {
+			cmd.Stderr = io.MultiWriter(&errb, backendStderr{stream: progress})
+		}
 	}
-	if err := cmd.Run(); err != nil {
-		return out.String(), fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
-	}
-	return out.String(), nil
+	err = cmd.Run()
+	return out.String(), strings.TrimSpace(errb.String()), err
 }
 
 // ParseResponse extracts the answer from raw stdout.
