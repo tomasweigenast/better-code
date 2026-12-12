@@ -233,7 +233,7 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	if e.Spec.Response.Format == "jsonl" {
 		switch filepath.Base(e.Spec.Command) {
 		case "cmd":
-			progress = &backendStream{out: r.Out, render: renderCommandCode}
+			progress = &backendStream{out: r.Out, render: (&commandCodeTranscript{}).render}
 		case "codex":
 			progress = &backendStream{out: r.Out, render: renderCodex, quietStderr: true}
 		}

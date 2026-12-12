@@ -143,7 +143,7 @@ function Step({ step }: { step?: string }) {
 function CmdRow({ c, current, running }: { c: Cmd; current: boolean; running: boolean }) {
   const [open, setOpen] = useState(false);
   const full = c.e.input || c.e.text || c.e.tool || "";
-  const label = c.e.tool && c.e.tool !== "Bash" ? `${c.e.tool}: ${full}` : full;
+  const label = c.e.tool && c.e.tool !== "Bash" && c.e.tool !== full ? `${c.e.tool}: ${full}` : full;
   const out = c.result?.output ?? "";
   const preview = firstLines(out, 2);
   return (

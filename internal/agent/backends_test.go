@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tomasweigenast/better-code/internal/tlog"
 	"gopkg.in/yaml.v3"
 )
 
@@ -246,7 +247,15 @@ func TestCommandCodeTranscript(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "cmd")
 	err := os.WriteFile(bin, []byte(`#!/bin/sh
 printf '%s\n' '{"type":"event","event":{"type":"model_request_start","model":"deepseek/test"}}'
-printf '%s\n' '{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Reading test.go"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_queued","toolCallId":"a","toolName":"read_file","input":{"path":"test.go"}}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_queued","toolCallId":"b","toolName":"grep","input":{"pattern":"test"}}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_running","toolCallId":"b","toolName":"grep","description":"grep"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_running","toolCallId":"a","toolName":"read_file","description":"read_file"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_errored","toolCallId":"b","error":"Invalid search"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_completed","toolCallId":"a","result":[{"type":"text","text":"package test"}]}}'
+printf '%s\n' '{"type":"event","event":{"type":"model_request_start","model":"deepseek/test"}}'
+printf '%s\n' '{"type":"event","event":{"type":"model_request_start","model":"fallback/test"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Reading other.go"}}'
 printf '%s\n' '{"type":"event","event":{"type":"message_end","content":[{"type":"text","text":"Final answer"}]}}'
 printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
 `), 0o700)
@@ -255,15 +264,23 @@ printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
 	}
 	spec := Presets["cmd"]
 	spec.Command = bin
-	var out bytes.Buffer
+	var out sink
 	answer, err := (Exec{ID: "cmd", Spec: spec}).Run(context.Background(), Request{Out: &out})
 	if err != nil || answer != "Final answer" {
 		t.Fatalf("answer %q: %v", answer, err)
 	}
-	log := out.String()
-	if !strings.Contains(log, "Waiting for deepseek/test") || !strings.Contains(log, "Reading test.go") ||
-		strings.Count(log, "Final answer") != 1 || strings.Contains(log, "message_end") {
-		t.Fatalf("unexpected transcript: %q", log)
+	want := []tlog.Entry{
+		{Kind: tlog.KindPhase, Text: "Model: deepseek/test"},
+		{Kind: tlog.KindTool, ID: "b", Tool: "grep", Text: `grep: {"pattern":"test"}`, Input: `{"pattern":"test"}`},
+		{Kind: tlog.KindTool, ID: "a", Tool: "read_file", Text: `read_file: {"path":"test.go"}`, Input: `{"path":"test.go"}`},
+		{Kind: tlog.KindResult, ID: "b", Error: true, Output: "Invalid search"},
+		{Kind: tlog.KindResult, ID: "a", Output: "package test"},
+		{Kind: tlog.KindPhase, Text: "Model: fallback/test"},
+		{Kind: tlog.KindTool, Tool: "read_file", Text: "Reading other.go"},
+		{Kind: tlog.KindAgent, Text: "Final answer"},
+	}
+	if !reflect.DeepEqual(out.got, want) {
+		t.Fatalf("unexpected transcript: %+v", out.got)
 	}
 }
 
