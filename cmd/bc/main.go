@@ -56,7 +56,8 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc dashboard [--no-open]        open the local web dashboard (starts the daemon if needed)
   bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
   bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
-  bc plan validate|submit|ls|status|logs|approve|reject|retry|cancel|clean|step ...  multi-stage plans (bc plan for help)
+  bc plan validate|submit|ls|status|logs|approve|reject|retry|cancel|switch|clean|step ...  multi-stage plans (bc plan for help)
+  bc agents ls | stop <id> | switch <id> --backend b   running checks/headless agents: stop one or hand its work to another
   bc suggested [dir|--global] [--dry-run] [--uninstall]   install recommended token-saving skills + hooks
   bc install-skills [dir|--global]  install the bc-* skills for Claude
   bc install-hooks [dir]          add bc hooks to <dir>/.claude/settings.local.json
@@ -115,6 +116,8 @@ func main() {
 		err = streamEvents()
 	case "delegate":
 		err = delegate(os.Args[2:])
+	case "agents":
+		err = agentsCmd(os.Args[2:])
 	case "backends":
 		err = backendsCmd(os.Args[2:])
 	case "config":

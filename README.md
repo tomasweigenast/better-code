@@ -119,10 +119,28 @@ backends:
     model: opencode-go/deepseek-v4-pro            # when the caller sets none (claude aliases are not passed)
     models: {opus: anthropic/claude-opus-5-5}     # optional alias mapping
     timeout: 30m
+    idle_timeout: 20m                             # stop it as hung after this long without output (default: agent_idle_minutes)
     env: {inherit: [PATH, HOME], values: {}}      # default: inherit everything
     response: {format: text}                      # json/jsonl + pointer (+ match, take: last|concat)
     fallback: [claude]                            # tried in order when it fails
 ```
+
+**Stalled agents.** bc watches every headless agent: one that writes nothing for
+`agent_idle_minutes` (global config, default 15; `idle_timeout` per backend; backends that only
+answer at the end, like `response.format: json`, are not timed out) or that prints a usage/rate
+limit and goes quiet is stopped. What happens next is `on_agent_stall` in
+`~/.better-code/config.yml` (also `bc setup` and the dashboard's settings):
+
+- `ask` (default): the run waits. The dashboard marks it "stalled", Telegram gets an alert with
+  buttons, and `bc agents switch <id> --backend b [--model m]` (or **Switch agent** in the
+  dashboard, or `/agent <id> switch <backend>`) picks who takes over. `bc agents stop <id>` gives up.
+- `fallback`: the backend's `fallback` chain takes over on its own.
+- `fail`: the run fails, as any other error.
+
+The agent that takes over gets the handoff (prompt `agent.handoff`): the original brief, why the
+previous agent stopped, its last messages and tool calls, and the worktree's `git status`/diff.
+You can also switch a running agent at any time: `bc agents ls` lists them. For an interactive
+stage session that looks stuck or hits an API limit, bc posts a notice with the command to switch it.
 
 For a backend whose `args` use `{effort}`, set `efforts` to the values its CLI accepts and optionally set `default_effort` to one of them. A stage, check or `bc delegate --effort` can override that default. If the backend has no default, bc uses the role's effort when supported and otherwise leaves the CLI argument unset. Legacy backends without an effort list keep their previous behavior.
 
@@ -186,7 +204,9 @@ bc plan ls | status <plan>
 bc plan logs <plan> <stage> [-f]            # live output of a stage
 bc plan approve|reject <plan> <stage> [feedback]
 bc plan answer <plan> <stage> <text>        # answer a stage's pending question (same as bc answer <id>)
-bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
+bc plan retry <plan> <stage> | cancel <plan> [stage] | clean <plan>
+bc plan switch <plan> <stage> [--backend b] [--model m] [--effort e] [--executor session|headless]
+                                            # another agent continues the stage's work (stopped stages are retried with it)
 ```
 
 - Each stage runs in its own worktree (`~/.better-code/projects/.../worktrees/<plan>/<stage>`)
@@ -200,7 +220,8 @@ bc plan retry <plan> <stage> | cancel <plan> | clean <plan>
 - Plans have a `title` and a short `description`. In the dashboard the running plan is on top as a
   big board (stage elapsed time and activity); clicking a stage shows its prompt (checkpoints: what
   their checks are asked, including the prompts of the stages they integrate), lets you change a
-  stage that has not started (executor, backend, model, effort, permissions), and opens its worktree in your editor (`editor` in `~/.better-code/config.yml`,
+  stage that is not running nor done (executor, backend, model, effort, permissions; "Save and
+  retry" for a failed/cancelled one), switches or cancels a running stage, and opens its worktree in your editor (`editor` in `~/.better-code/config.yml`,
   default VS Code). "Confirm each stage" sets the plan default `on_done: ask`. Finished plans can be
   deleted (`bc plan rm <plan>`; their branches stay).
 - Headless `claude -p` agents stream their progress (text and one line per tool call) to the stage

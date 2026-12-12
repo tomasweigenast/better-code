@@ -59,6 +59,9 @@ export const api = {
   resize: (id: string, rows: number, cols: number) => post(`/api/sessions/${id}/resize`, { rows, cols }),
   kill: (id: string) => post(`/api/sessions/${id}/kill`),
   stopDelegation: (id: string) => post(`/api/delegations/${encodeURIComponent(id)}/stop`),
+  switchDelegation: (id: string, to: { backend: string; model: string; effort: string }) =>
+    post(`/api/delegations/${encodeURIComponent(id)}/switch`, to),
+  switchStage: (plan: string, stage: string, ed: StageEdit) => post(`/api/plans/${plan}/stages/${encodeURIComponent(stage)}/switch`, ed),
   workflow: (id: string, action: string, text = "") => post(`/api/sessions/${id}/workflow`, { action, text }),
   plan: (id: string, action: string, stage = "", text = "") => post(`/api/plans/${id}/${action}`, { stage, text }),
   answer: (id: string, reply: Reply) => post(`/api/questions/${id}/answer`, reply),

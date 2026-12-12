@@ -48,14 +48,17 @@ type Agent struct {
 	Backend  string             `json:"backend,omitempty"`
 	Model    string             `json:"model,omitempty"`
 	// Delegations only (kind "delegate").
-	Parent    string    `json:"parent,omitempty"` // session that launched it
-	Role      string    `json:"role,omitempty"`
-	Stoppable bool      `json:"stoppable,omitempty"`
-	Effort    string    `json:"effort,omitempty"`
-	Brief     string    `json:"brief,omitempty"`
-	Answer    string    `json:"answer,omitempty"`
-	Error     string    `json:"error,omitempty"`
-	Ended     time.Time `json:"ended,omitzero"`
+	Parent    string `json:"parent,omitempty"` // session that launched it
+	Role      string `json:"role,omitempty"`
+	Stoppable bool   `json:"stoppable,omitempty"`
+	// Waiting: the agent stalled and waits for the user to pick another one.
+	Waiting  string    `json:"waiting,omitempty"`
+	Switches []string  `json:"switches,omitempty"`
+	Effort   string    `json:"effort,omitempty"`
+	Brief    string    `json:"brief,omitempty"`
+	Answer   string    `json:"answer,omitempty"`
+	Error    string    `json:"error,omitempty"`
+	Ended    time.Time `json:"ended,omitzero"`
 	// Workflow steps: group, fix round and verdict (ok|fix|fail).
 	Group   int    `json:"group,omitempty"`
 	Round   int    `json:"round,omitempty"`
@@ -315,7 +318,8 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		}
 		a := Agent{ID: d.ID, Kind: KindDelegate, Dir: d.Dir, Started: d.Started, Running: d.Running, Output: d.Output,
 			Backend: d.Backend, Model: d.Model, Parent: d.Parent, Role: d.Role, Effort: d.Effort, Brief: d.Brief,
-			Answer: d.Answer, Error: d.Error, Ended: d.Ended, Group: d.Group, Round: d.Round, Verdict: d.Verdict, Stoppable: d.Stoppable && d.Running}
+			Answer: d.Answer, Error: d.Error, Ended: d.Ended, Group: d.Group, Round: d.Round, Verdict: d.Verdict, Stoppable: d.Stoppable && d.Running,
+			Waiting: d.Waiting, Switches: d.Switches}
 		if !d.Running && !d.OK {
 			a.Exit = 1
 		}

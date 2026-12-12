@@ -1,4 +1,6 @@
 import { QuestionBox } from "./QuestionBox";
+import { SwitchAgent } from "./SwitchAgent";
+import { useBackends } from "./AgentPicker";
 import { Transcript } from "./Transcript";
 import { LiveInfo, PermissionBanner } from "./LivePanel";
 import { useEffect, useRef, useState } from "react";
@@ -51,7 +53,9 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [armKill, setArmKill] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
   const delegate = agent.kind === "delegate";
+  const backends = useBackends({ project: delegate ? agent.dir : undefined });
   const headless = agent.kind === "headless" || delegate; // no PTY: read-only output
   const interactive = !headless && agent.running;
   const st = agentState(agent);
@@ -313,12 +317,26 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         </div>
       ) : delegate && agent.stoppable && agent.running ? (
         <div className="composer">
-          <div className="tools">
-            <span className="spacer" />
-            <button className="mini danger" onClick={() => run(() => api.stopDelegation(agent.id), "Stop requested")}>
-              Stop check
-            </button>
-          </div>
+          {agent.waiting && (
+            <p className="banner warn" role="alert">
+              Waiting for another agent: {agent.waiting}. Pick the agent that takes over its work, or stop it.
+            </p>
+          )}
+          {switching ? (
+            <SwitchAgent backends={backends} initial={{ backend: agent.backend === "claude" ? "" : agent.backend }}
+              label={agent.waiting ? "Continue with this agent" : "Switch agent"}
+              onCancel={() => setSwitching(false)}
+              onSubmit={(v) => run(() => api.switchDelegation(agent.id, v), "Agent switch requested").then((ok) => ok && setSwitching(false))} />
+          ) : (
+            <div className="tools">
+              {agent.switches?.length ? <span className="muted" title={agent.switches.join("\n")}>{agent.switches.length} agent switch(es)</span> : null}
+              <span className="spacer" />
+              <button className={`mini ${agent.waiting ? "primary" : ""}`} onClick={() => setSwitching(true)}>Switch agent</button>
+              <button className="mini danger" onClick={() => run(() => api.stopDelegation(agent.id), "Stop requested")}>
+                Stop
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <p className="console-note muted">

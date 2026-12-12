@@ -53,11 +53,16 @@ type Info struct {
 	Group   int    `json:"group,omitempty"`
 	Round   int    `json:"round,omitempty"`
 	Verdict string `json:"verdict,omitempty"`
+	// Waiting is set while a stalled run waits for the user to pick the
+	// agent that takes over (the reason it stopped).
+	Waiting string `json:"waiting,omitempty"`
+	// Switches lists the agent changes of the run ("a → b: reason").
+	Switches []string `json:"switches,omitempty"`
 }
 
 // Notice is the payload of EventName.
 type Notice struct {
-	Action string `json:"action"` // start | end
+	Action string `json:"action"` // start | update | end
 	Info
 }
 
@@ -105,6 +110,8 @@ func (r *Registry) Apply(e events.Event) {
 		switch n.Action {
 		case "start":
 			r.start(n.Info)
+		case "update":
+			r.update(n.Info)
 		case "end":
 			r.end(n.Info)
 		}
@@ -156,6 +163,19 @@ func (r *Registry) output(id string, p []byte) {
 	}
 }
 
+// update changes a running delegation's agent and waiting state.
+func (r *Registry) update(i Info) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.entries[i.ID]
+	if e == nil || !e.info.Running {
+		return
+	}
+	e.last = r.now()
+	e.info.Backend, e.info.Model, e.info.Effort = i.Backend, i.Model, i.Effort
+	e.info.Waiting, e.info.Switches = i.Waiting, i.Switches
+}
+
 func (r *Registry) end(i Info) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -165,6 +185,10 @@ func (r *Registry) end(i Info) {
 	}
 	if i.Verdict != "" {
 		e.info.Verdict = i.Verdict
+	}
+	e.info.Waiting = ""
+	if i.Backend != "" {
+		e.info.Backend, e.info.Model, e.info.Effort, e.info.Switches = i.Backend, i.Model, i.Effort, i.Switches
 	}
 	r.finish(e, i.OK, i.Error, i.Answer, i.Ended)
 	r.prune()

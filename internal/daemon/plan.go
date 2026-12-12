@@ -74,8 +74,24 @@ func (d *Daemon) planOp(req ipc.Request) ipc.Response {
 		err = e.Retry(req.ID, req.Stage)
 		msg = "reintentando " + req.Stage
 	case "cancel":
+		if req.Stage != "" {
+			err = e.CancelStage(req.ID, req.Stage)
+			msg = "etapa " + req.Stage + " cancelada"
+			break
+		}
 		err = e.Cancel(req.ID)
 		msg = "cancelado"
+	case "switch":
+		// CLI/dashboard: JSON payload; Telegram: the JSON as text.
+		raw := req.Payload
+		if len(raw) == 0 {
+			raw = json.RawMessage(req.Text)
+		}
+		var ed plan.StageEdit
+		if err = json.Unmarshal(raw, &ed); err == nil {
+			err = e.SwitchStage(req.ID, req.Stage, ed, d.checkBackends)
+			msg = "etapa " + req.Stage + ": cambio de agente pedido"
+		}
 	case "edit":
 		var ed plan.StageEdit
 		if err = json.Unmarshal(req.Payload, &ed); err == nil {

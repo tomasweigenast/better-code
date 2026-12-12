@@ -78,6 +78,16 @@ type Request struct {
 	Name string
 	// ProcessGroup lets the daemon stop a check and the subprocesses it started.
 	ProcessGroup bool
+	// IdleTimeout stops the run (an *Unavailable error) when the agent writes
+	// nothing for this long; 0 disables it. Usage limit messages are always
+	// watched.
+	IdleTimeout time.Duration
+	// OnStall is the stall policy (StallAsk, StallFallback, StallFail): with
+	// ask or fail a Chain returns an *Unavailable error instead of moving on
+	// to its fallback ("" behaves like fallback).
+	OnStall string
+	// Recorder, if set, records what the agent did (for a handoff).
+	Recorder *Recorder
 }
 
 func agentCommand(ctx context.Context, group bool, bin string, args ...string) *exec.Cmd {
@@ -150,6 +160,11 @@ func (c Claude) Args(r Request) []string {
 }
 
 func (c Claude) Run(ctx context.Context, r Request) (string, error) {
+	ctx, r, finish := watch(ctx, r, c.Name())
+	return finish(c.run(ctx, r))
+}
+
+func (c Claude) run(ctx context.Context, r Request) (string, error) {
 	bin := c.Bin
 	if bin == "" {
 		bin = "claude"

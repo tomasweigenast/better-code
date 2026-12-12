@@ -4,6 +4,7 @@ import { Trace } from "./Trace";
 import { StepsEditor } from "./StepsEditor";
 import { PlanSettings } from "./PlanSettings";
 import { AgentPicker, useBackends } from "./AgentPicker";
+import { SwitchAgent } from "./SwitchAgent";
 import { api } from "../api";
 import { Canvas, bbox, useNodeDrag, type Pt, type Rect } from "./Canvas";
 import { layoutGraph, routeKey, type LNode } from "./planLayout";
@@ -506,7 +507,10 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
   onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   const backends = useBackends({ plan: plan.id });
-  const editable = s.status === "pending" && !plan.complete;
+  const stopped = ["failed", "cancelled", "interrupted", "blocked"].includes(s.status);
+  const editable = (s.status === "pending" || stopped) && !plan.complete;
+  const running = s.status === "running";
+  const [switching, setSwitching] = useState(false);
   const initial = (): StageEdit => ({
     executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
     permission_mode: s.permission_mode ?? "", prompt: s.prompt ?? "",
@@ -531,12 +535,22 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
           {s.error && <p className="error">{s.error}</p>}
         </div>
         <div className="row">
+          {running && <button className="btn" onClick={() => setSwitching(!switching)}
+            title="Hand this stage's work to another agent (it continues from the worktree)">Switch agent</button>}
+          {running && <button className="btn danger-ghost" onClick={() => act(() => api.plan(plan.id, "cancel", s.id))}
+            title="Stop only this stage (Retry runs it again)">Cancel stage</button>}
           {live && <button className="btn" onClick={onOutput}>Show output</button>}
           {s.worktree && <button className="btn" onClick={() => act(() => api.open(s.worktree!))}
             title={`Open ${s.worktree} in your editor (Settings, General)`}>Open in editor</button>}
           <button className="icon-btn" onClick={onClose} aria-label="Close stage">×</button>
         </div>
       </header>
+      {running && switching && (
+        <SwitchAgent backends={backends} withExecutor={!checkpoint} executor={s.executor}
+          initial={{ backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "" }}
+          onCancel={() => setSwitching(false)}
+          onSubmit={(v) => act(() => api.switchStage(plan.id, s.id, v)).then(() => setSwitching(false))} />
+      )}
 
       {steps.length > 0 && (
         <div className="stage-steps">
@@ -544,7 +558,7 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
           {steps.map((a) => (
             <button key={a.id} className={`btn step ${a.id === selected ? "selected" : ""}`} onClick={() => onSelect(a.id)}
               title={`Show the ${a.role} output`} aria-pressed={a.id === selected}>
-              {a.role}{a.running ? ", running" : a.exit ? ", failed" : ", done"}
+              {a.role}{a.waiting ? ", stalled: pick an agent" : a.running ? ", running" : a.exit ? ", failed" : ", done"}
             </button>
           ))}
         </div>
@@ -587,10 +601,16 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
       {editable ? (
         <div className="set-actions">
           <button className="btn primary" disabled={!dirty} onClick={() => act(() => api.editStage(plan.id, s.id, ed))}>Save stage</button>
+          {stopped && (
+            <button className="btn" onClick={() => act(async () => {
+              if (dirty) await api.editStage(plan.id, s.id, ed);
+              await api.plan(plan.id, "retry", s.id);
+            })}>{dirty ? "Save and retry" : "Retry"}</button>
+          )}
           {dirty && <button className="btn" onClick={() => setEd(initial())}>Undo</button>}
         </div>
       ) : (
-        <p className="muted small">Only stages that have not started can be changed.</p>
+        <p className="muted small">{running ? "A running stage changes agent with Switch agent." : "Only stages that are not running nor done can be changed."}</p>
       )}
 
       {editable ? (

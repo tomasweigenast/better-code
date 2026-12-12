@@ -114,19 +114,20 @@ func TestGlobalWizard(t *testing.T) {
 		press(m, Key{Kind: KBackspace})
 	}
 	press(m, Key{Kind: KRune, Rune: '9'}, Key{Kind: KRune, Rune: '0'}, enter)
-	press(m, enter) // summary
+	press(m, down, enter) // stalled agents: fallback
+	press(m, enter)       // summary
 	if !m.Done() || m.Cancelled() {
 		t.Fatal("should be done")
 	}
 	got, err := m.Config()
-	if err != nil || !got.Dashboard.Enabled || got.Dashboard.Port != 90 {
+	if err != nil || !got.Dashboard.Enabled || got.Dashboard.Port != 90 || got.OnAgentStall != "fallback" {
 		t.Fatalf("%+v %v", got, err)
 	}
 
 	m = NewGlobalModel(globalcfg.Default())
 	press(m, down, enter)
 	press(m, Key{Kind: KBackspace}, Key{Kind: KBackspace}, Key{Kind: KBackspace}, Key{Kind: KBackspace})
-	press(m, Key{Kind: KRune, Rune: '0'}, enter, enter) // port 0 is invalid
+	press(m, Key{Kind: KRune, Rune: '0'}, enter, enter, enter) // port 0 is invalid
 	if m.Done() {
 		t.Fatal("port 0 must not save")
 	}

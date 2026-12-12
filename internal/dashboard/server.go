@@ -43,6 +43,11 @@ type Backend interface {
 	Kill(id string) error
 	DelegationList() []delegation.Info
 	StopDelegation(id string) error
+	// SwitchDelegation hands a running (or stalled) check/headless agent's
+	// work to another agent.
+	SwitchDelegation(id string, to workflow.AgentSpec) error
+	// PlanSwitchStage changes a stage's agent (a running one hands its work over).
+	PlanSwitchStage(id, stage string, ed plan.StageEdit) (string, error)
 	AttachDelegation(id string) (backlog []byte, out <-chan []byte, cancel func(), err error)
 	WorkflowAction(id, action, text string) (string, error)
 	PlanAction(id, action, stage, text string) (string, error)
@@ -116,11 +121,28 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/delegations/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, "", s.b.StopDelegation(r.PathValue("id")))
 	})
+	mux.HandleFunc("POST /api/delegations/{id}/switch", func(w http.ResponseWriter, r *http.Request) {
+		var to workflow.AgentSpec
+		if err := decode(r, &to); err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		reply(w, "agent switch requested", s.b.SwitchDelegation(r.PathValue("id"), to))
+	})
 	mux.HandleFunc("POST /api/sessions/{id}/rename", s.rename)
 	mux.HandleFunc("POST /api/sessions/{id}/workflow", s.workflow)
 	mux.HandleFunc("POST /api/plans/{id}/{action}", s.planAction)
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.answerQuestion)
 	mux.HandleFunc("POST /api/plans/{id}/stages/{stage}", s.editStage)
+	mux.HandleFunc("POST /api/plans/{id}/stages/{stage}/switch", func(w http.ResponseWriter, r *http.Request) {
+		var ed plan.StageEdit
+		if err := decode(r, &ed); err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		msg, err := s.b.PlanSwitchStage(r.PathValue("id"), r.PathValue("stage"), ed)
+		reply(w, msg, err)
+	})
 	mux.HandleFunc("POST /api/plans/{id}/defaults", s.editStage)
 	mux.HandleFunc("POST /api/open", s.openEditor)
 	mux.HandleFunc("GET /api/backends", s.backends)

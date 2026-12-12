@@ -48,6 +48,13 @@ type Plans interface {
 	PlanStates() []plan.State
 }
 
+// Agents is the optional surface to control the agents bc runs headless
+// (checks, headless stages): stop one or hand its work to another agent.
+type Agents interface {
+	StopDelegation(id string) error
+	SwitchDelegation(id string, to workflow.AgentSpec) error
+}
+
 // Renamer is the optional surface to name sessions.
 type Renamer interface {
 	Rename(id, name string) error

@@ -26,6 +26,11 @@ func NewGlobalModel(cur globalcfg.Config) *GlobalModel {
 			hints:   []string{"proyectos, agentes y su salida en vivo en el navegador", "no abrir ningún puerto"},
 			cur:     on},
 		{title: "Puerto del dashboard", kind: number, input: strconv.Itoa(cur.Dashboard.Port)},
+		{title: "Si un agente headless se cuelga o se queda sin uso", kind: single,
+			options: stallPolicies,
+			hints: []string{"pausa la etapa y te pregunta a qué agente cambiar", "pasa solo al fallback del backend (con el trabajo hecho)",
+				"corta el run y lo marca fallido"},
+			cur: indexOf(stallPolicies, cur.StallPolicy())},
 	}}}
 	g.check = func() error { _, err := g.Config(); return err }
 	return g
@@ -40,5 +45,8 @@ func (g *GlobalModel) Config() (globalcfg.Config, error) {
 		return cfg, fmt.Errorf("puerto: %q no es un número", g.fields[1].input)
 	}
 	cfg.Dashboard.Port = n
+	cfg.OnAgentStall = stallPolicies[g.fields[2].cur]
 	return cfg, cfg.Validate()
 }
+
+var stallPolicies = []string{"ask", "fallback", "fail"}

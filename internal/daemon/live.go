@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/ipc"
@@ -51,6 +52,9 @@ func (d *Daemon) applyLive(req ipc.Request) (json.RawMessage, bool) {
 	}
 	if r.APIError {
 		extra["bc_api_error"] = true
+		var n struct{ Message string }
+		_ = json.Unmarshal(req.Payload, &n)
+		go d.stageStalled(req.ID, n.Message, agent.IsUsageLimit(n.Message))
 	}
 	if req.Event == "Stop" {
 		dir := ""
@@ -89,6 +93,9 @@ func annotate(payload json.RawMessage, extra map[string]any) json.RawMessage {
 
 func (d *Daemon) publishAlerts(as []live.Alert) {
 	for _, a := range as {
+		if a.Kind == "stuck" && a.Session != "" {
+			go d.stageStalled(a.Session, a.Text, false)
+		}
 		b, _ := json.Marshal(a)
 		d.Publish(events.Event{Time: time.Now(), SessionID: a.Session, Name: live.AlertEvent, Payload: b})
 	}

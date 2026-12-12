@@ -83,8 +83,10 @@ type Session struct {
 // Alert is something worth telling the user about (Telegram, feed).
 type Alert struct {
 	Session string `json:"session"`
-	Kind    string `json:"kind"` // context | stuck | plan_summary
+	Kind    string `json:"kind"` // context | stuck | plan_summary | agent_stalled
 	Text    string `json:"text"`
+	// Delegation is the stalled agent (kind agent_stalled).
+	Delegation string `json:"delegation,omitempty"`
 }
 
 // AlertEvent is the bus event name of an Alert.

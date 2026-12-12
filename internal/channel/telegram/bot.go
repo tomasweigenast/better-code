@@ -338,6 +338,9 @@ func render(e events.Event, managed bool) (string, [][]button) {
 			}}
 		case "plan_summary":
 			return "🏁 " + a.Text, nil
+		case "agent_stalled":
+			// The checks' parent may be a session or a headless stage.
+			return tag + a.Text, row(cb("➡️ claude", "a", a.Delegation, "sw", "claude"), cb("⏹ Detener", "a", a.Delegation, "stop"))
 		}
 		return tag + a.Text, nil
 	case workflow.EventName:
@@ -518,6 +521,8 @@ func (b *Bot) callback(ctl channel.Control, data string) (string, bool) {
 			msg = p[3] + " ok"
 		}
 		return firstLine(msg), true
+	case len(p) >= 3 && p[0] == "a":
+		return agentAction(ctl, p[1], p[2:])
 	case len(p) != 3 || p[0] != "k":
 		return "?", false
 	}
@@ -563,19 +568,72 @@ func (b *Bot) reply(ctx context.Context, chat int64, text string, btns [][]butto
 	}
 }
 
+// agentAction stops a headless agent (args: stop) or hands its work to
+// another one (args: sw <backend> [model]).
+func agentAction(ctl channel.Control, id string, args []string) (string, bool) {
+	ag, ok := ctl.(channel.Agents)
+	if !ok {
+		return "agentes no disponibles", false
+	}
+	switch {
+	case args[0] == "stop":
+		if err := ag.StopDelegation(id); err != nil {
+			return err.Error(), false
+		}
+		return "detenido", true
+	case (args[0] == "sw" || args[0] == "switch") && len(args) >= 2:
+		to := workflow.AgentSpec{Backend: args[1]}
+		if len(args) > 2 {
+			to.Model = args[2]
+		}
+		if err := ag.SwitchDelegation(id, to); err != nil {
+			return err.Error(), false
+		}
+		return "sigue con " + strings.Join(args[1:], "/"), true
+	}
+	return "uso: /agent <id> stop | switch <backend> [modelo]", false
+}
+
 // planAction runs `/plan <id> <action> [stage] [text]`.
 func planAction(pl channel.Plans, f []string) string {
 	id, act := f[0], f[1]
 	stage, text := "", ""
 	switch act {
-	case "start", "cancel", "clean":
+	case "start", "clean":
+	case "cancel":
+		if len(f) > 2 {
+			stage = f[2]
+		}
+	case "switch":
+		if len(f) < 4 {
+			return "uso: /plan " + id + " switch <etapa> backend=<b> model=<m> effort=<e> executor=session|headless"
+		}
+		stage = f[2]
+		var ed plan.StageEdit
+		for _, kv := range f[3:] {
+			k, v, _ := strings.Cut(kv, "=")
+			switch k {
+			case "backend":
+				ed.Backend = &v
+			case "model":
+				ed.Model = &v
+			case "effort":
+				ed.Effort = &v
+			case "executor":
+				ed.Executor = &v
+			default:
+				return "opción desconocida " + strconv.Quote(k) + " (backend, model, effort, executor)"
+			}
+		}
+		b, _ := json.Marshal(ed)
+		text = string(b)
 	case "retry", "approve", "reject":
 		if len(f) < 3 {
 			return "uso: /plan " + id + " " + act + " <etapa>"
 		}
 		stage, text = f[2], strings.Join(f[3:], " ")
 	default:
-		return "acción desconocida " + strconv.Quote(act) + " (start, cancel, clean, retry, approve, reject)"
+		return "acción desconocida " + strconv.Quote(act) + " (start, cancel, clean, retry, approve, reject, switch)"
 	}
 	msg, err := pl.PlanAction(id, act, stage, text)
 	if err != nil {
@@ -601,7 +659,10 @@ func planButtons(pl channel.Plans, id string) [][]button {
 				continue
 			}
 			switch ss.Status {
-			case plan.Pending, plan.Running:
+			case plan.Running:
+				live = true
+				rows = append(rows, row(cb("⏹ Cancelar "+st.ID, "p", id, st.ID, "cancel"))...)
+			case plan.Pending:
 				live = true
 			case plan.Failed, plan.Blocked, plan.Interrupted:
 				rows = append(rows, row(cb("🔁 Reintentar "+st.ID, "p", id, st.ID, "retry"))...)
@@ -695,6 +756,9 @@ const help = `/sessions — listar sesiones
 /plan <id> start|cancel|clean — manejar un plan
 /plan <id> retry|approve <etapa> — reintentar/aprobar una etapa
 /plan <id> reject <etapa> <feedback> — rechazar una etapa
+/plan <id> cancel <etapa> — cancelar solo esa etapa
+/plan <id> switch <etapa> backend=<b> model=<m> — cambiar el agente de una etapa (sigue con su trabajo)
+/agent <id> stop | switch <backend> [modelo] — detener o cambiar un agente headless (checks)
 /pending — todo lo que espera tu respuesta (aprobaciones y preguntas)
 /answer <id> <texto> — responder la pregunta de un agente (bc ask); también /answer <plan> <etapa> <texto>
 /status — estado de la sesión activa
@@ -779,6 +843,13 @@ func (b *Bot) command(ctx context.Context, ctl channel.Control, chat int64, text
 			return ""
 		}
 		return planAction(pl, f)
+	case "agent":
+		f := strings.Fields(arg)
+		if len(f) < 2 {
+			return "uso: /agent <id> stop | switch <backend> [modelo]"
+		}
+		res, _ := agentAction(ctl, f[0], f[1:])
+		return res
 	case "pending", "inbox":
 		items := pending(ctl)
 		if len(items) == 0 {

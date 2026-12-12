@@ -19,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/prompts"
@@ -89,7 +90,16 @@ type stageRun struct {
 	boot         *sync.Once
 	decide       chan decision // headless approvals
 	decisionSent bool
+	// attempt cancels the current attempt only (a restart with another agent).
+	attempt context.CancelCauseFunc
+	// handoff is why the previous attempt stopped, for the next one's prompt.
+	handoff string
 }
+
+// restartCause stops a stage attempt so it runs again with other options.
+type restartCause struct{ reason string }
+
+func (c *restartCause) Error() string { return "restart: " + c.reason }
 
 // Engine schedules and runs plans.
 type Engine struct {
@@ -349,7 +359,31 @@ func (e *Engine) schedule(s *State) {
 func (e *Engine) runStage(ctx context.Context, r *stageRun, st Stage) {
 	defer r.cancel()
 	s := r.plan
-	err := e.execStage(ctx, r, st)
+	var err error
+	for {
+		actx, cancel := context.WithCancelCause(ctx)
+		e.mu.Lock()
+		r.attempt = cancel
+		e.mu.Unlock()
+		err = e.execStage(actx, r, st)
+		cause := context.Cause(actx)
+		cancel(nil)
+		var rc *restartCause
+		if ctx.Err() != nil || !errors.As(cause, &rc) {
+			break
+		}
+		// Another agent takes over: a new attempt of the same run.
+		e.mu.Lock()
+		if r.session != "" {
+			delete(e.bySession, r.session)
+		}
+		r.session, r.headless, r.handoff = "", false, rc.reason
+		s.Begin(r.stage)
+		st, _ = s.Plan.Stage(r.stage)
+		_ = s.Save()
+		e.mu.Unlock()
+		e.publish(s, r.stage, "🔁 la etapa sigue con otro agente ("+agentLabel(st)+"): "+rc.reason)
+	}
 	if ctx.Err() != nil && err != nil {
 		err = errCancelled
 	}
@@ -728,6 +762,7 @@ func (e *Engine) checkpoint(r *stageRun, progress workflow.Progress) {
 }
 
 func (e *Engine) recovery(r *stageRun, prompt string) (string, workflow.Progress, string) {
+	changes := agent.WorkingChanges(e.worktree(r.plan, r.stage)) // outside e.mu: runs git
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ss := r.plan.Stages[r.stage]
@@ -738,8 +773,11 @@ func (e *Engine) recovery(r *stageRun, prompt string) (string, workflow.Progress
 	if ss.Attempts <= 1 {
 		return prompt, progress, ""
 	}
+	reason := r.handoff
+	r.handoff = ""
 	continuation := prompts.Render("plan.resume", map[string]any{
 		"State": progress.State, "Summary": progress.Summary, "Fix": progress.Fix, "Prompt": prompt,
+		"Handoff": reason, "Changes": changes,
 	})
 	return continuation, progress, ss.ClaudeID
 }
@@ -894,7 +932,13 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 		return nil
 	}
 	m := workflow.NewMachine(e.Config(s, st))
-	agentSpec := workflow.AgentSpec{Backend: st.Backend, Model: st.Model, Effort: st.Effort}
+	// The stage's agent is read on every run: the user may switch it.
+	agentSpec := func() workflow.AgentSpec {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		cur, _ := s.Plan.Stage(st.ID)
+		return workflow.AgentSpec{Backend: cur.Backend, Model: cur.Model, Effort: cur.Effort}
+	}
 	prompt := stagePrompt(st)
 	continuation, progress, _ := e.recovery(r, prompt)
 	if progress.State == workflow.Idle && e.hasCommitBase(r) {
@@ -931,9 +975,10 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 						return err
 					}
 					if !handled {
-						tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("commit (%s)", st.Backend)})
+						spec := agentSpec()
+						tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("commit (%s)", firstNonEmpty(spec.Backend, "claude"))})
 						if _, err := e.run(ctx, out, workflow.Delegation{Role: "commit", Brief: prompt, Dir: wt,
-							Project: s.Project, Agent: agentSpec, Out: out}); err != nil {
+							Project: s.Project, Agent: spec, Out: out, Session: id}); err != nil {
 							if ctx.Err() != nil {
 								return errCancelled
 							}
@@ -957,9 +1002,10 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				}
 				first = false
 				e.setPhase(r, phase)
-				tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("%s (%s)", phase, st.Backend)})
+				spec := agentSpec()
+				tlog.Emit(out, tlog.Entry{Kind: tlog.KindPhase, Text: fmt.Sprintf("%s (%s)", phase, firstNonEmpty(spec.Backend, "claude"))})
 				ans, err := e.run(ctx, out, workflow.Delegation{Role: "implement", Brief: workflow.WithReadyInstruction(brief), Dir: wt,
-					Project: s.Project, Agent: agentSpec, Out: out})
+					Project: s.Project, Agent: spec, Out: out, Session: id})
 				if err != nil {
 					return fmt.Errorf("implement: %w", err)
 				}
@@ -1447,6 +1493,20 @@ func (ed StageEdit) apply(o *Opts) {
 // yet, e.g. on_done: ask to confirm before every stage). check, if set,
 // validates the edited plan further (e.g. that backends exist).
 func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(project string, p *Plan) error) error {
+	return e.editStage(planID, stage, ed, check, stoppedStatus)
+}
+
+// stoppedStatus is true for the stages that are not running nor done: their
+// options can be edited (a retry then runs them with the new ones).
+func stoppedStatus(st Status) bool {
+	switch st {
+	case Pending, Failed, Interrupted, Cancelled, Blocked:
+		return true
+	}
+	return false
+}
+
+func (e *Engine) editStage(planID, stage string, ed StageEdit, check func(project string, p *Plan) error, editable func(Status) bool) error {
 	e.mu.Lock()
 	s, ok := e.plans[planID]
 	if !ok {
@@ -1461,9 +1521,9 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 	} else if ss := s.Stages[stage]; ss == nil {
 		e.mu.Unlock()
 		return fmt.Errorf("no stage %q in %s", stage, planID)
-	} else if ss.Status != Pending {
+	} else if !editable(ss.Status) {
 		e.mu.Unlock()
-		return fmt.Errorf("stage %s already ran (%s): only pending stages can be edited", stage, ss.Status)
+		return fmt.Errorf("stage %s is %s: only stages that are not running nor done can be edited", stage, ss.Status)
 	}
 	// Edit a copy and swap it in only when valid.
 	b, _ := json.Marshal(s.Plan)
@@ -1522,8 +1582,8 @@ func (e *Engine) EditStage(planID, stage string, ed StageEdit, check func(projec
 		if e.plans[planID] != s || s.Plan != original {
 			return fmt.Errorf("plan %s changed meanwhile", planID)
 		}
-		if stage != "" && s.Stages[stage].Status != Pending {
-			return fmt.Errorf("stage %s started meanwhile", stage)
+		if stage != "" && !editable(s.Stages[stage].Status) {
+			return fmt.Errorf("stage %s changed meanwhile (%s)", stage, s.Stages[stage].Status)
 		}
 		if stage == "" && (s.Complete() || handedOff != s.MergeSent) {
 			return fmt.Errorf("plan %s advanced meanwhile", planID)
@@ -1590,6 +1650,112 @@ func (e *Engine) Delete(planID string) error {
 	}
 	e.Questions.Cancel(func(q ask.Question) bool { return q.Plan == planID })
 	e.event(s, "", "")
+	return nil
+}
+
+// CancelStage stops one stage: a running one is cancelled (its dependents
+// wait), a pending or blocked one is marked cancelled. Retry runs it again.
+func (e *Engine) CancelStage(planID, stage string) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	r := e.runs[key(planID, stage)]
+	ss := s.Stages[stage]
+	if ss == nil {
+		e.mu.Unlock()
+		return fmt.Errorf("no stage %q in %s", stage, planID)
+	}
+	if r == nil {
+		if ss.Status != Pending && ss.Status != Blocked {
+			e.mu.Unlock()
+			return fmt.Errorf("stage %s is %s, not running", stage, ss.Status)
+		}
+		ss.Status = Cancelled
+		_ = s.Save()
+		e.mu.Unlock()
+		e.publish(s, stage, "⏹ etapa cancelada")
+		e.schedule(s)
+		return nil
+	}
+	e.mu.Unlock()
+	r.cancel()
+	return nil
+}
+
+// Notify publishes a notice about a stage (e.g. its session looks stuck).
+func (e *Engine) Notify(planID, stage, text string) {
+	if s, err := e.get(planID); err == nil {
+		e.publish(s, stage, text)
+	}
+}
+
+// AgentSwitcher is implemented by hosts that can hand a running headless
+// agent's work to another agent (the daemon). parent is the stage's session
+// id; it reports whether a run of one of roles was switched.
+type AgentSwitcher interface {
+	SwitchAgent(parent string, roles []string, to workflow.AgentSpec) bool
+}
+
+// SwitchStage changes the agent of a stage (executor, backend, model,
+// effort). A stopped stage is edited and retried. A running headless stage
+// hands its current implement run to the new agent (or uses it from its
+// next run); a running session stage, or a change of executor, restarts the
+// stage with the new agent, which continues the work in the worktree.
+func (e *Engine) SwitchStage(planID, stage string, ed StageEdit, check func(project string, p *Plan) error) error {
+	s, err := e.get(planID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	r := e.runs[key(planID, stage)]
+	ss := s.Stages[stage]
+	var before Stage
+	if ss != nil {
+		before, _ = s.Plan.Stage(stage)
+	}
+	e.mu.Unlock()
+	if ss == nil {
+		return fmt.Errorf("no stage %q in %s", stage, planID)
+	}
+	if r == nil {
+		if err := e.EditStage(planID, stage, ed, check); err != nil {
+			return err
+		}
+		e.mu.Lock()
+		status := s.Stages[stage].Status
+		e.mu.Unlock()
+		if status == Pending {
+			return nil
+		}
+		return e.Retry(planID, stage)
+	}
+	running := func(st Status) bool { return st == Running }
+	if err := e.editStage(planID, stage, ed, check, running); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	after, _ := s.Plan.Stage(stage)
+	headless, session, attempt := r.headless, r.session, r.attempt
+	e.mu.Unlock()
+	if after.Kind == KindCheckpoint || (headless && after.Executor == before.Executor) {
+		spec := workflow.AgentSpec{Backend: after.Backend, Model: after.Model, Effort: after.Effort}
+		switched := false
+		if sw, ok := e.host.(AgentSwitcher); ok && session != "" {
+			switched = sw.SwitchAgent(session, []string{"implement", "commit"}, spec)
+		}
+		msg := "🔁 agente de la etapa: " + agentLabel(after)
+		if !switched {
+			msg += " (desde su próxima corrida)"
+		}
+		e.publish(s, stage, msg)
+		return nil
+	}
+	if attempt == nil {
+		return fmt.Errorf("stage %s is starting: try again", stage)
+	}
+	attempt(&restartCause{reason: "cambio de agente pedido por el usuario"})
 	return nil
 }
 

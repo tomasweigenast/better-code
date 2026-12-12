@@ -40,6 +40,7 @@ type ExecSpec struct {
 	Efforts          []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
 	DefaultEffort    string            `yaml:"default_effort,omitempty" json:"default_effort,omitempty"`
 	Timeout          string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	IdleTimeout      string            `yaml:"idle_timeout,omitempty" json:"idle_timeout,omitempty"` // overrides the global agent_idle_minutes
 	Env              EnvSpec           `yaml:"env,omitempty" json:"env"`
 	Response         ResponseSpec      `yaml:"response,omitempty" json:"response"`
 	Fallback         []string          `yaml:"fallback,omitempty" json:"fallback,omitempty"`
@@ -135,6 +136,11 @@ func (s ExecSpec) Validate(name string) error {
 	if s.Timeout != "" {
 		if _, err := time.ParseDuration(s.Timeout); err != nil {
 			return fmt.Errorf("backend %s: timeout: %w", name, err)
+		}
+	}
+	if s.IdleTimeout != "" {
+		if _, err := time.ParseDuration(s.IdleTimeout); err != nil {
+			return fmt.Errorf("backend %s: idle_timeout: %w", name, err)
 		}
 	}
 	return nil
@@ -247,6 +253,17 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	if err := e.validateEffort(r.Effort); err != nil {
 		return "", err
 	}
+	switch {
+	case e.Spec.IdleTimeout != "":
+		r.IdleTimeout, _ = time.ParseDuration(e.Spec.IdleTimeout)
+	case !e.streams():
+		r.IdleTimeout = 0 // silent until it ends: silence says nothing
+	}
+	ctx, r, finish := watch(ctx, r, e.ID)
+	return finish(e.run(ctx, r))
+}
+
+func (e Exec) run(ctx context.Context, r Request) (string, error) {
 	if e.Spec.Timeout != "" {
 		d, _ := time.ParseDuration(e.Spec.Timeout)
 		var cancel context.CancelFunc
@@ -265,15 +282,7 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 	// Structured backends can render progress while the final answer still
 	// comes from the configured response selector.
 	structured := e.Spec.Response.Format == "json" || e.Spec.Response.Format == "jsonl"
-	var progress *backendStream
-	if e.Spec.Response.Format == "jsonl" {
-		switch filepath.Base(e.Spec.Command) {
-		case "cmd":
-			progress = &backendStream{out: r.Out, render: (&commandCodeTranscript{}).render}
-		case "codex":
-			progress = &backendStream{out: r.Out, render: renderCodex, quietStderr: true}
-		}
-	}
+	progress := e.progress(r.Out)
 	out, stderr, err := runCmd(cmd, r.Out, structured, progress)
 	if progress != nil {
 		progress.flush()
@@ -304,6 +313,32 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 		tlog.Emit(r.Out, tlog.Entry{Kind: tlog.KindAgent, Text: ans})
 	}
 	return ans, nil
+}
+
+// progress is the live renderer of a structured backend's output, if bc has one.
+func (e Exec) progress(out io.Writer) *backendStream {
+	if e.Spec.Response.Format != "jsonl" {
+		return nil
+	}
+	switch filepath.Base(e.Spec.Command) {
+	case "cmd":
+		return &backendStream{out: out, render: (&commandCodeTranscript{}).render}
+	case "codex":
+		return &backendStream{out: out, render: renderCodex, quietStderr: true}
+	}
+	return nil
+}
+
+// streams reports whether the backend shows progress while it runs (so a
+// long silence means it hung).
+func (e Exec) streams() bool {
+	switch e.Spec.Response.Format {
+	case "json":
+		return false
+	case "jsonl":
+		return e.progress(nil) != nil
+	}
+	return true
 }
 
 // runCmd captures stdout and stderr and forwards output for live rendering.
@@ -427,6 +462,10 @@ func (c Chain) Name() string { return c[0].Name() }
 
 func (c Chain) Run(ctx context.Context, r Request) (string, error) {
 	var errs []error
+	if r.Recorder == nil {
+		r.Recorder = &Recorder{}
+	}
+	brief := r.Brief
 	for i, b := range c {
 		req := r
 		switch backend := b.(type) {
@@ -445,6 +484,18 @@ func (c Chain) Run(ctx context.Context, r Request) (string, error) {
 		out, err := b.Run(ctx, req)
 		if err == nil {
 			return out, nil
+		}
+		if u, ok := AsUnavailable(err); ok {
+			// "" keeps the old behavior: any failure tries the next backend.
+			if r.OnStall == StallAsk || r.OnStall == StallFail || i == len(c)-1 {
+				return out, err
+			}
+			// The next backend takes over what this one did.
+			tlog.Emit(r.Out, tlog.Entry{Kind: tlog.KindBC, Text: fmt.Sprintf("%v: sigue %s", err, c[i+1].Name()), Error: true})
+			r.Brief = HandoffBrief(Handoff{Brief: brief, From: b.Name(), Reason: u.Error(), Dir: r.Dir}, r.Recorder)
+			r.Recorder.Reset()
+			errs = append(errs, err)
+			continue
 		}
 		errs = append(errs, err)
 		if ctx.Err() != nil {

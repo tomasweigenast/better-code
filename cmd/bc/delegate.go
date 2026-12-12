@@ -15,6 +15,7 @@ import (
 
 	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/delegation"
+	"github.com/tomasweigenast/better-code/internal/globalcfg"
 )
 
 type multiFlag []string
@@ -111,8 +112,16 @@ func delegate(args []string) error {
 	defer cancel()
 	rep := newDelegateReporter(delegation.Info{Role: roleName, Backend: *backend, Model: *model, Effort: *effort,
 		Brief: text, Dir: abs, Parent: os.Getenv("BC_SESSION_ID")})
+	// Nobody can be asked to pick another agent here: a stalled agent's
+	// fallback takes over (or the run fails with policy fail).
+	gcfg, _ := globalcfg.Load()
+	onStall := gcfg.StallPolicy()
+	if onStall == agent.StallAsk {
+		onStall = agent.StallFallback
+	}
 	out, err := be.Run(ctx, agent.Request{
 		Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort,
+		IdleTimeout: gcfg.AgentIdle(), OnStall: onStall,
 		Out: rep, ApproveACP: func(ctx context.Context, action string) bool {
 			return approveDelegateACP(ctx, runDir, roleName, action)
 		},

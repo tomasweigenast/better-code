@@ -43,42 +43,70 @@ export function Settings({ tab, onTab }: { tab: SettingsTab; onTab: (t: Settings
 
 function General() {
   const { data, error } = useLoad<GlobalSettings>(settings.global);
-  const [form, setForm] = useState<GlobalSettings["config"]["dashboard"] | null>(null);
+  const [cfg, setCfg] = useState<GlobalSettings["config"] | null>(null);
   const save = useSave();
   useEffect(() => {
-    if (data) setForm(data.config.dashboard);
+    if (data) setCfg(data.config);
   }, [data]);
   if (error) return <p className="error">{error}</p>;
-  if (!data || !form) return <p className="muted">Loading…</p>;
+  if (!data || !cfg) return <p className="muted">Loading…</p>;
+  const form = cfg.dashboard;
   const changed = form.port !== data.running.port || form.bind !== data.running.bind || form.enabled !== data.running.enabled;
   const edit = (f: Partial<typeof form>) => {
-    setForm({ ...form, ...f });
+    setCfg({ ...cfg, dashboard: { ...form, ...f } });
+    save.setStatus(null);
+  };
+  const editCfg = (f: Partial<typeof cfg>) => {
+    setCfg({ ...cfg, ...f });
     save.setStatus(null);
   };
   return (
-    <section className="set-card">
-      <h2>Dashboard</h2>
-      <p className="muted">Stored in <code>{data.path}</code>.</p>
-      <label className="toggle">
-        <input type="checkbox" checked={form.enabled} onChange={(e) => edit({ enabled: e.target.checked })} />
-        <span>Serve the dashboard from the daemon</span>
-      </label>
-      <div className="set-row">
-        <label className="field">
-          <span>Port</span>
-          <input type="number" min={1} max={65535} value={form.port} onChange={(e) => edit({ port: Number(e.target.value) })} />
+    <>
+      <section className="set-card">
+        <h2>Dashboard</h2>
+        <p className="muted">Stored in <code>{data.path}</code>.</p>
+        <label className="toggle">
+          <input type="checkbox" checked={form.enabled} onChange={(e) => edit({ enabled: e.target.checked })} />
+          <span>Serve the dashboard from the daemon</span>
         </label>
-        <label className="field">
-          <span>Bind address</span>
-          <input value={form.bind} onChange={(e) => edit({ bind: e.target.value })} spellCheck={false} />
-        </label>
-      </div>
-      {changed && <p className="note">Restart the daemon to apply these values. It is serving on {data.running.bind}:{data.running.port} now.</p>}
+        <div className="set-row">
+          <label className="field">
+            <span>Port</span>
+            <input type="number" min={1} max={65535} value={form.port} onChange={(e) => edit({ port: Number(e.target.value) })} />
+          </label>
+          <label className="field">
+            <span>Bind address</span>
+            <input value={form.bind} onChange={(e) => edit({ bind: e.target.value })} spellCheck={false} />
+          </label>
+        </div>
+        {changed && <p className="note">Restart the daemon to apply these values. It is serving on {data.running.bind}:{data.running.port} now.</p>}
+      </section>
+      <section className="set-card">
+        <h2>Stalled agents</h2>
+        <p className="muted">
+          A headless agent (plan stage, review, tests) that writes nothing for the idle time, or reports a usage limit, is stopped.
+          Backends can override the idle time with <code>idle_timeout</code> in backends.yml.
+        </p>
+        <div className="set-row">
+          <label className="field">
+            <span>When an agent stalls</span>
+            <select value={cfg.on_agent_stall || "ask"} onChange={(e) => editCfg({ on_agent_stall: e.target.value as GlobalSettings["config"]["on_agent_stall"] })}>
+              <option value="ask">Pause and ask which agent takes over</option>
+              <option value="fallback">Hand the work to the backend's fallback</option>
+              <option value="fail">Fail the run</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Idle minutes (0: 15, negative: never)</span>
+            <input type="number" value={cfg.agent_idle_minutes ?? 0} onChange={(e) => editCfg({ agent_idle_minutes: Number(e.target.value) })} />
+          </label>
+        </div>
+      </section>
       <div className="set-actions">
-        <button className="btn primary" disabled={save.busy} onClick={() => save.run(() => settings.saveGlobal({ dashboard: form }))}>Save</button>
+        <button className="btn primary" disabled={save.busy} onClick={() => save.run(() => settings.saveGlobal(cfg))}>Save</button>
         <StatusLine status={save.status} />
       </div>
-    </section>
+    </>
   );
 }
 

@@ -76,8 +76,10 @@ func init() {
 	add("plan.resume", "Context sent when resuming an unfinished plan stage.",
 		"Retomá esta etapa en su worktree existente. Revisá git status y los cambios contra HEAD antes de editar. "+
 			"Leé las notas previas con bc note ls y bc note get. Conservá lo que ya está correcto y completá el trabajo pendiente. "+
-			"Intento anterior: {{.State}}.{{if .Summary}}\n\nÚltimo resumen confirmado:\n{{.Summary}}{{end}}"+
-			"{{if .Fix}}\n\nCorrección pendiente:\n{{.Fix}}{{end}}\n\nPedido original:\n{{.Prompt}}", "State", "Summary", "Fix", "Prompt")
+			"Intento anterior: {{.State}}.{{if .Handoff}} El agente anterior se detuvo ({{.Handoff}}): seguí su trabajo sin rehacerlo.{{end}}"+
+			"{{if .Changes}}\n\nCambios actuales en el worktree:\n{{.Changes}}{{end}}"+
+			"{{if .Summary}}\n\nÚltimo resumen confirmado:\n{{.Summary}}{{end}}"+
+			"{{if .Fix}}\n\nCorrección pendiente:\n{{.Fix}}{{end}}\n\nPedido original:\n{{.Prompt}}", "State", "Summary", "Fix", "Prompt", "Handoff", "Changes")
 	add("workflow.review_brief", "Brief sent to the review check after Claude finishes a prompt.",
 		"Revisá los cambios sin commitear del repositorio."+
 			"{{if .Prompt}}\n\nPrompt original:\n{{.Prompt}}{{end}}"+
@@ -162,6 +164,14 @@ func init() {
 	add("agent.notes", "Appended to every plan stage prompt: how to leave and read notes for other agents (bc note).",
 		notesHowTo+"\nAl terminar tu etapa, dejá una nota `--kind handoff` por cada cosa que una etapa posterior necesite saber, "+
 			"y terminá tu turno con un resumen de como máximo 5 líneas.")
+	add("agent.handoff", "Brief of an agent that takes over the work of another one that hung, hit a usage limit or was switched by the user.",
+		"Otro agente ({{.From}}) estaba haciendo esta tarea y se detuvo{{if .Reason}} ({{.Reason}}){{end}}. "+
+			"Continuá vos desde donde quedó: no rehagas lo que ya está bien hecho. Revisá el estado actual del repositorio "+
+			"(git status, git diff) y las notas previas (bc note ls, bc note get) antes de editar."+
+			"{{if .Changes}}\n\nCambios actuales en el directorio de trabajo:\n{{.Changes}}{{end}}"+
+			"{{if .Tools}}\n\nÚltimas herramientas que usó el agente anterior:\n{{.Tools}}{{end}}"+
+			"{{if .Messages}}\n\nÚltimos mensajes del agente anterior:\n{{.Messages}}{{end}}"+
+			"\n\n---\n\nTarea original:\n{{.Brief}}", "Brief", "From", "Reason", "Changes", "Tools", "Messages")
 	add("agent.ask", "Appended to every agent bc runs unattended (plan stages, merge resolver): how to ask the user.",
 		"Cómo hablar con el usuario: corrés sin nadie mirando tu terminal. Si necesitás una decisión del usuario, o un comando "+
 			"que no podés ejecutar por permisos, preguntá con `bc ask \"<pregunta concreta>\"` (por Bash, con timeout de 600000 ms): "+

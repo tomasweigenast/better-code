@@ -47,6 +47,8 @@ type Daemon struct {
 	// Delegations tracks `bc delegate` runs reported over IPC.
 	Delegations       *delegation.Registry
 	delegationCancels sync.Map // delegation id -> context.CancelCauseFunc
+	waiting           sync.Map // stalled delegation id -> chan *workflow.AgentSpec
+	stallNoticed      sync.Map // stage session id -> time of the last stall notice
 	// Questions holds what agents ask the user with `bc ask` (shared with
 	// the plan engine, which maps them to stages).
 	Questions *ask.Registry
@@ -132,7 +134,11 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		}
 		return out, err
 	}
+	req.OnStall, req.IdleTimeout = stallSettings()
 	if del.Session == "" {
+		if req.OnStall == agent.StallAsk {
+			req.OnStall = agent.StallFallback // nobody to ask: the fallback chain, if any
+		}
 		out, err := be.Run(ctx, req)
 		if del.Role == "implement" {
 			return out, err
@@ -143,17 +149,17 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 	info := delegation.Info{ID: "wf-" + newID(), Role: name, Backend: be.Name(),
 		Model: del.Agent.Model, Effort: del.Agent.Effort, Dir: del.Dir, Parent: del.Session,
 		Brief: delegation.Truncate(del.Brief, delegation.BriefMax), Started: time.Now(), Group: del.Group, Round: del.Round, Stoppable: true}
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	d.delegationCancels.Store(info.ID, cancel)
 	d.delegationEvent(delegation.EventName, delegation.Notice{Action: "start", Info: info})
 	req.Out = &delegationOut{d: d, id: info.ID, next: del.Out}
 	req.ProcessGroup = true
-	out, err := be.Run(ctx, req)
-	d.delegationCancels.Delete(info.ID)
-	if errors.Is(context.Cause(ctx), errCheckStopped) {
-		err = errCheckStopped
-		tlog.Emit(req.Out, tlog.Entry{Kind: tlog.KindBC, Text: err.Error(), Error: true})
+	out, err := d.supervise(ctx, reg, be, req, del, &info)
+	if del.Role == "implement" {
+		info.Ended, info.OK, info.Answer = time.Now(), err == nil, delegation.Truncate(out, delegation.AnswerMax)
+		if err != nil {
+			info.Error = err.Error()
+		}
+		d.delegationEvent(delegation.EventName, delegation.Notice{Action: "end", Info: info})
+		return out, err
 	}
 	out, err = finish(out, err)
 	info.Ended, info.OK, info.Answer = time.Now(), err == nil, delegation.Truncate(out, delegation.AnswerMax)
@@ -677,6 +683,8 @@ func (d *Daemon) handle(c net.Conn) {
 		reply(c, d.workflowOp(req))
 	case ipc.OpPlan:
 		reply(c, d.planOp(req))
+	case ipc.OpAgents:
+		reply(c, d.agentsOp(req))
 	case ipc.OpAsk:
 		reply(c, d.askOp(c, br, req))
 	case ipc.OpNote:

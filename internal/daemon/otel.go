@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomasweigenast/better-code/internal/agent"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/live"
@@ -110,6 +111,7 @@ func (s otelSink) APIError(id, msg string) {
 	if !s.d.Live.APIError(id, msg) {
 		return
 	}
+	go s.d.stageStalled(id, msg, agent.IsUsageLimit(msg))
 	b, _ := json.Marshal(map[string]any{"message": msg, "notification_type": "api_error", "bc_api_error": true})
 	e := events.Event{Time: time.Now(), SessionID: id, Name: "Notification", Payload: b}
 	s.d.appendLog(e)

@@ -34,12 +34,17 @@ const (
 	// start, approve, reject, status, queue-add, queue-ls.
 	OpWorkflow = "workflow"
 	// OpPlan drives multi-stage plans; Request.Action is one of submit,
-	// start, ls, status, approve, reject, retry, cancel, clean, log.
+	// start, ls, status, approve, reject, retry, cancel (a plan, or one
+	// stage with Stage), switch (Payload a plan.StageEdit), clean, log.
 	// ID is the plan id (the main session for submit), Stage the stage.
 	OpPlan = "plan"
 	// OpDelegate reports a `bc delegate` run (Event bc.delegate or
 	// bc.delegate.output, ID the parent session, Payload the notice).
 	OpDelegate = "delegate"
+	// OpAgents controls the workflow/plan agents bc runs headless: Action
+	// ls, stop (ID the agent) or switch (ID the agent, Payload the
+	// workflow.AgentSpec that takes over its work).
+	OpAgents = "agents"
 	// OpAsk serves agent questions: Action ask (Text, ID = asking session,
 	// Dir = its cwd, Stage = delegate role; returns the question ID), wait
 	// (blocks until question ID is answered; Message = answer), answer

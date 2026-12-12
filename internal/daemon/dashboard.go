@@ -78,6 +78,13 @@ var errCheckStopped = errors.New("check stopped by user")
 
 // StopDelegation stops one check without cancelling its workflow or siblings.
 func (d *Daemon) StopDelegation(id string) error {
+	if ch, ok := d.waiting.Load(id); ok {
+		select {
+		case ch.(chan *workflow.AgentSpec) <- nil:
+		default:
+		}
+		return nil
+	}
 	cancel, ok := d.delegationCancels.Load(id)
 	if !ok {
 		return fmt.Errorf("check %q is no longer running or cannot be stopped", id)
@@ -112,6 +119,15 @@ func (d *Daemon) WorkflowAction(id, action, text string) (string, error) {
 // PlanAction runs a plan action (start, approve, reject, retry, cancel...).
 func (d *Daemon) PlanAction(id, action, stage, text string) (string, error) {
 	return result(d.planOp(ipc.Request{ID: id, Action: action, Stage: stage, Text: text}))
+}
+
+// PlanSwitchStage changes a stage's agent (dashboard).
+func (d *Daemon) PlanSwitchStage(id, stage string, ed plan.StageEdit) (string, error) {
+	b, err := json.Marshal(ed)
+	if err != nil {
+		return "", err
+	}
+	return result(d.planOp(ipc.Request{ID: id, Action: "switch", Stage: stage, Payload: b}))
 }
 
 // PlanEditStage changes a pending stage's options (dashboard).

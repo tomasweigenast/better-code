@@ -47,6 +47,14 @@ type Config struct {
 	// StuckMinutes: a working session with no hook events and no output for
 	// this long is reported stuck (0: default 10, negative: never).
 	StuckMinutes int `yaml:"stuck_minutes,omitempty" json:"stuck_minutes"`
+	// AgentIdleMinutes: a headless agent (plan stage, check) that writes
+	// nothing for this long is stopped as hung (0: default 15, negative:
+	// never; backends.yml idle_timeout overrides it per backend).
+	AgentIdleMinutes int `yaml:"agent_idle_minutes,omitempty" json:"agent_idle_minutes"`
+	// OnAgentStall is what bc does when a headless agent hangs or hits a
+	// usage limit: ask (default: pause and ask which agent takes over),
+	// fallback (the backend's fallback chain takes over) or fail.
+	OnAgentStall string `yaml:"on_agent_stall,omitempty" json:"on_agent_stall"`
 	// Telemetry: bc-launched claude sessions export OpenTelemetry to the
 	// daemon (authoritative cost/tokens, tool decisions, API errors).
 	// On by default.
@@ -62,6 +70,26 @@ func (c Config) StuckAfter() time.Duration {
 		return 10 * time.Minute
 	}
 	return time.Duration(c.StuckMinutes) * time.Minute
+}
+
+// AgentIdle is AgentIdleMinutes as a duration (0 when disabled).
+func (c Config) AgentIdle() time.Duration {
+	switch {
+	case c.AgentIdleMinutes < 0:
+		return 0
+	case c.AgentIdleMinutes == 0:
+		return 15 * time.Minute
+	}
+	return time.Duration(c.AgentIdleMinutes) * time.Minute
+}
+
+// StallPolicy is OnAgentStall with its default (ask).
+func (c Config) StallPolicy() string {
+	switch c.OnAgentStall {
+	case "fallback", "fail":
+		return c.OnAgentStall
+	}
+	return "ask"
 }
 
 // DefaultPort is the dashboard's default port.
@@ -136,6 +164,11 @@ func (c Config) Validate() error {
 	}
 	if c.Dashboard.Bind == "" {
 		return fmt.Errorf("dashboard.bind must not be empty")
+	}
+	switch c.OnAgentStall {
+	case "", "ask", "fallback", "fail":
+	default:
+		return fmt.Errorf("on_agent_stall: %q (ask, fallback, fail)", c.OnAgentStall)
 	}
 	return nil
 }

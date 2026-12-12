@@ -25,6 +25,9 @@ export interface Agent {
   // delegations (kind "delegate")
   parent?: string;
   stoppable?: boolean;
+  // set while a stalled agent waits for the user to pick another one
+  waiting?: string;
+  switches?: string[];
   role?: string;
   effort?: string;
   brief?: string;
@@ -238,8 +241,17 @@ export interface DashboardConfig {
   bind: string;
 }
 
+export interface GlobalConfig {
+  dashboard: DashboardConfig;
+  editor?: string;
+  stuck_minutes?: number;
+  agent_idle_minutes?: number;
+  on_agent_stall?: "" | "ask" | "fallback" | "fail";
+  telemetry: boolean;
+}
+
 export interface GlobalSettings {
-  config: { dashboard: DashboardConfig };
+  config: GlobalConfig;
   path: string;
   running: DashboardConfig;
 }

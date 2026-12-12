@@ -165,7 +165,9 @@ The current session (`$BC_SESSION_ID`) receives the finish steps when every stag
 Follow progress with `bc plan status <plan>`, `bc plan logs <plan> <stage> -f`, and
 `bc attach <session>` for session stages. Approve/reject with
 `bc plan approve|reject <plan> <stage>`. Use `bc plan retry <plan> <stage>` to resume an
-interrupted stage in its existing worktree.
+interrupted stage in its existing worktree. `bc plan cancel <plan> <stage>` stops one stage, and
+`bc plan switch <plan> <stage> --backend b --model m` hands a stage's work to another agent (for
+a stalled check: `bc agents ls`, then `bc agents switch <id> --backend b`).
 When handed the finish steps: do them in order and report each one with
 `bc plan step <plan> <step> done|failed|skipped [--note text]` (the PR url as `--note`). bc
 checks a reported merge in git. Merge the listed branches in order with `git merge --no-ff`,

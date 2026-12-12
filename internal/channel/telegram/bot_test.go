@@ -16,6 +16,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 func TestChunk(t *testing.T) {
@@ -262,5 +263,44 @@ func TestPlanCommands(t *testing.T) {
 	}
 	if items := pending(ctl); len(items) != 1 || items[0].btns == nil {
 		t.Fatalf("%+v", items)
+	}
+}
+
+type agentCtl struct {
+	planCtl
+	agents []string
+}
+
+func (a *agentCtl) StopDelegation(id string) error {
+	a.agents = append(a.agents, id+"|stop")
+	return nil
+}
+func (a *agentCtl) SwitchDelegation(id string, to workflow.AgentSpec) error {
+	a.agents = append(a.agents, id+"|"+to.Backend+"/"+to.Model)
+	return nil
+}
+
+func TestStallCommands(t *testing.T) {
+	b := New(Config{Token: "x", Users: []int64{1}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctl := &agentCtl{}
+	ctx := context.Background()
+	b.command(ctx, ctl, 1, "/plan p1 cancel build")
+	b.command(ctx, ctl, 1, "/plan p1 switch build backend=codex model=gpt")
+	if got := b.command(ctx, ctl, 1, "/plan p1 switch build color=red"); !strings.Contains(got, "desconocida") {
+		t.Fatal(got)
+	}
+	want := []string{"p1|cancel|build|", `p1|switch|build|{"backend":"codex","model":"gpt"}`}
+	if strings.Join(ctl.acts, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("%q", ctl.acts)
+	}
+	b.command(ctx, ctl, 1, "/agent wf-1 switch codex gpt")
+	if res, final := b.callback(ctl, "a:wf-2:stop"); res != "detenido" || !final {
+		t.Fatal(res)
+	}
+	if res, _ := b.callback(ctl, "a:wf-3:sw:claude"); !strings.Contains(res, "claude") {
+		t.Fatal(res)
+	}
+	if strings.Join(ctl.agents, ",") != "wf-1|codex/gpt,wf-2|stop,wf-3|claude/" {
+		t.Fatalf("%q", ctl.agents)
 	}
 }

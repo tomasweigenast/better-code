@@ -26,7 +26,11 @@ const planUsage = `usage:
                                                   send it to the daemon (--session: who merges at the end;
                                                   default $BC_SESSION_ID)
   bc plan ls                                      list plans
-  bc plan start|status|cancel|clean <plan>
+  bc plan start|status|clean <plan>
+  bc plan cancel <plan> [stage]                   cancel the plan, or only one stage (retry runs it again)
+  bc plan switch <plan> <stage> [--backend b] [--model m] [--effort e] [--executor session|headless]
+                                                  change a stage's agent: a stopped stage is retried with it,
+                                                  a running one hands its work over to it
   bc plan rm <plan>                               delete a finished/stopped plan from the history (branches stay)
   bc plan approve <plan> <stage>
   bc plan reject <plan> <stage> [feedback...]
@@ -52,7 +56,22 @@ func planCmd(args []string) error {
 		return planSrcFile(sub, rest)
 	case "ls":
 		return planOp(ipc.Request{Action: "ls"})
-	case "start", "status", "cancel", "clean", "rm":
+	case "cancel":
+		if len(rest) < 1 || len(rest) > 2 {
+			return fmt.Errorf("usage: bc plan cancel <plan> [stage]")
+		}
+		req := ipc.Request{Action: sub, ID: rest[0]}
+		if len(rest) == 2 {
+			req.Stage = rest[1]
+		}
+		return planOp(req)
+	case "switch":
+		req, err := planSwitchRequest(rest)
+		if err != nil {
+			return err
+		}
+		return planOp(req)
+	case "start", "status", "clean", "rm":
 		if sub == "rm" {
 			sub = "delete"
 		}
@@ -95,6 +114,31 @@ func planCmd(args []string) error {
 		return planOp(ipc.Request{Action: "handoff", ID: rest[0], Name: *session})
 	}
 	return fmt.Errorf("unknown plan command %q\n\n%s", sub, planUsage)
+}
+
+// planSwitchRequest parses `bc plan switch <plan> <stage> [flags]`.
+func planSwitchRequest(args []string) (ipc.Request, error) {
+	usage := fmt.Errorf("usage: bc plan switch <plan> <stage> [--backend b] [--model m] [--effort e] [--executor session|headless]")
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
+		return ipc.Request{}, usage
+	}
+	fs := flag.NewFlagSet("switch", flag.ContinueOnError)
+	var ed plan.StageEdit
+	str := func(name, help string, dst **string) {
+		fs.Func(name, help, func(v string) error { *dst = &v; return nil })
+	}
+	str("backend", "backend of the stage's agent (headless stages)", &ed.Backend)
+	str("model", "model", &ed.Model)
+	str("effort", "effort", &ed.Effort)
+	str("executor", "session or headless", &ed.Executor)
+	if err := fs.Parse(args[2:]); err != nil {
+		return ipc.Request{}, err
+	}
+	if ed.Backend == nil && ed.Model == nil && ed.Effort == nil && ed.Executor == nil {
+		return ipc.Request{}, usage
+	}
+	b, _ := json.Marshal(ed)
+	return ipc.Request{Action: "switch", ID: args[0], Stage: args[1], Payload: b}, nil
 }
 
 // StepReport is the payload of the plan "step" action.
