@@ -34,6 +34,7 @@ type ExecSpec struct {
 	Command          string            `yaml:"command" json:"command"`
 	Args             []string          `yaml:"args,omitempty" json:"args,omitempty"`
 	EditArgs         []string          `yaml:"edit_args,omitempty" json:"edit_args,omitempty"` // appended when the role may edit files
+	RunArgs          []string          `yaml:"run_args,omitempty" json:"run_args,omitempty"`   // appended when the role runs shell commands (Bash)
 	Input            string            `yaml:"input,omitempty" json:"input,omitempty"`         // stdin (default) | argument
 	Model            string            `yaml:"model,omitempty" json:"model,omitempty"`         // used when the request sets none
 	Models           map[string]string `yaml:"models,omitempty" json:"models,omitempty"`       // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
@@ -75,7 +76,7 @@ func (s ExecSpec) Validate(name string) error {
 		if !ValidACPPolicy(s.ACPPolicy) {
 			return fmt.Errorf("backend %s: invalid acp_policy %q", name, s.ACPPolicy)
 		}
-		if s.Input != "" || len(s.EditArgs) > 0 || s.Response.Format != "" {
+		if s.Input != "" || len(s.EditArgs) > 0 || len(s.RunArgs) > 0 || s.Response.Format != "" {
 			return fmt.Errorf("backend %s: ACP manages input, edit permissions and output", name)
 		}
 		for _, arg := range s.Args {
@@ -216,6 +217,9 @@ func (e Exec) Args(r Request) []string {
 	}
 	if r.Role.Edits {
 		out = append(out, e.Spec.EditArgs...)
+	}
+	if r.Role.runsCommands() {
+		out = append(out, e.Spec.RunArgs...)
 	}
 	return out
 }
@@ -654,6 +658,7 @@ backends:
     command: cmd
     args: [-p, --skip-onboarding, --no-session, --output-format, json, --model, "{model}", --effort, "{effort}"]
     edit_args: [--accept-edits]
+    run_args: [--yolo]   # print mode blocks shell commands without it
     input: stdin
     timeout: 30m
     response: { format: jsonl, pointer: /finalText, match: { "/type": result } }
@@ -686,7 +691,7 @@ var Presets = map[string]ExecSpec{
 	"opencode": {Command: "opencode", Args: []string{"run", "--model", "{model}", "{prompt}"}, EditArgs: []string{"--auto"},
 		Input: "argument", Model: "opencode-go/deepseek-v4-pro", Timeout: "30m"},
 	"cmd": {Command: "cmd", Args: []string{"-p", "--skip-onboarding", "--no-session", "--output-format", "json", "--model", "{model}", "--effort", "{effort}"},
-		EditArgs: []string{"--accept-edits"}, Input: "stdin", Timeout: "30m",
+		EditArgs: []string{"--accept-edits"}, RunArgs: []string{"--yolo"}, Input: "stdin", Timeout: "30m",
 		Response: ResponseSpec{Format: "jsonl", Pointer: "/finalText", Match: map[string]string{"/type": "result"}}},
 	"codex": {Command: "codex", Args: []string{"exec", "--json", "--ephemeral", "-"},
 		Response: ResponseSpec{Format: "jsonl", Match: map[string]string{"/type": "item.completed", "/item/type": "agent_message"}, Pointer: "/item/text"}},

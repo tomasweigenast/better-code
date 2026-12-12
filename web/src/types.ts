@@ -301,6 +301,7 @@ export interface ExecSpec {
   command: string;
   args?: string[];
   edit_args?: string[];
+  run_args?: string[];
   input?: string;
   model?: string;
   models?: Record<string, string>;

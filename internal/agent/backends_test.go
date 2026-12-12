@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,6 +257,8 @@ printf '%s\n' '{"type":"event","event":{"type":"tool_completed","toolCallId":"a"
 printf '%s\n' '{"type":"event","event":{"type":"model_request_start","model":"deepseek/test"}}'
 printf '%s\n' '{"type":"event","event":{"type":"model_request_start","model":"fallback/test"}}'
 printf '%s\n' '{"type":"event","event":{"type":"tool_running","toolName":"read_file","description":"Reading other.go"}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_queued","toolCallId":"c","toolName":"shell_command","input":{"command":"go test ./..."}}}'
+printf '%s\n' '{"type":"event","event":{"type":"tool_hook_blocked","toolCallId":"c","toolName":"shell_command","hookOutput":"needs --yolo"}}'
 printf '%s\n' '{"type":"event","event":{"type":"message_end","content":[{"type":"text","text":"Final answer"}]}}'
 printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
 `), 0o700)
@@ -271,12 +274,14 @@ printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
 	}
 	want := []tlog.Entry{
 		{Kind: tlog.KindPhase, Text: "Model: deepseek/test"},
-		{Kind: tlog.KindTool, ID: "b", Tool: "grep", Text: `grep: {"pattern":"test"}`, Input: `{"pattern":"test"}`},
-		{Kind: tlog.KindTool, ID: "a", Tool: "read_file", Text: `read_file: {"path":"test.go"}`, Input: `{"path":"test.go"}`},
+		{Kind: tlog.KindTool, ID: "b", Tool: "Grep", Text: "Grep: test", Input: "test"},
+		{Kind: tlog.KindTool, ID: "a", Tool: "Read", Text: "Read: test.go", Input: "test.go"},
 		{Kind: tlog.KindResult, ID: "b", Error: true, Output: "Invalid search"},
 		{Kind: tlog.KindResult, ID: "a", Output: "package test"},
 		{Kind: tlog.KindPhase, Text: "Model: fallback/test"},
-		{Kind: tlog.KindTool, Tool: "read_file", Text: "Reading other.go"},
+		{Kind: tlog.KindTool, Tool: "Read", Text: "Reading other.go"},
+		{Kind: tlog.KindTool, ID: "c", Tool: "Bash", Text: "Bash: go test ./...", Input: "go test ./..."},
+		{Kind: tlog.KindResult, ID: "c", Error: true, Output: "needs --yolo"},
 		{Kind: tlog.KindAgent, Text: "Final answer"},
 	}
 	if !reflect.DeepEqual(out.got, want) {
@@ -320,5 +325,15 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if err == nil || answer != "Finished" || !strings.Contains(err.Error(), "Model request failed") ||
 		!strings.Contains(err.Error(), "MCP server unavailable") || strings.Contains(out.String(), "MCP server unavailable") {
 		t.Fatalf("answer %q, error %v, transcript %q", answer, err, out.String())
+	}
+}
+
+func TestRunArgsOnlyForRolesThatRunCommands(t *testing.T) {
+	e := Exec{ID: "x", Spec: ExecSpec{Command: "x", Args: []string{"-p"}, RunArgs: []string{"--yolo"}}}
+	if got := e.Args(Request{Role: Roles["tests"]}); !slices.Contains(got, "--yolo") {
+		t.Fatalf("tests: %v", got)
+	}
+	if got := e.Args(Request{Role: Roles["review"]}); slices.Contains(got, "--yolo") {
+		t.Fatalf("review: %v", got)
 	}
 }

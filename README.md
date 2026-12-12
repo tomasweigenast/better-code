@@ -146,6 +146,8 @@ For a backend whose `args` use `{effort}`, set `efforts` to the values its CLI a
 
 For Command Code, add `--output-format json` to `args` and set `response: { format: jsonl, pointer: /finalText, match: { "/type": result } }` to see model requests, tool calls and answers in the transcript. Use **Stop check** in the transcript of a running workflow check to end that check. A stopped check requires a workflow decision once the other checks in its group finish.
 
+Command Code in print mode blocks shell commands unless it runs with `--yolo`, so the `cmd` preset sets `run_args: [--yolo]`: extra arguments appended only for roles that may run shell commands (tests, steps, implement). Remove it to keep shell blocked; blocked tool calls show up in the transcript as failed results.
+
 Children get `BC_DELEGATED=1` (no nested delegation, no read guard) and never
 `BC_SESSION_ID`. Choose the backend of the workflow checks in the project config:
 

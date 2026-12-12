@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,9 @@ type Role struct {
 	// Internal roles are used by plans only and not offered by bc delegate.
 	Internal bool
 }
+
+// runsCommands reports whether the role may run arbitrary shell commands.
+func (r Role) runsCommands() bool { return slices.Contains(r.Allowed, "Bash") }
 
 var readOnly = []string{
 	"Read", "Grep", "Glob",

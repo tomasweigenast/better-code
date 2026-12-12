@@ -31,6 +31,7 @@ function clean(s: ExecSpec): ExecSpec {
   }
   if (s.args?.length) out.args = s.args;
   if (s.edit_args?.length) out.edit_args = s.edit_args;
+  if (s.run_args?.length) out.run_args = s.run_args;
   if (s.input && s.input !== "stdin") out.input = s.input;
   if (s.model?.trim()) out.model = s.model.trim();
   if (s.models && Object.keys(s.models).length) out.models = s.models;
@@ -263,7 +264,7 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
         </div>
         <label className="field">Transport
           <select value={s.transport ?? ""} onChange={(e) => edit(e.target.value === "acp"
-            ? { transport: "acp", args: ["acp"], input: "", edit_args: [], response: {} }
+            ? { transport: "acp", args: ["acp"], input: "", edit_args: [], run_args: [], response: {} }
             : { transport: undefined, args: [] })}>
             <option value="">Process output</option>
             <option value="acp">Agent Client Protocol</option>
@@ -290,6 +291,7 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
       {s.transport !== "acp" && <>
       <Section title="Extra arguments when the agent may edit files" help="Added at the end for roles that change code (tests, custom steps with “Can edit files”, plan stages). Usually the CLI's auto-approve flag.">
         <ChipList label="Edit arguments" value={s.edit_args ?? []} onChange={(edit_args) => edit({ edit_args })} placeholder="--auto" />
+        <ChipList label="Run arguments" value={s.run_args ?? []} onChange={(run_args) => edit({ run_args })} placeholder="--yolo" />
       </Section>
 
       <Section title="How the prompt is sent" help="Where the CLI expects the instructions.">

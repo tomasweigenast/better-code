@@ -29,6 +29,7 @@ func (c *commandCodeTranscript) render(s *backendStream, line []byte) {
 			Content     []textBlock     `json:"content"`
 			Result      []textBlock     `json:"result"`
 			Error       string          `json:"error"`
+			HookOutput  string          `json:"hookOutput"`
 		} `json:"event"`
 	}
 	if json.Unmarshal(line, &frame) != nil || frame.Type != "event" {
@@ -52,21 +53,24 @@ func (c *commandCodeTranscript) render(s *backendStream, line []byte) {
 		}
 		return
 	case "tool_denied", "tool_hook_blocked":
+		input := c.queued[ev.ID]
 		delete(c.queued, ev.ID)
-		return
+		reason := firstNonEmpty(ev.HookOutput, ev.Error, "denied by Command Code")
+		name := commandCodeTool(ev.Tool)
+		s.emit(tlog.Entry{Kind: tlog.KindTool, ID: ev.ID, Tool: name, Text: toolLine(name, input), Input: toolInput(input)})
+		entry = tlog.Entry{Kind: tlog.KindResult, ID: ev.ID, Error: true, Output: tlog.Truncate(reason, tlog.OutputMax)}
 	case "turn_end":
 		clear(c.queued)
 		return
 	case "tool_running":
-		input := tlog.Truncate(string(c.queued[ev.ID]), tlog.OutputMax)
+		raw := c.queued[ev.ID]
 		delete(c.queued, ev.ID)
-		description := ev.Description
-		if input != "" && (description == "" || description == ev.Tool) {
-			description = ev.Tool + ": " + input
-		} else if description == "" {
-			description = ev.Tool
+		name := commandCodeTool(ev.Tool)
+		description, input := ev.Description, toolInput(raw)
+		if description == "" || description == ev.Tool {
+			description = toolLine(name, raw)
 		}
-		entry = tlog.Entry{Kind: tlog.KindTool, ID: ev.ID, Tool: ev.Tool, Text: description, Input: input}
+		entry = tlog.Entry{Kind: tlog.KindTool, ID: ev.ID, Tool: name, Text: description, Input: input}
 	case "tool_completed":
 		var parts []string
 		for _, block := range ev.Result {
@@ -93,4 +97,31 @@ func (c *commandCodeTranscript) render(s *backendStream, line []byte) {
 		return
 	}
 	s.emit(entry)
+}
+
+// commandCodeTool maps Command Code's tool names to the ones the transcript
+// (and its bc-command detection) knows from Claude.
+func commandCodeTool(name string) string {
+	switch name {
+	case "shell_command":
+		return "Bash"
+	case "read_file":
+		return "Read"
+	case "write_file":
+		return "Write"
+	case "edit_file":
+		return "Edit"
+	case "grep":
+		return "Grep"
+	}
+	return name
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
