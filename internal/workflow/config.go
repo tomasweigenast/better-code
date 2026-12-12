@@ -28,9 +28,15 @@ type Limits struct {
 // AgentSpec picks the backend, model and effort of a delegated agent. Empty
 // fields use the role's defaults (claude backend).
 type AgentSpec struct {
-	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
-	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
-	Effort  string `yaml:"effort,omitempty" json:"effort,omitempty"`
+	ACPPolicy string `yaml:"acp_policy,omitempty" json:"acp_policy,omitempty"`
+	Backend   string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model     string `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort    string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
+// HasAgentOverride reports whether the backend or model selection is explicit.
+func (s AgentSpec) HasAgentOverride() bool {
+	return s.Backend != "" || s.Model != "" || s.Effort != ""
 }
 
 // ReadGuard configures the PreToolUse hook that blocks unbounded reads of big files.
@@ -103,7 +109,10 @@ func (c Config) Validate() error {
 	if c.OnDone != OnDoneAuto && c.OnDone != OnDoneAsk {
 		return fmt.Errorf("on_done: %q (auto, ask)", c.OnDone)
 	}
-	for role := range c.Checks {
+	for role, spec := range c.Checks {
+		if err := spec.ValidateACP(role); err != nil {
+			return err
+		}
 		if role != "review" && role != "tests" {
 			return fmt.Errorf("checks: unknown role %q (review, tests)", role)
 		}

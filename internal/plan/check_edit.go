@@ -9,10 +9,11 @@ import (
 
 // CheckAgentEdit updates a role default and optionally patches explicit agents.
 type CheckAgentEdit struct {
-	Backend *string `json:"backend,omitempty"`
-	Model   *string `json:"model,omitempty"`
-	Effort  *string `json:"effort,omitempty"`
-	All     bool    `json:"all,omitempty"`
+	ACPPolicy *string `json:"acp_policy,omitempty"`
+	Backend   *string `json:"backend,omitempty"`
+	Model     *string `json:"model,omitempty"`
+	Effort    *string `json:"effort,omitempty"`
+	All       bool    `json:"all,omitempty"`
 }
 
 func (ed CheckAgentEdit) apply(a workflow.AgentSpec) workflow.AgentSpec {
@@ -24,6 +25,9 @@ func (ed CheckAgentEdit) apply(a workflow.AgentSpec) workflow.AgentSpec {
 	}
 	if ed.Effort != nil {
 		a.Effort = strings.TrimSpace(*ed.Effort)
+	}
+	if ed.ACPPolicy != nil {
+		a.ACPPolicy = strings.TrimSpace(*ed.ACPPolicy)
 	}
 	return a
 }
@@ -58,13 +62,13 @@ func applyCheckEdits(p *Plan, s *State, edits map[string]CheckAgentEdit) error {
 					if step.Role != role || step.AgentSpec == (workflow.AgentSpec{}) {
 						continue
 					}
-					if ed.Backend == nil &&
+					if step.AgentSpec.HasAgentOverride() && ed.Backend == nil &&
 						(def.Model != "" && ed.Model != nil || def.Effort != "" && ed.Effort != nil) &&
 						firstNonEmpty(step.Backend, "claude") != firstNonEmpty(def.Backend, "claude") {
 						return fmt.Errorf("%s: choose a common backend to update %s across different backends", st.ID, role)
 					}
 					next := ed.apply(step.AgentSpec)
-					if next == (workflow.AgentSpec{}) && def != (workflow.AgentSpec{}) {
+					if step.AgentSpec.HasAgentOverride() && !next.HasAgentOverride() && def.HasAgentOverride() {
 						// Keep the explicit agent on its implicit Claude backend.
 						next.Backend = "claude"
 					}

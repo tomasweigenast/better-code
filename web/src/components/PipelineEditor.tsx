@@ -106,11 +106,30 @@ export function PipelineEditor({ groups, onChange, backends, empty, defaultLabel
           {editing.role !== "custom" && (
             <p className="muted small wide">{PRESETS.find((p) => p.role === editing.role)?.hint}. Pick which agent runs it:</p>
           )}
+          {editing.role === "tests" && (
+            <ACPPolicyPicker value={editing.acp_policy} onChange={(acp_policy) => update(editing.name, { acp_policy })} />
+          )}
           <AgentPicker backends={backends} defaultLabel={defaultLabel} backendDefault="claude (default)"
             value={{ backend: editing.backend ?? "", model: editing.model ?? "", effort: editing.effort ?? "" }}
             onChange={(p) => update(editing.name, p)} />
         </div>
       )}
     </>
+  );
+}
+
+
+export function ACPPolicyPicker({ value, onChange, inherited = "Inherit" }: {
+  value?: Step["acp_policy"]; onChange: (value: NonNullable<Step["acp_policy"]>) => void; inherited?: string;
+}) {
+  return (
+    <label>ACP approvals
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value as NonNullable<Step["acp_policy"]>)}>
+        <option value="">{inherited}</option>
+        <option value="auto">Approve allowlisted operations, ask for others</option>
+        <option value="manual">Ask on every permission request</option>
+        <option value="strict">Approve allowlisted operations, deny others</option>
+      </select>
+    </label>
   );
 }

@@ -13,6 +13,8 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/tlog"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 // AskEvent is published (and logged) when a question is asked, answered or
@@ -35,6 +37,34 @@ func (d *Daemon) publishAsk(q ask.Question) {
 	}
 	b, _ := json.Marshal(AskNotice{Action: action, Question: q})
 	d.Publish(events.Event{Time: time.Now(), SessionID: q.Session, Name: AskEvent, Payload: b})
+}
+
+func (d *Daemon) approveACP(del workflow.Delegation, role string) func(context.Context, string) bool {
+	if d.Questions == nil {
+		return nil
+	}
+	return func(ctx context.Context, action string) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		q := ask.Question{
+			Session: del.Session, Dir: del.Dir, Role: role,
+			Text: "¿Permitir esta operación de Command Code? " + tlog.Truncate(action, 2000),
+			Kind: ask.KindSingle, Options: []string{"Permitir una vez", "Denegar"}, Recommended: 1,
+		}
+		if d.Plans != nil {
+			if p, s, project, ok := d.Plans.StageAt(del.Dir, del.Session); ok {
+				q.Plan, q.Stage, q.Project = p, s, project
+			}
+		}
+		q = d.Questions.Ask(q)
+		defer d.Questions.Cancel(func(pending ask.Question) bool { return pending.ID == q.ID })
+		if _, err := d.Questions.Wait(ctx, q.ID); err != nil || ctx.Err() != nil {
+			return false
+		}
+		q, ok := d.Questions.Get(q.ID)
+		return ok && q.Reply != nil && len(q.Reply.Selected) == 1 && q.Reply.Selected[0] == 0
+	}
 }
 
 // askOp serves `bc ask` / `bc answer` / `bc questions`. "wait" blocks until
@@ -80,6 +110,9 @@ func (d *Daemon) askOp(c net.Conn, br *bufio.Reader, req ipc.Request) ipc.Respon
 			return ipc.Response{Error: err.Error()}
 		}
 		return ipc.Response{OK: true, ID: req.ID, Message: a}
+	case "cancel":
+		d.Questions.Cancel(func(q ask.Question) bool { return q.ID == req.ID })
+		return ipc.Response{OK: true}
 	case "answer":
 		var err error
 		if len(req.Payload) > 0 {

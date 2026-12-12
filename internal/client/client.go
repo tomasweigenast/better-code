@@ -3,6 +3,7 @@ package client
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -118,6 +119,21 @@ func Do(req ipc.Request) (*ipc.Response, error) {
 		return nil, fmt.Errorf("daemon not running: %w", err)
 	}
 	defer c.Close()
+	if err := send(c, req); err != nil {
+		return nil, err
+	}
+	return ipc.ReadResponse(bufio.NewReader(c))
+}
+
+// DoContext performs a one-shot request and closes the connection on cancellation.
+func DoContext(ctx context.Context, req ipc.Request) (*ipc.Response, error) {
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", ipc.SocketPath())
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	if err := send(c, req); err != nil {
 		return nil, err
 	}

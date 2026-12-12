@@ -65,11 +65,13 @@ func (r Role) Prompt() string {
 
 // Request is one delegation.
 type Request struct {
-	Role   Role
-	Brief  string
-	Dir    string
-	Model  string // overrides Role.Model when set
-	Effort string // overrides Role.Effort when set
+	ACPPolicy  string
+	ApproveACP func(context.Context, string) bool
+	Role       Role
+	Brief      string
+	Dir        string
+	Model      string // overrides Role.Model when set
+	Effort     string // overrides Role.Effort when set
 	// Out, if set, receives the agent's raw output while it runs.
 	Out io.Writer
 	// Name identifies the agent to bc commands it runs (BC_ROLE); default Role.Name.

@@ -28,18 +28,21 @@ import (
 // expands to "" is dropped together with the flag right before it, so
 // `[--model, "{model}"]` disappears when no model is set.
 type ExecSpec struct {
-	Command       string            `yaml:"command" json:"command"`
-	Args          []string          `yaml:"args,omitempty" json:"args,omitempty"`
-	EditArgs      []string          `yaml:"edit_args,omitempty" json:"edit_args,omitempty"` // appended when the role may edit files
-	Input         string            `yaml:"input,omitempty" json:"input,omitempty"`         // stdin (default) | argument
-	Model         string            `yaml:"model,omitempty" json:"model,omitempty"`         // used when the request sets none
-	Models        map[string]string `yaml:"models,omitempty" json:"models,omitempty"`       // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
-	Efforts       []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
-	DefaultEffort string            `yaml:"default_effort,omitempty" json:"default_effort,omitempty"`
-	Timeout       string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	Env           EnvSpec           `yaml:"env,omitempty" json:"env"`
-	Response      ResponseSpec      `yaml:"response,omitempty" json:"response"`
-	Fallback      []string          `yaml:"fallback,omitempty" json:"fallback,omitempty"`
+	Transport        string            `yaml:"transport,omitempty" json:"transport,omitempty"`
+	ACPPolicy        string            `yaml:"acp_policy,omitempty" json:"acp_policy,omitempty"`
+	ACPAllowCommands []string          `yaml:"acp_allow_commands,omitempty" json:"acp_allow_commands,omitempty"`
+	Command          string            `yaml:"command" json:"command"`
+	Args             []string          `yaml:"args,omitempty" json:"args,omitempty"`
+	EditArgs         []string          `yaml:"edit_args,omitempty" json:"edit_args,omitempty"` // appended when the role may edit files
+	Input            string            `yaml:"input,omitempty" json:"input,omitempty"`         // stdin (default) | argument
+	Model            string            `yaml:"model,omitempty" json:"model,omitempty"`         // used when the request sets none
+	Models           map[string]string `yaml:"models,omitempty" json:"models,omitempty"`       // alias -> backend model (e.g. opus -> anthropic/claude-opus-5-5)
+	Efforts          []string          `yaml:"efforts,omitempty" json:"efforts,omitempty"`
+	DefaultEffort    string            `yaml:"default_effort,omitempty" json:"default_effort,omitempty"`
+	Timeout          string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Env              EnvSpec           `yaml:"env,omitempty" json:"env"`
+	Response         ResponseSpec      `yaml:"response,omitempty" json:"response"`
+	Fallback         []string          `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 }
 
 // EnvSpec controls the child environment. With no Inherit list everything is
@@ -61,6 +64,33 @@ type ResponseSpec struct {
 func (s ExecSpec) Validate(name string) error {
 	if s.Command == "" {
 		return fmt.Errorf("backend %s: command is required", name)
+	}
+	switch s.Transport {
+	case "":
+		if s.ACPPolicy != "" || len(s.ACPAllowCommands) > 0 {
+			return fmt.Errorf("backend %s: ACP permissions require transport: acp", name)
+		}
+	case "acp":
+		if !ValidACPPolicy(s.ACPPolicy) {
+			return fmt.Errorf("backend %s: invalid acp_policy %q", name, s.ACPPolicy)
+		}
+		if s.Input != "" || len(s.EditArgs) > 0 || s.Response.Format != "" {
+			return fmt.Errorf("backend %s: ACP manages input, edit permissions and output", name)
+		}
+		for _, arg := range s.Args {
+			if strings.Contains(arg, "{prompt}") || arg == "-p" || arg == "--print" ||
+				arg == "--yolo" || arg == "--dangerously-skip-permissions" ||
+				strings.HasPrefix(arg, "--permission-mode") || arg == "--accept-edits" {
+				return fmt.Errorf("backend %s: incompatible ACP argument %q", name, arg)
+			}
+		}
+		for _, command := range s.ACPAllowCommands {
+			if strings.TrimSpace(command) == "" {
+				return fmt.Errorf("backend %s: empty ACP allowlisted command", name)
+			}
+		}
+	default:
+		return fmt.Errorf("backend %s: unknown transport %q", name, s.Transport)
 	}
 	switch s.Input {
 	case "", "stdin":
@@ -89,7 +119,7 @@ func (s ExecSpec) Validate(name string) error {
 	}
 	if len(s.Efforts) > 0 || s.DefaultEffort != "" {
 		if !s.usesEffort() {
-			return fmt.Errorf("backend %s: efforts and default_effort require {effort} in args", name)
+			return fmt.Errorf("backend %s: efforts and default_effort require ACP or {effort} in args", name)
 		}
 		seen := map[string]bool{}
 		for _, effort := range s.Efforts {
@@ -139,6 +169,9 @@ func Prompt(r Request) string {
 }
 
 func (s ExecSpec) usesEffort() bool {
+	if s.Transport == "acp" {
+		return true
+	}
 	for _, arg := range s.Args {
 		if strings.Contains(arg, "{effort}") {
 			return true
@@ -219,6 +252,9 @@ func (e Exec) Run(ctx context.Context, r Request) (string, error) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()
+	}
+	if e.Spec.Transport == "acp" {
+		return e.runACP(ctx, r)
 	}
 	cmd := agentCommand(ctx, r.ProcessGroup, e.Spec.Command, e.Args(r)...)
 	cmd.Dir = r.Dir
@@ -570,6 +606,13 @@ backends:
     input: stdin
     timeout: 30m
     response: { format: jsonl, pointer: /finalText, match: { "/type": result } }
+  cmd-acp:
+    command: cmd
+    transport: acp
+    args: [acp]
+    model: deepseek/deepseek-v4-flash
+    acp_policy: auto
+    timeout: 30m
 #  codex:
 #    command: codex
 #    args: [exec, --json, --ephemeral, "-"]
@@ -587,6 +630,8 @@ backends:
 // Presets are ready-made backends offered when adding one in the dashboard
 // (the same ones Example shows).
 var Presets = map[string]ExecSpec{
+	"cmd-acp": {Command: "cmd", Transport: "acp", Args: []string{"acp"},
+		Model: "deepseek/deepseek-v4-flash", ACPPolicy: "auto", Timeout: "30m"},
 	"opencode": {Command: "opencode", Args: []string{"run", "--model", "{model}", "{prompt}"}, EditArgs: []string{"--auto"},
 		Input: "argument", Model: "opencode-go/deepseek-v4-pro", Timeout: "30m"},
 	"cmd": {Command: "cmd", Args: []string{"-p", "--skip-onboarding", "--no-session", "--output-format", "json", "--model", "{model}", "--effort", "{effort}"},

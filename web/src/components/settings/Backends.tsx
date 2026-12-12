@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { settings } from "../../api";
+import { ACPPolicyPicker } from "../PipelineEditor";
 import type { BackendEntry, BackendsSettings, ExecSpec } from "../../types";
 import { ChipList, Choice, KeyValueRows, OrderedChecklist, Section, StatusLine, useLoad, useSave } from "./controls";
 
 const PRESET_HELP: Record<string, string> = {
   opencode: "opencode run: any model opencode supports (DeepSeek, GPT, Gemini…).",
+  "cmd-acp": "Command Code via ACP, with scoped approvals for tests.",
   cmd: "A Claude Code compatible CLI run in print mode, with model and effort.",
   codex: "OpenAI Codex CLI (codex exec), answer read from its JSON event stream.",
   gemini: "Google Gemini CLI with JSON output; falls back to claude if it fails.",
@@ -22,12 +24,17 @@ const EMPTY: ExecSpec = { command: "", args: [], env: {}, response: {} };
 // clean drops empty optional fields so the stored file stays small.
 function clean(s: ExecSpec): ExecSpec {
   const out: ExecSpec = { command: s.command.trim(), env: {}, response: {} };
+  if (s.transport === "acp") {
+    out.transport = s.transport;
+    if (s.acp_policy) out.acp_policy = s.acp_policy;
+    if (s.acp_allow_commands?.length) out.acp_allow_commands = s.acp_allow_commands;
+  }
   if (s.args?.length) out.args = s.args;
   if (s.edit_args?.length) out.edit_args = s.edit_args;
   if (s.input && s.input !== "stdin") out.input = s.input;
   if (s.model?.trim()) out.model = s.model.trim();
   if (s.models && Object.keys(s.models).length) out.models = s.models;
-  if (s.args?.some((arg) => arg.includes("{effort}"))) {
+  if (s.transport === "acp" || s.args?.some((arg) => arg.includes("{effort}"))) {
     if (s.efforts?.length) out.efforts = s.efforts;
     if (s.default_effort) out.default_effort = s.default_effort;
   }
@@ -231,7 +238,7 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
   if (s.input === "argument" && prompts !== 1) problems.push("When the prompt is sent as an argument, exactly one argument must contain {prompt}.");
   if (fmt !== "text" && !s.response.pointer?.trim()) problems.push("Say where the answer is (JSON pointer).");
 
-  const usesEffort = (s.args ?? []).some((arg) => arg.includes("{effort}"));
+  const usesEffort = s.transport === "acp" || (s.args ?? []).some((arg) => arg.includes("{effort}"));
   const efforts = s.efforts ?? [];
   if (!usesEffort && efforts.length) problems.push("Effort levels require {effort} in Arguments.");
   if (s.default_effort && !efforts.includes(s.default_effort)) problems.push("Choose a default from the configured effort levels.");
@@ -254,6 +261,14 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
             <input value={s.command} spellCheck={false} placeholder="opencode" onChange={(e) => edit({ command: e.target.value })} />
           </label>
         </div>
+        <label className="field">Transport
+          <select value={s.transport ?? ""} onChange={(e) => edit(e.target.value === "acp"
+            ? { transport: "acp", args: ["acp"], input: "", edit_args: [], response: {} }
+            : { transport: undefined, args: [] })}>
+            <option value="">Process output</option>
+            <option value="acp">Agent Client Protocol</option>
+          </select>
+        </label>
         {draft.installed === false && s.command === draft.spec.command && (
           <p className="note">The daemon cannot find <code>{s.command}</code> in its PATH. Install it or use a full path.</p>
         )}
@@ -262,9 +277,17 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
       <Section title="Arguments" help={<>Passed to the command in this order. Insert placeholders with the buttons; an argument that ends up empty
         (for example <code>{"{model}"}</code> when no model is set) is dropped together with the flag right before it.</>}>
         <ChipList label="Arguments" value={s.args ?? []} onChange={(args) => edit({ args })} placeholder="--flag or value" inserts={PLACEHOLDERS} />
-        <p className="preview"><span className="muted small">Runs as</span> <code>{preview(s)}</code>{s.input !== "argument" && <span className="muted small"> &lt; prompt on stdin</span>}</p>
+        <p className="preview"><span className="muted small">Runs as</span> <code>{preview(s)}</code>{s.transport !== "acp" && s.input !== "argument" && <span className="muted small"> &lt; prompt on stdin</span>}</p>
       </Section>
 
+      {s.transport === "acp" && (
+        <Section title="ACP permissions" help="Automatic approvals apply to Go test files in the worktree and exact commands listed here.">
+          <ACPPolicyPicker value={s.acp_policy} inherited="Default (automatic)" onChange={(acp_policy) => edit({ acp_policy })} />
+          <ChipList label="Allowed commands" value={s.acp_allow_commands ?? []}
+            onChange={(acp_allow_commands) => edit({ acp_allow_commands })} placeholder="go test ./..." />
+        </Section>
+      )}
+      {s.transport !== "acp" && <>
       <Section title="Extra arguments when the agent may edit files" help="Added at the end for roles that change code (tests, custom steps with “Can edit files”, plan stages). Usually the CLI's auto-approve flag.">
         <ChipList label="Edit arguments" value={s.edit_args ?? []} onChange={(edit_args) => edit({ edit_args })} placeholder="--auto" />
       </Section>
@@ -278,6 +301,8 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
           <button className="mini" onClick={() => edit({ args: [...(s.args ?? []), "{prompt}"] })}>Add {"{prompt}"} as the last argument</button>
         )}
       </Section>
+
+      </>}
 
       <Section title="Models" help={<>The default model is used when a step does not choose one. Aliases translate the names steps pick
         (like <code>opus</code>) into this CLI's model ids; they also fill the Model list in the step pickers.</>}>
@@ -338,7 +363,7 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
           keyPlaceholder="OPENAI_BASE_URL" />
       </Section>
 
-      <Section title="Reading the answer" help="How bc finds the agent's reply in what the command prints.">
+      {s.transport !== "acp" && <Section title="Reading the answer" help="How bc finds the agent's reply in what the command prints.">
         <Choice name="format" value={fmt as "text" | "json" | "jsonl"} onChange={(format) => edit({ response: { ...s.response, format } })} options={[
           { value: "text", label: "Plain text", help: "Everything printed is the answer." },
           { value: "json", label: "One JSON document", help: "The answer is a field inside it." },
@@ -362,7 +387,7 @@ function BackendForm({ draft, data, taken, busy, status, onCancel, onSave }: {
             ]} />
           </>
         )}
-      </Section>
+      </Section>}
 
       <Section title="Fallback" help="If this backend fails (not installed, error, time limit), these are tried next, in the order shown.">
         <OrderedChecklist value={s.fallback ?? []} onChange={(fallback) => edit({ fallback })}

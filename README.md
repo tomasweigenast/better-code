@@ -137,6 +137,40 @@ checks:
   tests:  {backend: opencode}
 ```
 
+### Command Code over ACP
+
+Choose the `cmd-acp` preset in **Settings → Backends**, or add it to
+`backends.yml` globally or for the project:
+
+```yaml
+backends:
+  cmd-acp:
+    command: cmd
+    args: [acp]
+    transport: acp
+    model: deepseek/deepseek-v4-flash
+    acp_policy: auto
+    acp_allow_commands: ['go test ./...']
+    timeout: 30m
+```
+
+In the plan YAML, set `check_agents.tests.backend: cmd-acp`. The optional
+`check_agents.tests.acp_policy` overrides the backend default, and
+`acp_policy` on an individual `{role: tests}` step overrides the plan.
+The same settings are available in the plan's **Check agents** and
+the stage's **Change steps** panels.
+
+- `auto` approves Go test-file edits inside the worktree and exact commands
+  from `acp_allow_commands` run at the worktree root. Other requests ask for
+  approval through the dashboard, Telegram, or `bc questions`.
+- `manual` asks on every permission request that Command Code sends.
+- `strict` applies the same automatic approvals as `auto` and rejects
+  the remaining requests.
+
+These policies answer Command Code's ACP requests. Command Code's own
+permission rules still apply. Use the exact command from your test brief
+in the allowlist, including any project-specific wrapper.
+
 ## Plans
 
 When Claude plans a milestone and splits it into sub-stages (skill `bc-plan`), it

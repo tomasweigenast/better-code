@@ -328,7 +328,10 @@ func (p *Plan) Validate() error {
 	if err := p.Defaults.validate(); err != nil {
 		return fmt.Errorf("defaults: %w", err)
 	}
-	for role := range p.CheckAgents {
+	for role, spec := range p.CheckAgents {
+		if err := spec.ValidateACP(role); err != nil {
+			return fmt.Errorf("check_agents.%s: %w", role, err)
+		}
 		if role != "review" && role != "tests" {
 			return fmt.Errorf("check_agents: unknown role %q (review, tests)", role)
 		}
@@ -441,8 +444,14 @@ func (p *Plan) Resolve(s Stage) Stage {
 	for gi, g := range groups {
 		g = append(workflow.Group(nil), g...)
 		for i, st := range g {
-			if st.AgentSpec == (workflow.AgentSpec{}) && st.Role != workflow.StepCustom {
-				g[i].AgentSpec = p.CheckAgents[st.Role]
+			if st.Role != workflow.StepCustom {
+				spec, defaults := st.AgentSpec, p.CheckAgents[st.Role]
+				policy := pick(spec.ACPPolicy, defaults.ACPPolicy, "")
+				if !spec.HasAgentOverride() {
+					spec = defaults
+				}
+				spec.ACPPolicy = policy
+				g[i].AgentSpec = spec
 			}
 			checks = append(checks, st.Name)
 		}

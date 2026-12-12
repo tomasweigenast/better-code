@@ -5,6 +5,8 @@ import (
 	"regexp"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/tomasweigenast/better-code/internal/agent"
 )
 
 // Step roles. Presets brief the agent with a built-in prompt; custom steps
@@ -103,6 +105,13 @@ func GroupsFrom(roles []string, specs map[string]AgentSpec) []Group {
 
 var stepNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`)
 
+func (s AgentSpec) ValidateACP(role string) error {
+	if !agent.ValidACPPolicy(s.ACPPolicy) || (s.ACPPolicy != "" && role != StepTests) {
+		return fmt.Errorf("acp_policy %q: use auto, manual or strict on a tests step", s.ACPPolicy)
+	}
+	return nil
+}
+
 // ValidateGroups checks roles, names and custom prompts.
 func ValidateGroups(gs []Group) error {
 	seen := map[string]bool{}
@@ -111,6 +120,9 @@ func ValidateGroups(gs []Group) error {
 			return fmt.Errorf("steps: empty group")
 		}
 		for _, s := range g {
+			if err := s.AgentSpec.ValidateACP(s.Role); err != nil {
+				return fmt.Errorf("step %q: %w", s.Name, err)
+			}
 			switch s.Role {
 			case StepReview, StepTests:
 			case StepCustom:

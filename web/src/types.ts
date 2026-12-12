@@ -85,7 +85,10 @@ export interface Reply {
 
 // Step is one agent that runs after a stage's turn: a preset (review, tests)
 // or a custom agent with its own prompt.
+export type ACPPolicy = "auto" | "manual" | "strict";
+
 export interface Step {
+  acp_policy?: ACPPolicy | "";
   name: string;
   role: "review" | "tests" | "custom";
   prompt?: string;
@@ -96,7 +99,7 @@ export interface Step {
 }
 
 export type CheckRole = "review" | "tests";
-export type CheckAgent = { backend?: string; model?: string; effort?: string };
+export type CheckAgent = { backend?: string; model?: string; effort?: string; acp_policy?: ACPPolicy | "" };
 export type CheckAgentEdit = CheckAgent & { all?: boolean };
 
 export interface StageEdit {
@@ -278,6 +281,9 @@ export interface ProjectSettings {
 
 // ExecSpec is a CLI backend from backends.yml.
 export interface ExecSpec {
+  transport?: "acp";
+  acp_policy?: ACPPolicy | "";
+  acp_allow_commands?: string[];
   efforts?: string[];
   default_effort?: string;
   command: string;

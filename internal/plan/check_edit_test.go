@@ -62,3 +62,22 @@ func TestCheckAgentEditRequiresCommonBackend(t *testing.T) {
 		t.Fatalf("agent = %+v", got)
 	}
 }
+
+func TestClearAllACPOverridesKeepsInheritedBackend(t *testing.T) {
+	groups := []workflow.Group{{{Role: "tests", AgentSpec: workflow.AgentSpec{ACPPolicy: "strict"}}}}
+	p := &Plan{
+		CheckAgents: map[string]workflow.AgentSpec{
+			"tests": {Backend: "cmd-acp", ACPPolicy: "manual"},
+		},
+		Stages: []Stage{{ID: "A", Opts: Opts{Steps: &groups}}},
+	}
+	s := NewState("plan", "", "", p)
+	clear := ""
+	if err := applyCheckEdits(p, s, map[string]CheckAgentEdit{"tests": {ACPPolicy: &clear, All: true}}); err != nil {
+		t.Fatal(err)
+	}
+	got := (*p.Resolve(p.Stages[0]).Steps)[0][0].AgentSpec
+	if got.Backend != "cmd-acp" || got.ACPPolicy != "" {
+		t.Fatalf("agent = %+v", got)
+	}
+}

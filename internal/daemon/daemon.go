@@ -121,14 +121,23 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		name = del.Role
 	}
 	req := agent.Request{Role: r, Brief: del.Brief, Dir: del.Dir, Name: name,
-		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out}
+		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out,
+		ACPPolicy: del.Agent.ACPPolicy, ApproveACP: d.approveACP(del, name)}
 	start := time.Now()
+	finish := func(out string, err error) (string, error) {
+		out = d.withNotes(out, del.Dir, name, start)
+		if err == nil && del.Role == workflow.StepTests && reg.Specs[be.Name()].Transport == "acp" &&
+			!workflow.HasTestResult(out) {
+			err = fmt.Errorf("ACP tests finished without an explicit result (bc result or RESULTADO)")
+		}
+		return out, err
+	}
 	if del.Session == "" {
 		out, err := be.Run(ctx, req)
 		if del.Role == "implement" {
 			return out, err
 		}
-		return d.withNotes(out, del.Dir, name, start), err
+		return finish(out, err)
 	}
 	// Show workflow checks as child agents of the session or headless stage.
 	info := delegation.Info{ID: "wf-" + newID(), Role: name, Backend: be.Name(),
@@ -146,7 +155,7 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		err = errCheckStopped
 		tlog.Emit(req.Out, tlog.Entry{Kind: tlog.KindBC, Text: err.Error(), Error: true})
 	}
-	out = d.withNotes(out, del.Dir, name, start)
+	out, err = finish(out, err)
 	info.Ended, info.OK, info.Answer = time.Now(), err == nil, delegation.Truncate(out, delegation.AnswerMax)
 	info.Verdict = workflow.Verdict(out, err)
 	if err != nil {

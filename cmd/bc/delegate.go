@@ -111,7 +111,12 @@ func delegate(args []string) error {
 	defer cancel()
 	rep := newDelegateReporter(delegation.Info{Role: roleName, Backend: *backend, Model: *model, Effort: *effort,
 		Brief: text, Dir: abs, Parent: os.Getenv("BC_SESSION_ID")})
-	out, err := be.Run(ctx, agent.Request{Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort, Out: rep})
+	out, err := be.Run(ctx, agent.Request{
+		Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort,
+		Out: rep, ApproveACP: func(ctx context.Context, action string) bool {
+			return approveDelegateACP(ctx, runDir, roleName, action)
+		},
+	})
 	rep.Finish(out, err)
 	if out != "" {
 		fmt.Println(out)

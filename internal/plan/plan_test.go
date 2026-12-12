@@ -320,3 +320,28 @@ func TestFinishState(t *testing.T) {
 		t.Fatal("copy shares finish steps")
 	}
 }
+
+func TestAcpPolicyStepOverridesPlan(t *testing.T) {
+	p := mustParse(t, `name: acp
+check_agents:
+  tests: {backend: cmd-acp, model: deepseek, acp_policy: manual}
+stages:
+  - {id: A, prompt: a, checks: [tests]}
+  - id: B
+    prompt: b
+    steps: [{role: tests, acp_policy: strict}]
+  - id: C
+    prompt: c
+    steps: [{role: tests, backend: cmd-acp, effort: high}]
+`)
+	for i, want := range []string{"manual", "strict", "manual"} {
+		step := (*p.Resolve(p.Stages[i]).Steps)[0][0]
+		if step.Backend != "cmd-acp" || step.ACPPolicy != want {
+			t.Fatalf("stage %s resolved to %+v", p.Stages[i].ID, step)
+		}
+	}
+	explicit := (*p.Resolve(p.Stages[2]).Steps)[0][0]
+	if explicit.Model != "" || explicit.Effort != "high" {
+		t.Fatalf("explicit agent config changed: %+v", explicit)
+	}
+}

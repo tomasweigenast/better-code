@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { AgentPicker, useBackends, type AgentValue } from "./AgentPicker";
 import { CompactPicker } from "./CompactPicker";
-import { PipelineEditor, type Groups } from "./PipelineEditor";
+import { ACPPolicyPicker, PipelineEditor, type Groups } from "./PipelineEditor";
 import type { CheckAgentEdit, CheckRole, Compact, PlanView, StageEdit, StageView } from "../types";
 
 // widest returns how many stages share a dependency level at most: a rough
@@ -33,7 +33,7 @@ type Form = {
 };
 
 const CHECK_ROLES = ["review", "tests"] as const;
-const AGENT_FIELDS = ["backend", "model", "effort"] as const;
+const AGENT_FIELDS = ["backend", "model", "effort", "acp_policy"] as const;
 
 const FINISH = ["commit", "merge", "tests", "push", "pr", "clean"] as const;
 const FINISH_HELP: Record<string, string> = {
@@ -95,7 +95,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
     const patch: CheckAgentEdit = {};
     for (const field of AGENT_FIELDS) {
       if (edit[field] !== undefined && (edit.all || edit[field] !== (plan.check_agents?.[role]?.[field] ?? ""))) {
-        patch[field] = edit[field];
+        Object.assign(patch, { [field]: edit[field] });
       }
     }
     if (Object.keys(patch).length) checkChanges[role] = { ...patch, all: edit.all };
@@ -184,6 +184,10 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
               <p className="muted small">{count.inherited} pending steps inherit this agent · {count.explicit} have their own settings</p>
               <div className="stage-opts">
                 <AgentPicker backends={backends} value={value} onChange={(patch) => updateCheck(role, patch)} />
+                {role === "tests" && (
+                  <ACPPolicyPicker value={edit?.acp_policy ?? plan.check_agents?.tests?.acp_policy}
+                    inherited="Backend default" onChange={(acp_policy) => updateCheck(role, { acp_policy })} />
+                )}
               </div>
               {count.explicit > 0 && (
                 <label className="toggle">
@@ -194,10 +198,10 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
               )}
               {edit?.all && (
                 <div className="stage-opts" aria-label={`${label} fields to apply`}>
-                  {AGENT_FIELDS.map((field) => (
+                  {AGENT_FIELDS.filter((field) => role === "tests" || field !== "acp_policy").map((field) => (
                     <label key={field} className="toggle">
                       <input type="checkbox" checked={edit[field] !== undefined}
-                        onChange={(e) => updateCheck(role, { [field]: e.target.checked ? value[field] : undefined })} />
+                        onChange={(e) => updateCheck(role, { [field]: e.target.checked ? (field === "acp_policy" ? plan.check_agents?.tests?.acp_policy ?? "" : value[field]) : undefined })} />
                       Apply {field}
                     </label>
                   ))}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/ipc"
+	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
 const askUsage = `usage:
@@ -114,4 +116,31 @@ func questionsCmd() error {
 	}
 	fmt.Print(resp.Message)
 	return nil
+}
+
+func approveDelegateACP(ctx context.Context, dir, role, action string) bool {
+	const allow = "Permitir una vez"
+	payload, _ := json.Marshal(map[string]any{
+		"kind": ask.KindSingle, "options": []string{allow, "Denegar"}, "recommended": 1,
+	})
+	req := ipc.Request{
+		Op: ipc.OpAsk, Action: "ask", ID: os.Getenv("BC_SESSION_ID"), Stage: role, Dir: dir,
+		Text: "¿Permitir esta operación de Command Code? " + tlog.Truncate(action, 2000), Payload: payload,
+	}
+	create, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if ctx.Err() != nil {
+		return false
+	}
+	q, err := client.DoContext(create, req)
+	if err != nil || q.ID == "" {
+		return false
+	}
+	defer func() {
+		_, _ = client.DoTimeout(ipc.Request{Op: ipc.OpAsk, Action: "cancel", ID: q.ID}, time.Second)
+	}()
+	fmt.Fprintf(os.Stderr, "Permiso de Command Code pendiente: bc answer %s 1|2\n", q.ID)
+	reply, err := client.DoContext(ctx, ipc.Request{Op: ipc.OpAsk, Action: "wait", ID: q.ID})
+	return err == nil && ctx.Err() == nil &&
+		strings.SplitN(reply.Message, "\n", 2)[0] == "Respuesta: "+allow
 }

@@ -183,6 +183,9 @@ func Verdict(text string, err error) string {
 	return "ok"
 }
 
+// HasTestResult reports whether the answer includes an explicit test verdict.
+func HasTestResult(text string) bool { return resultRe.MatchString(text) }
+
 // testsFailed reports whether a tests answer declares failure.
 func testsFailed(text string) bool {
 	ms := resultRe.FindAllStringSubmatch(text, -1)
