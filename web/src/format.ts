@@ -23,7 +23,7 @@ export type State = "waiting" | "working" | "idle" | "failed" | "done" | "exited
 
 export function agentState(a: Agent): State {
   const phase = a.workflow || a.phase || "";
-  if (a.running && (a.ask || phase === "awaiting_approval" || a.live?.permission)) return "waiting";
+  if (a.running && (a.ask || phase === "awaiting_approval" || phase === "awaiting_checks" || a.live?.permission)) return "waiting";
   if (!a.running) {
     // Plan stages: the stage status is the truth (bc kills a stage's session
     // once it is done, so its exit code says nothing).
@@ -47,7 +47,11 @@ export const stateLabel: Record<State, string> = {
 // badgeLabel is the state badge text, refined by the session's live state.
 export function badgeLabel(a: Agent): string {
   if (a.ask) return "Needs your answer";
-  if (a.running && (a.workflow || a.phase) === "waiting_confirmation" && !a.live?.permission) return "Waiting for agent confirmation";
+  if (a.running && !a.live?.permission) {
+    const phase = a.workflow || a.phase;
+    if (phase === "waiting_confirmation") return "Waiting for agent confirmation";
+    if (phase === "awaiting_checks") return "Awaiting checks decision";
+  }
   const st = agentState(a);
   if (a.running) {
     const l = liveLabel(a.live);

@@ -15,6 +15,7 @@ export interface Agent {
   output: number;
   workflow?: string;
   approval?: { reason?: string; after?: string[] };
+  check_decision?: string;
   plan?: string;
   stage?: string;
   title?: string;

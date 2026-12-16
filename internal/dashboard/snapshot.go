@@ -68,6 +68,8 @@ type Agent struct {
 	Attached int `json:"attached,omitempty"`
 	// Prompt is what a plan stage's agent was asked.
 	Prompt string `json:"prompt,omitempty"`
+	// CheckDecision identifies the turn waiting for a choice about checks.
+	CheckDecision string `json:"check_decision,omitempty"`
 	// Ask is a pending `bc ask` from this agent.
 	Ask *ask.Question `json:"ask,omitempty"`
 	// Live is what the session is doing right now (state, current tool,
@@ -432,6 +434,9 @@ func fillStage(a *Agent, s *plan.State, st plan.Stage, ss *plan.StageState) {
 	a.Prompt = stagePrompt(s, st)
 	a.Status, a.Phase = string(ss.Status), ss.Phase
 	a.Backend, a.Model = st.Backend, st.Model
+	if a.Kind == KindHeadless && ss.Phase == string(workflow.AwaitingChecks) && ss.Progress != nil {
+		a.CheckDecision = ss.Progress.CheckDecision
+	}
 	if ss.Phase == string(workflow.AwaitingApproval) {
 		approval := workflow.Approval{}
 		if ss.Progress != nil {

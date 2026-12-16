@@ -1,4 +1,5 @@
 import { QuestionBox } from "./QuestionBox";
+import { PromptDialog } from "./PromptDialog";
 import { SwitchAgent } from "./SwitchAgent";
 import { useBackends } from "./AgentPicker";
 import { Transcript } from "./Transcript";
@@ -48,6 +49,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
   const fitRef = useRef<FitAddon | null>(null);
   const [ended, setEnded] = useState(!agent.running);
   const [feedback, setFeedback] = useState("");
+  const [submittedCheckDecision, setSubmittedCheckDecision] = useState("");
   const [queuedPrompt, setQueuedPrompt] = useState("");
   const [isQueueOpen, setQueueOpen] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -189,6 +191,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
 
   const phase = agent.workflow || agent.phase;
   const waiting = agent.running && phase === "awaiting_approval";
+  const checkDecision = agent.running && phase === "awaiting_checks" ? agent.check_decision : undefined;
   const actions = (agent.approval?.after ?? []).map((action) =>
     ({ commit: "commit the changes", clear: "clear the session context", next: "run the next queued prompt" })[action] ?? action
   );
@@ -232,11 +235,23 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         <QuestionBox key={agent.ask.id} who={agentName(agent)} q={agent.ask} onReply={(r) => api.answer(agent.ask!.id, r).then(onChanged)} />
       )}
 
-      {agent.prompt && (
-        <details className="stage-prompt console-prompt">
-          <summary>Prompt</summary>
-          <pre>{agent.prompt}</pre>
-        </details>
+      {agent.prompt && <PromptDialog prompt={agent.prompt} />}
+
+      {checkDecision && !agent.ask && !agent.live?.permission && (
+        <div className="decide">
+          <p>Run checks for this turn?</p>
+          <div className="row">
+            {(["skip-checks", "run-checks"] as const).map((action) => (
+              <button key={action} className={action === "skip-checks" ? "btn primary" : "btn"}
+                disabled={submittedCheckDecision === checkDecision} onClick={async () => {
+                  setSubmittedCheckDecision(checkDecision);
+                  if (!await run(() => api.workflow(agent.id, action, checkDecision))) {
+                    setSubmittedCheckDecision((prev) => prev === checkDecision ? "" : prev);
+                  }
+                }}>{action === "skip-checks" ? "Skip checks" : "Run checks"}</button>
+            ))}
+          </div>
+        </div>
       )}
 
       {waiting && !agent.ask && !agent.live?.permission && (

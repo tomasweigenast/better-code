@@ -78,6 +78,7 @@ type Workflow interface {
 type decision struct {
 	approve  bool
 	feedback string
+	checkID  string
 }
 
 type stageRun struct {
@@ -779,6 +780,9 @@ func (e *Engine) recovery(r *stageRun, prompt string) (string, workflow.Progress
 		"State": progress.State, "Summary": progress.Summary, "Fix": progress.Fix, "Prompt": prompt,
 		"Handoff": reason, "Changes": changes,
 	})
+	if progress.State == workflow.Continuing {
+		continuation += "\n\nFollow-up message:\n" + progress.FollowUp
+	}
 	return continuation, progress, ss.ClaudeID
 }
 
@@ -949,6 +953,9 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 	switch {
 	case progress.State == workflow.Committing:
 		acts = m.ResumeCommit(prompt, progress)
+	case progress.PendingFollowUp():
+		acts = m.ResumePendingFollowUp(prompt, progress)
+		first = false
 	case st.Kind == KindCheckpoint:
 		m.Begin("")
 		acts = m.Stop(CheckpointBrief(s, st))
@@ -1009,6 +1016,11 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				if err != nil {
 					return fmt.Errorf("implement: %w", err)
 				}
+				if m.State == workflow.Continuing {
+					acts = append(m.AgentStop(ans), acts...)
+					e.checkpoint(r, m.Progress())
+					continue
+				}
 				summary, ready := workflow.Confirmed(ans)
 				if !ready {
 					return fmt.Errorf("%w: el agente headless terminó sin confirmar con %s", errInterrupted, workflow.ReadyMarker)
@@ -1061,17 +1073,23 @@ func (e *Engine) runHeadless(ctx context.Context, r *stageRun, st Stage, wt stri
 				return nil
 			}
 		}
-		if m.State != workflow.AwaitingApproval {
+		if m.State != workflow.AwaitingApproval && m.State != workflow.AwaitingChecks {
 			return fmt.Errorf("etapa detenida en estado %s", m.State)
 		}
 		e.mu.Lock()
 		r.decisionSent = false
 		e.mu.Unlock()
-		e.setPhase(r, "awaiting_approval")
+		e.setPhase(r, string(m.State))
 		select {
 		case d := <-r.decide:
 			e.setPhase(r, "")
-			if d.approve {
+			if d.checkID != "" {
+				var err error
+				acts, err = m.DecideChecks(d.checkID, d.approve)
+				if err != nil {
+					return err
+				}
+			} else if d.approve {
 				acts = m.Approve()
 			} else {
 				acts = m.Reject(d.feedback)
@@ -1374,7 +1392,15 @@ func (e *Engine) decideRun(r *stageRun, d decision) error {
 	sess, headless := r.session, r.headless
 	if headless {
 		defer e.mu.Unlock()
-		if e.runs[key(r.plan.ID, r.stage)] != r || r.plan.Stages[r.stage].Phase != string(workflow.AwaitingApproval) {
+		ss := r.plan.Stages[r.stage]
+		if e.runs[key(r.plan.ID, r.stage)] != r {
+			return fmt.Errorf("stage %s is no longer running", r.stage)
+		}
+		if d.checkID != "" {
+			if ss.Phase != string(workflow.AwaitingChecks) || ss.Progress == nil || ss.Progress.CheckDecision != d.checkID {
+				return fmt.Errorf("this turn no longer has a pending checks decision")
+			}
+		} else if ss.Phase != string(workflow.AwaitingApproval) {
 			return fmt.Errorf("stage %s is not waiting for approval", r.stage)
 		}
 		if r.decisionSent {
@@ -1392,6 +1418,21 @@ func (e *Engine) decideRun(r *stageRun, d decision) error {
 		return e.wf.Approve(sess)
 	}
 	return e.wf.Reject(sess, d.feedback)
+}
+
+// DecideChecksSession handles a decision restored after switching a stage to a headless agent.
+func (e *Engine) DecideChecksSession(id, checkID string, run bool) (bool, error) {
+	e.mu.Lock()
+	r := e.bySession[id]
+	headless := r != nil && r.headless
+	e.mu.Unlock()
+	if !headless {
+		return false, nil
+	}
+	if checkID == "" {
+		return true, fmt.Errorf("checks decision ID is required")
+	}
+	return true, e.decideRun(r, decision{approve: run, checkID: checkID})
 }
 
 // DecideSession approves or rejects the headless stage with pseudo-session

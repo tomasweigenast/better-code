@@ -266,6 +266,115 @@ func TestEngineEndToEnd(t *testing.T) {
 	}
 }
 
+func TestFollowUpAfterBlockingChecks(t *testing.T) {
+	cfg := Default()
+	cfg.Pipeline = []string{"review"}
+	cfg.OnDone = OnDoneAuto
+	cfg.Limits.MaxReviewRounds = 0
+	cfg.AfterApproval = []string{"commit"}
+	h := &fakeHost{notes: make(chan Notice, 64)}
+	checks := make(chan Delegation, 2)
+	delegate := func(_ context.Context, d Delegation) (string, error) {
+		checks <- d
+		return "RISK unresolved finding", nil
+	}
+	dir := t.TempDir()
+	e := NewEngine(h, delegate, Store{Home: t.TempDir()}, slog.Default())
+	arm := func(id string) {
+		t.Helper()
+		if err := e.ArmWith(
+			id, dir, dir, cfg, nil, nil, nil, nil,
+		); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { e.Disarm(id) })
+	}
+	arm("stage")
+	if err := e.Begin("stage", "original task"); err != nil {
+		t.Fatal(err)
+	}
+	hook := func(name, payload string) {
+		e.Handle(events.Event{SessionID: "stage", Name: name, Payload: json.RawMessage(payload)})
+	}
+	hook("Stop", `{"last_assistant_message":"first result\nBC_READY"}`)
+	waitFor(t, "blocking approval", func() bool { return e.Approvals()["stage"].Reason == blockingFindings })
+	<-checks
+	for _, payload := range []string{`{}`, `{"prompt":"  "}`, `{"prompt":"/compact"}`} {
+		hook("UserPromptSubmit", payload)
+		if e.Approvals()["stage"].Reason != blockingFindings {
+			t.Fatal("empty submissions and maintenance commands should keep the approval")
+		}
+	}
+	hook("UserPromptSubmit", `{"prompt":"first follow-up"}`)
+	if e.State("stage") != Continuing || e.Approvals()["stage"].Reason != "" {
+		t.Fatal("follow-up should withdraw the old approval")
+	}
+	if err := e.Approve("stage"); err == nil {
+		t.Fatal("withdrawn approval was accepted")
+	}
+	hook("Stop", `{"last_assistant_message":"follow-up result"}`)
+	first := e.CheckDecisions()["stage"]
+	if first == "" || len(checks) != 0 || len(h.Sent()) != 1 {
+		t.Fatal("turn should wait for a decision without running checks or sending another prompt")
+	}
+	hook("UserPromptSubmit", `{"prompt":"second follow-up"}`)
+	if err := e.DecideChecks("stage", first, true); err == nil {
+		t.Fatal("a new message should invalidate the previous checks decision")
+	}
+	hook("Stop", `{"last_assistant_message":"latest result\nBC_READY"}`)
+	second := e.CheckDecisions()["stage"]
+	if second == "" || second == first {
+		t.Fatal("expected a fresh decision for the second turn")
+	}
+	if err := e.DecideChecks("stage", second, true); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "checks on the new turn", func() bool { return e.Approvals()["stage"].Reason == blockingFindings })
+	d := <-checks
+	for _, want := range []string{"original task", "second follow-up", "latest result"} {
+		if !strings.Contains(d.Brief, want) {
+			t.Errorf("check brief is missing %q", want)
+		}
+	}
+	if d.Group != 0 || d.Round != 0 {
+		t.Fatalf("expected a fresh pipeline, got group %d round %d", d.Group, d.Round)
+	}
+	if err := e.DecideChecks("stage", second, true); err == nil {
+		t.Fatal("accepted a duplicate decision")
+	}
+
+	hook("UserPromptSubmit", `{"prompt":"another follow-up"}`)
+	hook("Stop", `{"last_assistant_message":"final result"}`)
+	pending := e.get("stage").m.Progress()
+	arm("resumed")
+	if err := e.Resume("resumed", "original task", "continue", pending); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.CheckDecisions()["resumed"]; got == "" || got != pending.CheckDecision {
+		t.Fatal("recovery should restore the pending decision")
+	}
+	if err := e.DecideChecks("resumed", pending.CheckDecision, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Approvals()["resumed"].Reason; got != checksSkipped {
+		t.Fatalf("skipping requires a fresh approval even with auto-approval, got %q", got)
+	}
+	skipped := e.get("resumed").m.Progress()
+	arm("resumed-skipped")
+	if err := e.Resume("resumed-skipped", "original task", "continue", skipped); err != nil {
+		t.Fatal(err)
+	}
+	if e.Approvals()["resumed-skipped"].Reason != checksSkipped || len(checks) != 0 || len(h.Sent()) != 1 {
+		t.Fatal("recovery should restore manual approval without running checks")
+	}
+	if err := e.Approve("resumed-skipped"); err != nil {
+		t.Fatal(err)
+	}
+	if e.State("resumed-skipped") != Committing || len(h.Sent()) != 2 {
+		t.Fatal("fresh approval should run the configured commit step")
+	}
+}
+
 func TestStore(t *testing.T) {
 	st := Store{Home: t.TempDir()}
 	a, b := t.TempDir(), t.TempDir()

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { QuestionBox } from "./QuestionBox";
+import { PromptDialog } from "./PromptDialog";
 import { Trace } from "./Trace";
 import { StepsEditor } from "./StepsEditor";
 import { PlanSettings } from "./PlanSettings";
@@ -113,7 +114,7 @@ function edgePath(x1: number, y1: number, x2: number, y2: number, via: Pt[] = []
 }
 
 function tone(s: StageView): string {
-  if (s.phase === "awaiting_approval" || s.ask || s.question || s.live?.permission) return "waiting";
+  if (s.phase === "awaiting_approval" || s.phase === "awaiting_checks" || s.ask || s.question || s.live?.permission) return "waiting";
   switch (s.status) {
     case "running": return "working";
     case "done": return "done";
@@ -613,16 +614,11 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
         <p className="muted small">{running ? "A running stage changes agent with Switch agent." : "Only stages that are not running nor done can be changed."}</p>
       )}
 
-      {editable ? (
-        <label className="stage-prompt">{checkpoint ? "What the checks are asked" : "Prompt"}
-          <textarea rows={10} value={ed.prompt ?? ""} onChange={(e) => set("prompt", e.target.value)} />
-        </label>
-      ) : s.prompt && (
-        <details className="stage-prompt">
-          <summary>{checkpoint ? "What the checks are asked" : "Prompt"}</summary>
-          <pre>{s.prompt}</pre>
-        </details>
-      )}
+      {(editable || s.prompt) && <PromptDialog
+        title={checkpoint ? "What the checks are asked" : "Prompt"}
+        prompt={editable ? ed.prompt ?? "" : s.prompt ?? ""}
+        onApply={editable ? (prompt) => set("prompt", prompt) : undefined}
+      />}
     </section>
   );
 }

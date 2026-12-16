@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"crypto/rand"
 	"fmt"
 	"regexp"
 	"strings"
@@ -15,11 +16,18 @@ const (
 	Idle                State = "idle"                 // armed, no prompt in flight
 	WaitingConfirmation State = "waiting_confirmation" // stopped before reporting completion
 	Running             State = "running"              // Claude is working on a prompt
+	Continuing          State = "continuing"           // follow-up to a result awaiting approval
+	AwaitingChecks      State = "awaiting_checks"      // waiting for the user to opt into checks
 	Checking            State = "checking"             // a delegated review/tests agent is running
 	Fixing              State = "fixing"               // Claude is fixing findings
 	AwaitingApproval    State = "awaiting_approval"    // waiting for the user's OK
 	Committing          State = "committing"           // Claude is committing
 	Clearing            State = "clearing"             // /clear sent, waiting for the new session
+)
+
+const (
+	blockingFindings = "Blocking check findings remain after the configured fix rounds."
+	checksSkipped    = "Checks were skipped for this turn."
 )
 
 // ActionKind is what the engine must do after a transition.
@@ -42,8 +50,8 @@ type Action struct {
 	Ask  bool
 }
 
-// Machine is the pure state machine for one session. It performs no I/O: each
-// input returns the actions the engine has to execute.
+// Machine tracks the workflow for one session. Inputs return the actions
+// the engine has to execute.
 type Machine struct {
 	Cfg   Config
 	State State
@@ -59,20 +67,40 @@ type Machine struct {
 	prompt        string
 	fix           string
 	decision      string
+	followUp      string
+	checkDecision string
 	answerAllowed bool
 }
 
 // Progress is the part of a stage's workflow needed across process exits.
 type Progress struct {
-	State    State  `json:"state,omitempty"`
-	Summary  string `json:"summary,omitempty"`
-	Fix      string `json:"fix,omitempty"`
-	Decision string `json:"decision,omitempty"`
-	Rounds   int    `json:"rounds,omitempty"`
+	State         State  `json:"state,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	Fix           string `json:"fix,omitempty"`
+	Decision      string `json:"decision,omitempty"`
+	Rounds        int    `json:"rounds,omitempty"`
+	FollowUp      string `json:"follow_up,omitempty"`
+	CheckDecision string `json:"check_decision,omitempty"`
 }
 
 func (m *Machine) Progress() Progress {
-	return Progress{State: m.State, Summary: m.lastMsg, Fix: m.fix, Decision: m.decision, Rounds: m.rounds}
+	return Progress{
+		State: m.State, Summary: m.lastMsg, Fix: m.fix, Decision: m.decision,
+		Rounds: m.rounds, FollowUp: m.followUp, CheckDecision: m.checkDecision,
+	}
+}
+
+// PendingFollowUp reports whether recovery should restore a user decision.
+func (p Progress) PendingFollowUp() bool {
+	return p.State == AwaitingChecks || (p.State == AwaitingApproval && p.Decision == checksSkipped)
+}
+
+func (m *Machine) ResumePendingFollowUp(prompt string, progress Progress) []Action {
+	m.Begin(prompt)
+	m.State, m.lastMsg, m.decision = progress.State, progress.Summary, progress.Decision
+	m.followUp, m.checkDecision = progress.FollowUp, progress.CheckDecision
+	m.answerAllowed = false
+	return m.followUpNotice()
 }
 
 // CheckPosition identifies the current check group and fix round.
@@ -81,7 +109,7 @@ func (m *Machine) CheckPosition() (group, round int) { return m.stage, m.rounds 
 // ResumeChecks restarts the checks with the last confirmed answer.
 func (m *Machine) ResumeChecks(prompt string, progress Progress) []Action {
 	m.Begin(prompt)
-	m.rounds = progress.Rounds
+	m.rounds, m.followUp = progress.Rounds, progress.FollowUp
 	return m.Stop(progress.Summary)
 }
 
@@ -96,8 +124,12 @@ func (m *Machine) ResumeCommit(prompt string, progress Progress) []Action {
 func (m *Machine) ResumeWork(prompt, continuation string, progress Progress) []Action {
 	actions := m.Begin(prompt)
 	m.lastMsg, m.fix, m.rounds = progress.Summary, progress.Fix, progress.Rounds
+	m.followUp = progress.FollowUp
 	if m.fix != "" {
 		m.State = Fixing
+	}
+	if progress.State == Continuing {
+		m.State = Continuing
 	}
 	actions[0].Text = continuation
 	return actions
@@ -125,6 +157,14 @@ func WithReadyInstruction(prompt string) string {
 // AgentStop handles a normal agent turn, which may have ended mid-task.
 func (m *Machine) AgentStop(message string) []Action {
 	switch m.State {
+	case Continuing:
+		if !m.answerAllowed {
+			return nil
+		}
+		m.answerAllowed = false
+		m.lastMsg, _ = Confirmed(message)
+		m.State, m.checkDecision = AwaitingChecks, rand.Text()
+		return m.followUpNotice()
 	case Running, Fixing, WaitingConfirmation:
 		if !m.answerAllowed {
 			return nil
@@ -196,13 +236,25 @@ func testsFailed(text string) bool {
 func (m *Machine) Begin(prompt string) []Action {
 	m.State, m.prompt = Running, prompt
 	m.lastMsg, m.fix, m.decision, m.answerAllowed = "", "", "", true
+	m.followUp, m.checkDecision = "", ""
 	m.stage, m.rounds, m.step, m.risk, m.notes = 0, 0, 0, false, nil
 	return []Action{{Kind: Inject, Text: prompt}}
 }
 
 // Observe notes a prompt the user typed themselves while armed.
-func (m *Machine) Observe(prompt string) {
+func (m *Machine) Observe(prompt string) []Action {
 	switch m.State {
+	case AwaitingApproval:
+		if m.decision == blockingFindings || m.decision == checksSkipped {
+			m.beginFollowUp(prompt)
+			return []Action{{Kind: Notify, Text: "Approval withdrawn after a follow-up message."}}
+		}
+	case Continuing, AwaitingChecks:
+		wasWaiting := m.State == AwaitingChecks
+		m.beginFollowUp(prompt)
+		if wasWaiting {
+			return []Action{{Kind: Notify, Text: "Checks decision withdrawn after a follow-up message."}}
+		}
 	case Idle:
 		m.Begin(prompt)
 	case WaitingConfirmation:
@@ -214,6 +266,33 @@ func (m *Machine) Observe(prompt string) {
 	case Running, Fixing, Committing:
 		m.answerAllowed = true
 	}
+	return nil
+}
+
+func (m *Machine) beginFollowUp(prompt string) {
+	m.State, m.answerAllowed = Continuing, true
+	m.followUp, m.checkDecision = prompt, ""
+	m.lastMsg, m.fix, m.decision, m.rounds = "", "", "", 0
+}
+
+func (m *Machine) DecideChecks(id string, run bool) ([]Action, error) {
+	if m.State != AwaitingChecks || id == "" || id != m.checkDecision {
+		return nil, fmt.Errorf("this turn no longer has a pending checks decision")
+	}
+	m.checkDecision = ""
+	if run {
+		m.State = Running
+		return m.Stop(m.lastMsg), nil
+	}
+	m.State, m.decision = AwaitingApproval, checksSkipped
+	return m.followUpNotice(), nil
+}
+
+func (m *Machine) followUpNotice() []Action {
+	if m.State == AwaitingChecks {
+		return []Action{{Kind: Notify, Text: "Run checks for this turn?"}}
+	}
+	return []Action{{Kind: Notify, Ask: true, Text: checksSkipped + " Approve the new result?"}}
 }
 
 // NextPrompt answers a Next action.
@@ -242,7 +321,11 @@ func (m *Machine) Stop(lastMsg string) []Action {
 }
 
 func (m *Machine) brief(st Step) string {
-	vars := map[string]any{"Prompt": m.prompt, "LastMessage": m.lastMsg}
+	prompt := m.prompt
+	if m.followUp != "" {
+		prompt += "\n\nFollow-up message:\n" + m.followUp
+	}
+	vars := map[string]any{"Prompt": prompt, "LastMessage": m.lastMsg}
 	switch st.Role {
 	case StepReview:
 		return prompts.Render("workflow.review_brief", vars)
@@ -354,7 +437,7 @@ func (m *Machine) pipelineDone() []Action {
 	m.State = AwaitingApproval
 	why := ""
 	if m.risk {
-		m.decision = "Blocking check findings remain after the configured fix rounds."
+		m.decision = blockingFindings
 		why = "\n\n⚠️ hay RISK sin resolver: no se auto-aprueba."
 	}
 	return []Action{{Kind: Notify, Ask: true, Text: "⏸ listo para tu OK\n\n" + summary + why}}

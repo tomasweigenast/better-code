@@ -389,12 +389,37 @@ textarea.code:focus { border-color: var(--wait); outline: none; }
 .stage-opts .checks { border: 1px solid var(--line); border-radius: 7px; padding: 4px 10px 6px; display: flex; gap: 14px; margin: 0; }
 .stage-opts .checks legend { font-size: 12.5px; color: var(--muted); padding: 0 4px; }
 .stage-opts .checks label { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 13.5px; }
-.stage-prompt > summary { cursor: pointer; font-size: 13px; color: var(--muted); width: fit-content; }
-.stage-prompt > summary:hover { color: var(--text); }
-.stage-prompt pre { margin-top: 8px; max-height: 360px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
-label.stage-prompt { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-label.stage-prompt textarea { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; resize: vertical; width: 100%; box-sizing: border-box; white-space: pre; overflow: auto; }
-.console-prompt { padding: 0 18px 10px; }
+.prompt-dialog {
+  width: min(1040px, calc(100% - 24px));
+  max-width: none;
+  max-height: 85dvh;
+  margin: auto;
+  padding: clamp(12px, 2.5vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--text);
+  background: var(--panel);
+  overflow: hidden;
+}
+.prompt-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+.prompt-dialog::backdrop { background: var(--scrim); }
+.prompt-dialog.editing { height: 85dvh; }
+.prompt-dialog h2 { font-size: 18px; }
+.prompt-dialog :is(pre, textarea) {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.55 var(--mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.prompt-dialog textarea { width: 100%; resize: none; }
 
 /* ---------- question choices ---------- */
 .choices { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }

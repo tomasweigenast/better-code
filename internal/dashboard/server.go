@@ -225,6 +225,17 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if provider, ok := s.b.(interface{ WorkflowCheckDecisions() map[string]string }); ok {
+		decisions := provider.WorkflowCheckDecisions()
+		for i := range snap.Projects {
+			for j := range snap.Projects[i].Agents {
+				agent := &snap.Projects[i].Agents[j]
+				if agent.Workflow == string(workflow.AwaitingChecks) {
+					agent.CheckDecision = decisions[agent.ID]
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -343,7 +354,7 @@ func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
-	case "start", "approve", "reject", "queue-add":
+	case "start", "approve", "reject", "queue-add", "run-checks", "skip-checks":
 	default:
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("unknown workflow action %q", req.Action))
 		return

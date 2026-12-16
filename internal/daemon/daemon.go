@@ -391,6 +391,13 @@ func (d *Daemon) workflowOp(req ipc.Request) ipc.Response {
 	case "reject":
 		err = d.Reject(req.ID, req.Text)
 		msg = "rechazado"
+	case "run-checks", "skip-checks":
+		run := req.Action == "run-checks"
+		if ok, decisionErr := d.Plans.DecideChecksSession(req.ID, req.Text, run); ok {
+			err = decisionErr
+		} else {
+			err = d.Engine.DecideChecks(req.ID, req.Text, run)
+		}
 	case "status":
 		msg = d.WorkflowStatus(req.ID)
 	case "queue-add":

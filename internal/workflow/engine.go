@@ -189,10 +189,12 @@ func (e *Engine) Resume(id, prompt, continuation string, progress Progress) erro
 		return fmt.Errorf("session %s is %s, not idle", id, st)
 	}
 	var acts []Action
-	switch progress.State {
-	case Committing:
+	switch {
+	case progress.PendingFollowUp():
+		acts = r.m.ResumePendingFollowUp(prompt, progress)
+	case progress.State == Committing:
 		acts = r.m.ResumeCommit(prompt, progress)
-	case Checking, AwaitingApproval:
+	case progress.State == Checking || progress.State == AwaitingApproval:
 		acts = r.m.ResumeChecks(prompt, progress)
 	default:
 		acts = r.m.ResumeWork(prompt, continuation, progress)
@@ -240,6 +242,18 @@ func (e *Engine) Approvals() map[string]Approval {
 	for id, r := range e.runs {
 		if r.ctx.Err() == nil && r.m.State == AwaitingApproval {
 			out[id] = Approval{Reason: r.m.Progress().Decision, After: append([]string(nil), r.m.Cfg.AfterApproval...)}
+		}
+	}
+	return out
+}
+
+func (e *Engine) CheckDecisions() map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]string{}
+	for id, r := range e.runs {
+		if r.ctx.Err() == nil && r.m.State == AwaitingChecks {
+			out[id] = r.m.checkDecision
 		}
 	}
 	return out
@@ -329,6 +343,25 @@ func (e *Engine) Reject(id, feedback string) error {
 	return e.decide(id, func(m *Machine) []Action { return m.Reject(feedback) })
 }
 
+func (e *Engine) DecideChecks(id, decision string, run bool) error {
+	r := e.get(id)
+	if r == nil {
+		return fmt.Errorf("workflow not armed for %s", id)
+	}
+	e.mu.Lock()
+	if r.ctx.Err() != nil {
+		e.mu.Unlock()
+		return fmt.Errorf("workflow no longer running for %s", id)
+	}
+	acts, err := r.m.DecideChecks(decision, run)
+	if err == nil {
+		r.saveProgress()
+	}
+	e.mu.Unlock()
+	e.exec(r, acts)
+	return err
+}
+
 func (e *Engine) decide(id string, f func(*Machine) []Action) error {
 	r := e.get(id)
 	if r == nil {
@@ -367,9 +400,9 @@ func (e *Engine) Handle(ev events.Event) {
 	switch ev.Name {
 	case "UserPromptSubmit":
 		prompt := ev.Field("prompt")
-		command, _, _ := strings.Cut(strings.TrimSpace(prompt), " ")
-		if command != "/compact" && command != "/clear" {
-			r.m.Observe(prompt)
+		fields := strings.Fields(prompt)
+		if len(fields) > 0 && fields[0] != "/compact" && fields[0] != "/clear" {
+			acts = r.m.Observe(prompt)
 		}
 	case "Stop":
 		acts = r.m.AgentStop(ev.Field("last_assistant_message"))

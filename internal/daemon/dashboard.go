@@ -111,6 +111,8 @@ func (d *Daemon) WorkflowStates() map[string]workflow.State { return d.Engine.St
 
 func (d *Daemon) WorkflowApprovals() map[string]workflow.Approval { return d.Engine.Approvals() }
 
+func (d *Daemon) WorkflowCheckDecisions() map[string]string { return d.Engine.CheckDecisions() }
+
 // WorkflowAction runs a workflow action (start, approve, reject, queue-add...).
 func (d *Daemon) WorkflowAction(id, action, text string) (string, error) {
 	return result(d.workflowOp(ipc.Request{ID: id, Action: action, Text: text}))
