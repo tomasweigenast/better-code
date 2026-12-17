@@ -38,3 +38,24 @@ func TestStore(t *testing.T) {
 		t.Fatalf("get: %v %v", n, ok)
 	}
 }
+
+func TestLine(t *testing.T) {
+	for _, c := range []struct {
+		n    Note
+		want string
+	}{
+		{Note{ID: "n12", Stage: "H1", Role: "tests", Agent: "claude/sonnet", Kind: KindRisk, Title: "x"}, "n12 [risk] H1 · tests (claude/sonnet): x"},
+		{Note{ID: "n6", Stage: "H1", Agent: "claude/opus", Kind: KindHandoff, To: "H1b", Title: "y"}, "n6 [handoff → H1b] H1 · implementador (claude/opus): y"},
+		{Note{ID: "n1", Scope: "plan-h10", Kind: KindInfo, Title: "z"}, "n1 [info] plan: z"},
+		{Note{ID: "n2", Scope: "dir-abc", Kind: KindInfo, To: "*", Title: "w"}, "n2 [info] sesión: w"},
+		{Note{ID: "n3", Stage: "S1", Role: "review", Kind: KindResult, Verdict: VerdictOK, Title: "ok"}, "n3 [result ok] S1 · review: ok"},
+	} {
+		if got := c.n.Line(); got != c.want {
+			t.Errorf("got  %q\nwant %q", got, c.want)
+		}
+	}
+	n := Note{ID: "n1", Stage: "S", Kind: KindInfo, Title: "t", Body: "b"}
+	if n.Full() != n.Line()+"\n\nb" || Lines([]Note{n, n}) != n.Line()+"\n"+n.Line() {
+		t.Fatal("Full/Lines")
+	}
+}

@@ -209,6 +209,34 @@ func ParseFindings(text string) (risk, nit, info int) {
 	return
 }
 
+// Finding is one tagged line of an agent answer.
+type Finding struct {
+	Kind string // RISK, NIT or INFO
+	Text string // the rest of the line
+}
+
+var findingLineRe = regexp.MustCompile(`(?m)^[\s>*\-•]*\**(RISK|NIT|INFO)\**\b\**[\s:.\-–—]*(.*)$`)
+
+// Findings extracts the tagged findings of an agent answer (the lines
+// ParseFindings counts).
+func Findings(text string) []Finding {
+	var out []Finding
+	for _, m := range findingLineRe.FindAllStringSubmatch(text, -1) {
+		out = append(out, Finding{Kind: m[1], Text: strings.TrimSpace(strings.Trim(strings.TrimSpace(m[2]), "*"))})
+	}
+	return out
+}
+
+// TestResult is the last explicit verdict line of an answer: "OK", "FALLA"
+// or "" when there is none.
+func TestResult(text string) string {
+	ms := resultRe.FindAllStringSubmatch(text, -1)
+	if len(ms) == 0 {
+		return ""
+	}
+	return strings.ToUpper(ms[len(ms)-1][1])
+}
+
 var resultRe = regexp.MustCompile(`(?mi)^[\s*]*RESULTADO:?\**\s*(OK|FALLA)`)
 
 // Verdict classifies a step's answer: "fail" (the run failed), "fix" (RISK
@@ -325,7 +353,7 @@ func (m *Machine) brief(st Step) string {
 	if m.followUp != "" {
 		prompt += "\n\nFollow-up message:\n" + m.followUp
 	}
-	vars := map[string]any{"Prompt": prompt, "LastMessage": m.lastMsg}
+	vars := map[string]any{"Prompt": prompt, "LastMessage": m.lastMsg, "TestsBy": m.Cfg.TestsBy}
 	switch st.Role {
 	case StepReview:
 		return prompts.Render("workflow.review_brief", vars)

@@ -74,3 +74,20 @@ func TestMachineParallelGroup(t *testing.T) {
 		t.Fatalf("state %s %+v", m.State, acts)
 	}
 }
+
+// The tests brief says who owns the tests (plan tests_by).
+func TestTestsBrief(t *testing.T) {
+	for testsBy, want := range map[string]string{
+		"check":       "Sos el dueño de los tests",
+		"implementer": "El implementador ya escribió tests",
+		"":            "no los dupliques: completá los huecos",
+	} {
+		cfg := Default()
+		cfg.TestsBy = testsBy
+		m := NewMachine(cfg)
+		b := m.brief(Step{Name: "tests", Role: StepTests})
+		if !strings.Contains(b, want) {
+			t.Fatalf("tests_by %q: brief misses %q:\n%s", testsBy, want, b)
+		}
+	}
+}

@@ -101,7 +101,7 @@ func (d *Daemon) supervise(ctx context.Context, reg *agent.Registry, be agent.Ba
 		}
 		from := agentLabel(be.Name(), req.Model)
 		be = next
-		req.Model, req.Effort = to.Model, to.Effort
+		req.Backend, req.Model, req.Effort = be.Name(), to.Model, to.Effort
 		if to.ACPPolicy != "" {
 			req.ACPPolicy = to.ACPPolicy
 		}

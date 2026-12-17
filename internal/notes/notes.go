@@ -40,6 +40,7 @@ type Note struct {
 	Plan    string    `json:"plan,omitempty"`
 	Stage   string    `json:"stage,omitempty"` // sender's stage
 	Role    string    `json:"role,omitempty"`  // sender's delegate role ("" = the stage agent)
+	Agent   string    `json:"agent,omitempty"` // sender's backend/model
 	Session string    `json:"session,omitempty"`
 	Dir     string    `json:"dir,omitempty"`
 	To      string    `json:"to,omitempty"` // stage id, "*" or "" = everyone
@@ -73,20 +74,51 @@ func (n Note) Validate() error {
 // For reports whether the note is addressed to stage.
 func (n Note) For(stage string) bool { return n.To == "" || n.To == "*" || n.To == stage }
 
-// Line is the note in one line: "[kind] stage/role: title".
+// Line is the note in one line: "id [kind → to] stage · role (agent): title".
+// The stage agent shows as "implementador"; a note from outside any stage
+// (the plan's main session) as "plan".
 func (n Note) Line() string {
-	from := n.Stage
-	if n.Role != "" {
-		from = strings.TrimPrefix(from+"/"+n.Role, "/")
+	var from string
+	switch {
+	case n.Stage != "" && n.Role != "":
+		from = n.Stage + " · " + n.Role
+	case n.Stage != "":
+		from = n.Stage + " · implementador"
+	case n.Role != "":
+		from = n.Role
+	case n.Plan != "" || strings.HasPrefix(n.Scope, "plan-"):
+		from = "plan"
+	default:
+		from = "sesión"
 	}
-	if from == "" {
-		from = "?"
+	if n.Agent != "" {
+		from += " (" + n.Agent + ")"
 	}
 	k := n.Kind
 	if n.Verdict != "" {
 		k += " " + n.Verdict
 	}
+	if n.To != "" && n.To != "*" {
+		k += " → " + n.To
+	}
 	return fmt.Sprintf("%s [%s] %s: %s", n.ID, k, from, n.Title)
+}
+
+// Lines renders notes one per line (bc note ls).
+func Lines(ns []Note) string {
+	var b strings.Builder
+	for _, n := range ns {
+		b.WriteString(n.Line() + "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// Full is the note's line and its body (bc note get).
+func (n Note) Full() string {
+	if n.Body == "" {
+		return n.Line()
+	}
+	return n.Line() + "\n\n" + n.Body
 }
 
 // ScopeFor is the scope of a plan, or else of a project dir.

@@ -36,6 +36,11 @@ EOF
   executing agent starts with no context. Include goal, files/packages it owns, files it must
   not touch, acceptance criteria, how to test, and the repo rules (format, lint, tests). The
   stage runs in its own worktree and branch; it must not merge, push or tag.
+  **Tests**: when the stage runs the `tests` check with `tests_by: check` (the default), the
+  check writes the tests, not the implementer: describe the cases to cover under a heading
+  "Tests (written by the tests check)" instead of asking the implementer for them, and the repo
+  rules say "make it compile" (not "run the tests"). With `tests_by: implementer`, or without a
+  `tests` check, ask the implementer for its tests as usual.
 - `plan.yml`:
 
 ```yaml
@@ -60,6 +65,8 @@ defaults:
   max_rounds: 2                 # fix rounds when a check finds RISK / failing tests
   permission_mode: auto         # session stages only (claude --permission-mode); default auto,
                                 # so unattended stages don't block on permission prompts
+  tests_by: check               # check (default): the tests check writes the tests, the
+                                # implementer doesn't | implementer: the implementer writes them, the check audits
 conflict_agent: {backend: claude, model: sonnet}   # optional: resolves conflicts merging a stage's deps
 check_agents:                   # who runs the checks
   review: {backend: claude, model: sonnet, effort: high}

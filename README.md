@@ -148,7 +148,16 @@ For Command Code, add `--output-format json` to `args` and set `response: { form
 
 Command Code in print mode blocks shell commands unless it runs with `--yolo`, so the `cmd` preset sets `run_args: [--yolo]`: extra arguments appended only for roles that may run shell commands (tests, steps, implement). Remove it to keep shell blocked; blocked tool calls show up in the transcript as failed results.
 
-Children get `BC_DELEGATED=1` (no nested delegation, no read guard) and never
+`codex exec` runs read-only by default, and its sandbox blocks bc's socket, so a codex check can't
+send `bc note`/`bc result`. That still works: `bc note ls|get` read the notes from disk when bc
+doesn't answer, and when a check leaves no notes bc saves the RISK/NIT/INFO lines and the
+`RESULTADO` line of its answer as notes. For real `bc` access, open its sandbox in `args`
+(`run_args` is not enough: review never gets it); this lets every codex role write the worktree
+and reach the network, the socket included:
+`args: [exec, --json, --ephemeral, -s, workspace-write, -c, sandbox_workspace_write.network_access=true, "-"]`.
+
+Children get `BC_DELEGATED=1` (no nested delegation, no read guard), `BC_ROLE`,
+`BC_AGENT=<backend>/<model>` (the author `bc note` records) and never
 `BC_SESSION_ID`. Choose the backend of the workflow checks in the project config:
 
 ```yaml

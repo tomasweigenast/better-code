@@ -472,6 +472,7 @@ func (c Chain) Run(ctx context.Context, r Request) (string, error) {
 	brief := r.Brief
 	for i, b := range c {
 		req := r
+		req.Backend = b.Name()
 		switch backend := b.(type) {
 		case Exec:
 			if err := backend.validateEffort(req.Effort); err != nil {

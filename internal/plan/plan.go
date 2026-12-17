@@ -44,6 +44,28 @@ type Opts struct {
 	// Compact sends /compact to a session stage while its steps run (by
 	// threshold or always); unset uses the project's setting.
 	Compact *workflow.Compact `yaml:"compact,omitempty" json:"compact,omitempty"`
+	// TestsBy says who writes the tests when the stage has a tests step:
+	// check (default: only the tests check) or implementer (the stage agent
+	// writes them and the check audits).
+	TestsBy string `yaml:"tests_by,omitempty" json:"tests_by,omitempty"`
+}
+
+// Who writes the tests of a stage with a tests step.
+const (
+	TestsByCheck       = "check"
+	TestsByImplementer = "implementer"
+)
+
+// hasTestsStep reports whether any step is the tests check.
+func hasTestsStep(groups []workflow.Group) bool {
+	for _, g := range groups {
+		for _, st := range g {
+			if st.Role == workflow.StepTests {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Stage is one unit of work.
@@ -282,6 +304,11 @@ func (o Opts) validate() error {
 	default:
 		return fmt.Errorf("permission_mode %q (auto, acceptEdits, bypassPermissions, dontAsk, manual)", o.PermissionMode)
 	}
+	switch o.TestsBy {
+	case "", TestsByCheck, TestsByImplementer:
+	default:
+		return fmt.Errorf("tests_by %q (check, implementer)", o.TestsBy)
+	}
 	if o.MaxRounds != nil && *o.MaxRounds < 0 {
 		return fmt.Errorf("max_rounds must be >= 0")
 	}
@@ -439,6 +466,7 @@ func (p *Plan) Resolve(s Stage) Stage {
 	// Stages run unattended: auto lets Claude's classifier approve safe tool
 	// calls instead of blocking on a permission prompt nobody sees.
 	s.PermissionMode = pick(s.PermissionMode, d.PermissionMode, DefaultPermissionMode)
+	s.TestsBy = pick(s.TestsBy, d.TestsBy, TestsByCheck)
 	groups := p.StepGroups(s)
 	checks := []string{}
 	for gi, g := range groups {

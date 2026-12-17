@@ -28,7 +28,7 @@ function widest(stages: StageView[]): number {
 
 type Form = {
   max_parallel: number; on_done: string; executor: string; backend: string; model: string; effort: string;
-  permission_mode: string; steps: Groups; max_rounds: number; compact: Compact | null;
+  permission_mode: string; tests_by: string; steps: Groups; max_rounds: number; compact: Compact | null;
   finish: string[]; merge_branch: string; pr_base: string;
 };
 
@@ -72,6 +72,7 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
   const initial = (): Form => ({
     max_parallel: plan.max_parallel, on_done: d.on_done || "auto", executor: d.executor || "session",
     backend: d.backend ?? "", model: d.model ?? "", effort: d.effort ?? "", permission_mode: d.permission_mode ?? "",
+    tests_by: d.tests_by ?? "",
     steps: (d.steps ?? []).map((g) => g.map((s) => ({ ...s }))), max_rounds: d.max_rounds ?? 2,
     compact: d.compact ?? null,
     finish: [...plan.finish_cfg], merge_branch: plan.merge_branch ?? "", pr_base: plan.pr_base ?? "",
@@ -170,6 +171,13 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
               </select>
             </label>
           )}
+          <label title="Who writes the tests when a stage runs the tests check">Tests written by
+            <select value={ed.tests_by} onChange={(e) => set("tests_by", e.target.value)}>
+              <option value="">default (check)</option>
+              <option value="check">check (the implementer writes none)</option>
+              <option value="implementer">implementer (the check audits)</option>
+            </select>
+          </label>
         </div>
 
         <h5 className="settings-sub">Check agents</h5>

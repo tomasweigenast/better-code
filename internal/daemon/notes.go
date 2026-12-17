@@ -9,6 +9,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/events"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/notes"
+	"github.com/tomasweigenast/better-code/internal/workflow"
 )
 
 // NoteEvent is published when an agent adds a note. Payload: notes.Note.
@@ -38,6 +39,11 @@ func (d *Daemon) noteOp(req ipc.Request) ipc.Response {
 			return ipc.Response{Error: err.Error()}
 		}
 		n.Scope, n.Plan, n.Stage, n.Role, n.Session, n.Dir = scope, planID, stage, req.Stage, req.ID, req.Dir
+		// The agent comes from BC_AGENT (delegated agents); a stage's own
+		// agent is the stage's backend/model.
+		if n.Agent == "" && n.Role == "" && planID != "" && stage != "" {
+			n.Agent = d.Plans.StageAgent(planID, stage)
+		}
 		n, err := d.Notes.Add(n)
 		if err != nil {
 			return ipc.Response{Error: err.Error()}
@@ -52,21 +58,13 @@ func (d *Daemon) noteOp(req ipc.Request) ipc.Response {
 				return ipc.Response{Error: err.Error()}
 			}
 		}
-		var b strings.Builder
-		for _, n := range d.Notes.List(scope, f) {
-			b.WriteString(n.Line() + "\n")
-		}
-		return ipc.Response{OK: true, Message: strings.TrimRight(b.String(), "\n")}
+		return ipc.Response{OK: true, Message: notes.Lines(d.Notes.List(scope, f))}
 	case "get":
 		n, ok := d.Notes.Get(scope, req.Text)
 		if !ok {
 			return ipc.Response{Error: fmt.Sprintf("no note %q here", req.Text)}
 		}
-		msg := n.Line()
-		if n.Body != "" {
-			msg += "\n\n" + n.Body
-		}
-		return ipc.Response{OK: true, Message: msg}
+		return ipc.Response{OK: true, Message: n.Full()}
 	}
 	return ipc.Response{Error: fmt.Sprintf("unknown note action %q", req.Action)}
 }
@@ -84,6 +82,61 @@ func (d *Daemon) withNotes(out, dir, role string, since time.Time) string {
 		return out
 	}
 	return strings.TrimRight(out, "\n") + "\n\n" + f
+}
+
+// answerNotes saves a check's answer as notes when the check sent none
+// during its run (its bc commands failed, e.g. in a sandbox that blocks bc's
+// socket): one note per RISK/NIT/INFO line and a result note, so later
+// stages and the gate see them. It reports whether it saved any.
+func (d *Daemon) answerNotes(out, dir, role, author string, since time.Time) bool {
+	if d.Notes == nil || strings.TrimSpace(out) == "" {
+		return false
+	}
+	scope, planID, stage := d.noteScope(dir, "")
+	if len(d.Notes.List(scope, notes.Filter{Role: role, Dir: dir, Since: since})) > 0 {
+		return false
+	}
+	found := workflow.Findings(out)
+	verdict := workflow.TestResult(out)
+	if len(found) == 0 && verdict == "" && !strings.Contains(strings.ToUpper(out), "SIN HALLAZGOS") {
+		return false
+	}
+	base := notes.Note{Scope: scope, Plan: planID, Stage: stage, Role: role, Agent: author, Dir: dir}
+	count := map[string]int{}
+	add := func(n notes.Note) bool {
+		n, err := d.Notes.Add(n)
+		if err != nil {
+			d.log.Warn("save check finding as note", "role", role, "err", err)
+			return false
+		}
+		b, _ := json.Marshal(n)
+		d.Publish(events.Event{Time: n.Time, Name: NoteEvent, Payload: b})
+		return true
+	}
+	saved := false
+	for _, f := range found {
+		if f.Text == "" {
+			continue
+		}
+		n := base
+		n.Kind = strings.ToLower(f.Kind)
+		n.Title = f.Text
+		if len(n.Title) > 300 {
+			n.Title, n.Body = strings.ToValidUTF8(n.Title[:290], "")+"…", f.Text
+		}
+		if add(n) {
+			saved = true
+			count[n.Kind]++
+		}
+	}
+	n := base
+	n.Kind, n.Verdict = notes.KindResult, notes.VerdictOK
+	if verdict == "FALLA" || (verdict == "" && count[notes.KindRisk] > 0) {
+		n.Verdict = notes.VerdictFail
+	}
+	n.Title = fmt.Sprintf("%d risk, %d nit, %d info (de su respuesta: bc no respondió durante el check)",
+		count[notes.KindRisk], count[notes.KindNit], count[notes.KindInfo])
+	return add(n) || saved
 }
 
 // ContextUsed is the % of the context window session id uses (workflow

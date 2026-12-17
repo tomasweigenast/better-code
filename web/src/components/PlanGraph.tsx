@@ -514,7 +514,7 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
   const [switching, setSwitching] = useState(false);
   const initial = (): StageEdit => ({
     executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
-    permission_mode: s.permission_mode ?? "", prompt: s.prompt ?? "",
+    permission_mode: s.permission_mode ?? "", tests_by: s.tests_by ?? "", prompt: s.prompt ?? "",
   });
   const [ed, setEd] = useState<StageEdit>(initial);
   const key = JSON.stringify(initial());
@@ -590,6 +590,15 @@ function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSt
             <select disabled={!editable} value={ed.permission_mode} onChange={(e) => set("permission_mode", e.target.value)}>
               <option value="">plan default (auto)</option>
               {["auto", "acceptEdits", "dontAsk", "bypassPermissions", "manual"].map((x) => <option key={x}>{x}</option>)}
+            </select>
+          </label>
+        )}
+        {!checkpoint && (s.steps ?? []).some((g) => g.some((x) => x.role === "tests")) && (
+          <label title="Who writes the tests: the tests check, or the stage agent (the check audits)">Tests written by
+            <select disabled={!editable} value={ed.tests_by} onChange={(e) => set("tests_by", e.target.value)}>
+              <option value="">plan default</option>
+              <option value="check">check</option>
+              <option value="implementer">implementer</option>
             </select>
           </label>
         )}

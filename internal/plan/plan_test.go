@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tomasweigenast/better-code/internal/prompts"
 )
 
 const sample = `
@@ -106,6 +108,7 @@ func TestValidate(t *testing.T) {
 		"push nomrg":  "name: x\nfinish: [commit, push]\nstages:\n- {id: a, prompt: p}\n",
 		"deps nocom":  "name: x\nfinish: [tests]\nstages:\n- {id: a, prompt: p}\n- {id: b, prompt: p, depends_on: [a]}\n",
 		"bad branch":  "name: x\nfinish: [commit, merge, pr]\nmerge: {branch: 'a b'}\nstages:\n- {id: a, prompt: p}\n",
+		"tests_by":    "name: x\nstages:\n- {id: a, prompt: p, tests_by: foo}\n",
 	}
 	for name, y := range bad {
 		p, err := Parse([]byte(y))
@@ -343,5 +346,38 @@ stages:
 	explicit := (*p.Resolve(p.Stages[2]).Steps)[0][0]
 	if explicit.Model != "" || explicit.Effort != "high" {
 		t.Fatalf("explicit agent config changed: %+v", explicit)
+	}
+}
+
+func TestTestsBy(t *testing.T) {
+	p, err := Parse([]byte(`name: t
+stages:
+  - {id: a, prompt: x, checks: [review, tests]}
+  - {id: b, prompt: y, checks: [tests], tests_by: implementer}
+  - {id: c, prompt: z, checks: [review]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := p.Stage("a")
+	b, _ := p.Stage("b")
+	c, _ := p.Stage("c")
+	if a.TestsBy != TestsByCheck || b.TestsBy != TestsByImplementer {
+		t.Fatalf("tests_by a=%q b=%q", a.TestsBy, b.TestsBy)
+	}
+	check := prompts.Render("plan.tests_by_check", nil)
+	impl := prompts.Render("plan.tests_by_implementer", nil)
+	if pa := stagePrompt(a); !strings.Contains(pa, check) || strings.Contains(pa, impl) {
+		t.Fatalf("stage a prompt:\n%s", pa)
+	}
+	if pb := stagePrompt(b); !strings.Contains(pb, impl) || strings.Contains(pb, check) {
+		t.Fatalf("stage b prompt:\n%s", pb)
+	}
+	if pc := stagePrompt(c); strings.Contains(pc, check) || strings.Contains(pc, impl) {
+		t.Fatalf("stage c (no tests step) prompt:\n%s", pc)
+	}
+	p.Defaults.TestsBy = TestsByImplementer
+	if a, _ := p.Stage("a"); a.TestsBy != TestsByImplementer {
+		t.Fatalf("defaults tests_by not applied: %q", a.TestsBy)
 	}
 }

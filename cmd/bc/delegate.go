@@ -120,7 +120,7 @@ func delegate(args []string) error {
 		onStall = agent.StallFallback
 	}
 	out, err := be.Run(ctx, agent.Request{
-		Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort,
+		Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort, Backend: be.Name(),
 		IdleTimeout: gcfg.AgentIdle(), OnStall: onStall,
 		Out: rep, ApproveACP: func(ctx context.Context, action string) bool {
 			return approveDelegateACP(ctx, runDir, roleName, action)

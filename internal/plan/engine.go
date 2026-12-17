@@ -155,6 +155,27 @@ func (e *Engine) worktree(p *State, stage string) string {
 	return filepath.Join(e.store.ProjectDir(p.Project), "worktrees", p.ID, stage)
 }
 
+// StageFromDir finds the plan and stage whose worktree holds dir (the layout
+// of worktree: <home>/projects/<project>/worktrees/<plan>/<stage>), without
+// asking the daemon.
+func StageFromDir(home, dir string) (planID, stage string, ok bool) {
+	clean := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	rel, err := filepath.Rel(clean(filepath.Join(home, "projects")), clean(dir))
+	if err != nil {
+		return "", "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 4 || parts[0] == ".." || parts[1] != "worktrees" {
+		return "", "", false
+	}
+	return parts[2], parts[3], true
+}
+
 // EntriesPath is the structured transcript of a stage (tlog JSON lines).
 func EntriesPath(s *State, stage string) string {
 	return filepath.Join(s.Dir(), "stages", stage, "output.jsonl")
@@ -303,6 +324,25 @@ func (e *Engine) get(id string) (*State, error) {
 
 // Get returns a plan state.
 func (e *Engine) Get(id string) (*State, error) { return e.get(id) }
+
+// StageAgent is "backend/model" of a plan stage's own agent (the
+// implementer), "" if the plan or stage is unknown.
+func (e *Engine) StageAgent(planID, stage string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.plans[planID]
+	if s == nil {
+		return ""
+	}
+	st, ok := s.Plan.Stage(stage)
+	if !ok {
+		return ""
+	}
+	if st.Model == "" {
+		return st.Backend
+	}
+	return st.Backend + "/" + st.Model
+}
 
 // Start begins (or resumes) scheduling a plan.
 func (e *Engine) Start(id string) error {
@@ -615,8 +655,17 @@ func CheckpointBrief(s *State, st Stage) string {
 
 // stagePrompt is what a stage agent receives: its task plus how to ask the
 // user (`bc ask`), since nobody watches it.
+// With a tests step it also says who writes the tests (tests_by).
 func stagePrompt(st Stage) string {
-	return st.Prompt + "\n\n---\n" + prompts.Render("agent.notes", nil) + "\n\n" + prompts.Render("agent.ask", nil)
+	extra := ""
+	if st.Steps != nil && hasTestsStep(*st.Steps) {
+		key := "plan.tests_by_check"
+		if st.TestsBy == TestsByImplementer {
+			key = "plan.tests_by_implementer"
+		}
+		extra = prompts.Render(key, nil) + "\n\n"
+	}
+	return st.Prompt + "\n\n---\n" + extra + prompts.Render("agent.notes", nil) + "\n\n" + prompts.Render("agent.ask", nil)
 }
 
 // StageAt finds the running stage an asking agent belongs to: by its session
@@ -743,6 +792,7 @@ func (e *Engine) Config(s *State, st Stage) workflow.Config {
 	}
 	cfg.Limits.MaxReviewRounds = *st.MaxRounds
 	cfg.Checks = s.Plan.CheckAgents
+	cfg.TestsBy = st.TestsBy
 	cfg.CommitPrompt = prompts.Render("plan.commit", map[string]any{"Stage": st.ID, "Branch": BranchName(s.ID, st.ID)})
 	return cfg
 }
@@ -1476,6 +1526,7 @@ type StageEdit struct {
 	Model          *string                   `json:"model,omitempty"`
 	Effort         *string                   `json:"effort,omitempty"`
 	PermissionMode *string                   `json:"permission_mode,omitempty"`
+	TestsBy        *string                   `json:"tests_by,omitempty"`
 	OnDone         *string                   `json:"on_done,omitempty"`
 	Checks         *[]string                 `json:"checks,omitempty"`
 	MaxRounds      *int                      `json:"max_rounds,omitempty"`
@@ -1507,6 +1558,7 @@ func (ed StageEdit) apply(o *Opts) {
 	set(&o.Model, ed.Model)
 	set(&o.Effort, ed.Effort)
 	set(&o.PermissionMode, ed.PermissionMode)
+	set(&o.TestsBy, ed.TestsBy)
 	set(&o.OnDone, ed.OnDone)
 	if ed.Checks != nil {
 		c := append([]string{}, (*ed.Checks)...)

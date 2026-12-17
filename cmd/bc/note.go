@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/tomasweigenast/better-code/internal/client"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/notes"
+	"github.com/tomasweigenast/better-code/internal/plan"
 )
 
 const noteUsage = `usage:
@@ -30,6 +32,46 @@ func noteReq(action string, payload any) ipc.Request {
 		req.Payload, _ = json.Marshal(payload)
 	}
 	return req
+}
+
+// noteDo sends a note request; when bc does not answer (daemon down, or a
+// sandbox that blocks its socket) ls and get read the notes from disk, which
+// a read-only sandbox still allows.
+func noteDo(req ipc.Request) (*ipc.Response, error) {
+	resp, err := client.Do(req)
+	if err == nil || resp != nil || (req.Action != "ls" && req.Action != "get") {
+		return resp, err
+	}
+	msg, derr := notesFromDisk(ipc.Home(), req)
+	if derr != nil {
+		return nil, fmt.Errorf("%w (%v)", err, derr)
+	}
+	fmt.Fprintln(os.Stderr, "(leído del disco: bc no responde)")
+	return &ipc.Response{OK: true, Message: msg}, nil
+}
+
+// notesFromDisk serves ls and get from home/notes: the scope is the plan
+// whose worktree holds the cwd, or else the cwd's project dir.
+func notesFromDisk(home string, req ipc.Request) (string, error) {
+	scope := notes.ScopeFor("", req.Dir)
+	if planID, _, ok := plan.StageFromDir(home, req.Dir); ok {
+		scope = notes.ScopeFor(planID, "")
+	}
+	st := &notes.Store{Dir: filepath.Join(home, "notes")}
+	if req.Action == "get" {
+		n, ok := st.Get(scope, req.Text)
+		if !ok {
+			return "", fmt.Errorf("no note %q here", req.Text)
+		}
+		return n.Full(), nil
+	}
+	var f notes.Filter
+	if len(req.Payload) > 0 {
+		if err := json.Unmarshal(req.Payload, &f); err != nil {
+			return "", err
+		}
+	}
+	return notes.Lines(st.List(scope, f)), nil
 }
 
 func noteCmd(args []string) error {
@@ -58,7 +100,7 @@ func noteCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		n := notes.Note{Kind: *kind, To: *to, Title: strings.TrimSpace(strings.Join(text, " ")), Body: strings.TrimSpace(string(body))}
+		n := notes.Note{Kind: *kind, To: *to, Agent: os.Getenv("BC_AGENT"), Title: strings.TrimSpace(strings.Join(text, " ")), Body: strings.TrimSpace(string(body))}
 		resp, err := client.Do(noteReq("add", n))
 		if err != nil {
 			return err
@@ -73,7 +115,7 @@ func noteCmd(args []string) error {
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		resp, err := client.Do(noteReq("ls", f))
+		resp, err := noteDo(noteReq("ls", f))
 		if err != nil {
 			return err
 		}
@@ -89,7 +131,7 @@ func noteCmd(args []string) error {
 		}
 		req := noteReq("get", nil)
 		req.Text = args[0]
-		resp, err := client.Do(req)
+		resp, err := noteDo(req)
 		if err != nil {
 			return err
 		}
@@ -103,7 +145,7 @@ func resultCmd(args []string) error {
 	if len(args) < 2 || (args[0] != notes.VerdictOK && args[0] != notes.VerdictFail) {
 		return fmt.Errorf("usage: bc result ok|fail \"<one-line summary>\"")
 	}
-	n := notes.Note{Kind: notes.KindResult, Verdict: args[0], Title: strings.Join(args[1:], " ")}
+	n := notes.Note{Kind: notes.KindResult, Verdict: args[0], Agent: os.Getenv("BC_AGENT"), Title: strings.Join(args[1:], " ")}
 	_, err := client.Do(noteReq("add", n))
 	return err
 }

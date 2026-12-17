@@ -101,6 +101,7 @@ type StageView struct {
 	Worktree       string   `json:"worktree,omitempty"`
 	Effort         string   `json:"effort,omitempty"`
 	PermissionMode string   `json:"permission_mode,omitempty"`
+	TestsBy        string   `json:"tests_by,omitempty"`
 	Checks         []string `json:"checks"`
 	// Steps run after each turn: groups in series, steps of a group in parallel.
 	Steps        []workflow.Group `json:"steps"`
@@ -271,7 +272,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 			pv.Stages = append(pv.Stages, StageView{ID: st.ID, Title: st.Title, Kind: kind, Executor: st.Executor,
 				Backend: st.Backend, Model: st.Model, DependsOn: st.DependsOn, Status: string(ss.Status), Phase: ss.Phase,
 				Session: ss.Session, Error: ss.Error, Started: ss.Started, Ended: ss.Ended, Attempts: ss.Attempts, Question: ss.Question,
-				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps), StepSettings: stepSettings,
+				Prompt: stagePrompt(s, st), Worktree: ss.Worktree, Effort: st.Effort, PermissionMode: st.PermissionMode, TestsBy: st.TestsBy, Checks: derefStrings(st.Checks), Steps: derefGroups(st.Steps), StepSettings: stepSettings,
 				OnDone: st.OnDone, MaxRounds: derefInt(st.MaxRounds), Compact: st.Compact, Live: liveOf(ss.Session), Commits: ss.Commits})
 			if l := liveOf(ss.Session); l != nil {
 				pv.Cost += l.Cost

@@ -80,6 +80,9 @@ type Request struct {
 	Out io.Writer
 	// Name identifies the agent to bc commands it runs (BC_ROLE); default Role.Name.
 	Name string
+	// Backend is the backend running the request: with the model it tells bc
+	// commands who the agent is (BC_AGENT=backend/model, the author of notes).
+	Backend string
 	// ProcessGroup lets the daemon stop a check and the subprocesses it started.
 	ProcessGroup bool
 	// IdleTimeout stops the run (an *Unavailable error) when the agent writes
@@ -116,7 +119,27 @@ func (r Request) env() []string {
 	if name == "" {
 		name = r.Role.Name
 	}
-	return []string{"BC_DELEGATED=1", "BC_ROLE=" + name}
+	env := []string{"BC_DELEGATED=1", "BC_ROLE=" + name}
+	if a := r.AgentLabel(); a != "" {
+		env = append(env, "BC_AGENT="+a)
+	}
+	return env
+}
+
+// AgentLabel is "backend/model" (or just the backend) of r; "" without a
+// backend.
+func (r Request) AgentLabel() string {
+	if r.Backend == "" {
+		return ""
+	}
+	model := r.Model
+	if model == "" {
+		model = r.Role.Model
+	}
+	if model == "" {
+		return r.Backend
+	}
+	return r.Backend + "/" + model
 }
 
 // Backend runs a Request and returns the agent's final answer.

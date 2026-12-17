@@ -114,6 +114,7 @@ export interface StageEdit {
   model?: string;
   effort?: string;
   permission_mode?: string;
+  tests_by?: string;
   on_done?: string;
   checks?: string[];
   max_rounds?: number;
@@ -154,6 +155,7 @@ export interface StageView {
   worktree?: string;
   effort?: string;
   permission_mode?: string;
+  tests_by?: string;
   checks: string[];
   on_done?: string;
   max_rounds: number;
@@ -208,6 +210,7 @@ export interface PlanDefaults {
   model?: string;
   effort?: string;
   permission_mode?: string;
+  tests_by?: string;
   checks?: string[];
   steps?: Step[][];
   on_done?: string;

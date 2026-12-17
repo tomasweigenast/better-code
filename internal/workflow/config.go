@@ -66,6 +66,9 @@ type Config struct {
 	Steps     []Group   `yaml:"steps,omitempty"`
 	ReadGuard ReadGuard `yaml:"read_guard"`
 	Compact   Compact   `yaml:"compact"`
+	// TestsBy is who writes the tests (plan stages): check | implementer;
+	// empty in a session workflow.
+	TestsBy string `yaml:"tests_by,omitempty"`
 }
 
 // Default returns the configuration used when a field is not set.
