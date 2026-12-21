@@ -1,6 +1,6 @@
 import { QuestionBox } from "./QuestionBox";
 import { api } from "../api";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Agent, BusEvent, Project } from "../types";
 import type { Traces } from "../live";
 import { ago, agentName, agentRole, agentState, badgeLabel, humanize, liveLine, stateLabel } from "../format";
@@ -8,10 +8,14 @@ import { Trace } from "./Trace";
 import { PlanGraph } from "./PlanGraph";
 import { Activity } from "./Activity";
 import { SubagentGraph } from "./SubagentGraph";
+import { Button, cx } from "../ui";
+import { MemorySection } from "./memory/MemorySection";
+import { Plus, Trash2 } from "lucide-react";
 
 interface Props {
   project: Project;
   projects: Project[];
+  connected: boolean;
   feed: BusEvent[];
   traces: Traces;
   selected: string | null;
@@ -30,7 +34,7 @@ function useNow(ms = 1000) {
   return now;
 }
 
-export function ProjectView({ project, projects, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
+export function ProjectView({ project, projects, connected, feed, traces, selected, showAll, onSelect, onNew, onChanged }: Props) {
   const now = useNow();
   const [armClear, setArmClear] = useState(false);
   const { live, finished, kids } = splitAgents(project.agents, showAll);
@@ -50,44 +54,43 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
   return (
     <div className="project-view">
       <header className="phead">
-        <div>
+        <div className="phead-title">
           <h1>{project.name}</h1>
-          <p className="ppath">{project.root}</p>
+          <p className="ppath mono" title={project.root}>{project.root}</p>
         </div>
         <div className="phead-side">
-          <p className="pstats">
-            {running} running{waiting > 0 && <span className="pwait">, {waiting} waiting for you</span>}
+          <p className="pstats" aria-live="polite">
+            <span>{running} running</span>
+            {waiting > 0 && <span className="pwait"><span aria-hidden style={{ margin: "0 6px" }}>·</span>{waiting} waiting for you</span>}
           </p>
-          <button className="btn primary" onClick={onNew}>New session</button>
+          <Button variant="primary" icon={<Plus size={15} aria-hidden />} onClick={onNew}>New session</Button>
         </div>
       </header>
 
       {loose.length > 0 && (
-        <section className="block">
-          <h2 className="block-title">Questions</h2>
+        <Block title="Questions" count={loose.length} tone="wait">
           {loose.map((q) => (
             <QuestionBox key={q.id} who={q.session ? `Session ${q.session}` : q.dir || q.id} q={q}
               onReply={async (r) => { await api.answer(q.id, r); onChanged(); }} />
           ))}
-        </section>
+        </Block>
       )}
 
       {current.map((p) => (
-        <section key={p.id} className="block">
-          <PlanGraph plan={p} agents={project.agents} traces={traces} now={now} selected={selected} onSelect={onSelect} onChanged={onChanged} big />
-        </section>
+        <Block key={p.id} plain>
+          <PlanGraph plan={p} agents={project.agents} traces={traces} now={now} selected={selected} onSelect={onSelect} onChanged={onChanged} />
+        </Block>
       ))}
 
       {parents.map((a) => (
-        <section key={`sub-${a.id}`} className="block">
+        <Block key={`sub-${a.id}`} plain>
           <SubagentGraph root={a} kids={kids.get(a.id)!} traces={traces} now={now} selected={selected} onSelect={onSelect} />
-        </section>
+        </Block>
       ))}
 
-      <section className="block">
-        <h2 className="block-title">Agents</h2>
+      <Block title="Agents" count={live.length} tone={waiting > 0 ? "wait" : undefined}>
         {live.length === 0 ? (
-          <p className="muted">Nothing running in this project.</p>
+          <p className="muted block-empty">Nothing running in this project.</p>
         ) : (
           <ul className="lanes">
             {live.map((a) => (
@@ -96,8 +99,8 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
           </ul>
         )}
         {finished.length > 0 && (
-          <details className="finished">
-            <summary>Finished ({finished.length})</summary>
+          <details className="fold">
+            <summary>Finished agents <span className="fold-count">{finished.length}</span></summary>
             <ul className="lanes">
               {finished.map((a) => (
                 <Lane key={a.id} agent={a} kids={kids.get(a.id)} sel={selected} trace={traces[a.id]} now={now} selected={a.id === selected} onSelect={onSelect} />
@@ -105,35 +108,61 @@ export function ProjectView({ project, projects, feed, traces, selected, showAll
             </ul>
           </details>
         )}
-      </section>
+      </Block>
 
-      <section className="block">
-        <h2 className="block-title">Activity</h2>
+      <Block title="Memory" count={project.memory_pending || undefined} tone={project.memory_pending ? "wait" : undefined}>
+        <MemorySection root={project.root} bus={feed} connected={connected} selectedAgent={selected}
+          onClearAgent={() => onSelect(selected ?? "")} />
+      </Block>
+
+      <Block title="Activity">
         <Activity feed={feed} project={project} projects={projects} onSelect={onSelect} />
-      </section>
+      </Block>
 
       {done.length > 0 && (
-        <section className="block">
-          <details className="finished">
-            <summary>Finished plans ({done.length})</summary>
-            <div className="row clear-row">
-              {armClear ? (
-                <>
-                  <button className="btn danger" onClick={clearFinished}>Delete {done.length} finished plans</button>
-                  <button className="btn" onClick={() => setArmClear(false)}>Keep</button>
-                </>
-              ) : (
-                <button className="btn danger-ghost" onClick={() => setArmClear(true)}
-                  title="Removes their logs and worktrees; the bc/<plan>/* branches stay">Clear plan history</button>
-              )}
+        <Block plain>
+          <details className="fold">
+            <summary>Finished plans <span className="fold-count">{done.length}</span></summary>
+            <div className="fold-body">
+              <div className="clear-row">
+                {armClear ? (
+                  <>
+                    <Button variant="danger" icon={<Trash2 size={14} aria-hidden />} onClick={clearFinished}>Delete {done.length} finished plans</Button>
+                    <Button variant="ghost" onClick={() => setArmClear(false)}>Keep</Button>
+                  </>
+                ) : (
+                  <Button variant="danger-ghost" size="sm" icon={<Trash2 size={13} aria-hidden />}
+                    title="Removes their logs and worktrees; the bc/<plan>/* branches stay" onClick={() => setArmClear(true)}>
+                    Clear plan history
+                  </Button>
+                )}
+              </div>
+              {done.map((p) => (
+                <PlanGraph key={p.id} plan={p} agents={project.agents} traces={traces} now={now} selected={selected} onSelect={onSelect} onChanged={onChanged} />
+              ))}
             </div>
-            {done.map((p) => (
-              <PlanGraph key={p.id} plan={p} agents={project.agents} traces={traces} now={now} selected={selected} onSelect={onSelect} onChanged={onChanged} />
-            ))}
           </details>
-        </section>
+        </Block>
       )}
     </div>
+  );
+}
+
+// Block is one titled section of the project page. Sections share one header
+// row (title, count, actions) so the page reads as a list of the same parts.
+function Block({ title, count, tone, actions, plain, children }: {
+  title?: string; count?: number; tone?: "wait"; actions?: ReactNode; plain?: boolean; children: ReactNode;
+}) {
+  if (plain) return <section className="pblock pblock-plain">{children}</section>;
+  return (
+    <section className="pblock">
+      <header className="block-head">
+        <h2 className="block-title">{title}</h2>
+        {count !== undefined && <span className={cx("block-count", tone)}>{count}</span>}
+        {actions && <div className="block-actions">{actions}</div>}
+      </header>
+      {children}
+    </section>
   );
 }
 
@@ -189,9 +218,9 @@ function Lane({ agent: a, kids, sel, trace, now, selected, onSelect }: {
             const ks = agentState(k);
             const t = ks === "working" ? "working" : ks === "failed" ? "failed" : ks === "waiting" ? "waiting" : "done";
             return (
-              <button key={k.id} className={`step-card n-${t} ${k.id === sel ? "selected" : ""}`} onClick={() => onSelect(k.id)}
+              <button key={k.id} className={cx("lane-kid", `n-${t}`, k.id === sel && "selected")} onClick={() => onSelect(k.id)}
                 title={`${k.role || "subagent"}: ${stateLabel[ks]}. Show its output`} aria-pressed={k.id === sel}>
-                <span className="sdot" />{k.role || k.id}
+                <span className="sdot" aria-hidden />{k.role || k.id}
               </button>
             );
           })}

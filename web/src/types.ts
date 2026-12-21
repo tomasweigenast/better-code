@@ -225,11 +225,14 @@ export interface Project {
   agents: Agent[];
   plans: PlanView[];
   questions: Question[];
+  memory_pending?: number;
 }
 
 export interface Snapshot {
   time: string;
   projects: Project[];
+  /** Pending memory proposals per project root. */
+  memory_pending?: Record<string, number>;
 }
 
 export interface BusEvent {
@@ -252,6 +255,16 @@ export interface GlobalConfig {
   agent_idle_minutes?: number;
   on_agent_stall?: "" | "ask" | "fallback" | "fail";
   telemetry: boolean;
+  memory?: MemoryConfig;
+}
+
+/** The memory section of config.yml (the daemon reads it on each use). */
+export interface MemoryConfig {
+  enabled: boolean;
+  extract: boolean;
+  llm_recall: boolean;
+  backend?: string;
+  model?: string;
 }
 
 export interface GlobalSettings {
@@ -343,4 +356,132 @@ export interface BackendInfo {
   default_model?: string;
   efforts: string[];
   default_effort?: string;
+}
+
+// ---- Project memory (internal/memory, served under /api/memory) ----
+
+export type MemoryType = "decision" | "convention" | "gotcha" | "fact";
+
+export interface MemoryProvenance {
+  author?: string; // backend/model, e.g. "claude/sonnet" or "dashboard"
+  stage?: string;
+  role?: string;
+  plan?: string;
+  src?: string; // cli, propose, approve, extract, dashboard
+}
+
+export interface MemoryRevision {
+  title: string;
+  content: string;
+  type: MemoryType;
+  updated_at: string;
+}
+
+export interface Memory {
+  id: number;
+  project: string;
+  type: MemoryType;
+  title: string;
+  content?: string;
+  topic_key?: string;
+  pinned: boolean;
+  revision: number;
+  author?: string;
+  stage?: string;
+  role?: string;
+  plan?: string;
+  source?: string;
+  created_at: string;
+  updated_at: string;
+  score?: number;
+  history?: MemoryRevision[];
+}
+
+export interface Proposal {
+  id: string;
+  project: string;
+  status: "pending" | "approved" | "rejected";
+  type: MemoryType;
+  title: string;
+  content: string;
+  topic_key?: string;
+  source: MemoryProvenance;
+  memory?: number;
+  reason?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** How a list or search was answered: the most recent, text match, the model, or nothing. */
+export type RecallMethod = "list" | "text" | "llm" | "none";
+
+export interface MemoryList {
+  hits: Memory[] | null;
+  method: RecallMethod;
+  note?: string;
+}
+
+export interface EngramState {
+  running: boolean;
+  pid?: number;
+  version?: string;
+  socket?: string;
+  restarts: number;
+  since?: string;
+  error?: string;
+}
+
+export interface MemoryStatus {
+  enabled: boolean;
+  installed: boolean;
+  version: string;
+  binary: string;
+  engram: EngramState;
+  running: boolean;
+  extract: boolean;
+  llm_recall: boolean;
+  backend: string;
+  model: string;
+  /** What the memory model (recall and proposals) has cost since the daemon started. */
+  llm_cost_usd?: number;
+}
+
+/** One line of the memory activity feed: the payload of a bc.memory event. */
+export interface MemoryEvent {
+  kind: "saved" | "updated" | "pinned" | "deleted" | "recalled" | "proposed" | "approved" | "rejected" | "engram" | "extracting";
+  project: string;
+  root?: string;
+  time: string;
+  id?: number;
+  proposal?: string;
+  type?: MemoryType;
+  title?: string;
+  author?: string;
+  stage?: string;
+  role?: string;
+  plan?: string;
+  query?: string;
+  count?: number;
+  method?: RecallMethod;
+  note?: string;
+}
+
+export interface ApproveResult {
+  id: string;
+  memory?: Memory;
+  error?: string;
+}
+
+export interface ProposalEdit {
+  type?: MemoryType;
+  title?: string;
+  content?: string;
+  topic_key?: string;
+}
+
+export interface MemoryDraft {
+  type: MemoryType;
+  title: string;
+  content: string;
+  topic_key?: string;
 }

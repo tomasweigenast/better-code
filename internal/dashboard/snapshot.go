@@ -164,12 +164,17 @@ type Project struct {
 	// Questions are the project's pending `bc ask` questions (plan stage
 	// questions also show on their stage).
 	Questions []ask.Question `json:"questions"`
+	// MemoryPending counts the memory proposals waiting for approval.
+	MemoryPending int `json:"memory_pending,omitempty"`
 }
 
 // Snapshot is the whole dashboard state.
 type Snapshot struct {
 	Time     time.Time `json:"time"`
 	Projects []Project `json:"projects"`
+	// MemoryPending is the pending memory proposals per project root (all
+	// projects with memory, not only those with sessions).
+	MemoryPending map[string]int `json:"memory_pending,omitempty"`
 }
 
 // rootFinder maps a directory to its repository root (cached).
@@ -192,9 +197,23 @@ func (r *rootFinder) root(dir string) string {
 	if v, ok := r.cache[dir]; ok {
 		return v
 	}
-	v := r.find(dir)
+	// One project per repository: the same repo reached through a symlink
+	// (/tmp/x and /private/tmp/x) is the same project. Memory uses the same
+	// physical path (memory.Resolve), so the two agree.
+	v := physicalDir(r.find(dir))
 	r.cache[dir] = v
 	return v
+}
+
+// physicalDir is dir with symlinks resolved (dir itself when it cannot be).
+func physicalDir(dir string) string {
+	if dir == "" {
+		return dir
+	}
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		return r
+	}
+	return dir
 }
 
 // gitRoot is the repository root of dir, or dir itself outside a repo.

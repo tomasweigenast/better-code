@@ -1,0 +1,51 @@
+/* Dialogs and menus. The generic Dialog and Menu styles are in ui.css; this file holds the
+   variants that need more room (prompt viewer and editor). */
+/* ---------- prompt dialog ---------- */
+.ui-dialog.prompt-dialog { --dialog-w: min(1040px, calc(100vw - 32px)); height: min(80dvh, 820px); }
+.prompt-dialog .ui-dialog-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.prompt-text {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  padding: var(--s-4);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.6 var(--mono);
+  color: var(--text);
+  background: var(--term);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  resize: none;
+}
+.prompt-dialog textarea.prompt-text:focus { border-color: var(--wait); outline: none; }
+.prompt-dialog .ui-dialog-foot { justify-content: flex-end; }
+.ui-dialog .form-stack .ui-field { gap: var(--s-1); }
+
+/* ---------- src/ui primitives: dialog, menu, tooltip ---------- */
+.ui-dialog-overlay { position: fixed; inset: 0; z-index: 50; background: var(--scrim); }
+.ui-dialog { position: fixed; z-index: 51; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(var(--dialog-w, 480px), calc(100vw - 32px)); max-height: calc(100dvh - 48px); display: flex; flex-direction: column; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--elev-2); overflow: hidden; }
+.ui-dialog.size-sm { --dialog-w: 360px; }
+.ui-dialog.size-lg { --dialog-w: 760px; }
+.ui-dialog:focus { outline: none; }
+.ui-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); padding: var(--s-5) var(--s-5) var(--s-3); }
+.ui-dialog-titles { display: grid; gap: var(--s-1); min-width: 0; }
+.ui-dialog-title { font-size: var(--fs-lg); font-weight: 600; }
+.ui-dialog-desc { color: var(--muted); font-size: var(--fs-sm); }
+.ui-dialog-body { padding: 0 var(--s-5) var(--s-5); overflow: auto; min-height: 0; }
+.ui-dialog-foot { display: flex; justify-content: flex-end; gap: var(--s-2); padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line-soft); }
+
+.ui-menu { z-index: 60; min-width: 180px; padding: var(--s-1); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--elev-2); }
+.ui-menu-item { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-control); padding: 0 var(--s-3) 0 var(--s-2); border-radius: var(--r-sm); font-size: var(--fs-base); cursor: pointer; outline: none; user-select: none; }
+.ui-menu-item[data-highlighted] { background: var(--raise); }
+.ui-menu-item[data-disabled] { opacity: .45; cursor: not-allowed; }
+.ui-menu-item.danger { color: var(--fail); }
+.ui-menu-icon { display: grid; width: 14px; color: var(--muted); }
+.ui-menu-text { flex: 1; min-width: 0; white-space: nowrap; }
+.ui-menu-shortcut { font-family: var(--mono); font-size: var(--fs-xs); color: var(--faint); }
+.ui-menu-sep { height: 1px; margin: var(--s-1) 0; background: var(--line-soft); }
+.ui-menu-label { padding: var(--s-2) var(--s-3) var(--s-1); font-size: var(--fs-xs); color: var(--faint); text-transform: uppercase; letter-spacing: .02em; }
+
+.ui-tooltip { z-index: 70; max-width: 280px; padding: var(--s-1) var(--s-3); border-radius: var(--r-sm); background: var(--text); color: var(--bg); font-size: var(--fs-sm); line-height: var(--lh-base); }
+.ui-tooltip-arrow { fill: var(--text); }

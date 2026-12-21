@@ -1,0 +1,94 @@
+/* Project page: header, sections, agent lanes, trace sparklines, delegations, finished agents. */
+/* ---------- page ---------- */
+.project-view { width: 100%; max-width: 1440px; margin: 0 auto; padding: var(--s-7) var(--s-8) 64px; }
+.phead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--s-5) var(--s-7); padding-bottom: var(--s-6); border-bottom: 1px solid var(--line-soft); }
+.phead-title { display: grid; gap: var(--s-1); min-width: 0; }
+.phead h1 { font-size: var(--fs-2xl); line-height: var(--lh-tight); }
+.ppath { color: var(--faint); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.phead-side { display: flex; align-items: center; gap: var(--s-5); flex-wrap: wrap; justify-content: flex-end; }
+.pstats { display: flex; gap: 0; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pwait { color: var(--wait); }
+
+/* ---------- sections ---------- */
+.pblock { margin-top: var(--s-7); min-width: 0; }
+.pblock-plain { margin-top: var(--s-6); }
+.block-head { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-3); min-height: var(--h-control); }
+.block-title { font-size: var(--fs-md); font-weight: 600; }
+.block-count { font-family: var(--mono); font-size: var(--fs-xs); line-height: 18px; min-width: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--raise); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.block-count.wait { background: color-mix(in srgb, var(--wait) 18%, transparent); color: var(--wait); }
+.block-actions { margin-left: auto; display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.block-empty { padding: var(--s-4) var(--s-5); border: 1px dashed var(--line); border-radius: var(--r-lg); font-size: var(--fs-sm); }
+
+/* folded lists: finished agents, finished plans */
+.fold { margin-top: var(--s-3); }
+.fold > summary { display: inline-flex; align-items: center; gap: var(--s-2); list-style: none; cursor: pointer; padding: var(--s-1) 0; color: var(--muted); font-size: var(--fs-sm); user-select: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur) var(--ease); margin: 0 2px 2px 0; }
+.fold[open] > summary::before { transform: rotate(45deg); margin-top: -2px; }
+.fold > summary:hover { color: var(--text); }
+.fold > summary:focus-visible { outline: 2px solid var(--done); outline-offset: 2px; border-radius: var(--r-sm); }
+.fold-count { font-family: var(--mono); font-size: var(--fs-xs); padding: 0 6px; border-radius: var(--r-pill); background: var(--raise); }
+.fold[open] > summary { margin-bottom: var(--s-3); }
+.fold-body { display: grid; gap: var(--s-4); }
+.clear-row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+
+/* ---------- agent lanes ---------- */
+.lanes { --lane-state: 112px; container-type: inline-size; list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--r-lg); overflow: hidden; background: var(--panel); }
+.lanes li + li { border-top: 1px solid var(--line-soft); }
+.lane { display: grid; grid-template-columns: var(--lane-state) minmax(0, 260px) minmax(120px, 1fr) minmax(0, 130px); align-items: center; gap: var(--s-5); width: 100%; min-height: 56px; padding: var(--s-3) var(--s-5); border: 0; background: none; color: var(--text); text-align: left; }
+.lane:hover { background: var(--hover); }
+.lane:focus-visible { outline-offset: -2px; }
+.lane.selected { background: var(--raise); box-shadow: inset 3px 0 0 var(--wait); }
+.lane-state { min-width: 0; display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+.sdot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.lane.s-working .lane-state { color: var(--work); }
+.lane.s-waiting .lane-state { color: var(--wait); }
+.lane.s-waiting .sdot { animation: beacon 1.6s ease-in-out infinite; }
+.lane.s-failed .lane-state { color: var(--fail); }
+.lane.s-done .lane-state { color: var(--done); }
+.lane.s-exited, .lane.s-done { opacity: .78; }
+.lane-main { display: grid; gap: 1px; min-width: 0; }
+.lane-name { font-weight: 500; font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-role { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-meta { display: grid; justify-items: end; gap: 1px; min-width: 0; font-size: var(--fs-xs); color: var(--faint); white-space: nowrap; }
+.lane-meta .mono { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+
+.trace { width: 100%; height: 30px; display: block; }
+.trace-base { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.trace-line { fill: none; stroke: var(--idle); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.trace-fill { fill: var(--idle); opacity: .12; }
+.trace.s-working .trace-line { stroke: var(--work); }
+.trace.s-working .trace-fill { fill: var(--work); opacity: .16; }
+.trace.s-waiting .trace-line { stroke: var(--wait); }
+.trace.s-waiting .trace-fill { fill: var(--wait); opacity: .16; }
+.trace.s-failed .trace-line { stroke: var(--fail); }
+
+@container (max-width: 720px) {
+  .lane { grid-template-columns: var(--lane-state) minmax(0, 1fr) minmax(0, 130px); }
+  .lane .trace { display: none; }
+}
+@container (max-width: 460px) {
+  .lanes { --lane-state: 0px; }
+  .lane { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--s-1); }
+  .lane-state { grid-column: 1 / -1; }
+  .lane-meta { display: none; }
+}
+@media (max-width: 720px) {
+  .project-view { padding: var(--s-5) var(--s-4) 48px; }
+  .phead { flex-direction: column; align-items: flex-start; }
+  .phead-side { justify-content: space-between; width: 100%; }
+}
+
+/* ---------- delegated agents (bc delegate), listed under their parent lane ---------- */
+.lane.child { padding-left: var(--s-8); background: color-mix(in srgb, var(--raise) 35%, transparent); }
+.lane.child .lane-name { color: var(--muted); font-weight: 400; }
+.lane-kids { display: flex; flex-wrap: wrap; gap: var(--s-2); padding: 0 var(--s-5) var(--s-3) calc(var(--lane-state) + var(--s-5)); margin-top: calc(var(--s-1) * -1); }
+.lane-kid { display: inline-flex; align-items: center; gap: var(--s-2); height: 24px; padding: 0 var(--s-3); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raise); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.lane-kid:hover { color: var(--text); }
+.lane-kid .sdot { width: 6px; height: 6px; }
+.lane-kid.n-working { color: var(--work); border-color: color-mix(in srgb, var(--work) 45%, transparent); }
+.lane-kid.n-working .sdot { animation: beacon 1.6s infinite; }
+.lane-kid.n-failed { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 45%, transparent); }
+.lane-kid.n-waiting { color: var(--wait); }
+.lane-kid.selected { outline: 2px solid var(--wait); outline-offset: 1px; }
+@container (max-width: 460px) { .lane-kids { padding-left: var(--s-5); } }

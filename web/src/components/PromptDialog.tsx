@@ -1,50 +1,41 @@
-import { useId, useRef, useState } from "react";
+import { useState } from "react";
+import { Button, Dialog, Textarea } from "../ui";
 
+// PromptDialog shows a prompt read-only, or edits it when onApply is given.
+// The trigger is a button; Escape and the × close the dialog.
 export function PromptDialog({ title = "Prompt", prompt, onApply }: {
   title?: string;
   prompt: string;
   onApply?: (prompt: string) => void;
 }) {
-  const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const edit = !!onApply;
 
   return (
-    <div className="prompt-trigger">
-      <button className="btn" type="button" ref={trigger} aria-haspopup="dialog" onClick={() => {
-        setDraft(prompt);
-        dialog.current?.showModal();
-      }}>{onApply ? "Edit prompt" : title}</button>
-      <dialog
-        className={onApply ? "prompt-dialog editing" : "prompt-dialog"}
-        ref={dialog}
-        aria-labelledby={titleId}
-        onClose={() => trigger.current?.focus()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") e.stopPropagation();
-        }}
-      >
-        <header className="row">
-          <h2 id={titleId}>{title}</h2>
-          <span className="spacer" />
-          <button className="icon-btn" type="button" aria-label="Close prompt" onClick={() => dialog.current?.close()}>×</button>
-        </header>
-        {onApply ? (
+    <>
+      <Button variant="default" size="sm" aria-haspopup="dialog" onClick={() => { setDraft(prompt); setOpen(true); }}>
+        {edit ? "Edit prompt" : title}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={title}
+        size="lg"
+        className="prompt-dialog"
+        footer={edit ? (
           <>
-            <textarea aria-labelledby={titleId} value={draft} onChange={(e) => setDraft(e.target.value)} />
-            <div className="set-actions">
-              <button className="btn" type="button" onClick={() => dialog.current?.close()}>Cancel</button>
-              <button className="btn primary" type="button" onClick={() => {
-                onApply(draft);
-                dialog.current?.close();
-              }}>Apply</button>
-            </div>
+            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="primary" onClick={() => { onApply!(draft); setOpen(false); }}>Apply</Button>
           </>
+        ) : undefined}
+      >
+        {edit ? (
+          <Textarea className="prompt-text" mono aria-label={title} value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} />
         ) : (
-          <pre tabIndex={0}>{prompt}</pre>
+          <pre className="prompt-text" tabIndex={0}>{prompt}</pre>
         )}
-      </dialog>
-    </div>
+      </Dialog>
+    </>
   );
 }

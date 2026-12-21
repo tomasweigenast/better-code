@@ -13,6 +13,15 @@ export function ago(iso: string | undefined, now = Date.now()): string {
   return `${Math.floor(h / 24)}d`;
 }
 
+// duration renders a span of milliseconds: 12s, 3m 05s, 1h 02m.
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
 export function clock(iso: string): string {
   const d = new Date(iso);
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });

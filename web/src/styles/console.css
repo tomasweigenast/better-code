@@ -1,0 +1,43 @@
+/* Agent console drawer: header, terminal, composer, decisions, questions. */
+/* ---------- drawer shell (width comes from App through --drawer-w) ---------- */
+.drawer { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.drawer > .console { flex: 1; min-height: 0; }
+.drawer-resize { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; z-index: 2; cursor: col-resize; touch-action: none; }
+.drawer-resize::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background var(--dur) var(--ease); }
+.drawer-resize:hover::after, .drawer-resize:focus-visible::after { background: var(--wait); }
+.drawer-resize:focus-visible { outline: none; }
+
+/* ---------- console ---------- */
+.console { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--panel); border-left: 1px solid var(--line-soft); padding: 16px 16px 14px; gap: 12px; overflow-y: auto; box-sizing: border-box; }
+.console-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex: none; }
+.console-title { display: grid; gap: 3px; min-width: 0; }
+.console-title h2 { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.console-title .muted { font-size: 13px; }
+.console-dir { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.console-head .row { flex: none; }
+.decide { border: 1px solid color-mix(in srgb, var(--wait) 45%, transparent); background: color-mix(in srgb, var(--wait) 7%, transparent); border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px; }
+.decide p { font-size: 13.5px; margin: 0; }
+.decide.permission pre { white-space: pre-wrap; word-break: break-all; font-size: 12.5px; max-height: 160px; overflow: auto; margin: 0; }
+.term-wrap { position: relative; flex: 1; min-height: 240px; background: var(--term); border-radius: 10px; border: 1px solid var(--line-soft); padding: 10px; overflow: hidden; }
+.term { height: 100%; }
+.term-wrap.ended .term { opacity: .7; }
+.term-ended { position: absolute; right: 12px; top: 10px; font-size: 12px; color: var(--muted); background: var(--raise); padding: 2px 8px; border-radius: 6px; }
+.composer { display: grid; gap: 8px; flex: none; }
+.queue-form { display: grid; justify-items: start; gap: 8px; }
+.queue-form .ui-field, .queue-form label { width: 100%; }
+.tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.console-note { font-size: 13px; margin: 0; }
+.question { margin-bottom: 14px; }
+.question-text { font-size: 14.5px; color: var(--text); white-space: pre-wrap; }
+.live-info { display: grid; gap: 6px; font-size: 12.5px; }
+.live-info pre { font-size: 12px; white-space: pre; overflow: auto; }
+.todo-progress { display: flex; align-items: center; gap: 8px; }
+.todo-progress progress { width: 160px; height: 6px; }
+.delegate-info p { margin: 0 0 6px; font-size: 13px; }
+.switch-agent-box { display: grid; }
+.console .switch-agent { padding: 0; }
+.flash { font-size: 12.5px; }
+/* The plan panel in the drawer fills it: fixed header and footer, the body scrolls. */
+.drawer-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-soft); }
+.drawer-panel > .pane-panel { flex: 1; min-height: 0; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+.rename-form { flex-wrap: nowrap; }

@@ -54,6 +54,12 @@ const (
 	// notes.Note; ID = session, Dir = cwd, Stage = BC_ROLE), ls (Payload a
 	// notes.Filter) and get (Text = note id).
 	OpNote = "note"
+	// OpMemory serves the per-project memory: Action is the operation (status,
+	// enable, disable, search, get, ls, add, update, rm, pin, propose, edit,
+	// approve, reject, pending, activity, context), Payload its arguments and
+	// Dir the caller's directory (the project); ID is the session, Stage the
+	// BC_ROLE. The reply's Output is the JSON result.
+	OpMemory = "memory"
 )
 
 // EventStatusLine is the OpHook event `bc statusline` reports (Payload is

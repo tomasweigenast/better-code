@@ -95,6 +95,8 @@ func (d *Daemon) Shutdown() {
 	d.mu.Lock()
 	d.closing = true
 	d.mu.Unlock()
+	// No new memory extractions; running ones are cancelled with the daemon's context.
+	d.Memory.Close(0)
 }
 
 // Restore resumes the interactive sessions that were running when the

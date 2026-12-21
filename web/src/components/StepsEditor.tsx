@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useBackends } from "./AgentPicker";
 import { CompactPicker } from "./CompactPicker";
 import { PipelineEditor, type Groups } from "./PipelineEditor";
+import { Button, Checkbox, Field, IconButton, Input, X } from "../ui";
 import type { Compact, PlanView, StageView } from "../types";
 
 // StepsEditor edits what happens between a stage and the ones after it: the
@@ -27,46 +28,47 @@ export function StepsEditor({ plan, from, next, onClose, act }: {
   const dirty = JSON.stringify(ed) !== key;
   const stepsChanged = JSON.stringify(ed.steps) !== JSON.stringify(initial().steps);
   const after = next.length ? next.map((s) => s.title || s.id).join(", ") : "the end of the plan";
+  const name = from.title || from.id;
 
   return (
-    <section className="stage-panel steps-editor" aria-label={`Between ${from.id} and ${after}`}>
-      <header className="stage-panel-head">
-        <div>
-          <h4>{from.title || from.id} → {after}</h4>
+    <section className="pane-panel steps-editor" aria-label={`Between ${from.id} and ${after}`}>
+      <header className="pane-head">
+        <div className="pane-title">
+          <h4>{name} → {after}</h4>
           <p className="muted">
-            Runs when {from.title || from.id} finishes its turn{next.length ? `, before ${after} can start` : ""}.
+            Runs when {name} finishes its turn{next.length ? `, before ${after} can start` : ""}.
             {next.length > 1 && " The same steps apply to every stage that follows it."}
           </p>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+        <IconButton label="Close steps" icon={<X size={16} aria-hidden />} onClick={onClose} />
       </header>
 
-      <fieldset className="steps-form" disabled={!editable}>
-        <label className="toggle">
-          <input type="checkbox" checked={ed.on_done === "ask"}
-            onChange={() => setEd({ ...ed, on_done: ed.on_done === "ask" ? "auto" : "ask" })} />
-          Wait for my OK before moving on
-        </label>
+      <div className="pane-body">
+        <Checkbox checked={ed.on_done === "ask"} disabled={!editable}
+          onCheckedChange={(c) => setEd({ ...ed, on_done: c ? "ask" : "auto" })} label="Wait for my OK before moving on" />
 
         <PipelineEditor groups={ed.steps} onChange={(g) => setEd({ ...ed, steps: g })} backends={backends}
           empty="No steps: the stage moves on as soon as its turn ends." />
 
-        <label className="rounds">Fix rounds
-          <input type="number" min={0} max={10} value={ed.max_rounds} onChange={(e) => setEd({ ...ed, max_rounds: Number(e.target.value) })} />
-          <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>
-        </label>
-        <CompactPicker value={ed.compact} onChange={(c) => setEd({ ...ed, compact: c })} inherit="Plan or project setting" />
-      </fieldset>
-
-      {editable ? (
-        <div className="set-actions">
-          <button className="btn primary" disabled={!dirty}
-            onClick={() => act(() => api.editStage(plan.id, from.id,
-              { ...ed, steps: stepsChanged ? ed.steps : undefined, compact: ed.compact ?? { after_steps: false, threshold: -1 } }))}>Save steps</button>
-          {dirty && <button className="btn" onClick={() => setEd(initial())}>Undo</button>}
+        <div className="pane-grid">
+          <Field label="Fix rounds" hint="How many times a RISK or a failing check goes back to the stage agent before you decide.">
+            {({ id, describedBy }) => (
+              <Input id={id} type="number" min={0} max={10} value={ed.max_rounds} disabled={!editable} aria-describedby={describedBy}
+                onChange={(e) => setEd({ ...ed, max_rounds: Number(e.target.value) })} />
+            )}
+          </Field>
         </div>
-      ) : (
-        <p className="muted small">{from.title || from.id} already started, so its steps can no longer change.</p>
+        <CompactPicker value={ed.compact} onChange={(c) => setEd({ ...ed, compact: c })} inherit="Plan or project setting" />
+        {!editable && <p className="muted small">{name} already started, so its steps can no longer change.</p>}
+      </div>
+
+      {editable && (
+        <footer className="pane-foot">
+          <Button variant="primary" disabled={!dirty}
+            onClick={() => act(() => api.editStage(plan.id, from.id,
+              { ...ed, steps: stepsChanged ? ed.steps : undefined, compact: ed.compact ?? { after_steps: false, threshold: -1 } }))}>Save steps</Button>
+          {dirty && <Button onClick={() => setEd(initial())}>Undo</Button>}
+        </footer>
       )}
     </section>
   );

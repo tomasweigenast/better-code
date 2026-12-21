@@ -1,4 +1,5 @@
 import type { Compact } from "../types";
+import { Field, Input, Select } from "../ui";
 
 type Mode = "inherit" | "never" | "threshold" | "always";
 
@@ -18,25 +19,32 @@ export function CompactPicker({ value, onChange, inherit }: {
       : m === "always" ? { after_steps: true, threshold }
         : m === "never" ? { after_steps: false, threshold: 0 }
           : { after_steps: false, threshold });
+  const options = [
+    ...(inherit !== undefined ? [{ value: "inherit", label: inherit }] : []),
+    { value: "never", label: "Never" },
+    { value: "threshold", label: "When the steps start, if context is over…" },
+    { value: "always", label: "Always when the steps start" },
+  ];
   return (
     <div className="compact-picker">
-      <label>Compact context
-        <select value={inherit === undefined && mode === "inherit" ? "threshold" : mode}
-          onChange={(e) => pick(e.target.value as Mode)}>
-          {inherit !== undefined && <option value="inherit">{inherit}</option>}
-          <option value="never">Never</option>
-          <option value="threshold">When the steps start, if context is over…</option>
-          <option value="always">Always when the steps start</option>
-        </select>
-      </label>
+      <Field label="Compact context">
+        {({ id }) => (
+          <Select id={id} block value={inherit === undefined && mode === "inherit" ? "threshold" : mode}
+            onChange={(v) => pick(v as Mode)} options={options} />
+        )}
+      </Field>
       {mode === "threshold" && (
-        <label className="field inline">
-          <input type="number" min={1} max={100} step={5} value={threshold}
-            onChange={(e) => onChange({ after_steps: false, threshold: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
-          <span>% of context used</span>
-        </label>
+        <Field label="Context used" inline>
+          {({ id }) => (
+            <div className="input-suffix">
+              <Input id={id} type="number" min={1} max={100} step={5} value={threshold} className="w-compact"
+                onChange={(e) => onChange({ after_steps: false, threshold: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} />
+              <span className="muted small">% of context</span>
+            </div>
+          )}
+        </Field>
       )}
-      <p className="muted small">
+      <p className="muted small compact-note">
         Sent when the turn ends and its review, tests or other steps start: the session is idle then and the fix
         rounds start lighter. With no steps nothing is compacted.
       </p>

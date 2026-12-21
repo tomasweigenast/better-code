@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { BackendInfo } from "../types";
+import { Field, Input, Select, type SelectOption } from "../ui";
 
 const CLAUDE: BackendInfo = {
   name: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"],
@@ -24,7 +25,7 @@ export function useBackends(q: { plan?: string; project?: string }): BackendInfo
 export interface AgentValue { backend: string; model: string; effort: string }
 
 // AgentPicker renders the Backend, Model and Effort fields as selects whose
-// options follow the chosen backend. It renders bare labels so the parent
+// options follow the chosen backend. It renders bare fields so the parent
 // grid lays them out. An empty value means "default", labelled by defaultLabel.
 export function AgentPicker({ backends, value, onChange, disabled, showBackend = true, defaultLabel = "default", backendDefault = "default" }: {
   backends: BackendInfo[]; value: AgentValue; onChange: (patch: Partial<AgentValue>) => void;
@@ -35,7 +36,6 @@ export function AgentPicker({ backends, value, onChange, disabled, showBackend =
   const known = backends.some((b) => b.name === backend);
   const inList = !value.model || info.models.includes(value.model);
   const [custom, setCustom] = useState(false);
-  const showCustom = custom;
   const efforts = info.efforts;
   const effortOff = efforts.length === 0;
 
@@ -52,37 +52,47 @@ export function AgentPicker({ backends, value, onChange, disabled, showBackend =
     onChange({ model: v });
   };
 
+  const backendOpts: SelectOption[] = [
+    { value: "", label: backendDefault },
+    ...(!known && backend ? [{ value: backend, label: `${backend} (not configured)` }] : []),
+    ...backends.map((b) => ({ value: b.name, label: b.name })),
+  ];
+  const modelOpts: SelectOption[] = [
+    { value: "", label: info.default_model ? `${defaultLabel} (${info.default_model})` : defaultLabel },
+    ...(!inList && !custom ? [{ value: value.model, label: `${value.model} (custom)` }] : []),
+    ...info.models.map((m) => ({ value: m, label: m })),
+    { value: OTHER, label: "Other…" },
+  ];
+  const effortOpts: SelectOption[] = [
+    { value: "", label: info.default_effort ? `${defaultLabel} (${info.default_effort})` : defaultLabel },
+    ...(value.effort && !efforts.includes(value.effort) ? [{ value: value.effort, label: `${value.effort} (unavailable)` }] : []),
+    ...efforts.map((x) => ({ value: x, label: x })),
+  ];
+
   return (
     <>
       {showBackend && (
-        <label>Backend
-          <select disabled={disabled} value={backend} onChange={(e) => pickBackend(e.target.value)}>
-            <option value="">{backendDefault}</option>
-            {!known && backend && <option value={backend}>{backend} (not configured)</option>}
-            {backends.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-          </select>
-        </label>
+        <Field label="Backend">
+          {({ id }) => <Select id={id} block disabled={disabled} value={backend} onChange={pickBackend} options={backendOpts} />}
+        </Field>
       )}
-      <label>Model
-        <select disabled={disabled} value={showCustom ? OTHER : value.model} onChange={(e) => pickModel(e.target.value)}>
-          <option value="">{info.default_model ? `${defaultLabel} (${info.default_model})` : defaultLabel}</option>
-          {!inList && !showCustom && <option value={value.model}>{value.model} (custom)</option>}
-          {info.models.map((m) => <option key={m} value={m}>{m}</option>)}
-          <option value={OTHER}>Other…</option>
-        </select>
-        {showCustom && (
-          <input disabled={disabled} value={value.model} placeholder="Model id" aria-label="Custom model id" autoFocus
-            onChange={(e) => onChange({ model: e.target.value.trim() })} />
+      <Field label="Model">
+        {({ id }) => (
+          <>
+            <Select id={id} block disabled={disabled} value={custom ? OTHER : value.model} onChange={pickModel} options={modelOpts} />
+            {custom && (
+              <Input disabled={disabled} value={value.model} placeholder="Model id" aria-label="Custom model id" autoFocus mono
+                onChange={(e) => onChange({ model: e.target.value.trim() })} />
+            )}
+          </>
         )}
-      </label>
-      <label>Effort
-        <select disabled={disabled || effortOff} value={value.effort} onChange={(e) => onChange({ effort: e.target.value })}
-          title={effortOff ? `${info.name} has no effort setting (its args do not use {effort})` : undefined}>
-          <option value="">{info.default_effort ? `${defaultLabel} (${info.default_effort})` : defaultLabel}</option>
-          {value.effort && !efforts.includes(value.effort) && <option value={value.effort}>{value.effort} (unavailable)</option>}
-          {efforts.map((x) => <option key={x} value={x}>{x}</option>)}
-        </select>
-      </label>
+      </Field>
+      <Field label="Effort" hint={effortOff ? `${info.name} has no effort setting (its args do not use {effort})` : undefined}>
+        {({ id, describedBy }) => (
+          <Select id={id} aria-describedby={describedBy} block disabled={disabled || effortOff} value={value.effort} onChange={(effort) => onChange({ effort })}
+            options={effortOpts} />
+        )}
+      </Field>
     </>
   );
 }

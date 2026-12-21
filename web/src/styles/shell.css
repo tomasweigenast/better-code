@@ -1,0 +1,17 @@
+/* Page grid: sidebar | page | drawer. The sidebar's own rules live in sidebar.css.
+   Widths: --sidebar-w and --rail-w come from sidebar.css, --drawer-w is set by App (resizable). */
+.app { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
+/* Drawer open: the sidebar is an icon rail and the drawer takes its own column. */
+.app.rail { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+.app.with-console { grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--drawer-w, 460px); }
+.app.rail.with-console { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--drawer-w, 460px); }
+/* Not enough room beside the page: the drawer covers it instead. */
+.app.rail.with-console.overlay { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+.app.overlay .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: var(--drawer-w, 460px); z-index: 20; box-shadow: -16px 0 40px var(--shadow); }
+.main { overflow-y: auto; min-width: 0; min-height: 0; }
+
+/* ---------- small screens: one column, the drawer covers the page ---------- */
+@media (max-width: 720px) {
+  .app, .app.rail, .app.with-console, .app.rail.with-console { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .app.overlay .drawer { width: 100%; }
+}

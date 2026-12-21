@@ -57,6 +57,7 @@ const usage = `bc — drive Claude Code sessions from anywhere
   bc queue add|ls [-f file | text] [--dir d]   manage the project's prompt queue
   bc workflow start|approve|reject|status <id> [feedback]   drive the automatic workflow
   bc plan validate|submit|ls|status|logs|approve|reject|retry|cancel|switch|clean|step ...  multi-stage plans (bc plan for help)
+  bc memory status|enable|search|add|propose|approve ...  per-project memory (engram): see bc memory
   bc agents ls | stop <id> | switch <id> --backend b   running checks/headless agents: stop one or hand its work to another
   bc suggested [dir|--global] [--dry-run] [--uninstall]   install recommended token-saving skills + hooks
   bc install-skills [dir|--global]  install the bc-* skills for Claude
@@ -142,6 +143,8 @@ func main() {
 		err = resultCmd(os.Args[2:])
 	case "plan":
 		err = planCmd(os.Args[2:])
+	case "memory":
+		err = memoryCmd(os.Args[2:])
 	case "suggested":
 		err = suggestedCmd(os.Args[2:])
 	case "install-skills":

@@ -11,6 +11,7 @@ import { api } from "../api";
 import type { Agent } from "../types";
 import type { Theme } from "../theme";
 import { agentName, agentRole, agentState, badgeLabel, humanize } from "../format";
+import { Button, Field, IconButton, Input, Menu, Textarea, X } from "../ui";
 
 const darkTheme = {
   background: "#0f1424",
@@ -216,7 +217,7 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
           {agent.plan && agent.dir && (
             <button className="btn" onClick={() => run(() => api.open(agent.dir), "Opened in editor")} title={`Open ${agent.dir} in your editor`}>Open in editor</button>
           )}
-          <button className="icon-btn" onClick={onClose} aria-label="Close console">×</button>
+          <IconButton label="Close console" icon={<X size={16} aria-hidden />} onClick={onClose} />
         </div>
       </header>
 
@@ -258,10 +259,9 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
         <div className="decide">
           <p>{approvalAction}</p>
           {agent.approval?.reason && <p className="error">{agent.approval.reason}</p>}
-          <label className="field">
-            <span>Rejection feedback (optional)</span>
-            <textarea value={feedback} rows={3} onChange={(e) => setFeedback(e.target.value)} />
-          </label>
+          <Field label="Rejection feedback (optional)">
+            {({ id }) => <Textarea id={id} value={feedback} rows={3} onChange={(e) => setFeedback(e.target.value)} />}
+          </Field>
           <div className="row">
             <button className="btn ok" onClick={() => run(() => api.workflow(agent.id, "approve"), "Approved")}>Approve</button>
             <button className="btn" onClick={() => run(() => api.workflow(agent.id, "reject", feedback), "Rejected").then((ok) => ok && setFeedback(""))}>
@@ -293,35 +293,22 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
                 }
               });
             }}>
-              <label className="field">
-                <span>Prompt to queue</span>
-                <textarea rows={3} autoFocus value={queuedPrompt} onChange={(e) => setQueuedPrompt(e.target.value)} />
-              </label>
-              <button className="btn primary" disabled={!queuedPrompt.trim()}>Add to queue</button>
+              <Field label="Prompt to queue">
+                {({ id }) => <Textarea id={id} rows={3} autoFocus value={queuedPrompt} onChange={(e) => setQueuedPrompt(e.target.value)} />}
+              </Field>
+              <Button variant="primary" size="sm" disabled={!queuedPrompt.trim()}>Add to queue</Button>
             </form>
           )}
           <div className="tools">
             <button className="mini" onClick={() => api.input(agent.id, "\x1b")} title="Send Escape (interrupts Claude)">Esc</button>
             <button className="mini" onClick={() => api.input(agent.id, "\x03")} title="Send Ctrl-C">Ctrl-C</button>
             <button className="mini" onClick={() => setQueueOpen(!isQueueOpen)} aria-expanded={isQueueOpen}>Queue prompt</button>
-            {!agent.workflow && agent.kind === "session" && (
-              <button className="mini" onClick={() => run(() => api.workflow(agent.id, "start"))} title="Arm the workflow and run the next queued prompt">
-                Start workflow
-              </button>
-            )}
-            <button className="mini" onClick={fitPty} title="Resize the terminal to this panel (affects attached terminals too)">Fit to panel</button>
-            {agent.kind === "session" && (renaming === null ? (
-              <button className="mini" onClick={() => setRenaming(agent.name ?? "")} title="Name this session (usable instead of its id)">Rename</button>
-            ) : (
-              <form className="row" onSubmit={(e) => {
-                e.preventDefault();
-                run(() => api.rename(agent.id, renaming.trim()), renaming.trim() ? "Renamed" : "Name cleared").then((ok) => ok && setRenaming(null));
-              }}>
-                <input className="mini-input" autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)}
-                  onKeyDown={(e) => e.key === "Escape" && setRenaming(null)} placeholder="name" aria-label="Session name" />
-                <button className="mini">Save</button>
-              </form>
-            ))}
+            <Menu label="More actions" align="start" trigger={<Button size="sm">More</Button>} items={[
+              ...(!agent.workflow && agent.kind === "session"
+                ? [{ label: "Start workflow", onSelect: () => run(() => api.workflow(agent.id, "start")) }] : []),
+              { label: "Fit to panel", onSelect: fitPty },
+              ...(agent.kind === "session" ? [{ label: "Rename", onSelect: () => setRenaming(agent.name ?? "") }] : []),
+            ]} />
             <span className="spacer" />
             <button className={`mini danger ${armKill ? "armed" : ""}`}
               onClick={() => (armKill ? run(() => api.kill(agent.id), "Killed") : setArmKill(true))}
@@ -329,6 +316,17 @@ export function Console({ agent, theme, onClose, onChanged }: { agent: Agent; th
               {armKill ? "Click again to kill" : "Kill"}
             </button>
           </div>
+          {agent.kind === "session" && renaming !== null && (
+            <form className="row rename-form" onSubmit={(e) => {
+              e.preventDefault();
+              run(() => api.rename(agent.id, renaming.trim()), renaming.trim() ? "Renamed" : "Name cleared").then((ok) => ok && setRenaming(null));
+            }}>
+              <Input autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setRenaming(null)} placeholder="name" aria-label="Session name" />
+              <Button size="sm">Save</Button>
+              <Button size="sm" onClick={() => setRenaming(null)}>Cancel</Button>
+            </form>
+          )}
         </div>
       ) : delegate && agent.stoppable && agent.running ? (
         <div className="composer">

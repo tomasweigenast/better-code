@@ -41,3 +41,20 @@ func TestStepText(t *testing.T) {
 		t.Fatalf("got %q", b.String())
 	}
 }
+
+func TestWithPID(t *testing.T) {
+	var b bytes.Buffer
+	w := WithPID(&Encoder{W: &b}, func() int { return 42 })
+	Emit(w, Entry{Kind: KindTool, Text: "ls"})
+	Emit(w, Entry{Kind: KindAgent, Text: "hi"})
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	var tool, agent Entry
+	_ = json.Unmarshal([]byte(lines[0]), &tool)
+	_ = json.Unmarshal([]byte(lines[1]), &agent)
+	if tool.PID != 42 || agent.PID != 0 {
+		t.Fatalf("tool pid %d, agent pid %d", tool.PID, agent.PID)
+	}
+	if WithPID(nil, func() int { return 1 }) != nil {
+		t.Fatal("nil writer must stay nil")
+	}
+}

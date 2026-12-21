@@ -30,6 +30,13 @@ go build -o bc ./cmd/bc                              # put it on your PATH
 Without the web build, `bc` still works; the dashboard serves a page that
 explains how to build it.
 
+To try the working tree on a machine that has the npm package installed,
+`node scripts/dev.mjs` (`--no-web` skips the dashboard build) builds it, swaps
+the installed binary and restarts the daemon (interactive sessions are resumed;
+while plan stages or headless agents run it skips the restart unless `--force`); `bc version`
+then shows `<tag>-dev.<sha>…`. `npm install -g @tomasweigenast/better-code`
+goes back to the release.
+
 The first time you run `bc` from a terminal it asks for the global settings
 (web dashboard on/off and its port) and saves them to `~/.better-code/config.yml`.
 Change them later with `bc setup`.
@@ -409,6 +416,46 @@ The agent ends its final response with a standalone `BC_READY` when the work is 
 
 A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the queue is empty the session goes idle; a prompt you type yourself while armed also triggers the pipeline. Telegram: `/run`, `/queue [add ...]`, `/approve`, `/reject <feedback>`, `/wf`.
 
+## Memory
+
+Each project keeps a memory of decisions, conventions, gotchas and facts that later agents
+recall. It is off until you turn it on:
+
+```sh
+bc memory enable               # downloads engram 3.8.0 (SHA-256 checked) into ~/.better-code/engram
+bc memory add --type decision --title "Montos en centavos" < body
+bc memory search "cómo guardamos montos"   # text search; the memory role picks by meaning when it is weak
+bc memory propose --type fact --title "..." < body   # agents suggest; you approve
+bc memory pending | approve --all | reject <id>
+bc memory status | disable
+```
+
+- **Engine:** [engram](https://github.com/Gentleman-Programming/engram) (MIT), supervised by the
+  daemon: `engram serve` on a Unix socket under `~/.better-code/engram/`, restarted when it dies.
+  Nothing else on the machine is touched (its own data dir, `ENGRAM_*` variables cleared).
+- **Who is the project:** the repository (a git worktree or a plan stage maps to its repo), else the directory.
+- **Recall:** the text search (engram, `all` on the query, filled with `any` on its keywords)
+  runs first. When fewer than 3 strict hits come back, the claude CLI (`haiku` by default, no
+  tools, no project context) picks the relevant memories: the whole project when it fits 24,000
+  characters, the complete id/type/title index up to 2,500 entries, and above that a keyword
+  rewrite of the query plus a candidate set (capped at 50). An empty answer means "nothing
+  relevant" and is not filled with weak text hits. Timeouts: 30 s for `bc memory search`, 12 s
+  for a headless or delegated start, none for SessionStart. Off with `bc memory enable --no-llm`
+  or `POST /api/memory/config {"llm_recall": false}`. Measured on the engram evaluation (51
+  labelled queries, 10 no-answer): see `internal/memory/policy.go`.
+- **Extraction:** a finished stage, delegation or session proposes memories in the background
+  (skipped for trivial runs and for the memory role itself). Off with `--no-extract`.
+- **Context:** pinned and relevant memories go into new sessions (`SessionStart`) and headless
+  agents, framed as notes that may be outdated. Sandboxed agents read a read-only copy.
+- `model` semantics: extraction runs on `backend` with `model`. Recall always runs on the claude CLI
+  with `model` when `backend` is `claude`; for any other backend recall uses `haiku`, so a model name
+  of another backend never reaches claude. Secrets are redacted before text reaches the store, the
+  extractor or the recall model (queries included).
+- Settings the dashboard can change: `POST /api/memory/config` with any of `extract`,
+  `llm_recall`, `backend`, `model` (validated; unknown fields are rejected); the answer is the status.
+- Every memory and proposal keeps its author, stage and time; the dashboard's project view lists
+  them live. Policy (thresholds, budgets, timeouts) lives in `internal/memory/policy.go`.
+
 ## Layout
 
 `cmd/bc` CLI · `internal/session` PTY + ring buffer · `internal/ipc` wire
@@ -416,7 +463,8 @@ protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
 `internal/hooks` (hook settings, read guard) · `internal/agent` (delegate backends/roles) ·
 `internal/workflow` (per-project loop) · `internal/plan` (multi-stage plans) · `skills` (embedded) ·
 `internal/dashboard` (web dashboard server, embeds `web/` build) · `internal/delegation` (live `bc delegate` registry) · `internal/globalcfg` (`bc setup`) ·
-`internal/transcript` · `internal/channel[/telegram]`.
+`internal/proctree` (kill a running agent command) · `internal/transcript` · `internal/channel[/telegram]` ·
+`internal/memory` (per-project memory: engram store behind an interface, supervisor, project resolver, proposals, recall, extraction).
 
 ## Roadmap
 

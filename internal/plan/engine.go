@@ -151,6 +151,19 @@ func (e *Engine) SourceDir(project, name string) string {
 	return SourceDir(e.store, project, name)
 }
 
+// physicalPath is the absolute path with symlinks resolved (the path as is
+// when it does not exist).
+func physicalPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		return r
+	}
+	return abs
+}
+
 func (e *Engine) worktree(p *State, stage string) string {
 	return filepath.Join(e.store.ProjectDir(p.Project), "worktrees", p.ID, stage)
 }
@@ -679,8 +692,12 @@ func (e *Engine) StageAt(dir, session string) (planID, stage, project string, ok
 	if dir == "" {
 		return "", "", "", false
 	}
+	// The worktree lives under BC_HOME as configured, which may be a symlink
+	// (/tmp is /private/tmp on macOS); the caller's directory is the physical
+	// path. Compare physical paths on both sides.
+	dir = physicalPath(dir)
 	for _, r := range e.runs {
-		wt := e.worktree(r.plan, r.stage)
+		wt := physicalPath(e.worktree(r.plan, r.stage))
 		if dir == wt || strings.HasPrefix(dir, wt+string(filepath.Separator)) {
 			return r.plan.ID, r.stage, r.plan.Project, true
 		}

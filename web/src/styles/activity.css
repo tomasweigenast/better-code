@@ -1,0 +1,19 @@
+/* Activity feed: one row per event, a dot on the timeline, agent ids as links. */
+/* ---------- activity ---------- */
+.feed { list-style: none; margin: 0; padding: var(--s-1) 0 0 var(--s-1); display: grid; }
+.feed-item { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s-4); position: relative; padding: var(--s-2) 0 var(--s-3) var(--s-5); border-left: 1px solid var(--line-soft); }
+.feed-item:last-child { border-left-color: transparent; }
+.feed-item::before { content: ""; position: absolute; left: -4px; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: var(--bg); border: 1.5px solid var(--faint); }
+.feed-item time { font-family: var(--mono); font-size: var(--fs-xs); color: var(--faint); padding-top: 2px; font-variant-numeric: tabular-nums; }
+.feed-body { min-width: 0; display: grid; gap: 2px; }
+.feed-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); font-weight: 500; font-size: var(--fs-base); }
+.feed-agent { border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raise); padding: 0 6px; font-size: var(--fs-xs); color: var(--muted); line-height: 18px; }
+.feed-agent:hover { color: var(--text); border-color: var(--muted); }
+.feed-text { color: var(--muted); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch; }
+.t-prompt::before { border-color: var(--done); }
+.t-reply::before { border-color: var(--work); }
+.t-ask::before { border-color: var(--wait); background: var(--wait); }
+.t-ask .feed-title { color: var(--wait); }
+.t-warn::before { border-color: var(--fail); }
+.t-warn .feed-title { color: var(--fail); }
+.t-plan::before { border-color: var(--muted); }

@@ -121,6 +121,8 @@ func delegate(args []string) error {
 	}
 	out, err := be.Run(ctx, agent.Request{
 		Role: role, Brief: text, Dir: runDir, Model: *model, Effort: *effort, Backend: be.Name(),
+		// The memory of the original directory, not of the analysis snapshot.
+		Context:     memoryContextOf(abs, text),
 		IdleTimeout: gcfg.AgentIdle(), OnStall: onStall,
 		Out: rep, ApproveACP: func(ctx context.Context, action string) bool {
 			return approveDelegateACP(ctx, runDir, roleName, action)

@@ -1,13 +1,15 @@
 import type { Agent } from "../types";
 import type { Traces } from "../live";
-import { agentName, agentRole, agentState, stateLabel } from "../format";
+import { agentName, agentRole, agentState, stateLabel, type State } from "../format";
 import { Trace } from "./Trace";
-import { Canvas, bbox, useNodeDrag, type Pt } from "./Canvas";
+import { Canvas } from "./Canvas";
+import { StatusIcon, TONE_WORD, type Tone } from "./GraphCards";
 
-const NODE_W = 248;
-const NODE_H = 96;
-const COL_GAP = 72;
-const ROW_GAP = 16;
+const NODE_W = 272;
+const ROW = 64; // a card without a trace
+const ROW_TRACE = 92; // a running card: the trace under it
+const COL_GAP = 96;
+const GAP = 12;
 
 function elapsed(a: Agent, now: number): string {
   const end = a.ended ? Date.parse(a.ended) : now;
@@ -15,67 +17,74 @@ function elapsed(a: Agent, now: number): string {
   return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-const tone = (st: string) => (st === "idle" ? "pending" : st === "exited" ? "stopped" : st);
+const TONE: Record<State, Tone> = { waiting: "waiting", working: "working", idle: "pending", failed: "failed", done: "done", exited: "stopped" };
 
 // SubagentGraph shows a session and the subagents it launched (bc delegate,
-// workflow steps): the session on the left, one card per subagent.
+// workflow steps): the session on the left, one card per subagent, on the
+// same canvas as the plan graph.
 export function SubagentGraph({ root, kids, traces, now, selected, onSelect }: {
   root: Agent; kids: Agent[]; traces: Traces; now: number; selected: string | null; onSelect: (id: string) => void;
 }) {
-  const colH = kids.length * (NODE_H + ROW_GAP) - ROW_GAP;
-  const base: Record<string, Pt> = { [root.id]: { x: 0, y: Math.max(0, (colH - NODE_H) / 2) } };
-  kids.forEach((k, i) => (base[k.id] = { x: NODE_W + COL_GAP, y: i * (NODE_H + ROW_GAP) }));
-  const drag = useNodeDrag(`bc.sess.${root.id}.pos`, base);
-  const pos = drag.pos;
-  const { width, height } = bbox(pos, NODE_W, NODE_H);
+  const hOf = (a: Agent) => (a.running ? ROW_TRACE : ROW);
+  const kidsH = kids.reduce((s, k) => s + hOf(k), 0) + Math.max(0, kids.length - 1) * GAP;
+  const height = Math.max(hOf(root), kidsH);
+  const rootY = (height - hOf(root)) / 2;
+  const pos = new Map<string, { x: number; y: number; h: number }>();
+  pos.set(root.id, { x: 0, y: rootY, h: hOf(root) });
+  let y = 0;
+  for (const k of kids) {
+    pos.set(k.id, { x: NODE_W + COL_GAP, y, h: hOf(k) });
+    y += hOf(k) + GAP;
+  }
+  const width = kids.length ? NODE_W * 2 + COL_GAP : NODE_W;
   const rootSt = agentState(root);
 
   const card = (a: Agent, sub: string) => {
     const st = agentState(a);
-    const p = pos[a.id];
+    const p = pos.get(a.id)!;
+    const t = TONE[st];
     return (
-      <div key={a.id} className={`node n-${tone(st)} ${a.id === selected ? "selected" : ""} ${drag.dragging.has(a.id) ? "dragging" : ""} ${drag.picked.has(a.id) ? "picked" : ""}`}
-        style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
-        onPointerDown={(e) => drag.start(e, a.id)} onClickCapture={drag.clickGuard}>
-        <button className="node-main" onClick={() => onSelect(a.id)} title="Show its output">
-          <span className="node-name">{a === root ? agentName(a) : a.role || agentName(a)}</span>
-          <span className="node-sub">{sub}</span>
-          <span className="node-status">
-            {a.ask ? "Needs your answer" : stateLabel[st]}
-            <span className="node-time"> · {elapsed(a, now)}</span>
-          </span>
-          {a.running && <Trace data={traces[a.id]} state={st} />}
-        </button>
+      <div key={a.id} className={`gh-card ${a.id === selected ? "selected" : ""}`} style={{ left: p.x, top: p.y, width: NODE_W, height: p.h }}>
+        <div className={`gh-row t-${t}`}>
+          <button type="button" className="gh-main" onClick={() => onSelect(a.id)} title="Show its output"
+            aria-pressed={a.id === selected}>
+            <span className="gh-line">
+              <StatusIcon tone={t} word={a.ask ? "Needs your answer" : stateLabel[st]} />
+              <span className="gh-name">{a === root ? agentName(a) : a.role || agentName(a)}</span>
+              <span className="gh-time">{elapsed(a, now)}</span>
+            </span>
+            <span className="gh-sub">
+              <span className={`gh-status t-${t}`}>{a.ask ? "Needs your answer" : TONE_WORD[t]}</span>
+              <span> · {sub}</span>
+            </span>
+          </button>
+          {a.running && <div className="gh-l4"><Trace data={traces[a.id]} state={st} /></div>}
+        </div>
       </div>
     );
   };
 
+  const edges = kids.map((k) => {
+    const a = pos.get(root.id)!, b = pos.get(k.id)!;
+    const x1 = a.x + NODE_W, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2;
+    const mx = (x1 + x2) / 2;
+    return <path key={k.id} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} className={`edge e-${TONE[agentState(k)]}`} />;
+  });
+
   return (
-    <div className="plan">
+    <div className="plan plan-subagents">
       <div className="plan-head">
-        <div>
+        <div className="plan-title">
           <h3>Subagents of {agentName(root)}</h3>
-          <p className="muted">
+          <p className="muted plan-summary">
             {kids.filter((k) => k.running).length} running, {kids.length} total
+            {rootSt === "working" ? `, ${agentRole(root)} working` : ""}
           </p>
         </div>
       </div>
-      <Canvas width={width} height={height} storageKey={`bc.sess.${root.id}.view`} zoom={drag.zoom}
-        onResetLayout={drag.reset} customized={drag.customized} onBackgroundClick={drag.clearPicked}
-        onMarquee={(r, additive) => drag.pick(Object.keys(pos).filter((id) => {
-          const p = pos[id];
-          return p.x < r.x + r.w && p.x + NODE_W > r.x && p.y < r.y + r.h && p.y + NODE_H > r.y;
-        }), additive)}
-        reveal={selected && pos[selected] ? { ...pos[selected], w: NODE_W, h: NODE_H } : null}>
-        <svg className="edges" width={width} height={height} aria-hidden>
-          {kids.map((k) => {
-            const a = pos[root.id], b = pos[k.id];
-            const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
-            const mx = (x1 + x2) / 2;
-            return <path key={k.id} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`}
-              className={`edge e-${tone(agentState(k))}`} />;
-          })}
-        </svg>
+      <Canvas width={width} height={height} label={`Subagents of ${agentName(root)}`}
+        reveal={selected && pos.has(selected) ? { ...pos.get(selected)!, w: NODE_W } : null}>
+        <svg className="edges" width={width} height={height} aria-hidden>{edges}</svg>
         {card(root, `${agentRole(root)}${rootSt === "working" ? ", working" : ""}`)}
         {kids.map((k) => card(k, k.backend ? `${k.backend}${k.model ? `/${k.model}` : ""}` : agentRole(k)))}
       </Canvas>

@@ -58,6 +58,9 @@ type Backend interface {
 	QuestionList() []ask.Question
 	ReplyQuestion(id string, r ask.Reply) error
 	OpenInEditor(dir string) (string, error)
+	// KillCommand kills the command agent pid has been running since since
+	// (its tool call), not the agent.
+	KillCommand(pid int, since time.Time, label string) (string, error)
 	// LiveStates is what each session is doing right now.
 	LiveStates() map[string]live.Session
 	Settings
@@ -145,7 +148,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/plans/{id}/defaults", s.editStage)
 	mux.HandleFunc("POST /api/open", s.openEditor)
+	mux.HandleFunc("POST /api/commands/kill", s.killCommand)
 	mux.HandleFunc("GET /api/backends", s.backends)
+	s.memRoutes(mux)
 	s.settingsRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { httpError(w, http.StatusNotFound, "not found") })
 	mux.Handle("/", static())
@@ -212,6 +217,17 @@ func reply(w http.ResponseWriter, msg string, err error) {
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) {
 	snap := build(s.b.Sessions(), s.b.PlanStates(), s.b.WorkflowStates(), s.roots.root, s.headlessOutput, s.b.DelegationList(), s.b.QuestionList(), s.b.LiveStates())
+	if mb, ok := s.b.(MemoryBackend); ok {
+		roots := make([]string, 0, len(snap.Projects))
+		for _, p := range snap.Projects {
+			roots = append(roots, p.Root)
+		}
+		pending := mb.MemoryPending(roots)
+		for i := range snap.Projects {
+			snap.Projects[i].MemoryPending = pending[snap.Projects[i].Root]
+		}
+		snap.MemoryPending = mb.MemoryProjects()
+	}
 	if provider, ok := s.b.(interface {
 		WorkflowApprovals() map[string]workflow.Approval
 	}); ok {
@@ -392,6 +408,24 @@ func (s *Server) openEditor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg, err := s.b.OpenInEditor(req.Dir)
+	reply(w, msg, err)
+}
+
+func (s *Server) killCommand(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PID     int       `json:"pid"`
+		Since   time.Time `json:"since"`
+		Command string    `json:"command"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.PID <= 1 || req.Since.IsZero() {
+		httpError(w, http.StatusBadRequest, "pid and since are required")
+		return
+	}
+	msg, err := s.b.KillCommand(req.PID, req.Since, req.Command)
 	reply(w, msg, err)
 }
 

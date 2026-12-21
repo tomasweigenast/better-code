@@ -1,11 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
 func TestArgs(t *testing.T) {
@@ -58,5 +63,28 @@ func TestRenderStream(t *testing.T) {
 	}
 	if ans, _, _ := renderStream(strings.NewReader("plain\ntext\n"), nil); ans != "plain\ntext" {
 		t.Fatal("plain output must pass through:", ans)
+	}
+}
+
+func TestToolCallsCarryAgentPID(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake")
+	script := "#!/bin/sh\ncat >/dev/null\n" +
+		`echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 1"}}]}}'` + "\n" +
+		`echo '{"type":"result","subtype":"success","result":"done","is_error":false}'` + "\necho \"pid=$$\" >&2\n"
+	os.WriteFile(bin, []byte(script), 0o755)
+	var b bytes.Buffer
+	if _, err := (Claude{Bin: bin}).Run(context.Background(), Request{Role: Roles["review"], Dir: dir, Out: &tlog.Encoder{W: &b}}); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	for _, line := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+		var e tlog.Entry
+		if json.Unmarshal([]byte(line), &e) == nil && e.Kind == tlog.KindTool {
+			pid = e.PID
+		}
+	}
+	if pid == 0 || !strings.Contains(b.String(), fmt.Sprintf("pid=%d", pid)) {
+		t.Fatalf("tool entry pid %d, log:\n%s", pid, b.String())
 	}
 }

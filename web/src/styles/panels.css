@@ -1,0 +1,72 @@
+/* Shared panels, used by the plan pages, the agent console and settings: the agent picker
+   (backend, model, effort), the pipeline editor, agent questions, and live state. Each has
+   container queries, so the same markup fits a 360px console and a wide settings card. */
+
+/* ---------- compact picker ---------- */
+.compact-picker { display: grid; gap: var(--s-3); min-width: 0; }
+.compact-note { max-width: 68ch; line-height: var(--lh-base); }
+
+/* ---------- pipeline editor ---------- */
+.pl-wrap { container-type: inline-size; display: grid; gap: var(--s-3); min-width: 0; }
+.pl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.pl-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s-3); min-width: 0; padding: var(--s-2) var(--s-3); border: 1px solid var(--line-soft); border-radius: var(--r-md); background: var(--bg); }
+.pl-order { display: flex; align-items: center; gap: 2px; }
+.pl-no { display: grid; place-items: center; width: 20px; height: 20px; margin-right: var(--s-1); border-radius: 50%; background: var(--raise); color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.pl-steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
+.pl-step { display: inline-flex; align-items: stretch; max-width: 100%; height: var(--h-control); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raise); overflow: hidden; }
+.pl-step.r-review { box-shadow: inset 2px 0 0 var(--done); }
+.pl-step.r-tests { box-shadow: inset 2px 0 0 var(--work); }
+.pl-step.r-custom { box-shadow: inset 2px 0 0 var(--wait); }
+.pl-step.r-custom { border-style: dashed; border-left-style: solid; }
+.pl-step.open { border-color: var(--wait); }
+.pl-main { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; padding: 0 var(--s-3); border: 0; background: none; color: var(--text); font-size: var(--fs-sm); }
+.pl-main:hover { background: var(--hover); }
+.pl-name { font-weight: 500; white-space: nowrap; }
+.pl-agent { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch; }
+.pl-tag { font-size: var(--fs-xs); color: var(--wait); border: 1px solid color-mix(in srgb, var(--wait) 45%, transparent); border-radius: var(--r-sm); padding: 0 5px; white-space: nowrap; }
+.pl-x { display: grid; place-items: center; width: 26px; border: 0; border-left: 1px solid var(--line); background: none; color: var(--faint); }
+.pl-x:hover { color: var(--fail); background: var(--hover); }
+.pl-append { display: flex; }
+.pl-empty { padding: var(--s-2) 0; }
+.pl-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: var(--s-4); padding: var(--s-4); border: 1px solid var(--line-soft); border-radius: var(--r-md); background: var(--bg); }
+.pl-form > * { min-width: 0; }
+.pl-form .wide, .pl-form .step-edits { grid-column: 1 / -1; }
+.pl-form textarea { min-height: 96px; }
+.pl-form .ui-check { align-items: flex-start; }
+
+
+/* ---------- agent questions (bc ask) ---------- */
+.question { display: grid; gap: var(--s-3); min-width: 0; }
+.question-who { font-size: var(--fs-sm); color: var(--muted); }
+.question-who strong { color: var(--text); font-weight: 500; }
+.question-text { font-size: var(--fs-md); line-height: var(--lh-base); white-space: pre-wrap; overflow-wrap: anywhere; }
+.question-options { display: grid; gap: var(--s-2); min-width: 0; }
+.question-options .choices, .question-options.choices { gap: var(--s-2); }
+.question .choice-row { display: grid; gap: var(--s-1); min-width: 0; }
+.question .choice { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s-3); row-gap: var(--s-2); padding: var(--s-2) var(--s-3); }
+.question .choice.on { background: color-mix(in srgb, var(--wait) 6%, var(--panel)); }
+.question .choice .ui-check { min-width: 0; }
+.question .choice .ui-check-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.question .choice-addnote { flex: none; margin-left: auto; width: auto; text-align: left; }
+.question .choice-note { flex-basis: 100%; width: 100%; height: var(--h-control-sm); margin: 0 0 var(--s-1) 26px; }
+.question .choice-row > .choice-note, .question .choice-row > .choice-addnote { margin-left: 36px; }
+.question .choice-row > .choice-addnote { justify-self: start; }
+.question-comment { min-height: 56px; }
+.question-actions { display: flex; justify-content: flex-end; }
+
+/* ---------- live state and decisions ---------- */
+.decide-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2) var(--s-3); font-size: var(--fs-base); }
+.decide-tool { font-size: var(--fs-sm); padding: 0 6px; border-radius: var(--r-sm); background: var(--raise); }
+.decide-pre { margin: 0; max-height: 160px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: var(--fs-sm); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--term); border: 1px solid var(--line-soft); }
+.decide-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.live-info { display: grid; gap: var(--s-2); font-size: var(--fs-sm); min-width: 0; }
+.live-line { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.live-model { color: var(--faint); }
+.todo-progress { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+.todo-progress progress { flex: 0 1 180px; min-width: 80px; height: 6px; accent-color: var(--work); }
+.todo-progress .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-diff summary { cursor: pointer; }
+.live-diff pre { margin: var(--s-2) 0 0; font-size: var(--fs-xs); overflow: auto; }
+.diff-add { color: var(--work); font-family: var(--mono); }
+.diff-del { color: var(--fail); font-family: var(--mono); }
+
