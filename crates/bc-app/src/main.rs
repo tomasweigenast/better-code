@@ -1,0 +1,82 @@
+//! The better-code desktop app: a window on the core, which owns the sessions.
+
+mod agent_panel;
+mod appearance;
+mod core;
+#[cfg(feature = "driver")]
+mod demo;
+mod dialogs;
+mod empty;
+mod inbox;
+mod menus;
+mod model;
+mod motion;
+mod palette;
+mod project_dialog;
+mod prose;
+mod question_form;
+mod screen;
+mod session_panel;
+mod settings_panel;
+mod sidebar;
+mod state_icon;
+mod terminal_element;
+mod terminal_view;
+#[cfg(test)]
+mod tests;
+mod transcript;
+mod workspace;
+
+use std::sync::Arc;
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::*;
+
+use crate::core::{Core, CoreLink, Link};
+use crate::workspace::Workspace;
+
+fn link() -> Arc<dyn Link> {
+    #[cfg(feature = "driver")]
+    if std::env::var_os("BC_DEMO").is_some() {
+        return Arc::new(demo::Demo::new());
+    }
+    Arc::new(CoreLink::default())
+}
+
+/// Everything but the window.
+fn init(link: Arc<dyn Link>, cx: &mut App) {
+    // The system asks for one to show notifications.
+    cx.set_app_identity("dev.better-code.app", "better-code");
+    gpui_kit::init(cx);
+    appearance::init(cx);
+    terminal_view::init(cx);
+    workspace::register_panels(cx);
+    menus::init(cx);
+    let core = Core::start(link, cx);
+    appearance::follow_core(&core, cx);
+}
+
+fn main() {
+    gpui_kit::application().with_assets(appearance::AppAssets).run(move |cx| {
+        init(link(), cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.on_system_notification_response(|response, cx| {
+            cx.activate(true);
+            Workspace::show_notified(response.tag.to_string(), cx);
+        });
+        let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(640.), px(400.))),
+            ..TitleBar::window_options()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Workspace::new(window, cx)))
+            .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}

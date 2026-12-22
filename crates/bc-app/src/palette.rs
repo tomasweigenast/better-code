@@ -1,0 +1,197 @@
+//! The command palette, and the choice of a folder, which works the same.
+
+use std::rc::Rc;
+
+use bc_proto::{Project, SessionKind};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::{ActiveTheme, Icon, IndexPath, Sizable, WindowExt, h_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::core::Core;
+use crate::menus::{
+    ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenSettings, PreviousTab, QuitAndStop,
+    ShowInbox, SplitDown, SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance,
+    UseSystemAppearance,
+};
+use crate::model;
+use crate::state_icon::{kind_icon, still_agent_icon, still_state_icon};
+use crate::workspace::Workspace;
+
+type Run = Box<dyn Fn(&mut Window, &mut App)>;
+
+struct Entry {
+    icon: Icon,
+    label: SharedString,
+    detail: SharedString,
+    key: Option<Keystroke>,
+    run: Run,
+}
+
+impl Entry {
+    fn action(icon: IconName, label: &'static str, action: impl Action, window: &Window) -> Self {
+        Self {
+            icon: Icon::new(icon),
+            label: label.into(),
+            detail: SharedString::default(),
+            key: window
+                .highest_precedence_binding_for_action(&action)
+                .and_then(|b| b.keystrokes().first().map(|k| k.inner().clone())),
+            run: Box::new(move |window, cx| window.dispatch_action(action.boxed_clone(), cx)),
+        }
+    }
+
+    fn item(self: &Rc<Self>) -> CommandItem {
+        let entry = self.clone();
+        CommandItem::new().label(self.label.clone()).keywords([self.detail.clone()]).child(move |_, cx| {
+            let muted = cx.theme().muted_foreground;
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .text_sm()
+                .child(entry.icon.clone().small().flex_shrink_0())
+                .child(div().min_w_0().truncate().child(entry.label.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(entry.detail.clone()),
+                )
+                .children(entry.key.clone().map(|key| Kbd::new(key).outline()))
+        })
+    }
+}
+
+pub fn open_commands(window: &mut Window, cx: &mut App) {
+    let core = Core::global(cx);
+    let snapshot = &core.read(cx).snapshot;
+    let all = snapshot.projects.iter().flat_map(|p| model::project_sessions(snapshot, p.id));
+    let mut sessions: Vec<_> = all.collect();
+    sessions.sort_by_key(|s| !s.needs_user());
+    let agents = snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.active())
+        .map(|agent| {
+            let id = agent.id.clone();
+            Entry {
+                icon: still_agent_icon(agent, cx),
+                label: format!("{}: {}", agent.role, agent.title).into(),
+                detail: format!("{} · {}", model::agent_state(agent), model::worker(agent)).into(),
+                key: None,
+                run: Box::new(move |window, cx| {
+                    let id = id.clone();
+                    Workspace::defer(window, cx, move |w, window, cx| w.open_agent(&id, window, cx));
+                }),
+            }
+        })
+        .collect();
+    let sessions = sessions
+        .into_iter()
+        .map(|session| {
+            let project = snapshot.project(session.project);
+            let detail = model::detail(session, project);
+            let id = session.id.clone();
+            Entry {
+                icon: still_state_icon(session, cx),
+                label: model::label(session).into(),
+                detail: project.map_or(detail.clone(), |p| format!("{} · {detail}", p.name)).into(),
+                key: None,
+                run: Box::new(move |window, cx| {
+                    let id = id.clone();
+                    Workspace::defer(window, cx, move |w, window, cx| w.open(&id, None, window, cx));
+                }),
+            }
+        })
+        .collect();
+    let actions = vec![
+        Entry::action(IconName::Bot, "New Claude session", NewClaudeSession, window),
+        Entry::action(IconName::SquareTerminal, "New shell", NewShell, window),
+        Entry::action(IconName::FolderPlus, "New project…", NewProject, window),
+        Entry::action(IconName::Inbox, "Show inbox", ShowInbox, window),
+        Entry::action(IconName::PanelRight, "New shell on the right", SplitRight, window),
+        Entry::action(IconName::PanelBottom, "New shell below", SplitDown, window),
+        Entry::action(IconName::Close, "Close tab", ClosePanel, window),
+        Entry::action(IconName::ChevronRight, "Next tab", NextTab, window),
+        Entry::action(IconName::ChevronLeft, "Previous tab", PreviousTab, window),
+        Entry::action(IconName::PanelLeft, "Toggle sidebar", ToggleSidebar, window),
+        Entry::action(IconName::Settings, "Settings", OpenSettings, window),
+        Entry::action(IconName::Monitor, "Appearance: same as the system", UseSystemAppearance, window),
+        Entry::action(IconName::Sun, "Appearance: light", UseLightAppearance, window),
+        Entry::action(IconName::Moon, "Appearance: dark", UseDarkAppearance, window),
+        Entry::action(IconName::CircleX, "Quit and stop everything…", QuitAndStop, window),
+    ];
+    let groups = vec![("Sessions", sessions), ("Agents", agents), ("Commands", actions)];
+    open("Search sessions and commands", groups, window, cx);
+}
+
+/// Asks in which folder of a project a session starts. The primary one is
+/// first, so Enter chooses it.
+pub fn choose_folder(kind: SessionKind, mut project: Project, window: &mut Window, cx: &mut App) {
+    project.folders.sort_by_key(|f| !f.primary);
+    let folders = project
+        .folders
+        .into_iter()
+        .map(|folder| Entry {
+            icon: Icon::new(kind_icon(kind)),
+            label: folder.alias.into(),
+            detail: model::short_path(&folder.path).into(),
+            key: None,
+            run: Box::new(move |window, cx| {
+                Workspace::defer(window, cx, move |w, window, cx| w.start(kind, folder.id, None, window, cx));
+            }),
+        })
+        .collect();
+    let placeholder = match kind {
+        SessionKind::Claude => format!("New Claude session in {}: choose a folder", project.name),
+        SessionKind::Shell => format!("New shell in {}: choose a folder", project.name),
+    };
+    open(placeholder, vec![("Folders", folders)], window, cx);
+}
+
+fn open(
+    placeholder: impl Into<SharedString>,
+    groups: Vec<(&'static str, Vec<Entry>)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let placeholder = placeholder.into();
+    let groups: Rc<Vec<_>> = Rc::new(
+        groups
+            .into_iter()
+            .filter(|(_, entries)| !entries.is_empty())
+            .map(|(name, entries)| (name, entries.into_iter().map(Rc::new).collect::<Vec<_>>()))
+            .collect(),
+    );
+    let state = cx.new(|cx| CommandState::new(window, cx));
+    let shown = state.clone();
+    window.open_dialog(cx, move |dialog, window, _| {
+        let command = groups.iter().fold(Command::new(&shown), |command, (name, entries)| {
+            command.group(CommandGroup::new().label(*name).items(entries.iter().map(Entry::item)))
+        });
+        let run = groups.clone();
+        dialog.w(rems(38.).to_pixels(window.rem_size())).close_button(false).p_0().child(
+            command
+                .placeholder(placeholder.clone())
+                .aria_label(placeholder.clone())
+                .bordered(false)
+                .max_h(rems(26.))
+                .empty(|_, _, _| "Nothing found")
+                .on_confirm(move |at: IndexPath, window, cx| {
+                    let Some(entry) = run.get(at.section).and_then(|(_, e)| e.get(at.row)).cloned() else {
+                        return;
+                    };
+                    window.close_dialog(cx);
+                    // Once the dialog is gone: commands do nothing under one.
+                    window.defer(cx, move |window, cx| (entry.run)(window, cx));
+                }),
+        )
+    });
+    state.update(cx, |state, cx| state.focus(window, cx));
+}

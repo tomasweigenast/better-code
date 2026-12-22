@@ -1,0 +1,247 @@
+//! What can be changed about the app, in a tab.
+
+use bc_proto::{Folder, Project};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::menu::DropdownMenu;
+use gpui_kit::component::setting::{
+    SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
+};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::appearance::{self, Choice};
+use crate::core::Core;
+use crate::menus::{self, CommandPalette, NewProject, QuitAndStop};
+use crate::model;
+use crate::workspace::Workspace;
+
+pub const PANEL_NAME: &str = "settings";
+
+/// In the order of the pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Projects,
+    Shortcuts,
+    About,
+}
+
+pub struct SettingsPanel {
+    core: Entity<Core>,
+    state: Entity<SettingsState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SettingsPanel {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let core = Core::global(cx);
+        let state = cx.new(|cx| SettingsState::new(window, cx));
+        let subscriptions = vec![
+            cx.observe(&core, |_, _, cx| cx.notify()),
+            cx.on_focus_in(&state.focus_handle(cx), window, |_, window, cx| {
+                let panel = cx.entity_id().into();
+                Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
+            }),
+        ];
+        Self { core, state, _subscriptions: subscriptions }
+    }
+
+    pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        let index = SelectIndex { page_ix: page as usize, group_ix: None };
+        self.state.update(cx, |state, cx| state.set_selected_index(index, cx));
+    }
+}
+
+/// A row with controls on its right.
+fn row<E: IntoElement + 'static>(
+    title: impl Into<SharedString>,
+    render: impl Fn(&mut Window, &mut App) -> E + 'static,
+) -> SettingItem {
+    SettingItem::new(title, SettingField::render(move |_, window, cx| render(window, cx)))
+}
+
+fn general() -> SettingPage {
+    let theme = row("Theme", |_, cx| {
+        let chosen = appearance::choice(cx);
+        let choices = [
+            (Choice::System, "theme-system", "System", IconName::Monitor),
+            (Choice::Light, "theme-light", "Light", IconName::Sun),
+            (Choice::Dark, "theme-dark", "Dark", IconName::Moon),
+        ];
+        ButtonGroup::new("theme").outline().small().children(choices.map(|(choice, id, label, icon)| {
+            Button::new(id)
+                .icon(icon)
+                .label(label)
+                .selected(choice == chosen)
+                .on_click(move |_, _, cx| appearance::choose(choice, cx))
+        }))
+    });
+    SettingPage::new("General").icon(IconName::Palette).group(
+        SettingGroup::new()
+            .title("Appearance")
+            .item(theme.description("Terminals and the Claude sessions in them change too.")),
+    )
+}
+
+fn project(project: &Project) -> SettingGroup {
+    let only = project.folders.len() == 1;
+    let folder = |folder: &Folder| {
+        let (folder, path) = (folder.clone(), model::short_path(&folder.path));
+        row(folder.alias.clone(), move |_, cx| {
+            let menu = folder.clone();
+            h_flex()
+                .gap_2()
+                .when(folder.primary, |row| {
+                    row.child(div().text_xs().text_color(cx.theme().muted_foreground).child("Primary"))
+                })
+                .child(
+                    Button::new(("folder", folder.id as u64))
+                        .ghost()
+                        .small()
+                        .icon(IconName::Ellipsis)
+                        .tooltip("Folder options")
+                        .dropdown_menu(move |m, _, _| menus::folder_menu(m, &menu, only)),
+                )
+        })
+        .description(path)
+    };
+    let (id, name) = (project.id, project.name.clone());
+    let button = move |name: &str, label: &'static str| {
+        Button::new(SharedString::from(format!("{name}-{id}"))).small().label(label)
+    };
+    let buttons = move || {
+        let (rename, delete) = (name.clone(), name.clone());
+        h_flex()
+            .gap_2()
+            .child(
+                button("add-folders", "Add folders…")
+                    .on_click(move |_, window, cx| menus::add_folders(id, window, cx)),
+            )
+            .child(
+                button("rename-project", "Rename…")
+                    .on_click(move |_, window, cx| menus::rename_project(id, &rename, window, cx)),
+            )
+            .child(div().flex_1())
+            .child(
+                button("delete-project", "Delete…")
+                    .ghost()
+                    .on_click(move |_, window, cx| menus::delete_project(id, &delete, window, cx)),
+            )
+    };
+    SettingGroup::new()
+        .title(project.name.clone())
+        .items(project.folders.iter().map(folder))
+        .footer(move |_, _| buttons())
+}
+
+fn projects(all: &[Project]) -> SettingPage {
+    let new = || {
+        Button::new("settings-new-project")
+            .small()
+            .icon(IconName::FolderPlus)
+            .label("New project…")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewProject), cx))
+    };
+    let page = SettingPage::new("Projects").icon(IconName::Folder);
+    if all.is_empty() {
+        let none = row("No projects yet", move |_, _| new());
+        return page.group(
+            SettingGroup::new()
+                .item(none.description("A project is one or more folders that you work on together.")),
+        );
+    }
+    page.title_suffix(move |_, _| new()).groups(all.iter().map(project))
+}
+
+fn shortcuts() -> SettingPage {
+    let groups = menus::shortcuts().into_iter().map(|(title, actions)| {
+        let items = actions.into_iter().map(|(label, action)| {
+            row(label, move |window, _| {
+                h_flex().children(Kbd::global_binding_for_action(action.as_ref(), window).map(Kbd::outline))
+            })
+        });
+        SettingGroup::new().title(title).items(items)
+    });
+    SettingPage::new("Shortcuts").icon(IconName::Keyboard).groups(groups)
+}
+
+fn about(running: Option<String>) -> SettingPage {
+    let version = row("Version", |_, _| env!("CARGO_PKG_VERSION"));
+    let stop = row("Stop everything", |_, _| {
+        Button::new("settings-stop")
+            .small()
+            .label("Quit and stop everything…")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(QuitAndStop), cx))
+    });
+    let sessions = match running {
+        None => "Nothing is running.".to_owned(),
+        Some(running) => format!("Running: {running}. Closing the window does not stop them."),
+    };
+    SettingPage::new("About")
+        .icon(IconName::Info)
+        .group(SettingGroup::new().item(version).item(stop.description(sessions)))
+}
+
+impl BasePanel for SettingsPanel {
+    fn panel_name(&self) -> &'static str {
+        PANEL_NAME
+    }
+}
+
+impl Panel for SettingsPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .gap_2()
+            .text_sm()
+            .child(Icon::new(IconName::Settings).small().text_color(cx.theme().muted_foreground))
+            .child("Settings")
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl EventEmitter<PanelEvent> for SettingsPanel {}
+
+impl Focusable for SettingsPanel {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.focus_handle(cx)
+    }
+}
+
+impl Render for SettingsPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snapshot = &self.core.read(cx).snapshot;
+        let running = model::running(snapshot);
+        // In the order of `Page`.
+        let pages = [general(), projects(&snapshot.projects), shortcuts(), about(running)];
+        div().size_full().bg(cx.theme().background).child(
+            Settings::new("settings")
+                .state(&self.state)
+                .sidebar_width(px(200.))
+                .pages(pages.map(|page| page.resettable(false))),
+        )
+    }
+}
+
+/// The options of the app that are not in sight, for the button at the end of
+/// the sidebar.
+pub fn more_menu(menu: component::menu::PopupMenu) -> component::menu::PopupMenu {
+    let page = |label: &'static str, page: Page| {
+        component::menu::PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            Workspace::defer(window, cx, move |w, window, cx| w.show_settings(page, window, cx));
+        })
+    };
+    menu.menu("Command palette…", Box::new(CommandPalette))
+        .item(page("Manage projects", Page::Projects))
+        .item(page("Keyboard shortcuts", Page::Shortcuts))
+        .item(page("About better-code", Page::About))
+        .separator()
+        .menu("Quit", Box::new(menus::Quit))
+        .menu("Quit and stop everything…", Box::new(QuitAndStop))
+}

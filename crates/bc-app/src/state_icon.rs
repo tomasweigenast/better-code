@@ -1,0 +1,116 @@
+//! The icon of a session's state. The shape tells the states apart; the
+//! color and the motion only repeat it.
+
+use std::time::Duration;
+
+use bc_proto::{Agent, AgentStatus, Session, SessionKind};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::*;
+
+use crate::model::{State, state};
+
+/// Turns or beats at most this often: enough for something this small.
+const FPS: f32 = 30.;
+
+fn look(session: &Session, cx: &App) -> (IconName, Hsla) {
+    let theme = cx.theme();
+    match state(session) {
+        State::Permission => (IconName::ShieldAlert, theme.warning),
+        State::Waiting => (IconName::MessageCircle, theme.warning),
+        State::Working => (IconName::LoaderCircle, theme.info),
+        State::Compacting => (IconName::FoldVertical, theme.info),
+        State::Idle => (kind_icon(session.kind), theme.muted_foreground),
+        State::Ended(0) => (IconName::CircleCheck, theme.muted_foreground),
+        State::Ended(_) => (IconName::CircleX, theme.danger),
+        State::Interrupted => (IconName::CirclePause, theme.muted_foreground),
+    }
+}
+
+/// For lists that are only open for a moment.
+pub fn still_state_icon(session: &Session, cx: &App) -> Icon {
+    let (name, color) = look(session, cx);
+    Icon::new(name).small().text_color(color)
+}
+
+/// What the icon does for as long as the state lasts. The window moves it by
+/// itself: nothing is rendered again, however long a session works.
+fn motion(state: State) -> Option<TimedTransformation> {
+    let scaled = |x, y| Transformation::scale(size(x, y));
+    let motion = match state {
+        State::Working => {
+            TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default())
+        }
+        State::Compacting => TimedTransformation::new(Duration::from_millis(1400))
+            .to(scaled(1., 0.7))
+            .with_easing(Easing::EaseInOut)
+            .alternate(),
+        // It blocks work that is half done.
+        State::Permission => TimedTransformation::new(Duration::from_millis(2400))
+            .to(scaled(1.2, 1.2))
+            .with_easing(Easing::Heartbeat),
+        _ => return None,
+    };
+    Some(motion.with_max_fps(FPS))
+}
+
+/// The icon, which also pops up when the state changes.
+pub fn state_icon(session: &Session, cx: &App) -> impl IntoElement + use<> {
+    let (name, color) = look(session, cx);
+    let state = state(session);
+    moving_icon(format!("{state:?}"), name, color, motion(state), cx)
+}
+
+fn agent_look(agent: &Agent, cx: &App) -> (IconName, Hsla) {
+    let theme = cx.theme();
+    match agent.status {
+        AgentStatus::Running => (IconName::LoaderCircle, theme.info),
+        AgentStatus::Stalled { .. } => (IconName::TriangleAlert, theme.warning),
+        AgentStatus::Done => (IconName::CircleCheck, theme.muted_foreground),
+        AgentStatus::Failed { .. } => (IconName::CircleX, theme.danger),
+        AgentStatus::Stopped | AgentStatus::Interrupted => (IconName::CirclePause, theme.muted_foreground),
+    }
+}
+
+pub fn still_agent_icon(agent: &Agent, cx: &App) -> Icon {
+    let (name, color) = agent_look(agent, cx);
+    Icon::new(name).small().text_color(color)
+}
+
+pub fn agent_icon(agent: &Agent, cx: &App) -> impl IntoElement + use<> {
+    let (name, color) = agent_look(agent, cx);
+    let motion = match agent.status {
+        AgentStatus::Running => motion(State::Working),
+        AgentStatus::Stalled { .. } => motion(State::Permission),
+        _ => None,
+    };
+    moving_icon(crate::model::agent_state(agent).into(), name, color, motion, cx)
+}
+
+fn moving_icon(
+    state: String,
+    name: IconName,
+    color: Hsla,
+    motion: Option<TimedTransformation>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let icon = svg().path(name.path()).size_3p5().flex_shrink_0().text_color(color);
+    let appear = Animation::new(cx.theme().motion_tokens().duration_slow).with_easing(ease_out_quint());
+    icon.with_animation(SharedString::from(state), appear, move |icon, progress| {
+        let icon = icon.opacity(progress);
+        match motion {
+            Some(motion) => icon.with_timed_transformation(motion),
+            None => {
+                let scale = 0.5 + progress / 2.;
+                icon.with_transformation(Transformation::scale(size(scale, scale)))
+            }
+        }
+    })
+}
+
+pub fn kind_icon(kind: SessionKind) -> IconName {
+    match kind {
+        SessionKind::Claude => IconName::Bot,
+        SessionKind::Shell => IconName::SquareTerminal,
+    }
+}
