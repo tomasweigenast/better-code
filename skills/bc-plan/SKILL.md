@@ -168,7 +168,8 @@ Only when the user asks to run it (or they press "Start plan" in the dashboard):
 ```sh
 bc plan start <name>
 ```
-The current session (`$BC_SESSION_ID`) receives the finish steps when every stage is done.
+The current session (`$BC_SESSION_ID`) receives the finish steps when every stage is done; if it
+is closed by then, bc opens a light session for them.
 Follow progress with `bc plan status <plan>`, `bc plan logs <plan> <stage> -f`, and
 `bc attach <session>` for session stages. Approve/reject with
 `bc plan approve|reject <plan> <stage>`. Use `bc plan retry <plan> <stage>` to resume an

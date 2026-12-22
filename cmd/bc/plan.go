@@ -40,7 +40,7 @@ const planUsage = `usage:
   bc plan step <plan> <step> done|failed|skipped [--note text]
                                                   report a finish step (merge, tests, push, pr, clean);
                                                   merge done is checked in git; pr: --note <url>
-  bc plan handoff <plan> [--session id]           (re)send the finish steps to a session (default: main)`
+  bc plan handoff <plan> [--session id]           (re)send the finish steps to a session (default: main, or a new one; "new" opens one)`
 
 func planCmd(args []string) error {
 	if len(args) == 0 {
@@ -238,7 +238,7 @@ func planFile(sub string, args []string) error {
 		fmt.Printf("arrancalo con: bc plan start %s\n", id)
 	}
 	if *session == "" {
-		fmt.Println("sin sesión principal: al terminar se notifica el pedido de merge en vez de enviarlo")
+		fmt.Println("sin sesión principal: al terminar, bc abre una sesión para los pasos finales (handoff_model en config.yml)")
 	}
 	return nil
 }

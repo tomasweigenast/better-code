@@ -136,6 +136,8 @@ func (s *Server) memRoutes(mux *http.ServeMux) {
 		s.memCall(w, "get", q.Get("project"), map[string]any{"id": id, "history": q.Get("history") == "1"})
 	})
 	mux.HandleFunc("POST /api/memory", s.memAction("add", false))
+	// POST /api/memory/scan {project, focus?, backend?, model?}: an agent analyzes the codebase and proposes memories.
+	mux.HandleFunc("POST /api/memory/scan", s.memAction("scan", false))
 	mux.HandleFunc("POST /api/memory/{id}/update", s.memAction("update", true))
 	mux.HandleFunc("POST /api/memory/{id}/pin", s.memAction("pin", true))
 	mux.HandleFunc("POST /api/memory/{id}/delete", s.memAction("rm", true))

@@ -120,7 +120,11 @@ func (d *Daemon) WorkflowAction(id, action, text string) (string, error) {
 
 // PlanAction runs a plan action (start, approve, reject, retry, cancel...).
 func (d *Daemon) PlanAction(id, action, stage, text string) (string, error) {
-	return result(d.planOp(ipc.Request{ID: id, Action: action, Stage: stage, Text: text}))
+	req := ipc.Request{ID: id, Action: action, Stage: stage, Text: text}
+	if action == "handoff" {
+		req.Name = text // the session that gets the finish steps
+	}
+	return result(d.planOp(req))
 }
 
 // PlanSwitchStage changes a stage's agent (dashboard).

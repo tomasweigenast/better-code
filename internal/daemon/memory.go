@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/memory"
 	"github.com/tomasweigenast/better-code/internal/workflow"
+	"github.com/tomasweigenast/better-code/skills"
 )
 
 // MemoryEvent is the bus name of memory events (payload memory.Event).
@@ -227,6 +229,7 @@ func (d *Daemon) MemoryEnable(ctx context.Context) (MemoryStatus, error) {
 		return MemoryStatus{}, err
 	}
 	d.Memory.ExtractOn, d.Memory.LLM = m.Extract, m.LLMRecall
+	d.memorySkills()
 	d.memoryStart(d.memoryContext())
 	// Wait for the engine to answer (a first start takes about 10 s); the
 	// daemon keeps serving meanwhile, and the status says "starting" if it is not ready.
@@ -317,6 +320,28 @@ func (d *Daemon) memoryContext() context.Context {
 	return context.Background()
 }
 
+// memorySkills adds the bc-memory skill to the projects with an open session
+// that already use the bc skills. `bc run` does the same for the rest.
+func (d *Daemon) memorySkills() {
+	roots := map[string]bool{}
+	if h, err := os.UserHomeDir(); err == nil {
+		roots[h] = true
+	}
+	for _, s := range d.Sessions() {
+		if s.Running && !strings.HasPrefix(s.Dir, ipc.Home()) {
+			roots[s.Dir] = true
+		}
+	}
+	for r := range roots {
+		up, err := skills.Update(filepath.Join(r, ".claude", "skills"))
+		if err != nil {
+			d.log.Warn("memory", "skills", r, "err", err)
+		} else if len(up) > 0 {
+			d.log.Info("memory", "skills", strings.Join(up, ","), "dir", r)
+		}
+	}
+}
+
 // MemoryDisable turns memory off: the engine stops and the config says so.
 func (d *Daemon) MemoryDisable() error {
 	cfg, err := globalcfg.Load()
@@ -366,6 +391,9 @@ func (d *Daemon) memoryOp(req ipc.Request) ipc.Response {
 // Payloads of the memory operations.
 type memoryDraftArgs struct {
 	ID       int64                `json:"id,omitempty"`
+	Focus    string               `json:"focus,omitempty"` // scan
+	Backend  string               `json:"backend,omitempty"`
+	Model    string               `json:"model,omitempty"`
 	IDs      []string             `json:"ids,omitempty"`
 	Type     string               `json:"type,omitempty"`
 	Title    string               `json:"title,omitempty"`
@@ -474,10 +502,60 @@ func (d *Daemon) memoryAction(ctx context.Context, proj memory.Project, action s
 		return d.Memory.Approve(ctx, proj, a.IDs), nil
 	case "reject":
 		return d.Memory.Reject(proj, a.IDs, a.Reason)
+	case "scan":
+		return d.memoryScan(ctx, proj, workflow.AgentSpec{Backend: a.Backend, Model: a.Model}, a.Focus)
 	case "activity":
 		return d.Memory.Activity(proj, a.Limit), nil
 	}
 	return nil, fmt.Errorf("unknown memory action %q", action)
+}
+
+// memoryRole reports whether role works on the memory itself: it gets no
+// recalled context and nothing is extracted from its runs.
+func memoryRole(role string) bool { return role == "memory" || role == memoryScanRole }
+
+const memoryScanRole = "memory-scan"
+
+// memoryScan starts an agent that analyzes the project's codebase and proposes
+// memories for approval. It runs in the background as a tracked delegation
+// (live output, Stop), one at a time per project.
+func (d *Daemon) memoryScan(ctx context.Context, proj memory.Project, spec workflow.AgentSpec, focus string) (any, error) {
+	if cfg, err := globalcfg.Load(); err != nil {
+		return nil, err
+	} else if !cfg.MemoryOn() {
+		return nil, errors.New("memory is off: turn it on with bc memory enable")
+	}
+	reg, err := d.Registry(proj.Root)
+	if err != nil {
+		return nil, err
+	}
+	be, err := reg.Get(spec.Backend)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Model == "" && be.Name() == "claude" {
+		spec.Model = agent.Roles[memoryScanRole].Model
+	}
+	if _, busy := d.memScans.LoadOrStore(proj.Key, true); busy {
+		return nil, errors.New("this project is already being analyzed")
+	}
+	brief := d.Memory.ScanBrief(ctx, proj, focus)
+	ev := memory.Event{Kind: memory.EventExtract, Project: proj.Key, Role: memoryScanRole, Author: be.Name() + "/" + spec.Model}
+	go func() {
+		defer d.memScans.Delete(proj.Key)
+		note := func(s string) { ev.Note, ev.Time = s, time.Time{}; d.Memory.Notify(ev) }
+		note("start")
+		runCtx, cancel := context.WithTimeout(d.memoryContext(), 45*time.Minute)
+		defer cancel()
+		_, err := d.delegateAgent(runCtx, workflow.Delegation{Role: memoryScanRole, Brief: brief, Dir: proj.Root, Project: proj.Root, Agent: spec, Track: true})
+		if err != nil {
+			d.log.Warn("memory", "scan", proj.Root, "err", err)
+			note("error: " + err.Error())
+			return
+		}
+		note("done")
+	}()
+	return map[string]any{"started": true, "agent": ev.Author}, nil
 }
 
 // memoryContextFor is the block injected at a session's start (and after a
@@ -502,7 +580,7 @@ func (d *Daemon) memoryContextFor(session string) string {
 // memoryBlock is the memory context for a headless run (its brief as the
 // query). Empty when memory is off or the run is the memory role itself.
 func (d *Daemon) memoryBlock(project, dir, brief, role, session, author string) string {
-	if role == "memory" {
+	if memoryRole(role) {
 		return ""
 	}
 	if _, err := d.Memory.Engine(); err != nil {
@@ -528,7 +606,7 @@ func (d *Daemon) memoryBlock(project, dir, brief, role, session, author string) 
 
 // memoryAfterRun extracts memories from a finished headless run.
 func (d *Daemon) memoryAfterRun(del workflow.Delegation, role, out, author string) {
-	if role == "memory" || d.closingNow() {
+	if memoryRole(role) || d.closingNow() {
 		return
 	}
 	root := del.Project

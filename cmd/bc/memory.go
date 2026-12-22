@@ -32,6 +32,8 @@ const memoryUsage = `usage:
   bc memory pin|unpin <id>                 pinned memories are always injected
   bc memory propose --type t --title "..." [--topic k] < contenido
                                            suggest a memory for approval (agents use this)
+  bc memory scan [--focus "..."] [--backend b] [--model m]
+                                           an agent analyzes the codebase and proposes memories (default sonnet)
   bc memory pending                        proposals waiting for approval
   bc memory approve <id>... | --all        save proposals
   bc memory reject <id>... [--reason r]    discard proposals
@@ -94,6 +96,9 @@ type memoryArgs struct {
 	Author   string               `json:"author,omitempty"`
 	Source   string               `json:"source,omitempty"`
 	Explicit bool                 `json:"explicit,omitempty"`
+	Focus    string               `json:"focus,omitempty"`
+	Backend  string               `json:"backend,omitempty"`
+	Model    string               `json:"model,omitempty"`
 	Edit     *memory.ProposalEdit `json:"edit,omitempty"`
 	Patch    *memory.Patch        `json:"patch,omitempty"`
 }
@@ -117,8 +122,9 @@ func memoryCmd(args []string) error {
 	reason := fs.String("reason", "", "why it is rejected")
 	noExtract := fs.Bool("no-extract", false, "enable: do not extract memories from runs")
 	noLLM := fs.Bool("no-llm", false, "enable: no LLM recall step")
-	backend := fs.String("backend", "", "enable: backend of the memory role")
-	model := fs.String("model", "", "enable: model of the memory role")
+	backend := fs.String("backend", "", "enable: backend of the memory role; scan: backend of the agent")
+	model := fs.String("model", "", "enable: model of the memory role; scan: model of the agent")
+	focus := fs.String("focus", "", "scan: what to look at")
 	pos, err := splitFlags(fs, rest)
 	if err != nil {
 		return err
@@ -284,6 +290,18 @@ func memoryCmd(args []string) error {
 			return err
 		}
 		return printJSONOr(out, *jsonOut, func(m memory.Memory) string { return fmt.Sprintf("%s #%d", sub+"ned", m.ID) })
+	case "scan":
+		out, err := memoryDo("scan", memoryArgs{Focus: *focus, Backend: *backend, Model: *model}, nil)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			return printRaw(out)
+		}
+		var r struct{ Agent string }
+		_ = json.Unmarshal(out, &r)
+		fmt.Printf("analizando el código con %s, en segundo plano. Se ve en vivo en el dashboard (bc agents ls para detenerlo).\nCuando termine: bc memory pending, y bc memory approve <id>... | --all\n", r.Agent)
+		return nil
 	case "propose":
 		content, err := contentArg()
 		if err != nil {

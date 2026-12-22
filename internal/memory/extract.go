@@ -55,22 +55,9 @@ func (s *Service) runExtract(base context.Context, job ExtractJob, text string) 
 		ev.Note = "error: " + err.Error()
 		s.emit(ev)
 	}
-	existing := append([]string{}, job.Existing...)
-	if st, err := s.Engine(); err == nil {
-		if recent, err := st.Recent(ctx, job.Project.Key, 200); err == nil {
-			for _, m := range recent {
-				existing = append(existing, m.Title)
-			}
-		}
-	}
-	if pending, err := s.ListProposals(job.Project, StatusPending); err == nil {
-		for _, q := range pending {
-			existing = append(existing, q.Title)
-		}
-	}
 	prompt := prompts.Render("memory.extract", map[string]any{
 		"Transcript": Redact(tail(text, s.Policy.ExtractChars)),
-		"Existing":   bulletList(existing, 300),
+		"Existing":   bulletList(append(append([]string{}, job.Existing...), s.known(ctx, job.Project)...), 300),
 		"Max":        5,
 	})
 	ev.Note = "start"
@@ -84,6 +71,33 @@ func (s *Service) runExtract(base context.Context, job ExtractJob, text string) 
 	s.addSpent(ans.CostUSD)
 	ev.Note = "done"
 	s.emit(ev)
+}
+
+// known are the titles already saved or pending in a project.
+func (s *Service) known(ctx context.Context, p Project) []string {
+	var out []string
+	if st, err := s.Engine(); err == nil {
+		if recent, err := st.Recent(ctx, p.Key, 200); err == nil {
+			for _, m := range recent {
+				out = append(out, m.Title)
+			}
+		}
+	}
+	if pending, err := s.ListProposals(p, StatusPending); err == nil {
+		for _, q := range pending {
+			out = append(out, q.Title)
+		}
+	}
+	return out
+}
+
+// ScanMax is how many memories one codebase analysis may propose.
+const ScanMax = 15
+
+// ScanBrief is the brief of the agent that analyzes the project's codebase.
+func (s *Service) ScanBrief(ctx context.Context, p Project, focus string) string {
+	return prompts.Render("memory.scan", map[string]any{
+		"Existing": bulletList(s.known(ctx, p), 300), "Focus": oneLine(strings.TrimSpace(focus), 500), "Max": ScanMax})
 }
 
 // bulletList renders up to max titles, one per line.

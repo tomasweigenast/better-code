@@ -25,6 +25,7 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/live"
@@ -47,6 +48,7 @@ type Daemon struct {
 	Store    workflow.Store
 	// Delegations tracks `bc delegate` runs reported over IPC.
 	Delegations       *delegation.Registry
+	memScans          sync.Map // project key -> codebase analysis running
 	delegationCancels sync.Map // delegation id -> context.CancelCauseFunc
 	waiting           sync.Map // stalled delegation id -> chan *workflow.AgentSpec
 	stallNoticed      sync.Map // stage session id -> time of the last stall notice
@@ -92,6 +94,13 @@ func New(log *slog.Logger) *Daemon {
 	d.Notes = &notes.Store{Dir: filepath.Join(ipc.Home(), "notes")}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
+	d.Plans.HandoffModel = func() string {
+		cfg, err := globalcfg.Load()
+		if err != nil {
+			log.Warn("plan", "handoff model", err)
+		}
+		return cfg.HandoffModel
+	}
 	d.Questions = d.Plans.Questions
 	d.memoryInit()
 	mirror := d.Questions.OnChange
@@ -151,7 +160,7 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		return out, err
 	}
 	req.OnStall, req.IdleTimeout = stallSettings()
-	if del.Session == "" {
+	if del.Session == "" && !del.Track {
 		if req.OnStall == agent.StallAsk {
 			req.OnStall = agent.StallFallback // nobody to ask: the fallback chain, if any
 		}
@@ -257,6 +266,9 @@ func (d *Daemon) claudeCommand(o plan.SessionOpts) []string {
 	if o.PermissionMode != "" {
 		cmd = append(cmd, "--permission-mode", o.PermissionMode)
 	}
+	if o.Prompt != "" {
+		cmd = append(cmd, o.Prompt)
+	}
 	return cmd
 }
 
@@ -269,7 +281,7 @@ func (d *Daemon) StartSession(dir string, o plan.SessionOpts, out io.Writer) (st
 	if SessionCommand != nil {
 		cmd = SessionCommand(o)
 	}
-	s, err := d.startSession(dir, cmd, startOpts{tee: out})
+	s, err := d.startSession(dir, cmd, startOpts{tee: out, name: o.Name})
 	if err != nil {
 		return "", nil, err
 	}

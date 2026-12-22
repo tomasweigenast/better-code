@@ -55,6 +55,10 @@ type Config struct {
 	// usage limit: ask (default: pause and ask which agent takes over),
 	// fallback (the backend's fallback chain takes over) or fail.
 	OnAgentStall string `yaml:"on_agent_stall,omitempty" json:"on_agent_stall"`
+	// HandoffModel runs a finished plan's last steps (merge, tests...) when
+	// its main session is gone: bc opens a session with it (default sonnet;
+	// "none": report it and wait for the user).
+	HandoffModel string `yaml:"handoff_model,omitempty" json:"handoff_model,omitempty"`
 	// Telemetry: bc-launched claude sessions export OpenTelemetry to the
 	// daemon (authoritative cost/tokens, tool decisions, API errors).
 	// On by default.

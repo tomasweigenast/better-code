@@ -53,6 +53,7 @@ type SessionOpts struct {
 	ClaudeID string
 	Resume   bool
 	Name     string // claude --name
+	Prompt   string // first message, sent by claude itself once it boots
 }
 
 // Host is what the engine needs from the daemon.
@@ -113,6 +114,12 @@ type Engine struct {
 	// BootTimeout is how long to wait for a session stage's SessionStart
 	// before telling the user it may be stuck (e.g. trust dialog).
 	BootTimeout time.Duration
+
+	// HandoffModel is the model of the session bc opens for the finish steps
+	// when the plan has no live main session (HandoffOff: open none). Nil or
+	// "" uses DefaultHandoffModel.
+	HandoffModel func() string
+	handoffMu    sync.Mutex // one handoff at a time: plans of a project share the session
 
 	// Questions holds what stage agents ask the user with `bc ask`.
 	Questions *ask.Registry
@@ -242,6 +249,7 @@ func (e *Engine) Run(ctx context.Context) {
 func (e *Engine) handle(ev events.Event) {
 	if ev.Name == "Stop" {
 		e.MainStopped(ev.SessionID)
+		e.closeHandoff(ev.SessionID)
 	}
 	e.mu.Lock()
 	r := e.bySession[ev.SessionID]
@@ -279,7 +287,8 @@ func (e *Engine) Submit(project string, p *Plan, mainSession string, start bool)
 	// submits as soon as it writes the plan, then may revise it).
 	if old, ok := e.plans[id]; ok && old.Project == project && !old.Started {
 		s := NewState(id, project, base, p)
-		s.MainSession = mainSession
+		// Revised from outside a session: keep the one it already had.
+		s.MainSession = firstNonEmpty(mainSession, old.MainSession)
 		s.Created = old.Created
 		s.path = old.path
 		e.plans[id] = s
@@ -390,11 +399,8 @@ func (e *Engine) schedule(s *State) {
 	if complete {
 		s.MergeSent = true
 		s.InitFinish()
-		switch {
-		case len(s.Plan.FinishSteps()) == 0:
+		if len(s.Plan.FinishSteps()) == 0 {
 			_ = s.SetFinish(StepHandoff, StepSkipped, "el plan no tiene pasos finales")
-		case s.MainSession == "":
-			_ = s.SetFinish(StepHandoff, StepFailed, "no hay sesión principal")
 		}
 	}
 	summary := s.Summary()
@@ -1234,46 +1240,163 @@ func prBranch(s *State) string {
 	return firstNonEmpty(s.Plan.Merge.Branch, "plan/"+s.ID)
 }
 
+// DefaultHandoffModel runs the finish steps when no main session can.
+const DefaultHandoffModel = "sonnet"
+
+// HandoffOff as the handoff model: never open a session for the finish steps.
+const HandoffOff = "none"
+
+// NewSession, passed to Handoff, opens a session for the finish steps.
+const NewSession = "new"
+
 // finish hands the finish steps to the main session (schedule already
-// listed them).
+// listed them), or to a session of its own when that one is gone.
 func (e *Engine) finish(s *State) {
 	e.mu.Lock()
 	main, status := s.MainSession, s.Step(StepHandoff).Status
 	e.mu.Unlock()
-	switch status {
-	case StepSkipped:
+	if status == StepSkipped {
 		e.publish(s, "", "🏁 plan terminado")
-	case StepFailed:
-		e.publish(s, "", "🏁 etapas terminadas. No hay sesión principal (bc plan handoff "+s.ID+" --session <id>); o pedile esto a Claude:\n\n"+e.handoffPrompt(s))
-	default:
-		e.handoff(s, main)
+		return
+	}
+	e.handoff(s, true, main)
+}
+
+// handoff sends the finish steps to the first of sessions that takes them.
+// When none does and open is set, bc opens a session for them.
+func (e *Engine) handoff(s *State, open bool, sessions ...string) {
+	e.handoffMu.Lock()
+	defer e.handoffMu.Unlock()
+	prompt := e.handoffPrompt(s)
+	got, auto, why := "", false, "no hay sesión principal (el plan se envió desde fuera de una sesión de bc)"
+	for _, id := range sessions {
+		if id == "" {
+			continue
+		}
+		err := e.host.Send(id, prompt, true)
+		if err == nil {
+			got = id
+			break
+		}
+		why = "no se pudo enviar a la sesión " + id + ": " + err.Error()
+	}
+	if got != "" {
+		e.mu.Lock()
+		auto = s.HandoffAuto && s.Handoff == got // still the session bc opened
+		e.mu.Unlock()
+	} else if open {
+		id, err := e.handoffSession(s, prompt)
+		if err != nil {
+			why += "; tampoco se pudo abrir una: " + err.Error()
+		}
+		got, auto = id, id != ""
+	}
+	e.mu.Lock()
+	if got == "" {
+		_ = s.SetFinish(StepHandoff, StepFailed, why)
+		_ = s.Save()
+		e.mu.Unlock()
+		e.publish(s, "", "🏁 etapas terminadas, pero "+why+" (bc plan handoff "+s.ID+" --session <id>); o pedile esto a Claude:\n\n"+prompt)
+		return
+	}
+	s.Handoff, s.HandoffAuto = got, auto
+	_ = s.SetFinish(StepHandoff, StepDone, "")
+	s.Step(StepHandoff).Note = "" // why an earlier attempt failed
+	for i := 1; i < len(s.Final); i++ {
+		if st := s.Final[i].Status; st == StepPending || st == StepFailed {
+			s.Final[i].Status, s.Final[i].Updated = StepSent, time.Now()
+		}
+	}
+	_ = s.Save()
+	e.mu.Unlock()
+	e.publish(s, "", "🏁 etapas terminadas: le pasé los pasos finales ("+strings.Join(e.pendingSteps(s), ", ")+") a la sesión "+got+
+		map[bool]string{true: ", abierta por bc (bc attach " + got + ")", false: ""}[auto])
+}
+
+// handoffSession gives prompt to a session bc owns: the one already finishing
+// another plan of the project (two would merge in the same checkout at once),
+// else a new one in the project. It returns "" when that is turned off.
+func (e *Engine) handoffSession(s *State, prompt string) (string, error) {
+	model := ""
+	if e.HandoffModel != nil {
+		model = e.HandoffModel()
+	}
+	if model = firstNonEmpty(model, DefaultHandoffModel); model == HandoffOff {
+		return "", nil
+	}
+	prompt += "\n\n" + prompts.Render("agent.ask", nil)
+	e.mu.Lock()
+	var busy []string
+	for _, o := range e.plans {
+		if o != s && o.Project == s.Project && o.HandoffAuto && o.Handoff != "" && !o.Finished() {
+			busy = append(busy, o.Handoff)
+		}
+	}
+	opts := SessionOpts{Model: model, ClaudeID: newClaudeID(), Name: "finish " + s.ID, Prompt: prompt,
+		PermissionMode: firstNonEmpty(s.Plan.Defaults.PermissionMode, DefaultPermissionMode)}
+	e.mu.Unlock()
+	for _, id := range busy {
+		if e.host.Send(id, prompt, true) == nil {
+			return id, nil
+		}
+	}
+	id, done, err := e.host.StartSession(s.Project, opts, nil)
+	if err != nil {
+		return "", err
+	}
+	go func() {
+		<-done
+		e.handoffExited(id)
+	}()
+	return id, nil
+}
+
+// handoffExited reports the plans whose finish steps a session bc opened left
+// undone when it ended.
+func (e *Engine) handoffExited(id string) {
+	e.handoffMu.Lock() // the handoff that opened it has been recorded
+	defer e.handoffMu.Unlock()
+	e.MainStopped(id) // a merge it did not report still counts
+	e.mu.Lock()
+	var left []*State
+	for _, s := range e.plans {
+		if s.Handoff != id || !s.HandoffAuto || s.Finished() {
+			continue
+		}
+		_ = s.SetFinish(StepHandoff, StepFailed, "la sesión "+id+" terminó sin completar los pasos finales")
+		for i := 1; i < len(s.Final); i++ {
+			if s.Final[i].Status == StepSent {
+				s.Final[i].Status, s.Final[i].Updated = StepPending, time.Now()
+			}
+		}
+		_ = s.Save()
+		left = append(left, s)
+	}
+	e.mu.Unlock()
+	for _, s := range left {
+		e.publish(s, "", "⚠️ la sesión "+id+" terminó sin completar los pasos finales. Reenvialos con: bc plan handoff "+s.ID)
 	}
 }
 
-// handoff sends the finish steps to session.
-func (e *Engine) handoff(s *State, session string) {
-	prompt := e.handoffPrompt(s)
-	if session != "" {
-		if err := e.host.Send(session, prompt, true); err == nil {
-			e.mu.Lock()
-			s.Handoff = session
-			_ = s.SetFinish(StepHandoff, StepDone, "")
-			for i := 1; i < len(s.Final); i++ {
-				if st := s.Final[i].Status; st == StepPending || st == StepFailed {
-					s.Final[i].Status, s.Final[i].Updated = StepSent, time.Now()
-				}
-			}
-			_ = s.Save()
+// closeHandoff ends a session bc opened once every plan it was given is
+// finished. One with a failed step stays open for the user.
+func (e *Engine) closeHandoff(id string) {
+	e.mu.Lock()
+	mine := false
+	for _, s := range e.plans {
+		if s.Handoff != id || !s.HandoffAuto {
+			continue
+		}
+		if !s.Finished() {
 			e.mu.Unlock()
-			e.publish(s, "", "🏁 etapas terminadas: le pasé los pasos finales ("+strings.Join(e.pendingSteps(s), ", ")+") a la sesión "+session)
 			return
 		}
+		mine = true
 	}
-	e.mu.Lock()
-	_ = s.SetFinish(StepHandoff, StepFailed, "no hay sesión principal activa")
-	_ = s.Save()
 	e.mu.Unlock()
-	e.publish(s, "", "🏁 etapas terminadas. No hay sesión principal activa (bc plan handoff "+s.ID+" --session <id>); o pedile esto a Claude:\n\n"+prompt)
+	if mine {
+		_ = e.host.Kill(id)
+	}
 }
 
 func (e *Engine) pendingSteps(s *State) []string {
@@ -1289,8 +1412,8 @@ func (e *Engine) pendingSteps(s *State) []string {
 }
 
 // Handoff (re)sends the finish steps of a plan whose stages are done, to
-// session or, when "", to the session that got them before (else the main
-// session).
+// session or, when "", to the session that got them before, the main session
+// or a new one. NewSession opens one right away.
 func (e *Engine) Handoff(planID, session string) error {
 	s, err := e.get(planID)
 	if err != nil {
@@ -1305,19 +1428,21 @@ func (e *Engine) Handoff(planID, session string) error {
 		s.InitFinish()
 	}
 	s.MergeSent = true
-	if session == "" {
-		session = firstNonEmpty(s.Handoff, s.MainSession)
-	}
+	prev, main := s.Handoff, s.MainSession
 	e.mu.Unlock()
-	if session == "" {
-		return fmt.Errorf("plan %s has no main session: pass one", planID)
+	switch session {
+	case "":
+		e.handoff(s, true, prev, main)
+	case NewSession:
+		e.handoff(s, true)
+	default:
+		e.handoff(s, false, session)
 	}
-	e.handoff(s, session)
 	e.mu.Lock()
-	failed := s.Step(StepHandoff).Status == StepFailed
+	st := *s.Step(StepHandoff)
 	e.mu.Unlock()
-	if failed {
-		return fmt.Errorf("could not send the finish steps to session %s", session)
+	if st.Status == StepFailed {
+		return errors.New(st.Note)
 	}
 	return nil
 }
@@ -1524,7 +1649,7 @@ func (e *Engine) Retry(planID, stage string) error {
 	e.mu.Lock()
 	err = s.Retry(stage)
 	if err == nil {
-		s.MergeSent, s.Final, s.Handoff = false, nil, ""
+		s.MergeSent, s.Final, s.Handoff, s.HandoffAuto = false, nil, "", false
 	}
 	e.mu.Unlock()
 	if err != nil {

@@ -55,6 +55,9 @@ var Roles = map[string]Role{
 	"merge": {Name: "merge", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash(git add:*)", "Bash(git checkout --ours:*)", "Bash(git checkout --theirs:*)", "Bash(git rm:*)", "Bash(bc ask:*)"}, readOnly...)},
 	// Memory extraction and the LLM recall step (no bc commands but propose).
 	"memory": {Name: "memory", Internal: true, Model: "haiku", Effort: "low", Allowed: []string{"Bash(bc memory propose:*)"}},
+	// Codebase scan (`bc memory scan`): reads the repo and proposes memories.
+	"memory-scan": {Name: "memory-scan", Internal: true, Model: "sonnet", Effort: "medium", Allowed: []string{
+		"Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git show:*)", "Bash(git blame:*)", "Bash(ls:*)", "Bash(bc memory propose:*)"}},
 	"commit": {Name: "commit", Internal: true, Model: "haiku", Effort: "low", Allowed: append(append([]string{}, gitTools...), readOnly...)},
 }
 

@@ -149,6 +149,7 @@ type PlanView struct {
 	FinishCfg   []string          `json:"finish_cfg"`
 	Finish      []plan.FinishStep `json:"finish"`
 	Handoff     string            `json:"handoff,omitempty"`
+	MainSession string            `json:"main_session,omitempty"` // gets the finish steps
 	Finished    bool              `json:"finished"`
 	MergeBranch string            `json:"merge_branch,omitempty"`
 	PRBase      string            `json:"pr_base,omitempty"`
@@ -252,7 +253,7 @@ func build(sessions []session.Info, plans []plan.State, wf map[string]workflow.S
 		s := &plans[i]
 		pv := PlanView{ID: s.ID, Title: s.Plan.Title, Description: s.Plan.Description, OnDone: s.Plan.Defaults.OnDone, Created: s.Created, Started: s.Started, Complete: s.Complete(),
 			Summary: s.Summary(), Base: s.Base, Stages: []StageView{}, MaxParallel: s.Plan.Parallel(), Defaults: s.Plan.Defaults, CheckAgents: s.Plan.CheckAgents, PendingChecks: map[string]CheckCounts{},
-			FinishCfg: s.Plan.FinishSteps(), Finish: s.Final, Handoff: s.Handoff, MergeBranch: s.Plan.Merge.Branch, PRBase: s.Plan.Merge.PRBase}
+			FinishCfg: s.Plan.FinishSteps(), Finish: s.Final, Handoff: s.Handoff, MainSession: s.MainSession, MergeBranch: s.Plan.Merge.Branch, PRBase: s.Plan.Merge.PRBase}
 		if pv.FinishCfg == nil {
 			pv.FinishCfg = []string{}
 		}

@@ -272,7 +272,10 @@ bc plan switch <plan> <stage> [--backend b] [--model m] [--effort e] [--executor
   are `interrupted` and can be resumed with `bc plan retry`. Retrying uses the same worktree and resumes a Claude conversation when available. A fresh run gets the original task and saved progress. Checks are rerun if the agent had already confirmed completion before the interruption.
 - `finish` picks what happens once every stage is done: `commit` (each stage, after approval),
   `merge`, `tests`, `push`, `pr`, `clean` (default `[commit, merge, tests, clean]`; also in the
-  dashboard's plan settings). bc hands them to the session that submitted the plan, which
+  dashboard's plan settings). bc hands them to the session that submitted the plan. If it is
+  closed, or the plan was submitted from outside a bc session, bc opens one in the project with
+  `handoff_model` (`~/.better-code/config.yml` or the dashboard's settings; default `sonnet`,
+  `none` turns it off) and closes it once every step is done. The session
   reports each with `bc plan step <plan> <step> done|failed|skipped [--note]`; a merge is
   checked in git (also when that session ends its turn). The dashboard shows each stage's
   commit card and the finish steps as a column after the stages; `bc plan handoff` resends them.
@@ -426,6 +429,7 @@ bc memory enable               # downloads engram 3.8.0 (SHA-256 checked) into ~
 bc memory add --type decision --title "Montos en centavos" < body
 bc memory search "cómo guardamos montos"   # text search; the memory role picks by meaning when it is weak
 bc memory propose --type fact --title "..." < body   # agents suggest; you approve
+bc memory scan [--focus "auth"] [--model haiku]   # an agent reads the codebase and proposes memories
 bc memory pending | approve --all | reject <id>
 bc memory status | disable
 ```
