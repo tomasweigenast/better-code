@@ -513,7 +513,7 @@ impl Workspace {
             .map(|wait| SystemNotification {
                 tag: wait.key().0.into(),
                 title: wait.title(snapshot).into(),
-                body: wait.message().into(),
+                body: model::plain(&wait.message()).into(),
                 actions: vec![],
             })
             .collect();

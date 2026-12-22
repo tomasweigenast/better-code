@@ -98,6 +98,11 @@ pub fn detail(session: &Session, project: Option<&Project>) -> String {
     }
 }
 
+/// Markdown where only plain text can be shown.
+pub fn plain(text: &str) -> String {
+    text.trim().replace("**", "").replace('`', "")
+}
+
 fn first_line(text: &str) -> &str {
     text.trim().lines().next().unwrap_or_default()
 }
@@ -432,6 +437,11 @@ pub mod tests {
         s.live.permission =
             Some(Permission { tool: "Bash".into(), summary: "rm -r x".into(), can_remember: true });
         assert_eq!(detail(&s, None), "Bash: rm -r x");
+    }
+
+    #[test]
+    fn plain_text_has_no_marks() {
+        assert_eq!(plain(" Is **a * b** in `web`? "), "Is a * b in web?");
     }
 
     #[test]

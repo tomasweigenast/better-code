@@ -160,7 +160,7 @@ impl SessionPanel {
         let asked =
             self.core.read(cx).snapshot.questions.iter().find(|q| q.session.as_ref() == Some(&session.id));
         if let Some(question) = asked.filter(|_| session.running() && self.core.read(cx).is_connected()) {
-            let text = question.text.trim().lines().next().unwrap_or_default().to_owned();
+            let text = model::plain(question.text.trim().lines().next().unwrap_or_default());
             let bar = bar
                 .child(Icon::new(IconName::CircleQuestionMark).small().text_color(cx.theme().warning))
                 .child(div().flex_1().min_w_0().truncate().text_color(cx.theme().foreground).child(text))
