@@ -1,0 +1,16 @@
+[package]
+name = "bc-term"
+description = "PTY sessions and terminal emulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+anyhow.workspace = true
+parking_lot.workspace = true
+portable-pty.workspace = true
+
+[lints]
+workspace = true
