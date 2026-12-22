@@ -1,0 +1,314 @@
+//! A core that remembers what it is asked and answers what the test says.
+
+use std::ffi::OsStr;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use bc_proto::{
+    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Folder, Frame, Hello, HookOutput, Live, Note,
+    NoteKind, Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, UnixListener,
+    UnixStream, now, receive, send,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+type Answer = Box<dyn Fn(&Request) -> Option<Reply> + Send + Sync>;
+/// What comes after the reply to a request that takes the connection.
+type OnStream = Box<dyn Fn(&Request, UnixStream) + Send + Sync>;
+
+pub struct Core {
+    pub home: TempDir,
+    requests: Arc<Mutex<Vec<Value>>>,
+}
+
+/// Short, because the path of a Unix socket can't be long.
+pub fn home() -> TempDir {
+    tempfile::Builder::new().prefix("bc").tempdir_in("/tmp").unwrap()
+}
+
+impl Core {
+    pub fn new() -> Self {
+        Self::with(Hello::new(), |_| None, on_stream)
+    }
+
+    /// `answer` goes before the default answers.
+    pub fn answering(answer: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static) -> Self {
+        Self::with(Hello::new(), answer, on_stream)
+    }
+
+    pub fn attaching(on_attach: impl Fn(UnixStream) + Send + Sync + 'static) -> Self {
+        Self::with(Hello::new(), |_| None, move |_, stream| on_attach(stream))
+    }
+
+    pub fn with(
+        hello: Hello,
+        answer: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static,
+        on_stream: impl Fn(&Request, UnixStream) + Send + Sync + 'static,
+    ) -> Self {
+        Self::at(home(), hello, answer, on_stream)
+    }
+
+    /// In the place of another core that is gone, for example.
+    pub fn at(
+        home: TempDir,
+        hello: Hello,
+        answer: impl Fn(&Request) -> Option<Reply> + Send + Sync + 'static,
+        on_stream: impl Fn(&Request, UnixStream) + Send + Sync + 'static,
+    ) -> Self {
+        let listener = UnixListener::bind(home.path().join("core.sock")).unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let shared: Arc<(Hello, Answer, OnStream)> = Arc::new((hello, Box::new(answer), Box::new(on_stream)));
+        let (log, socket) = (requests.clone(), home.path().join("core.sock"));
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (shared, log, socket) = (shared.clone(), log.clone(), socket.clone());
+                thread::spawn(move || serve(stream.unwrap(), &shared, &log, &socket));
+            }
+        });
+        Self { home, requests }
+    }
+
+    pub fn bc(&self, args: &[&str]) -> Output {
+        bc(self.home.path(), args).output().unwrap()
+    }
+
+    /// Runs it and returns what it printed; it must succeed.
+    #[track_caller]
+    pub fn ok(&self, args: &[&str]) -> String {
+        let output = self.bc(args);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Runs it and returns its error; it must fail as commands do.
+    #[track_caller]
+    pub fn error(&self, args: &[&str]) -> String {
+        let output = self.bc(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        stderr(&output).strip_prefix("bc: ").expect("errors start with bc:").trim_end().into()
+    }
+
+    /// The requests so far, except those that only look.
+    pub fn requests(&self) -> Vec<Value> {
+        let requests = self.requests.lock().unwrap();
+        requests.iter().filter(|r| r["op"] != "snapshot" && r["op"] != "subscribe").cloned().collect()
+    }
+}
+
+pub fn bc(home: &Path, args: &[impl AsRef<OsStr>]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bc"));
+    command.args(args).env("BC_HOME", home).stdin(Stdio::null());
+    // The tests may run inside a session.
+    for var in ["BC_SESSION", "BC_AGENT_ID", "BC_RUN", "CLAUDE_PROJECT_DIR", "NO_COLOR"] {
+        command.env_remove(var);
+    }
+    command.env("CLAUDE_CONFIG_DIR", home);
+    command
+}
+
+pub fn run_with_input(mut command: Command, input: &[u8]) -> Output {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// With an input that stays open and brings nothing.
+pub fn run_with_open_pipe(mut command: Command) -> Output {
+    let mut child =
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let _open = child.stdin.take();
+    child.wait_with_output().unwrap()
+}
+
+/// With nobody reading what it prints.
+pub fn run_without_reader(mut command: Command) -> Output {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(child.stdout.take());
+    child.wait_with_output().unwrap()
+}
+
+pub fn stdout(output: &Output) -> &str {
+    std::str::from_utf8(&output.stdout).unwrap()
+}
+
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn serve(
+    mut stream: UnixStream,
+    (hello, answer, on_stream): &(Hello, Answer, OnStream),
+    log: &Mutex<Vec<Value>>,
+    socket: &Path,
+) {
+    let Ok(Some(_)) = receive::<Hello>(&mut stream) else { return };
+    send(&mut stream, hello).unwrap();
+    while let Ok(Some(request)) = receive::<Request>(&mut stream) {
+        log.lock().unwrap().push(serde_json::to_value(&request).unwrap());
+        let reply = answer(&request).unwrap_or_else(|| default_answer(&request));
+        let accepted = !matches!(reply, Reply::Error(_));
+        if accepted && matches!(request, Request::Shutdown { .. }) {
+            std::fs::remove_file(socket).unwrap();
+        }
+        // The client may have left without waiting.
+        let _ = send(&mut stream, &reply);
+        let takes =
+            matches!(request, Request::Attach { .. } | Request::WatchAgent { .. } | Request::Subscribe);
+        if accepted && takes {
+            return on_stream(&request, stream);
+        }
+    }
+}
+
+/// An agent that ends at once.
+fn on_stream(request: &Request, mut stream: UnixStream) {
+    if let Request::WatchAgent { .. } = request {
+        let agent = Agent { status: AgentStatus::Done, ..agent("a1b2") };
+        end(&mut stream, agent, Some("All good."));
+    }
+}
+
+pub fn end(stream: &mut UnixStream, agent: Agent, answer: Option<&str>) {
+    let end = AgentUpdate::End { agent: agent.into(), answer: answer.map(Into::into) };
+    let _ = send(stream, &end);
+}
+
+fn default_answer(request: &Request) -> Reply {
+    match request {
+        Request::Snapshot | Request::Subscribe => Reply::Snapshot(snapshot()),
+        Request::StartSession(_) | Request::Resume { .. } => Reply::Session(Box::new(session("n3w1"))),
+        Request::CreateProject { .. }
+        | Request::AddFolder { .. }
+        | Request::UpdateFolder { .. }
+        | Request::RemoveFolder { .. } => Reply::Project(snapshot().projects.remove(0)),
+        Request::ReadScreen { .. } => Reply::Text("line 1\nline 2".into()),
+        Request::Hook { .. } => Reply::Hook(HookOutput { stdout: Some(json!({"decision": "block"})) }),
+        Request::Ask { .. } => Reply::Question(snapshot().questions.remove(0)),
+        Request::WaitAnswer { .. } => Reply::Answer(Some("Answer: Postgres (the recommended one)".into())),
+        Request::StartAgent(_) => Reply::Agent(agent("a1b2").into()),
+        Request::WatchAgent { agent: id } => Reply::Agent(agent(id).into()),
+        Request::AddNote { .. } => Reply::Notes(vec![note(14, NoteKind::Info)]),
+        Request::Notes { .. } => {
+            let risk = Note { body: "It can be empty.\nSee b.rs".into(), ..note(12, NoteKind::Risk) };
+            Reply::Notes(vec![risk, note(13, NoteKind::ResultOk)])
+        }
+        Request::Backends => Reply::Backends(vec![BackendInfo {
+            name: "claude".into(),
+            models: vec!["opus".into(), "sonnet".into()],
+            default_model: Some("sonnet".into()),
+            efforts: vec!["low".into()],
+            default_effort: None,
+        }]),
+        _ => Reply::Ok,
+    }
+}
+
+pub fn session(id: &str) -> Session {
+    Session {
+        id: id.into(),
+        project: 1,
+        folder: 1,
+        kind: SessionKind::Claude,
+        name: None,
+        title: None,
+        cwd: "/none/api".into(),
+        status: SessionStatus::Running,
+        claude_id: None,
+        started_at: now() - 3 * 60_000 - 500,
+        ended_at: None,
+        live: Live::default(),
+    }
+}
+
+/// It works on a review for the session "k3f9".
+pub fn agent(id: &str) -> Agent {
+    Agent {
+        id: id.into(),
+        project: 1,
+        session: Some("k3f9".into()),
+        role: "review".into(),
+        title: "Check the login".into(),
+        cwd: "/none/api".into(),
+        backend: "claude".into(),
+        model: Some("opus".into()),
+        effort: None,
+        status: AgentStatus::Running,
+        doing: Some("Bash: cargo test".into()),
+        started_at: now() - 3 * 60_000 - 500,
+        ended_at: None,
+    }
+}
+
+fn note(id: i64, kind: NoteKind) -> Note {
+    Note {
+        id,
+        project: 1,
+        session: None,
+        agent: None,
+        author: "review (claude)".into(),
+        kind,
+        title: "a.rs:3 unwrap".into(),
+        body: String::new(),
+        at: now() - 3 * 60_000 - 500,
+    }
+}
+
+/// Project "Shop" (1) with the folders "api" (1) and "web" (2); a running
+/// session "k3f9" named "fix login", and an ended one, "b2c4"; a working
+/// agent, "a1b2", and one that failed, "c3d4"; the question 12 of the session
+/// and 13 of the agent.
+fn snapshot() -> Snapshot {
+    let folder = |id, alias: &str| Folder {
+        id,
+        alias: alias.into(),
+        path: format!("/none/{alias}").into(),
+        repo: None,
+        primary: id == 1,
+    };
+    let folders = vec![folder(1, "api"), folder(2, "web")];
+    let running = Session { name: Some("fix login".into()), ..session("k3f9") };
+    let ended = Session {
+        folder: 2,
+        kind: SessionKind::Shell,
+        status: SessionStatus::Ended { code: 2 },
+        ..session("b2c4")
+    };
+    let failed = Agent {
+        backend: "codex".into(),
+        model: None,
+        status: AgentStatus::Failed { error: "no credit".into() },
+        ..agent("c3d4")
+    };
+    let choices = Choices { options: vec!["Postgres".into(), "SQLite".into()], recommended: 0, many: false };
+    let question = Question {
+        id: 12,
+        project: 1,
+        session: Some("k3f9".into()),
+        agent: None,
+        text: "Which database?".into(),
+        choices: Some(choices),
+        asked_at: now() - 3 * 60_000 - 500,
+    };
+    let of_agent = Question {
+        id: 13,
+        agent: Some("a1b2".into()),
+        text: "Why?\nTell me".into(),
+        choices: None,
+        ..question.clone()
+    };
+    Snapshot {
+        seq: 1,
+        projects: vec![Project { id: 1, name: "Shop".into(), folders, created_at: 0 }],
+        sessions: vec![ended, running],
+        agents: vec![failed, agent("a1b2")],
+        questions: vec![question, of_agent],
+    }
+}
+
+pub fn write(stream: &mut UnixStream, frame: Frame) {
+    frame.write(stream).unwrap();
+}

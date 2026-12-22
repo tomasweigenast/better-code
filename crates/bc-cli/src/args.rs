@@ -1,0 +1,466 @@
+//! What can be typed after `bc`.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand, ValueEnum};
+
+use crate::input::{duration, note_id, question_id};
+
+/// Run and follow Claude Code sessions.
+///
+/// Sessions live in a background process, the core, that starts when needed.
+/// Wherever a command takes a session, give its id, the start of its id, or
+/// its exact name.
+#[derive(Parser)]
+#[command(name = "bc", version, arg_required_else_help = true)]
+pub struct Args {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Start a session and attach to it
+    Run(Run),
+    /// List the running sessions
+    Ls {
+        /// Also the sessions that ended
+        #[arg(short, long)]
+        all: bool,
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a session in this terminal; Ctrl-] leaves it running and detaches
+    Attach { session: String },
+    /// Type text into a session, followed by Enter
+    Send {
+        session: String,
+        /// The text, or - to read it from the standard input
+        text: String,
+        /// Don't press Enter after the text
+        #[arg(long)]
+        no_enter: bool,
+    },
+    /// Print what is on a session's screen
+    Read {
+        session: String,
+        /// Also up to this many lines above the screen
+        #[arg(long, value_name = "LINES", default_value_t = 0)]
+        history: usize,
+    },
+    /// End a session's process; it can be resumed later
+    Kill { session: String },
+    /// Name a session, or remove its name
+    Rename { session: String, name: Option<String> },
+    /// Run an ended session again and attach to it; claude continues its conversation
+    Resume {
+        session: String,
+        /// Don't attach
+        #[arg(short, long)]
+        detach: bool,
+    },
+    /// Forget a session that ended
+    Rm { session: String },
+    /// Ask the user something and print the answer
+    ///
+    /// Only the answer goes to the standard output. Without one in time, it
+    /// exits with code 3 and says how to go on waiting: the question stays.
+    Ask(Ask),
+    /// Answer a question that somebody asked with `bc ask`
+    Answer {
+        /// The question, e.g. q12
+        #[arg(value_parser = question_id)]
+        question: i64,
+        /// Numbers of options (2 or 1,3), or any text; - reads it from the standard input
+        #[arg(required = true, value_name = "ANSWER")]
+        text: Vec<String>,
+    },
+    /// List the questions that wait for an answer
+    Questions {
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a question without an answer; whoever asked is told so
+    Dismiss {
+        /// The question, e.g. q12
+        #[arg(value_parser = question_id)]
+        question: i64,
+    },
+    /// Leave and read short notes for the other agents of the project
+    #[command(subcommand)]
+    Note(Note),
+    /// Leave the verdict of a check as a note
+    Result {
+        verdict: Verdict,
+        /// What was checked, in one line
+        #[arg(required = true)]
+        summary: Vec<String>,
+        /// Project (name or id); by default, the one of the session or the directory
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// Give some work to a headless agent and print its answer
+    ///
+    /// Only the answer goes to the standard output. The agent goes on if this
+    /// command is interrupted or its time is over: then it exits with code 3 and
+    /// says how to go on waiting. If the agent fails, it exits with code 1.
+    Delegate(Delegate),
+    /// Follow and control the agents that got some work
+    ///
+    /// Give the id of the agent or the start of its id.
+    #[command(subcommand)]
+    Agents(Agents),
+    /// Manage the programs that run agents, besides claude
+    #[command(subcommand)]
+    Backends(Backends),
+    /// Manage projects and their folders
+    #[command(subcommand)]
+    Project(Project),
+    /// Run the core in this process, or control the one that is running
+    Core {
+        #[command(subcommand)]
+        command: Option<Core>,
+    },
+    /// Report a Claude Code hook (run by Claude Code)
+    #[command(hide = true)]
+    Hook { event: String },
+    /// Report and print the status line (run by Claude Code)
+    #[command(hide = true)]
+    Statusline,
+}
+
+#[derive(clap::Args)]
+pub struct Run {
+    /// Where to start it
+    #[arg(default_value = ".")]
+    pub dir: PathBuf,
+    /// Name of the session
+    #[arg(short, long)]
+    pub name: Option<String>,
+    /// Run a shell, or the command after --, instead of claude
+    #[arg(long)]
+    pub shell: bool,
+    /// Project (name or id) to start it in; needed if the directory is in several
+    #[arg(short, long)]
+    pub project: Option<String>,
+    /// Don't attach
+    #[arg(short, long)]
+    pub detach: bool,
+    /// Arguments for claude; with --shell, the command to run
+    #[arg(last = true)]
+    pub args: Vec<String>,
+}
+
+#[derive(clap::Args)]
+pub struct Ask {
+    /// The question, in Markdown; without it or with -, the standard input
+    pub text: Vec<String>,
+    /// An option to choose; give it once for each
+    #[arg(short, long = "option", value_name = "OPTION")]
+    pub options: Vec<String>,
+    /// Only one option can be chosen (the default)
+    #[arg(long, conflicts_with = "multi")]
+    pub single: bool,
+    /// Several options can be chosen
+    #[arg(long)]
+    pub multi: bool,
+    /// The option you recommend: its number, from 1, or its text
+    #[arg(long, value_name = "OPTION")]
+    pub recommended: Option<String>,
+    /// Stop waiting after this long, e.g. 90s or 1h30m
+    #[arg(long, value_parser = duration, default_value = "9m")]
+    pub timeout: Duration,
+    /// Go on waiting for the answer to this question instead of asking
+    #[arg(
+        long,
+        value_name = "QUESTION",
+        value_parser = question_id,
+        conflicts_with_all = ["text", "options", "single", "multi", "recommended", "project"]
+    )]
+    pub wait: Option<i64>,
+    /// Project (name or id); by default, the one of the session or the directory
+    #[arg(short, long)]
+    pub project: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum Note {
+    /// Leave a note and print its id
+    Add {
+        /// What it is about, in one line
+        #[arg(required = true)]
+        title: Vec<String>,
+        #[arg(short, long, value_enum, default_value_t = Kind::Info)]
+        kind: Kind,
+        /// The details; - reads them from the standard input, which is ignored otherwise
+        #[arg(short, long, allow_hyphen_values = true)]
+        body: Option<String>,
+        /// Project (name or id); by default, the one of the session or the directory
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// List the notes of the project, oldest first; [+] marks those with a body
+    Ls {
+        /// Only the notes of this kind
+        #[arg(short, long, value_enum)]
+        kind: Option<Filter>,
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+        /// Project (name or id); by default, the one of the session or the directory
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// Print a note with its body
+    Get {
+        /// The note, e.g. n12
+        #[arg(value_parser = note_id)]
+        note: i64,
+        /// Project (name or id); by default, the one of the session or the directory
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Kind {
+    Info,
+    /// Something that can break
+    Risk,
+    /// Something small
+    Nit,
+    /// What the next one has to know to go on
+    Handoff,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Filter {
+    Info,
+    Risk,
+    Nit,
+    Handoff,
+    /// Verdicts left with `bc result`
+    Result,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Verdict {
+    Ok,
+    Fail,
+}
+
+#[derive(clap::Args)]
+pub struct Delegate {
+    /// review, explore, analyze, read (the files in --path), tests or implement
+    pub role: String,
+    /// What to do. The agent knows nothing else. By default, the standard input
+    #[arg(short, long, conflicts_with = "file", allow_hyphen_values = true)]
+    pub brief: Option<String>,
+    /// Read the brief from a file, or from the standard input with -
+    #[arg(short, long)]
+    pub file: Option<PathBuf>,
+    /// A file that the agent gets with the brief; give it once for each
+    #[arg(long = "path", value_name = "FILE")]
+    pub paths: Vec<PathBuf>,
+    #[command(flatten)]
+    pub choice: Choice,
+    /// Print the id of the agent and don't wait for it
+    #[arg(short, long)]
+    pub detach: bool,
+    /// Stop waiting after this long, e.g. 90s or 1h30m; the agent goes on
+    #[arg(long, value_parser = duration, default_value = "9m")]
+    pub timeout: Duration,
+    /// Project (name or id); by default, the one of the session or the directory
+    #[arg(short, long)]
+    pub project: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct Choice {
+    /// What runs it: claude or one of `bc backends ls`
+    #[arg(long)]
+    pub backend: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    /// How much it thinks, e.g. low, medium or high
+    #[arg(long)]
+    pub effort: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum Agents {
+    /// List the agents that are working
+    Ls {
+        /// Also the last ones that ended
+        #[arg(short, long)]
+        all: bool,
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wait for an agent and print its answer, as `bc delegate` does
+    Wait {
+        agent: String,
+        /// Stop waiting after this long, e.g. 90s or 1h30m; the agent goes on
+        #[arg(long, value_parser = duration, default_value = "9m")]
+        timeout: Duration,
+    },
+    /// Print what an agent did
+    Log {
+        agent: String,
+        /// Go on until its work is over
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// Stop an agent
+    Stop { agent: String },
+    /// Hand the work of an agent over to another one, under the same id
+    #[command(group = clap::ArgGroup::new("choice").args(["backend", "model", "effort"]).multiple(true).required(true))]
+    Switch {
+        agent: String,
+        #[command(flatten)]
+        choice: Choice,
+    },
+    /// Forget an agent whose work is over
+    Rm { agent: String },
+}
+
+#[derive(Subcommand)]
+pub enum Backends {
+    /// List what can run agents
+    Ls {
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add or change a backend
+    ///
+    /// Its spec is JSON in the standard input. Without one, it is the preset
+    /// with the same name.
+    Add {
+        name: String,
+        /// Use this preset; the standard input is ignored
+        #[arg(long)]
+        preset: Option<String>,
+    },
+    /// Remove a backend
+    Rm { name: String },
+}
+
+/// Projects are given by name or id, folders by alias or path.
+#[derive(Subcommand)]
+pub enum Project {
+    /// List the projects and their folders
+    Ls {
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a project; the first folder is the primary one
+    New {
+        name: String,
+        #[arg(required = true)]
+        dirs: Vec<PathBuf>,
+    },
+    /// Rename a project
+    Rename { project: String, name: String },
+    /// Forget a project and its sessions; its directories are not touched
+    Rm {
+        project: String,
+        /// Don't ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Add a folder to a project
+    Add {
+        project: String,
+        dir: PathBuf,
+        /// What to call the folder; by default, the name of the directory
+        #[arg(long)]
+        alias: Option<String>,
+    },
+    /// Remove a folder from a project; the directory is not touched
+    Remove { project: String, folder: String },
+    /// Make a folder the primary one of its project
+    Primary { project: String, folder: String },
+}
+
+#[derive(Subcommand)]
+pub enum Core {
+    /// Show the running core; fails if there is none
+    Status,
+    /// Stop the core; refused while sessions or agents run
+    Stop {
+        /// Stop it even so; sessions can be resumed later, the work of agents is lost
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn the_definition_is_valid() {
+        Args::command().debug_assert();
+    }
+
+    #[test]
+    fn run_separates_the_arguments_of_the_program() {
+        let args = Args::try_parse_from(["bc", "run", "--shell", "--", "ls", "--all"]).unwrap();
+        let Command::Run(run) = args.command else { panic!() };
+        assert_eq!(run.dir, PathBuf::from("."));
+        assert_eq!(run.args, ["ls", "--all"]);
+    }
+
+    #[test]
+    fn options_can_go_before_and_after_a_question() {
+        let args = ["bc", "ask", "--multi", "Which", "-o", "a", "ones?", "-o", "b", "--recommended", "2"];
+        let Command::Ask(ask) = Args::try_parse_from(args).unwrap().command else { panic!() };
+        assert_eq!(
+            (ask.text, ask.options),
+            (vec!["Which".into(), "ones?".into()], vec!["a".into(), "b".into()])
+        );
+        assert!(ask.multi && ask.timeout == Duration::from_secs(540));
+    }
+
+    #[test]
+    fn impossible_combinations() {
+        for args in [
+            &["ask", "--single", "--multi", "x"][..],
+            &["ask", "--wait", "q1", "x"],
+            &["ask", "--wait", "x"],
+            &["answer", "q1"],
+            &["note", "add"],
+            &["delegate", "review", "--brief", "x", "-f", "y"],
+            &["agents", "switch", "a1"],
+            &["result", "maybe", "x"],
+        ] {
+            assert!(Args::try_parse_from([&["bc"], args].concat()).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_help_names_the_roles_that_there_are() {
+        let command = Args::command();
+        let delegate = command.find_subcommand("delegate").unwrap();
+        let help = delegate.get_arguments().find(|a| a.get_id() == "role").unwrap().get_help().unwrap();
+        let help = help.to_string();
+        let names: Vec<_> = help.split(|c: char| !c.is_alphanumeric()).collect();
+        for role in bc_agents::Role::all().iter().filter(|role| !role.internal) {
+            assert!(names.contains(&&*role.name), "{}", role.name);
+        }
+    }
+
+    #[test]
+    fn a_lone_dash_is_a_text() {
+        let args = Args::try_parse_from(["bc", "send", "a", "-", "--no-enter"]).unwrap();
+        assert!(matches!(args.command, Command::Send { text, no_enter: true, .. } if text == "-"));
+    }
+}

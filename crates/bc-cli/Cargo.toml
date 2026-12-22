@@ -1,0 +1,36 @@
+[package]
+name = "bc-cli"
+description = "The bc command"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bc-agents.workspace = true
+bc-client.workspace = true
+bc-core.workspace = true
+bc-proto.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-width.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+parking_lot.workspace = true
+signal-hook.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+portable-pty.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "bc"
+path = "src/main.rs"
