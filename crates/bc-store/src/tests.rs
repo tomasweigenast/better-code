@@ -1,0 +1,538 @@
+use std::path::PathBuf;
+
+use bc_proto::{
+    Activity, Agent, AgentStatus, Choices, Entry, Note, NoteKind, Project, Question, StallReason, What,
+};
+use serde_json::json;
+
+use super::*;
+
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("bc.db")).unwrap();
+    (dir, store)
+}
+
+fn dir(path: &str) -> FolderSpec {
+    FolderSpec { path: path.into(), alias: None, repo: None }
+}
+
+fn named(path: &str, alias: &str) -> FolderSpec {
+    FolderSpec { alias: Some(alias.into()), ..dir(path) }
+}
+
+fn aliases(p: &Project) -> Vec<&str> {
+    p.folders.iter().map(|f| f.alias.as_str()).collect()
+}
+
+fn primary(p: &Project) -> &str {
+    let mut all = p.folders.iter().filter(|f| f.primary);
+    let first = all.next().unwrap();
+    assert!(all.next().is_none(), "one primary folder only");
+    &first.alias
+}
+
+fn session(id: &str, p: &Project, folder: usize, status: SessionStatus) -> Session {
+    Session {
+        id: id.into(),
+        project: p.id,
+        folder: p.folders[folder].id,
+        kind: SessionKind::Claude,
+        name: Some("fix".into()),
+        title: Some("✳ title".into()),
+        cwd: "/w/api/src".into(),
+        status,
+        claude_id: Some("c-1".into()),
+        started_at: 10,
+        ended_at: None,
+        live: Live::default(),
+    }
+}
+
+fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> Agent {
+    Agent {
+        id: id.into(),
+        project: p.id,
+        session: Some("s1".into()),
+        role: "review".into(),
+        title: "look".into(),
+        cwd: "/a".into(),
+        backend: "codex".into(),
+        model: Some("m".into()),
+        effort: None,
+        status,
+        doing: None,
+        started_at: 1,
+        ended_at,
+    }
+}
+
+fn question(p: &Project, agent: Option<&str>) -> Question {
+    let choices = Choices { options: vec!["a".into(), "b".into()], recommended: 1, many: true };
+    Question {
+        id: 0,
+        project: p.id,
+        session: Some("s1".into()),
+        agent: agent.map(str::to_owned),
+        text: "Which?".into(),
+        choices: agent.map(|_| choices),
+        asked_at: 3,
+    }
+}
+
+fn note(p: &Project, title: &str) -> Note {
+    Note {
+        id: 0,
+        project: p.id,
+        session: Some("s1".into()),
+        agent: Some("run".into()),
+        author: "review (codex)".into(),
+        kind: NoteKind::ResultFail,
+        title: title.into(),
+        body: "b".into(),
+        at: 4,
+    }
+}
+
+/// With a project, a session `s1` and an agent `run` that works.
+fn working() -> (tempfile::TempDir, Store, Project) {
+    let (dir_, s) = store();
+    let p = s.create_project("p", &[dir("/a")]).unwrap();
+    s.save_session(&session("s1", &p, 0, SessionStatus::Ended { code: 0 })).unwrap();
+    s.add_agent(&agent("run", &p, AgentStatus::Running, None), "brief").unwrap();
+    (dir_, s, p)
+}
+
+#[track_caller]
+fn fails<T>(result: Result<T>, with: &str) {
+    let err = format!("{:#}", result.err().expect("should fail"));
+    assert!(err.contains(with), "{err:?} does not say {with:?}");
+}
+
+#[test]
+fn project_names() {
+    let (_dir, s) = store();
+    let p = s.create_project("  Tienda Ñandú ", &[dir("/w/a")]).unwrap();
+    assert_eq!(p.name, "Tienda Ñandú");
+    fails(s.create_project("tienda ñANDÚ", &[dir("/w/b")]), "already a project named \"Tienda Ñandú\"");
+    fails(s.create_project("  ", &[dir("/w/b")]), "needs a name");
+    fails(s.create_project("x", &[]), "at least one folder");
+    assert_eq!(s.projects().unwrap(), std::slice::from_ref(&p));
+
+    let other = s.create_project("Other", &[dir("/w/b")]).unwrap();
+    fails(s.rename_project(other.id, " TIENDA ñandú"), "already a project");
+    fails(s.rename_project(other.id, ""), "needs a name");
+    assert_eq!(s.rename_project(other.id, " OTHER ").unwrap().name, "OTHER");
+    fails(s.rename_project(99, "x"), "no project with id 99");
+    fails(s.project(99), "no project with id 99");
+    assert_eq!(s.folder_project(p.folders[0].id).unwrap(), p);
+    fails(s.folder_project(99), "no folder with id 99");
+}
+
+#[test]
+fn folder_aliases() {
+    let (_dir, s) = store();
+    let folders = [
+        dir("/w/one/Api"),
+        dir("/w/two/api"),
+        named("/w/x", "api-2"),
+        dir("/w/Mi código (viejo)"),
+        dir("/w/.config"),
+        dir("/w/--"),
+        dir("/"),
+    ];
+    let p = s.create_project("p", &folders).unwrap();
+    assert_eq!(aliases(&p), ["Api", "api-3", "api-2", "Mi-código-viejo", ".config", "folder", "folder-2"]);
+    assert_eq!(p.folders[3].path, PathBuf::from("/w/Mi código (viejo)"));
+    assert_eq!(primary(&p), "Api");
+
+    fails(s.add_folder(p.id, &named("/w/y", "API")), "already has a folder with the alias \"API\"");
+    fails(s.create_project("q", &[named("/a", "é"), named("/b", "É")]), "already has a folder");
+    for bad in ["", " ", "a b", "a:b", "a/b", "-a", "..", "#a", "a,b", "[a]"] {
+        fails(s.add_folder(p.id, &named("/w/y", bad)), "can't be the alias");
+        fails(s.update_folder(p.folders[0].id, Some(bad), false), "can't be the alias");
+    }
+    let p = s.add_folder(p.id, &named("/w/y", " año_1.x-y ")).unwrap();
+    assert_eq!(p.folders.last().unwrap().alias, "año_1.x-y");
+    assert_eq!(s.projects().unwrap().len(), 1, "a failed project leaves nothing");
+}
+
+#[test]
+fn folder_paths() {
+    let (_dir, s) = store();
+    fails(s.create_project("p", &[dir("/w/a"), dir("/w/a")]), "/w/a is already in the project");
+    let repo = FolderSpec { repo: Some("/w".into()), ..dir("/w/a") };
+    let p = s.create_project("p", &[repo]).unwrap();
+    assert_eq!(p.folders[0].repo, Some("/w".into()));
+    fails(s.add_folder(p.id, &named("/w/a", "other")), "already in the project");
+    fails(s.add_folder(99, &dir("/w/z")), "no project with id 99");
+    // Nested, and the same path in another project.
+    assert_eq!(aliases(&s.add_folder(p.id, &dir("/w/a/b")).unwrap()), ["a", "b"]);
+    s.create_project("q", &[dir("/w/a")]).unwrap();
+}
+
+#[test]
+fn update_folder() {
+    let (_dir, s) = store();
+    let p = s.create_project("p", &[dir("/a"), dir("/b"), dir("/c")]).unwrap();
+    let [a, b, _] = [0, 1, 2].map(|i| p.folders[i].id);
+    let p = s.update_folder(b, Some("back"), true).unwrap();
+    assert_eq!((aliases(&p), primary(&p)), (vec!["a", "back", "c"], "back"));
+    let p = s.update_folder(b, Some("BACK"), false).unwrap();
+    assert_eq!((aliases(&p), primary(&p)), (vec!["a", "BACK", "c"], "BACK"));
+    // Nothing of a refused change stays.
+    fails(s.update_folder(a, Some("back"), true), "already has a folder");
+    assert_eq!(s.project(p.id).unwrap(), p);
+    fails(s.update_folder(99, None, true), "no folder with id 99");
+}
+
+#[test]
+fn remove_folder() {
+    let (_dir, s) = store();
+    let p = s.create_project("p", &[dir("/a"), dir("/b"), dir("/c")]).unwrap();
+    let [a, b, c] = [0, 1, 2].map(|i| p.folders[i].id);
+    s.save_session(&session("s1", &p, 0, SessionStatus::Running)).unwrap();
+    s.save_session(&session("s2", &p, 1, SessionStatus::Running)).unwrap();
+    fails(s.remove_folder(a), "folder \"a\" has running sessions (1)");
+
+    s.save_session(&session("s1", &p, 0, SessionStatus::Interrupted)).unwrap();
+    let p = s.remove_folder(a).unwrap();
+    assert_eq!((aliases(&p), primary(&p)), (vec!["b", "c"], "b"));
+    let left = s.sessions().unwrap();
+    assert_eq!(left.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s2"]);
+
+    let p = s.remove_folder(c).unwrap();
+    assert_eq!(primary(&p), "b");
+    fails(s.remove_folder(b), "\"b\" is the only folder of project \"p\"");
+    fails(s.remove_folder(c), "no folder");
+}
+
+#[test]
+fn delete_project_cascades() {
+    let (_dir, s) = store();
+    let p = s.create_project("p", &[dir("/a")]).unwrap();
+    s.save_session(&session("s1", &p, 0, SessionStatus::Ended { code: 0 })).unwrap();
+    s.set_project_setting(p.id, "k", Some(&json!(1))).unwrap();
+    s.add_event(Some(p.id), Some("s1"), "session.ended", &json!({})).unwrap();
+    s.delete_project(p.id).unwrap();
+    assert!(s.projects().unwrap().is_empty());
+    assert!(s.sessions().unwrap().is_empty());
+    assert_eq!(s.project_setting(p.id, "k").unwrap(), None);
+    assert_eq!(s.events(Some(p.id), None, 10).unwrap().len(), 1, "the log stays");
+    fails(s.delete_project(p.id), "no project");
+    let next = s.create_project("p", &[dir("/a")]).unwrap();
+    assert!(next.id > p.id && next.folders[0].id > p.folders[0].id, "ids are not used again");
+}
+
+#[test]
+fn resolve() {
+    let (_dir, s) = store();
+    let at = |d: &str, p: Option<&str>| {
+        s.resolve(Path::new(d), p).map(|(p, f)| {
+            let alias = p.folders.iter().find(|x| x.id == f).unwrap().alias.clone();
+            (p.name, alias)
+        })
+    };
+    let is = |p: &str, f: &str| (p.to_string(), f.to_string());
+    fails(at("/w", None), "bc project new <name> <dir>...");
+    fails(at("/w", Some("shop")), "bc project new");
+
+    let shop = s.create_project("Shop", &[dir("/w/shop"), dir("/w/shop/api"), dir("/w/lib")]).unwrap();
+    s.create_project("Libs", &[dir("/w/lib"), dir("/w/lib/deep")]).unwrap();
+    assert_eq!(at("/w/shop", None).unwrap(), is("Shop", "shop"));
+    assert_eq!(at("/w/shop/web/src", None).unwrap(), is("Shop", "shop"));
+    assert_eq!(at("/w/shop/api/src", None).unwrap(), is("Shop", "api"));
+    // Whole components only.
+    assert_eq!(at("/w/shop/api2", None).unwrap(), is("Shop", "shop"));
+    fails(at("/w/shop2", None), "/w/shop2 is not in any project");
+    assert_eq!(at("/w/lib/deep/x", None).unwrap(), is("Libs", "deep"));
+    fails(at("/w/lib/x", None), "several projects: \"Shop\", \"Libs\"; choose one with `--project <name>`");
+
+    assert_eq!(at("/w/lib/deep", Some(" shop ")).unwrap(), is("Shop", "lib"));
+    assert_eq!(at("/else", Some("SHOP")).unwrap(), is("Shop", "shop"));
+    assert_eq!(at("/w/shop/api", Some(&shop.id.to_string())).unwrap(), is("Shop", "api"));
+    fails(at("/w/shop", Some("nope")), "no project \"nope\"; the projects are \"Shop\", \"Libs\"");
+    // A name wins over an id.
+    s.create_project(&shop.id.to_string(), &[dir("/n")]).unwrap();
+    assert_eq!(at("/else", Some(&shop.id.to_string())).unwrap(), is(&shop.id.to_string(), "n"));
+}
+
+#[test]
+fn sessions() {
+    let (_dir, s) = store();
+    let p = s.create_project("p", &[dir("/a"), dir("/b")]).unwrap();
+    let mut one = session("one", &p, 0, SessionStatus::Running);
+    let two = Session {
+        kind: SessionKind::Shell,
+        name: None,
+        title: None,
+        claude_id: None,
+        started_at: 5,
+        ended_at: Some(6),
+        ..session("two", &p, 1, SessionStatus::Ended { code: u32::MAX })
+    };
+    s.save_session(&one).unwrap();
+    s.save_session(&two).unwrap();
+    assert_eq!(s.sessions().unwrap(), [two.clone(), one.clone()]);
+
+    one.status = SessionStatus::Interrupted;
+    one.name = None;
+    one.ended_at = Some(20);
+    one.live.state = Activity::Working;
+    s.save_session(&one).unwrap();
+    one.live = Live::default();
+    assert_eq!(s.sessions().unwrap(), [two, one.clone()]);
+
+    s.delete_session("two").unwrap();
+    s.delete_session("two").unwrap();
+    assert_eq!(s.sessions().unwrap(), [one.clone()]);
+    fails(s.save_session(&Session { folder: 99, ..one }), "its project or folder was removed");
+}
+
+#[test]
+fn values() {
+    let (_dir, s) = store();
+    let p = s.create_project("p", &[dir("/a")]).unwrap();
+    let v = json!({"a": [1, null, "ñ"], "b": 1.5});
+    assert_eq!(s.setting("k").unwrap(), None);
+    s.set_setting("k", Some(&json!(1))).unwrap();
+    s.set_setting("k", Some(&v)).unwrap();
+    s.set_project_setting(p.id, "k", Some(&Value::Null)).unwrap();
+    s.set_ui("k", &json!("ui")).unwrap();
+    assert_eq!(s.setting("k").unwrap(), Some(v));
+    assert_eq!(s.project_setting(p.id, "k").unwrap(), Some(Value::Null), "null is a value");
+    assert_eq!(s.ui("k").unwrap(), Some(json!("ui")));
+
+    s.set_setting("k", None).unwrap();
+    s.set_project_setting(p.id, "k", None).unwrap();
+    assert_eq!(s.setting("k").unwrap(), None);
+    assert_eq!(s.project_setting(p.id, "k").unwrap(), None);
+    fails(s.set_project_setting(99, "k", Some(&json!(1))), "no project with id 99");
+}
+
+#[test]
+fn events() {
+    let (_dir, s) = store();
+    for n in 0..6 {
+        s.add_event((n % 2 == 0).then_some(1), Some("s"), "tick", &json!(n)).unwrap();
+    }
+    let data = |project, before, limit| {
+        let events = s.events(project, before, limit).unwrap();
+        (events.iter().map(|e| e.data.as_i64().unwrap()).collect::<Vec<_>>(), events.last().map(|e| e.id))
+    };
+    let (page, last) = data(None, None, 4);
+    assert_eq!(page, [5, 4, 3, 2]);
+    assert_eq!(data(None, last, 4).0, [1, 0]);
+    let (page, last) = data(Some(1), None, 2);
+    assert_eq!(page, [4, 2]);
+    assert_eq!(data(Some(1), last, usize::MAX).0, [0]);
+
+    let newest = s.events(None, None, 1).unwrap().remove(0);
+    assert_eq!((newest.project, newest.session.as_deref(), newest.kind.as_str()), (None, Some("s"), "tick"));
+    s.conn.lock().execute("UPDATE events SET at = 100 WHERE id <= 2", []).unwrap();
+    assert_eq!(s.prune_events(100).unwrap(), 0);
+    assert_eq!(s.prune_events(101).unwrap(), 2);
+    assert_eq!(data(None, None, 10).0, [5, 4, 3, 2]);
+}
+
+#[test]
+fn reopening_keeps_the_data() {
+    let (home, s) = store();
+    let p = s.create_project("p", &[dir("/b"), dir("/a")]).unwrap();
+    let one = session("one", &p, 1, SessionStatus::Ended { code: 3 });
+    s.save_session(&one).unwrap();
+    s.set_ui("layout", &json!([1])).unwrap();
+    drop(s);
+    let s = Store::open(&home.path().join("bc.db")).unwrap();
+    assert_eq!(s.projects().unwrap(), [p]);
+    assert_eq!(s.sessions().unwrap(), [one]);
+    assert_eq!(s.ui("layout").unwrap(), Some(json!([1])));
+}
+
+#[test]
+fn many_threads() {
+    let (_dir, s) = store();
+    let p = s.create_project("p", &[dir("/a")]).unwrap();
+    std::thread::scope(|scope| {
+        for t in 0..8 {
+            let (s, p) = (&s, &p);
+            scope.spawn(move || {
+                for n in 0..25 {
+                    s.save_session(&session(&format!("{t}-{n}"), p, 0, SessionStatus::Running)).unwrap();
+                    s.add_event(Some(p.id), None, "tick", &json!(n)).unwrap();
+                    s.sessions().unwrap();
+                }
+                s.add_folder(p.id, &dir(&format!("/{t}/same"))).unwrap();
+            });
+        }
+    });
+    assert_eq!(s.sessions().unwrap().len(), 200);
+    assert_eq!(s.events(None, None, 1000).unwrap().len(), 200);
+    assert_eq!(s.project(p.id).unwrap().folders.len(), 9);
+}
+
+#[test]
+fn agents() {
+    let (_dir, s, p) = working();
+    let mut run = agent("run", &p, AgentStatus::Running, None);
+    for (id, ended) in [("a", 10), ("b", 30), ("c", 20)] {
+        let failed = AgentStatus::Failed { error: "x".into() };
+        s.add_agent(&agent(id, &p, failed, Some(ended)), "brief").unwrap();
+    }
+    let ids = |ended| s.agents(ended).unwrap().into_iter().map(|a| a.id).collect::<Vec<_>>();
+    assert_eq!(ids(2), ["run", "b", "c"]);
+    assert_eq!((ids(0).len(), ids(usize::MAX).len()), (1, 4));
+
+    run.status = AgentStatus::Stalled { reason: StallReason::UsageLimit, detail: "5pm".into() };
+    (run.backend, run.model, run.effort) = ("claude".into(), None, Some("high".into()));
+    s.save_agent(&run, None).unwrap();
+    assert_eq!(s.agent("run").unwrap().as_ref(), Some(&run));
+    (run.status, run.ended_at) = (AgentStatus::Done, Some(40));
+    s.save_agent(&run, Some("fine")).unwrap();
+    s.save_agent(&run, None).unwrap();
+    assert_eq!(s.agent_answer("run").unwrap().as_deref(), Some("fine"));
+    assert_eq!((s.agent("nope").unwrap(), s.agent_answer("a").unwrap()), (None, None));
+    fails(s.add_agent(&run, "again"), "cannot save the agent");
+    fails(s.add_agent(&Agent { id: "z".into(), project: 99, ..run }, ""), "its project was removed");
+    assert!(s.delete_agent("run").unwrap() && !s.delete_agent("run").unwrap());
+}
+
+#[test]
+fn transcripts() {
+    let (_dir, s, _) = working();
+    let entry = |n: usize| Entry { at: n as i64, what: What::Text { text: "x".repeat(n) } };
+    let all: Vec<_> = (0..50).map(entry).collect();
+    s.add_entries("run", 0, &all[..20]).unwrap();
+    s.add_entries("run", 20, &all[20..]).unwrap();
+    fails(s.add_entries("run", 49, &all[..2]), "");
+    assert_eq!(s.entries("run", 0, usize::MAX).unwrap(), all);
+    assert_eq!(s.entries("run", 45, usize::MAX).unwrap(), all[45..]);
+    assert_eq!(s.entries("run", 50, usize::MAX).unwrap(), []);
+    // In parts, always with something.
+    for max in [0, 200] {
+        let mut read = vec![];
+        loop {
+            let part = s.entries("run", read.len() as u64, max).unwrap();
+            assert!(part.len() < 20);
+            if part.is_empty() {
+                break;
+            }
+            read.extend(part);
+        }
+        assert_eq!(read, all);
+    }
+    s.delete_agent("run").unwrap();
+    assert_eq!(s.entries("run", 0, 1000).unwrap(), []);
+}
+
+#[test]
+fn questions() {
+    let (_dir, s, p) = working();
+    let one = s.add_question(question(&p, Some("run"))).unwrap();
+    let two = s.add_question(question(&p, None)).unwrap();
+    assert_eq!((one.id, two.id), (1, 2));
+    assert_eq!(s.pending_questions().unwrap(), [one, two]);
+    s.close_question(1, Some("a")).unwrap();
+    s.close_question(1, None).unwrap();
+    assert_eq!(s.question_outcome(1).unwrap(), Some(Outcome::Answered("a".into())));
+    assert_eq!(s.question_outcome(2).unwrap(), Some(Outcome::Pending));
+    s.close_question(2, None).unwrap();
+    assert_eq!(s.question_outcome(2).unwrap(), Some(Outcome::Dismissed));
+    assert_eq!((s.question_outcome(3).unwrap(), s.pending_questions().unwrap()), (None, vec![]));
+    fails(s.add_question(Question { project: 99, ..question(&p, None) }), "its project was removed");
+}
+
+#[test]
+fn notes() {
+    let (_dir, s, p) = working();
+    let kinds = [
+        NoteKind::Info,
+        NoteKind::Risk,
+        NoteKind::Nit,
+        NoteKind::Handoff,
+        NoteKind::ResultOk,
+        NoteKind::ResultFail,
+    ];
+    let all = kinds.map(|kind| s.add_note(Note { kind, ..note(&p, "t") }).unwrap());
+    assert_eq!(s.notes(p.id, 100).unwrap(), all);
+    assert_eq!(s.notes(p.id, 2).unwrap(), all[4..]);
+    assert_eq!(s.notes(99, 2).unwrap(), []);
+    // Fewer if they are huge.
+    for _ in 0..3 {
+        s.add_note(Note { body: "x".repeat(3 << 20), ..note(&p, "long") }).unwrap();
+    }
+    assert_eq!(s.notes(p.id, 100).unwrap().len(), 2);
+    fails(s.add_note(note(&Project { id: 99, ..p }, "t")), "its project was removed");
+}
+
+#[test]
+fn what_agents_leave_outlives_them() {
+    let (_dir, s, p) = working();
+    s.add_question(question(&p, Some("run"))).unwrap();
+    s.add_note(note(&p, "t")).unwrap();
+    s.delete_session("s1").unwrap();
+    assert_eq!(s.agent("run").unwrap().unwrap().session, None);
+    assert_eq!(s.pending_questions().unwrap()[0].session, None);
+    s.delete_agent("run").unwrap();
+    assert_eq!(s.pending_questions().unwrap()[0].agent, None);
+    let left = s.notes(p.id, 10).unwrap().remove(0);
+    assert_eq!((left.session, left.agent, left.author.as_str()), (None, None, "review (codex)"));
+    s.delete_project(p.id).unwrap();
+    assert_eq!((s.notes(p.id, 10).unwrap().len(), s.question_outcome(1).unwrap()), (0, None));
+}
+
+#[test]
+fn old_agents_and_questions_are_forgotten() {
+    let (_dir, s, p) = working();
+    for (id, ended) in [("old", 99), ("new", 100)] {
+        s.add_agent(&agent(id, &p, AgentStatus::Done, Some(ended)), "").unwrap();
+    }
+    s.add_entries("old", 0, &[Entry { at: 1, what: What::Phase { text: "x".into() } }]).unwrap();
+    for id in 1..=3 {
+        s.add_question(question(&p, Some("old"))).unwrap();
+        if id < 3 {
+            s.close_question(id, None).unwrap();
+        }
+    }
+    s.conn.lock().execute("UPDATE questions SET closed_at = 99 WHERE id = 1", []).unwrap();
+    s.forget_agents(100).unwrap();
+    assert_eq!(s.agents(9).unwrap().iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["run", "new"]);
+    assert_eq!(s.entries("old", 0, 9).unwrap(), []);
+    let outcomes = [1, 2, 3].map(|id| s.question_outcome(id).unwrap());
+    assert_eq!(outcomes, [None, Some(Outcome::Dismissed), Some(Outcome::Pending)]);
+}
+
+#[test]
+fn backends_and_prompts() {
+    let (_dir, s) = store();
+    s.set_backend("b", Some(&json!({"command": "x"}))).unwrap();
+    s.set_backend("a", Some(&json!({"command": "y"}))).unwrap();
+    s.set_backend("b", Some(&json!({"command": "z"}))).unwrap();
+    s.set_backend("a", None).unwrap();
+    assert_eq!(s.backends().unwrap(), [("b".to_owned(), json!({"command": "z"}))].into());
+    s.conn.lock().execute("INSERT INTO prompt_overrides VALUES ('role.read', 'Read')", []).unwrap();
+    assert_eq!(s.prompt_overrides().unwrap()["role.read"], "Read");
+    s.conn.lock().execute("UPDATE backends SET spec = '{'", []).unwrap();
+    fails(s.backends(), "backend \"b\" is damaged");
+}
+
+#[test]
+fn a_database_of_the_first_version() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("bc.db");
+    let s = Store { conn: Mutex::new(db::open(&path, &db::MIGRATIONS[..1]).unwrap()) };
+    let p = s.create_project("p", &[dir("/a")]).unwrap();
+    let one = session("s1", &p, 0, SessionStatus::Interrupted);
+    s.save_session(&one).unwrap();
+    s.add_event(Some(p.id), Some("s1"), "tick", &json!(1)).unwrap();
+    s.set_setting("k", Some(&json!(2))).unwrap();
+    drop(s);
+
+    let s = Store::open(&path).unwrap();
+    assert!(home.path().join("bc.db.v1.bak").exists());
+    assert_eq!((s.projects().unwrap(), s.sessions().unwrap()), (vec![p.clone()], vec![one]));
+    assert_eq!((s.events(None, None, 9).unwrap().len(), s.setting("k").unwrap()), (1, Some(json!(2))));
+    assert!(s.agents(9).unwrap().is_empty() && s.backends().unwrap().is_empty());
+    s.add_agent(&agent("run", &p, AgentStatus::Running, None), "").unwrap();
+    assert_eq!(s.agents(9).unwrap()[0].session.as_deref(), Some("s1"));
+}

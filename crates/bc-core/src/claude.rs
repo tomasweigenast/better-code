@@ -1,0 +1,237 @@
+//! How Claude Code is started so that it reports to the core.
+
+use std::path::{Path, PathBuf};
+
+use bc_proto::{Project, Session};
+use serde_json::{Value, json};
+
+use crate::Config;
+
+/// Hooks for every tool (`true`) or that are not about tools.
+const HOOKS: [(&str, bool); 9] = [
+    ("SessionStart", false),
+    ("UserPromptSubmit", false),
+    ("PreToolUse", true),
+    ("PostToolUse", true),
+    ("PermissionRequest", true),
+    ("Notification", false),
+    ("PreCompact", false),
+    ("Stop", false),
+    ("SessionEnd", false),
+];
+
+/// The skill that says how to use `bc`. It comes in the program, so that it is
+/// always the one of this version.
+const PLUGIN: [(&str, &str); 2] = [
+    (".claude-plugin/plugin.json", include_str!("../../../skills/.claude-plugin/plugin.json")),
+    ("bc/SKILL.md", include_str!("../../../skills/bc/SKILL.md")),
+];
+
+fn plugin_dir(home: &Path) -> PathBuf {
+    home.join("plugin")
+}
+
+/// Puts the plugin where sessions read it from.
+pub fn write_plugin(home: &Path) -> std::io::Result<()> {
+    for (name, text) in PLUGIN {
+        let file = plugin_dir(home).join(name);
+        std::fs::create_dir_all(file.parent().unwrap_or(home))?;
+        std::fs::write(file, text)?;
+    }
+    Ok(())
+}
+
+/// What sessions run without asking: it only talks to the user, to other
+/// agents or reads. An agent that changes files needs the user's permission,
+/// or it would be a way around the one of the session.
+const ALLOWED: [&str; 12] = [
+    "bc ask",
+    "bc questions",
+    "bc note",
+    "bc result",
+    "bc agents ls",
+    "bc agents log",
+    "bc agents wait",
+    "bc backends ls",
+    "bc delegate read",
+    "bc delegate analyze",
+    "bc delegate explore",
+    "bc delegate review",
+];
+
+/// Settings only for this session: nothing is written in the project.
+fn settings(bc: &Path) -> Value {
+    let bc = quote(&bc.to_string_lossy());
+    let hooks = HOOKS.iter().map(|&(event, tools)| {
+        let mut hook = json!({"type": "command", "command": format!("{bc} hook {event}")});
+        if event == "PermissionRequest" {
+            // It waits for the user. In seconds: a week.
+            hook["timeout"] = (7 * 24 * 3600).into();
+        }
+        let mut group = json!({"hooks": [hook]});
+        if tools {
+            group["matcher"] = "*".into();
+        }
+        (event.to_owned(), json!([group]))
+    });
+    json!({
+        "permissions": {"allow": ALLOWED.map(|command| format!("Bash({command}:*)"))},
+        "hooks": hooks.collect::<serde_json::Map<_, _>>(),
+        "statusLine": {"type": "command", "command": format!("{bc} statusline"), "padding": 0},
+        // Nothing about tools in the user's history.
+        "attribution": {"commit": "", "pr": "", "sessionUrl": false},
+        // Draws exactly the size of the terminal, on the alternate screen.
+        "tui": "fullscreen",
+        // Follows our terminals, whatever the user has for others.
+        "theme": "auto",
+    })
+}
+
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Whether Claude Code has saved the conversation: it does with the first
+/// prompt, and refuses to resume one that it does not have.
+pub fn has_conversation(claude_dir: &Path, id: &str) -> bool {
+    let file = format!("{id}.jsonl");
+    std::fs::read_dir(claude_dir.join("projects"))
+        .is_ok_and(|dirs| dirs.flatten().any(|dir| dir.path().join(&file).is_file()))
+}
+
+/// Arguments with which the user chooses the conversation.
+pub fn chooses_conversation(args: &[String]) -> bool {
+    let names = ["--resume", "-r", "--continue", "-c", "--session-id", "--from-pr"];
+    args.iter().any(|a| names.contains(&a.split('=').next().unwrap_or_default()))
+}
+
+/// The folders of a project that `cwd` is not in.
+pub fn other_folders<'a>(project: &'a Project, cwd: &Path) -> Vec<&'a PathBuf> {
+    project.folders.iter().map(|f| &f.path).filter(|p| !cwd.starts_with(p) && p.is_dir()).collect()
+}
+
+/// The command for a session. It continues `session.claude_id` if that
+/// conversation exists, or else starts it with that id.
+pub fn command(config: &Config, project: &Project, session: &Session, args: &[String]) -> Vec<String> {
+    let mut command = config.claude.clone();
+    let others = other_folders(project, &session.cwd);
+    if !others.is_empty() {
+        // Takes every argument up to the next option, so it goes first.
+        command.push("--add-dir".into());
+        command.extend(others.iter().map(|p| p.to_string_lossy().into_owned()));
+    }
+    command.extend(["--settings".into(), settings(&config.bc).to_string()]);
+    command.extend(["--plugin-dir".into(), plugin_dir(&config.home).to_string_lossy().into_owned()]);
+    if let Some(id) = &session.claude_id {
+        let option = if has_conversation(&config.claude_dir, id) { "--resume" } else { "--session-id" };
+        command.extend([option.into(), id.clone()]);
+    }
+    if let Some(name) = &session.name {
+        command.extend(["--name".into(), name.clone()]);
+    }
+    command.extend(args.iter().cloned());
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bc_proto::{Folder, SessionKind, SessionStatus};
+
+    fn case(dir: &Path) -> (Config, Project, Session) {
+        let folder = |id, name: &str| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            Folder { id, alias: name.into(), path, repo: None, primary: id == 1 }
+        };
+        let config = Config {
+            home: dir.into(),
+            claude: vec!["claude".into()],
+            claude_dir: dir.join("claude"),
+            shell: "sh".into(),
+            bc: "/Applications/it's here/bc".into(),
+            env: Some(vec![]),
+            silent_start: std::time::Duration::MAX,
+            idle_timeout: std::time::Duration::MAX,
+        };
+        let mut folders = vec![folder(1, "api"), folder(2, "web"), folder(3, "docs")];
+        folders.push(Folder { path: dir.join("missing"), ..folders[0].clone() });
+        let project = Project { id: 1, name: "p".into(), folders, created_at: 0 };
+        let session = Session {
+            id: "a".into(),
+            project: 1,
+            folder: 1,
+            kind: SessionKind::Claude,
+            name: None,
+            title: None,
+            cwd: dir.join("api/src"),
+            status: SessionStatus::Running,
+            claude_id: Some("id-1".into()),
+            started_at: 0,
+            ended_at: None,
+            live: Default::default(),
+        };
+        (config, project, session)
+    }
+
+    #[test]
+    fn starts_or_continues_a_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, project, mut session) = case(dir.path());
+        let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let args = command(&config, &project, &session, &["--model".into(), "opus".into()]);
+        assert_eq!(
+            args[..5],
+            ["claude".into(), "--add-dir".into(), path("web"), path("docs"), "--settings".into()]
+        );
+        assert_eq!(args[6..8], ["--plugin-dir".into(), path("plugin")]);
+        assert_eq!(args[8..], ["--session-id", "id-1", "--model", "opus"]);
+
+        let conversations = dir.path().join("claude/projects/-tmp-api");
+        std::fs::create_dir_all(&conversations).unwrap();
+        std::fs::write(conversations.join("id-1.jsonl"), "").unwrap();
+        session.name = Some("arreglos".into());
+        let args = command(&config, &project, &session, &[]);
+        assert_eq!(args[8..], ["--resume", "id-1", "--name", "arreglos"]);
+    }
+
+    #[test]
+    fn the_plugin_has_the_skill() {
+        let dir = tempfile::tempdir().unwrap();
+        // An old one is replaced.
+        for _ in 0..2 {
+            write_plugin(dir.path()).unwrap();
+        }
+        let plugin = plugin_dir(dir.path());
+        let manifest = std::fs::read(plugin.join(".claude-plugin/plugin.json")).unwrap();
+        let manifest: Value = serde_json::from_slice(&manifest).unwrap();
+        let skill = plugin.join(manifest["skills"][0].as_str().unwrap()).join("SKILL.md");
+        assert!(std::fs::read_to_string(skill).unwrap().starts_with("---\nname: bc\n"));
+    }
+
+    #[test]
+    fn only_agents_that_read_start_without_asking() {
+        for role in bc_agents::Role::all() {
+            let allowed = ALLOWED.contains(&format!("bc delegate {}", role.name).as_str());
+            assert!(!(role.edits && allowed), "{}", role.name);
+        }
+    }
+
+    #[test]
+    fn hooks_survive_spaces_and_quotes_in_the_path() {
+        let settings = settings(Path::new("/Applications/it's here/bc"));
+        let command = settings.pointer("/hooks/Stop/0/hooks/0/command").unwrap();
+        assert_eq!(command, r"'/Applications/it'\''s here/bc' hook Stop");
+        assert_eq!(settings.pointer("/hooks/PreToolUse/0/matcher").unwrap(), "*");
+        assert_eq!(settings.pointer("/hooks/Stop/0/matcher"), None);
+    }
+
+    #[test]
+    fn notices_when_the_user_chooses_the_conversation() {
+        let check =
+            |args: &[&str]| chooses_conversation(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(check(&["--model", "opus", "--resume=x"]));
+        assert!(check(&["-c"]));
+        assert!(!check(&["--model", "opus", "continue"]));
+    }
+}
