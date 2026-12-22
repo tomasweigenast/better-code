@@ -1,0 +1,7 @@
+{
+  "name": "better-code",
+  "description": "How to work inside a better-code session: ask the user, leave notes and delegate",
+  "version": "0.1.0",
+  "author": { "name": "better-code" },
+  "skills": ["./bc"]
+}
