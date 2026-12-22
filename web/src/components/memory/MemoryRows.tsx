@@ -32,7 +32,7 @@ export function MemoryRows({ pm, selectedId, onOpen, error }: {
     const n = memories.length;
     return (
       <span className="mem-method" role="status">
-        {METHOD_LABEL[list.method]} · {n === 0 && list.method === "llm" ? "nothing relevant" : `${n} ${n === 1 ? "result" : "results"}`}
+        {METHOD_LABEL[list.method] ?? list.method} · {n === 0 && list.method === "llm" ? "nothing relevant" : `${n} ${n === 1 ? "result" : "results"}`}
         {list.note && <span className="mem-note"> · {list.note}</span>}
       </span>
     );

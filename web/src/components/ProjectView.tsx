@@ -9,6 +9,7 @@ import { PlanGraph } from "./PlanGraph";
 import { Activity } from "./Activity";
 import { SubagentGraph } from "./SubagentGraph";
 import { Button, cx } from "../ui";
+import { SectionBoundary } from "./SectionBoundary";
 import { MemorySection } from "./memory/MemorySection";
 import { Plus, Trash2 } from "lucide-react";
 
@@ -153,7 +154,7 @@ export function ProjectView({ project, projects, connected, feed, traces, select
 function Block({ title, count, tone, actions, plain, children }: {
   title?: string; count?: number; tone?: "wait"; actions?: ReactNode; plain?: boolean; children: ReactNode;
 }) {
-  if (plain) return <section className="pblock pblock-plain">{children}</section>;
+  if (plain) return <section className="pblock pblock-plain"><SectionBoundary>{children}</SectionBoundary></section>;
   return (
     <section className="pblock">
       <header className="block-head">
@@ -161,7 +162,7 @@ function Block({ title, count, tone, actions, plain, children }: {
         {count !== undefined && <span className={cx("block-count", tone)}>{count}</span>}
         {actions && <div className="block-actions">{actions}</div>}
       </header>
-      {children}
+      <SectionBoundary>{children}</SectionBoundary>
     </section>
   );
 }

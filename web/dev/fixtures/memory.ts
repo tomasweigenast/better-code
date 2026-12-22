@@ -61,6 +61,7 @@ function initial(scenario: MemScenario): MemState {
   const proposals = scenario === "memory-empty" || scenario === "memory-off" ? [] : PROP_SEED.map((p, i) => ({ ...p, project, created_at: ago(14 - i * 3), updated_at: ago(14 - i * 3) }));
   const activity: MemoryEvent[] = [
     { kind: "saved", project, root: MEMORY_ROOT, time: ago(70), id: 2, title: MEM_SEED[1].title, author: "claude/sonnet", stage: "stages", type: "convention" },
+    { kind: "recalled", project, root: MEMORY_ROOT, time: ago(60), count: 3, method: "recent" },
     { kind: "recalled", project, root: MEMORY_ROOT, time: ago(50), query: "rate limit", count: 1, method: "text", author: "claude/sonnet", stage: "sync" },
     { kind: "proposed", project, root: MEMORY_ROOT, time: ago(14), proposal: "p-3", title: PROP_SEED[2].title, author: "claude/opus", stage: "logs" },
     { kind: "approved", project, root: MEMORY_ROOT, time: ago(9), id: 5, title: MEM_SEED[4].title, author: "claude/opus" },
