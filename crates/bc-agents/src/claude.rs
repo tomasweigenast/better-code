@@ -1,0 +1,264 @@
+//! Claude Code without a terminal, `claude -p`.
+
+use bc_proto::What;
+use serde_json::{Value, json};
+
+use crate::process::{Framing, LINE_MAX, Message};
+use crate::run::{Attempt, Run, RunError};
+use crate::tail::Tail;
+use crate::transcript::{cut, json, text, tool};
+
+pub(crate) const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
+pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The brief goes to stdin.
+fn args(attempt: &Attempt) -> Vec<String> {
+    let request = attempt.request;
+    let role = &request.role;
+    let mut args = vec!["-p".to_owned()];
+    let mut add = |option: &str, value: &str| {
+        if !value.is_empty() {
+            args.extend([option.to_owned(), value.to_owned()]);
+        }
+    };
+    for dir in &request.add_dirs {
+        add("--add-dir", &dir.to_string_lossy());
+    }
+    // Shows what it does while it works. With -p it needs --verbose.
+    add("--output-format", "stream-json");
+    add("--append-system-prompt", &attempt.system);
+    // It must not start agents of its own. Nobody would answer its questions:
+    // it asks with `bc ask`.
+    add("--disallowedTools", "Agent,AskUserQuestion");
+    add("--model", &attempt.model);
+    add("--effort", &attempt.effort);
+    add("--allowedTools", &role.allowed.join(","));
+    add("--permission-mode", if role.edits { "acceptEdits" } else { "" });
+    let mut settings = request.claude_settings.clone();
+    // Nothing about tools in the user's history.
+    settings.insert("attribution".into(), json!({"commit": "", "pr": "", "sessionUrl": false}));
+    add("--settings", &Value::Object(settings).to_string());
+    args.extend(["--verbose".into(), "--no-session-persistence".into()]);
+    args
+}
+
+pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError> {
+    let (program, first) = command.split_first().ok_or_else(|| run.failed("no command", ""))?;
+    let args = [first, &args(run.attempt)].concat();
+    let mut process = run.spawn(program, &args, run.attempt.env(None), Framing::Lines)?;
+    process.write(run.attempt.input.clone().into_bytes());
+    process.close_stdin();
+    let mut stream = Stream::default();
+    let mut stderr = Tail::new(8 << 10);
+    while let Some(message) = run.next(&mut process)? {
+        match message {
+            Message::Stdout(line) => stream.line(&line).into_iter().for_each(|what| run.emit(what)),
+            Message::Stderr(bytes) => {
+                stderr.push(&bytes);
+                run.output(&bytes);
+            }
+            Message::Skipped => run.skipped(),
+            Message::Decision { .. } => {}
+        }
+    }
+    let status = process.end().map_err(|e| run.failed(&e.to_string(), ""))?;
+    let stderr = stderr.text();
+    let (answer, error) = stream.finish();
+    if !status.success() {
+        let detail = if stderr.is_empty() { &answer } else { &stderr };
+        let detail = if detail.is_empty() { "it did not say why" } else { detail };
+        return Err(run.failed(&format!("{status}: {detail}"), &answer));
+    }
+    if error {
+        return Err(run.failed(&format!("the run ended with an error: {answer}"), ""));
+    }
+    if answer.is_empty() {
+        return Err(run.failed(format!("it ended without an answer. {stderr}").trim_end(), ""));
+    }
+    Ok(answer)
+}
+
+/// Reads `--output-format stream-json`.
+struct Stream {
+    result: Option<(String, bool)>,
+    /// What is not JSON. Without a result, it is the answer.
+    plain: Tail,
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self { result: None, plain: Tail::new(LINE_MAX) }
+    }
+}
+
+impl Stream {
+    fn line(&mut self, line: &[u8]) -> Vec<What> {
+        let Some(event) = json(line).filter(|event| !text(event, "/type").is_empty()) else {
+            self.plain.push(line);
+            self.plain.push(b"\n");
+            return vec![What::Output { text: format!("{}\n", String::from_utf8_lossy(line)) }];
+        };
+        let blocks = event.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
+        match text(&event, "/type") {
+            "assistant" => blocks
+                .filter_map(|block| match text(block, "/type") {
+                    "text" => match text(block, "/text").trim() {
+                        "" => None,
+                        text => Some(What::Text { text: text.into() }),
+                    },
+                    "tool_use" => Some(tool(text(block, "/id"), text(block, "/name"), &block["input"])),
+                    _ => None,
+                })
+                .collect(),
+            "user" => blocks
+                .filter(|block| text(block, "/type") == "tool_result")
+                .map(|block| What::ToolResult {
+                    id: text(block, "/tool_use_id").into(),
+                    output: cut(&flatten(&block["content"])),
+                    error: block["is_error"] == true,
+                })
+                .collect(),
+            "result" => {
+                // Without a text there is at least the kind of error.
+                let error = event["is_error"] == true;
+                let pointer =
+                    if error && text(&event, "/result").is_empty() { "/subtype" } else { "/result" };
+                self.result = Some((text(&event, pointer).trim().into(), error));
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The answer, and whether it is an error.
+    fn finish(self) -> (String, bool) {
+        self.result.unwrap_or_else(|| (self.plain.text(), false))
+    }
+}
+
+/// The content of a tool result: a string or a list of blocks.
+fn flatten(content: &Value) -> String {
+    match content {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => {
+            let parts =
+                blocks.iter().filter_map(|block| match (text(block, "/text"), text(block, "/type")) {
+                    ("", "") => None,
+                    ("", kind) => Some(format!("[{kind}]")),
+                    (text, _) => Some(text.to_owned()),
+                });
+            parts.collect::<Vec<_>>().join("\n")
+        }
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Prompts, Registry, Request, Role};
+
+    fn read(lines: &[&str]) -> (Vec<What>, String, bool) {
+        let mut stream = Stream::default();
+        let entries = lines.iter().flat_map(|line| stream.line(line.as_bytes())).collect();
+        let (answer, error) = stream.finish();
+        (entries, answer, error)
+    }
+
+    fn args_of(request: &Request) -> Vec<String> {
+        let registry = Registry::default();
+        let backend = &registry.resolve("claude").unwrap()[0];
+        args(&Attempt::new(&Prompts::default(), request, backend, &request.brief, false).unwrap())
+    }
+
+    fn value<'a>(args: &'a [String], option: &str) -> Option<&'a str> {
+        args.iter().position(|arg| arg == option).map(|i| args[i + 1].as_str())
+    }
+
+    #[test]
+    fn arguments() {
+        let mut request = Request::new(Role::find("tests").unwrap(), "B", "/");
+        request.effort = Some("high".into());
+        let args = args_of(&request);
+        assert_eq!(args[..3], ["-p", "--output-format", "stream-json"]);
+        assert_eq!(value(&args, "--disallowedTools"), Some("Agent,AskUserQuestion"));
+        assert_eq!(value(&args, "--model"), Some("sonnet"));
+        assert_eq!(value(&args, "--effort"), Some("high"));
+        assert_eq!(value(&args, "--permission-mode"), Some("acceptEdits"));
+        assert!(value(&args, "--allowedTools").unwrap().starts_with("Edit,Write,Bash,Read,"));
+        assert!(value(&args, "--append-system-prompt").unwrap().starts_with("Sos un ingeniero de tests."));
+        assert!(args.contains(&"--verbose".into()) && args.contains(&"--no-session-persistence".into()));
+        assert!(!args.contains(&"B".into()), "the brief goes to stdin");
+
+        request.role = Role::find("review").unwrap();
+        assert_eq!(value(&args_of(&request), "--permission-mode"), None);
+    }
+
+    #[test]
+    fn directories_and_settings() {
+        let mut request = Request::new(Role::default(), "B", "/");
+        request.add_dirs = vec!["/web".into(), "/my docs".into()];
+        request.claude_settings.insert("hooks".into(), json!({"Stop": []}));
+        request.claude_settings.insert("attribution".into(), "x".into());
+        let args = args_of(&request);
+        assert_eq!(args[1..5], ["--add-dir", "/web", "--add-dir", "/my docs"]);
+        let settings: Value = serde_json::from_str(value(&args, "--settings").unwrap()).unwrap();
+        assert_eq!(
+            settings,
+            json!({"hooks": {"Stop": []}, "attribution": {"commit": "", "pr": "", "sessionUrl": false}})
+        );
+        assert_eq!(value(&args, "--append-system-prompt"), None, "a role without a prompt");
+    }
+
+    #[test]
+    fn stream() {
+        let (entries, answer, error) = read(&[
+            r#"{"type":"system","subtype":"init"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":" looking\n"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls   -la"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a"},{"type":"image"},{"type":"text","text":"b"}],"is_error":true}]}}"#,
+            r#"{"type":"user","message":{"content":"a string"}}"#,
+            r#"{"type":"result","subtype":"success","result":"done","is_error":false}"#,
+        ]);
+        assert_eq!((answer.as_str(), error), ("done", false));
+        assert_eq!(
+            entries,
+            [
+                What::Text { text: "looking".into() },
+                What::Tool {
+                    id: "t1".into(),
+                    name: "Bash".into(),
+                    summary: "ls -la".into(),
+                    input: "ls   -la".into()
+                },
+                What::ToolResult { id: "t1".into(), output: "a\n[image]\nb".into(), error: true },
+            ]
+        );
+    }
+
+    #[test]
+    fn output_that_is_not_json() {
+        let (entries, answer, _) = read(&["plain", r#"{"no":"type"}"#, "text"]);
+        assert_eq!(answer, "plain\n{\"no\":\"type\"}\ntext");
+        assert_eq!(entries[0], What::Output { text: "plain\n".into() });
+        let (_, answer, _) = read(&["warning", r#"{"type":"result","result":"x"}"#]);
+        assert_eq!(answer, "x");
+    }
+
+    #[test]
+    fn errors() {
+        assert_eq!(
+            read(&[r#"{"type":"result","result":"no credit","is_error":true}"#]).1,
+            "no credit".to_owned()
+        );
+        let (_, answer, error) = read(&[r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#]);
+        assert_eq!((answer.as_str(), error), ("error_max_turns", true));
+    }
+
+    #[test]
+    fn invalid_utf8() {
+        let mut stream = Stream::default();
+        stream.line(b"{\"type\":\"result\",\"result\":\"a\xff\"}");
+        assert_eq!(stream.finish().0, "a\u{fffd}");
+    }
+}

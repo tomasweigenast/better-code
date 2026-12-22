@@ -1,0 +1,248 @@
+//! Every prompt that better-code sends to an agent. The defaults are the files
+//! in `prompts/`; the user can replace each of them.
+//!
+//! They are Jinja templates: `{{ name }}`, `{% if name %}…{% endif %}`. All
+//! variables are strings, empty if there is nothing to say.
+
+use std::collections::{BTreeMap, HashMap};
+
+use anyhow::{Context, Result, bail, ensure};
+use minijinja::{Environment, UndefinedBehavior, Value};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prompt {
+    pub key: &'static str,
+    /// When it is used, for the user.
+    pub description: &'static str,
+    pub default: &'static str,
+    pub variables: &'static [&'static str],
+}
+
+macro_rules! prompts {
+    ($($key:literal ($($variable:literal),*) $description:literal,)*) => {
+        &[$(Prompt {
+            key: $key,
+            description: $description,
+            default: include_str!(concat!("../prompts/", $key, ".md")),
+            variables: &[$($variable),*],
+        }),*]
+    };
+}
+
+/// To add one, write its file and list it here.
+const PROMPTS: &[Prompt] = prompts! {
+    "agent.acp_permissions" ("commands", "strict")
+        "Added to the brief of the tests agent with an ACP backend: what it may do without asking.",
+    "agent.files" ("question", "files")
+        "Brief of the read agent: the question and the selected files.",
+    "agent.handoff" ("brief", "from", "reason", "changes", "tools", "messages")
+        "Brief of an agent that takes over the work of another one that hung, hit a usage limit or was switched by the user.",
+    "hooks.deny_agent" ()
+        "Reason shown to Claude when a native subagent is blocked (forced delegation).",
+    "hooks.deny_ask" ()
+        "Reason shown to Claude when AskUserQuestion is blocked in a session (questions go through bc ask).",
+    "hooks.read_guard" ("file", "min_lines")
+        "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
+    "hooks.write_guard" ("file")
+        "Reason shown to Claude when it tries to write into better-code's data or a plan.yml file.",
+    "role.analyze" ()
+        "System prompt of the analyze agent (project-wide question on a read-only snapshot).",
+    "role.commit" ()
+        "System prompt of the agent that commits approved changes.",
+    "role.explore" ()
+        "System prompt of the explore agent.",
+    "role.implement" ()
+        "System prompt of the implement agent (headless plan stages, bc delegate implement).",
+    "role.memory" ()
+        "System prompt of the memory agent: it extracts memories from a finished run and recalls them when asked.",
+    "role.memory-scan" ()
+        "System prompt of the agent that analyzes a codebase to propose memories.",
+    "role.merge" ()
+        "System prompt of the agent that resolves merge conflicts between plan stages.",
+    "role.read" ()
+        "System prompt of the read agent (question about selected files).",
+    "role.review" ()
+        "System prompt of the review agent (bc delegate review, workflow and plan checks).",
+    "role.step" ()
+        "System prompt of a custom workflow step that may not edit files (its instructions come in the brief).",
+    "role.step-edit" ()
+        "System prompt of a custom workflow step that may edit files.",
+    "role.tests" ()
+        "System prompt of the tests agent.",
+};
+
+/// The prompts with the user's changes.
+#[derive(Clone, Debug, Default)]
+pub struct Prompts {
+    overrides: HashMap<String, String>,
+}
+
+impl Prompts {
+    /// Agents must keep working when an override is wrong: its default is used
+    /// instead. Check them with [`Prompts::validate`] to tell the user.
+    pub fn new(overrides: HashMap<String, String>) -> Self {
+        let valid = |(key, text): &(String, String)| Self::validate(key, text).is_ok();
+        Self { overrides: overrides.into_iter().filter(valid).collect() }
+    }
+
+    /// Every prompt, by key.
+    pub fn list() -> &'static [Prompt] {
+        PROMPTS
+    }
+
+    pub fn get(key: &str) -> Option<&'static Prompt> {
+        PROMPTS.iter().find(|p| p.key == key)
+    }
+
+    /// Checks a text that would replace the default of `key`.
+    pub fn validate(key: &str, text: &str) -> Result<()> {
+        let prompt = Self::get(key).with_context(|| format!("unknown prompt \"{key}\""))?;
+        ensure!(!text.trim().is_empty(), "{key}: the prompt is empty");
+        let environment = environment();
+        let template = environment.template_from_named_str(key, text)?;
+        let mut unknown: Vec<String> = template.undeclared_variables(false).into_iter().collect();
+        unknown.retain(|name| !prompt.variables.contains(&name.as_str()));
+        unknown.sort();
+        if !unknown.is_empty() {
+            let valid = match prompt.variables {
+                [] => "it has none".into(),
+                names => format!("available: {}", names.join(", ")),
+            };
+            bail!("{key}: unknown variable {} ({valid})", unknown.join(", "));
+        }
+        // Unknown filters and the like only show up when rendering.
+        let sample: BTreeMap<_, _> = prompt.variables.iter().map(|name| (*name, Value::from("x"))).collect();
+        template.render(sample)?;
+        Ok(())
+    }
+
+    /// The text of `key` in use, not rendered.
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.overrides.get(key).map(String::as_str).or_else(|| Self::get(key).map(|p| p.default))
+    }
+
+    /// Variables that are not given are empty.
+    pub fn render(&self, key: &str, variables: &[(&str, &str)]) -> Result<String> {
+        let prompt = Self::get(key).with_context(|| format!("unknown prompt \"{key}\""))?;
+        let mut values: BTreeMap<_, _> =
+            prompt.variables.iter().map(|name| (*name, Value::from(""))).collect();
+        for (name, value) in variables {
+            let known = values.get_mut(name).with_context(|| format!("{key} has no variable \"{name}\""))?;
+            *known = Value::from(*value);
+        }
+        let values = Value::from(values);
+        let render = |text| environment().render_str(text, values.clone()).map(|text| text.trim().to_owned());
+        if let Some(Ok(text)) = self.overrides.get(key).map(|text| render(text)) {
+            return Ok(text);
+        }
+        render(prompt.default).with_context(|| format!("rendering {key}"))
+    }
+}
+
+fn environment() -> Environment<'static> {
+    let mut environment = Environment::new();
+    environment.set_undefined_behavior(UndefinedBehavior::Strict);
+    // Tags on lines of their own leave no empty lines.
+    if let Ok(syntax) = environment.syntax().to_builder().trim_blocks(true).lstrip_blocks(true).build() {
+        environment.set_syntax(syntax);
+    }
+    environment
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overriding(key: &str, text: &str) -> Prompts {
+        Prompts::new(HashMap::from([(key.into(), text.into())]))
+    }
+
+    #[test]
+    fn defaults_are_valid_and_use_all_their_variables() {
+        for prompt in Prompts::list() {
+            Prompts::validate(prompt.key, prompt.default).unwrap();
+            for name in prompt.variables {
+                assert!(prompt.default.contains(name), "{} does not use {name}", prompt.key);
+            }
+        }
+        assert!(Prompts::list().is_sorted_by_key(|p| p.key));
+    }
+
+    #[test]
+    fn every_file_is_listed() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("prompts");
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter_map(|f| f.strip_suffix(".md").map(str::to_owned))
+            .collect();
+        files.sort();
+        assert_eq!(files, Prompts::list().iter().map(|p| p.key).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn leaves_out_what_is_empty() {
+        let text =
+            Prompts::default().render("agent.handoff", &[("brief", "do X"), ("from", "codex")]).unwrap();
+        assert!(text.starts_with("Otro agente (codex) estaba haciendo esta tarea y se detuvo. Continuá"));
+        assert!(text.ends_with("antes de editar.\n\n---\n\nTarea original:\ndo X"), "{text}");
+        let text = Prompts::default()
+            .render(
+                "agent.handoff",
+                &[("reason", "usage limit"), ("tools", "- Bash: ls"), ("messages", "hi")],
+            )
+            .unwrap();
+        assert!(text.contains("se detuvo (usage limit). "), "{text}");
+        assert!(
+            text.contains("anterior:\n- Bash: ls\n\nÚltimos mensajes del agente anterior:\nhi\n\n---"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn values_are_not_templates_nor_html() {
+        let brief = "{{ from }} <b> & \"{% if %}\"";
+        let text = Prompts::default().render("agent.handoff", &[("brief", brief)]).unwrap();
+        assert!(text.ends_with(brief), "{text}");
+    }
+
+    #[test]
+    fn overrides_replace_the_default() {
+        let prompts = overriding("hooks.write_guard", "  Not {{ file }}!\n");
+        assert_eq!(prompts.render("hooks.write_guard", &[("file", "a")]).unwrap(), "Not a!");
+        assert_eq!(prompts.text("hooks.write_guard"), Some("  Not {{ file }}!\n"));
+        assert_eq!(prompts.text("role.read"), Prompts::get("role.read").map(|p| p.default));
+    }
+
+    #[test]
+    fn wrong_overrides_say_why_and_leave_the_default() {
+        for (text, message) in [
+            ("{{ nope }} {{ file }}", "hooks.read_guard: unknown variable nope (available: file, min_lines)"),
+            ("{{ file", "syntax error"),
+            ("{{ file | nope }}", "unknown filter"),
+            (" \n", "hooks.read_guard: the prompt is empty"),
+        ] {
+            let error = Prompts::validate("hooks.read_guard", text).unwrap_err().to_string();
+            assert!(error.contains(message), "{error}");
+            let rendered =
+                overriding("hooks.read_guard", text).render("hooks.read_guard", &[("file", "a.go")]);
+            assert!(rendered.unwrap().starts_with("Archivo grande (a.go,"));
+        }
+        let error = Prompts::validate("role.read", "{{ x }}").unwrap_err().to_string();
+        assert_eq!(error, "role.read: unknown variable x (it has none)");
+        assert!(Prompts::validate("nope", "x").is_err());
+    }
+
+    #[test]
+    fn rejects_what_the_prompt_does_not_have() {
+        assert!(Prompts::default().render("nope", &[]).is_err());
+        let error = Prompts::default().render("role.read", &[("file", "a")]).unwrap_err().to_string();
+        assert_eq!(error, "role.read has no variable \"file\"");
+    }
+
+    #[test]
+    fn who_commits_does_not_talk_about_us() {
+        let text = Prompts::default().render("role.commit", &[]).unwrap();
+        assert!(text.contains("nunca menciones better-code, bc, planes, etapas, agentes ni IA"));
+    }
+}

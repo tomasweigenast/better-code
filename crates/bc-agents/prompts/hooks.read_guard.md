@@ -1,0 +1,1 @@
+Archivo grande ({{ file }}, más de {{ min_lines }} líneas). No lo leas entero: usá Read con offset/limit, `rg -n -C 3 <patrón> <archivo>` o `sed -n 'A,Bp'`. Si necesitás entenderlo completo, delegá: bc delegate read --path <archivo> --brief "<pregunta>" (ver skill bc-read).
