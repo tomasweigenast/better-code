@@ -52,6 +52,8 @@ type Delegation struct {
 	Name    string    // step name shown to the user (defaults to Role)
 	Group   int       // workflow steps: group index and fix round
 	Round   int
+	// Track lists the run in the dashboard even without a parent session.
+	Track bool
 }
 
 // StepDelegation maps a step to the agent role that runs it: presets use

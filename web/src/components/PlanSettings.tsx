@@ -3,6 +3,7 @@ import { api } from "../api";
 import { AgentPicker, useBackends, type AgentValue } from "./AgentPicker";
 import { CompactPicker } from "./CompactPicker";
 import { ACPPolicyPicker, PipelineEditor, type Groups } from "./PipelineEditor";
+import { Button, Checkbox, Field, IconButton, Input, Select, X } from "../ui";
 import type { CheckAgentEdit, CheckRole, Compact, PlanView, StageEdit, StageView } from "../types";
 
 // widest returns how many stages share a dependency level at most: a rough
@@ -34,6 +35,7 @@ type Form = {
 
 const CHECK_ROLES = ["review", "tests"] as const;
 const AGENT_FIELDS = ["backend", "model", "effort", "acp_policy"] as const;
+const PERMISSIONS = ["auto", "acceptEdits", "dontAsk", "bypassPermissions", "manual"];
 
 const FINISH = ["commit", "merge", "tests", "push", "pr", "clean"] as const;
 const FINISH_HELP: Record<string, string> = {
@@ -61,7 +63,8 @@ function toggleFinish(cur: string[], step: string): string[] {
 
 // PlanSettings edits the plan-wide options: how many stages run at once and
 // the defaults every stage that has not started (and sets nothing itself)
-// uses. Shown before starting a plan, and while it runs.
+// uses. Shown before starting a plan, and while it runs. One column; fields
+// with short values pair up when the panel is wide enough.
 export function PlanSettings({ plan, onClose, onStart, act }: {
   plan: PlanView; onClose: () => void; onStart?: () => void;
   act: (fn: () => Promise<unknown>) => Promise<void>;
@@ -125,144 +128,153 @@ export function PlanSettings({ plan, onClose, onStart, act }: {
   };
 
   return (
-    <section className="stage-panel plan-settings" aria-label={`Settings of ${plan.title || plan.id}`}>
-      <header className="stage-panel-head">
-        <div>
+    <section className="pane-panel plan-settings" aria-label={`Settings of ${plan.title || plan.id}`}>
+      <header className="pane-head">
+        <div className="pane-title">
           <h4>Plan settings</h4>
           <p className="muted">{plan.started ? "Changes apply to stages that have not started." : "Set it up, then start the plan."}</p>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+        <IconButton label="Close plan settings" icon={<X size={16} aria-hidden />} onClick={onClose} />
       </header>
 
-      <fieldset className="steps-form" disabled={!editable}>
-        <div className="stage-opts">
-          <label>Stages at once
-            <input type="number" min={1} max={20} value={ed.max_parallel}
-              onChange={(e) => set("max_parallel", Math.max(1, Number(e.target.value) || 1))} />
-          </label>
-        </div>
-        <p className="muted small">
-          Up to {width} stage{width === 1 ? "" : "s"} of this plan can run side by side.
-          {ed.max_parallel > 4 && " Each one is a full Claude session: more at once spends tokens and rate limit faster."}
-        </p>
-
-        <label className="toggle">
-          <input type="checkbox" checked={ed.on_done === "ask"} onChange={() => set("on_done", ed.on_done === "ask" ? "auto" : "ask")} />
-          Wait for my OK after every stage
-        </label>
-
-        <h5 className="settings-sub">Stage defaults</h5>
-        <div className="stage-opts">
-          <label>Runs as
-            <select value={ed.executor} onChange={(e) => set("executor", e.target.value)}>
-              <option value="session">Interactive Claude session</option>
-              <option value="headless">Headless backend</option>
-            </select>
-          </label>
-          <AgentPicker backends={backends} defaultLabel="default" backendDefault="claude"
-            showBackend={ed.executor === "headless"}
-            value={{ backend: ed.executor === "session" ? "" : ed.backend, model: ed.model, effort: ed.effort }}
-            onChange={(p) => setEd({ ...ed, ...p })} />
-          {ed.executor === "session" && (
-            <label>Permissions
-              <select value={ed.permission_mode} onChange={(e) => set("permission_mode", e.target.value)}>
-                <option value="">default (auto)</option>
-                {["auto", "acceptEdits", "dontAsk", "bypassPermissions", "manual"].map((x) => <option key={x}>{x}</option>)}
-              </select>
-            </label>
-          )}
-          <label title="Who writes the tests when a stage runs the tests check">Tests written by
-            <select value={ed.tests_by} onChange={(e) => set("tests_by", e.target.value)}>
-              <option value="">default (check)</option>
-              <option value="check">check (the implementer writes none)</option>
-              <option value="implementer">implementer (the check audits)</option>
-            </select>
-          </label>
-        </div>
-
-        <h5 className="settings-sub">Check agents</h5>
-        {CHECK_ROLES.map((role) => {
-          const label = role === "review" ? "Review" : "Tests";
-          const count = plan.pending_checks?.[role] ?? { inherited: 0, explicit: 0 };
-          const value = agentValue(role);
-          const edit = checkEdits[role];
-          return (
-            <section key={role} aria-label={label}>
-              <strong>{label}</strong>
-              <p className="muted small">{count.inherited} pending steps inherit this agent · {count.explicit} have their own settings</p>
-              <div className="stage-opts">
-                <AgentPicker backends={backends} value={value} onChange={(patch) => updateCheck(role, patch)} />
-                {role === "tests" && (
-                  <ACPPolicyPicker value={edit?.acp_policy ?? plan.check_agents?.tests?.acp_policy}
-                    inherited="Backend default" onChange={(acp_policy) => updateCheck(role, { acp_policy })} />
-                )}
-              </div>
-              {count.explicit > 0 && (
-                <label className="toggle">
-                  <input type="checkbox" checked={!!edit?.all}
-                    onChange={(e) => updateCheck(role, { all: e.target.checked })} />
-                  Apply to all pending {label} steps
-                </label>
-              )}
-              {edit?.all && (
-                <div className="stage-opts" aria-label={`${label} fields to apply`}>
-                  {AGENT_FIELDS.filter((field) => role === "tests" || field !== "acp_policy").map((field) => (
-                    <label key={field} className="toggle">
-                      <input type="checkbox" checked={edit[field] !== undefined}
-                        onChange={(e) => updateCheck(role, { [field]: e.target.checked ? (field === "acp_policy" ? plan.check_agents?.tests?.acp_policy ?? "" : value[field]) : undefined })} />
-                      Apply {field}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </section>
-          );
-        })}
-
-        <h5 className="settings-sub">Steps after each stage</h5>
-        {!stepsSet && !stepsTouched && (
-          <p className="muted small">Not set: stages use their own steps, or the project's.</p>
-        )}
-        <PipelineEditor groups={ed.steps} onChange={(g) => { setStepsTouched(true); set("steps", g); }} backends={backends}
-          empty="No steps: stages move on after the agent confirms completion." />
-        <label className="rounds">Fix rounds
-          <input type="number" min={0} max={10} value={ed.max_rounds} onChange={(e) => set("max_rounds", Number(e.target.value))} />
-          <span className="muted small">How many times a RISK or a failing check goes back to the stage agent before you decide.</span>
-        </label>
-        <CompactPicker value={ed.compact} onChange={(c) => set("compact", c)} inherit="Project setting" />
-
-        <h5 className="settings-sub">When every stage is done</h5>
-        <p className="muted small">bc hands these to the session that started the plan, which reports each one back.</p>
-        <div className="finish-opts">
-          {FINISH.map((f) => (
-            <label key={f} className="toggle" title={FINISH_HELP[f]}>
-              <input type="checkbox" checked={ed.finish.includes(f)} onChange={() => set("finish", toggleFinish(ed.finish, f))} />
-              {f} <span className="muted small">{FINISH_HELP[f]}</span>
-            </label>
-          ))}
-        </div>
-        {!ed.finish.includes("commit") && <p className="muted small">Without commit the work stays in the worktrees, and no stage can depend on another.</p>}
-        {ed.finish.includes("pr") && (
-          <div className="stage-opts">
-            <label>PR branch
-              <input value={ed.merge_branch} placeholder={`plan/${plan.id}`} onChange={(e) => set("merge_branch", e.target.value)} />
-            </label>
-            <label>PR base
-              <input value={ed.pr_base} placeholder="the branch checked out then" onChange={(e) => set("pr_base", e.target.value)} />
-            </label>
+      <div className="pane-body">
+        <div className="pane-grid">
+          <Field label="Stages at once">
+            {({ id }) => (
+              <Input id={id} type="number" min={1} max={20} value={ed.max_parallel} disabled={!editable}
+                onChange={(e) => set("max_parallel", Math.max(1, Number(e.target.value) || 1))} />
+            )}
+          </Field>
+          <div className="pane-wide">
+            <p className="muted small">
+              Up to {width} stage{width === 1 ? "" : "s"} of this plan can run side by side.
+              {ed.max_parallel > 4 && " Each one is a full Claude session: more at once spends tokens and rate limit faster."}
+            </p>
           </div>
-        )}
-      </fieldset>
+        </div>
+        <Checkbox checked={ed.on_done === "ask"} disabled={!editable} onCheckedChange={(c) => set("on_done", c ? "ask" : "auto")}
+          label="Wait for my OK after every stage" />
+
+        <section className="pane-group" aria-label="Stage defaults">
+          <h5>Stage defaults</h5>
+          <div className="pane-grid">
+            <Field label="Runs as">
+              {({ id }) => (
+                <Select id={id} block disabled={!editable} value={ed.executor} onChange={(v) => set("executor", v)} options={[
+                  { value: "session", label: "Interactive Claude session" },
+                  { value: "headless", label: "Headless backend" },
+                ]} />
+              )}
+            </Field>
+            <AgentPicker backends={backends} defaultLabel="default" backendDefault="claude" disabled={!editable}
+              showBackend={ed.executor === "headless"}
+              value={{ backend: ed.executor === "session" ? "" : ed.backend, model: ed.model, effort: ed.effort }}
+              onChange={(p) => setEd({ ...ed, ...p })} />
+            {ed.executor === "session" && (
+              <Field label="Permissions">
+                {({ id }) => (
+                  <Select id={id} block disabled={!editable} value={ed.permission_mode} onChange={(v) => set("permission_mode", v)}
+                    options={[{ value: "", label: "default (auto)" }, ...PERMISSIONS.map((x) => ({ value: x, label: x }))]} />
+                )}
+              </Field>
+            )}
+            <Field label="Tests written by" hint="Who writes the tests when a stage runs the tests check.">
+              {({ id }) => (
+                <Select id={id} block disabled={!editable} value={ed.tests_by} onChange={(v) => set("tests_by", v)} options={[
+                    { value: "", label: "default (check)" },
+                    { value: "check", label: "check (the implementer writes none)" },
+                    { value: "implementer", label: "implementer (the check audits)" },
+                  ]} />
+              )}
+            </Field>
+          </div>
+        </section>
+
+        <section className="pane-group" aria-label="Check agents">
+          <h5>Check agents</h5>
+          {CHECK_ROLES.map((role) => {
+            const label = role === "review" ? "Review" : "Tests";
+            const count = plan.pending_checks?.[role] ?? { inherited: 0, explicit: 0 };
+            const value = agentValue(role);
+            const edit = checkEdits[role];
+            return (
+              <section key={role} aria-label={label} className="pane-subgroup">
+                <strong>{label}</strong>
+                <p className="muted small">{count.inherited} pending steps inherit this agent · {count.explicit} have their own settings</p>
+                <div className="pane-grid">
+                  <AgentPicker backends={backends} value={value} disabled={!editable} onChange={(patch) => updateCheck(role, patch)} />
+                  {role === "tests" && (
+                    <ACPPolicyPicker value={edit?.acp_policy ?? plan.check_agents?.tests?.acp_policy}
+                      inherited="Backend default" onChange={(acp_policy) => updateCheck(role, { acp_policy })} />
+                  )}
+                </div>
+                {count.explicit > 0 && (
+                  <Checkbox checked={!!edit?.all} disabled={!editable} onCheckedChange={(c) => updateCheck(role, { all: c })}
+                    label={`Apply to all pending ${label} steps`} />
+                )}
+                {edit?.all && (
+                  <div className="pane-grid" aria-label={`${label} fields to apply`}>
+                    {AGENT_FIELDS.filter((field) => role === "tests" || field !== "acp_policy").map((field) => (
+                      <Checkbox key={field} checked={edit[field] !== undefined} label={`Apply ${field}`}
+                        onCheckedChange={(c) => updateCheck(role, { [field]: c ? (field === "acp_policy" ? plan.check_agents?.tests?.acp_policy ?? "" : value[field]) : undefined })} />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </section>
+
+        <section className="pane-group" aria-label="Steps after each stage">
+          <h5>Steps after each stage</h5>
+          {!stepsSet && !stepsTouched && (
+            <p className="muted small">Not set: stages use their own steps, or the project's.</p>
+          )}
+          <PipelineEditor groups={ed.steps} onChange={(g) => { setStepsTouched(true); set("steps", g); }} backends={backends}
+            empty="No steps: stages move on after the agent confirms completion." />
+          <div className="pane-grid">
+            <Field label="Fix rounds" hint="How many times a RISK or a failing check goes back to the stage agent before you decide.">
+              {({ id, describedBy }) => (
+                <Input id={id} type="number" min={0} max={10} value={ed.max_rounds} disabled={!editable} aria-describedby={describedBy}
+                  onChange={(e) => set("max_rounds", Number(e.target.value))} />
+              )}
+            </Field>
+          </div>
+          <CompactPicker value={ed.compact} onChange={(c) => set("compact", c)} inherit="Project setting" />
+        </section>
+
+        <section className="pane-group" aria-label="When every stage is done">
+          <h5>When every stage is done</h5>
+          <p className="muted small">bc hands these to the session that started the plan, which reports each one back.</p>
+          <div className="pane-checks">
+            {FINISH.map((f) => (
+              <Checkbox key={f} checked={ed.finish.includes(f)} disabled={!editable} onCheckedChange={() => set("finish", toggleFinish(ed.finish, f))}
+                label={f} description={FINISH_HELP[f]} />
+            ))}
+          </div>
+          {!ed.finish.includes("commit") && <p className="muted small">Without commit the work stays in the worktrees, and no stage can depend on another.</p>}
+          {ed.finish.includes("pr") && (
+            <div className="pane-grid">
+              <Field label="PR branch">
+                {({ id }) => <Input id={id} mono value={ed.merge_branch} placeholder={`plan/${plan.id}`} onChange={(e) => set("merge_branch", e.target.value)} />}
+              </Field>
+              <Field label="PR base">
+                {({ id }) => <Input id={id} mono value={ed.pr_base} placeholder="the branch checked out then" onChange={(e) => set("pr_base", e.target.value)} />}
+              </Field>
+            </div>
+          )}
+        </section>
+      </div>
 
       {editable ? (
-        <div className="set-actions">
-          <button className="btn primary" disabled={!dirty} onClick={save}>Save settings</button>
-          {dirty && <button className="btn" onClick={() => { setEd(initial()); setStepsTouched(false); setCheckEdits({}); }}>Undo</button>}
-          {onStart && <button className="btn primary" disabled={dirty} onClick={onStart}
-            title={dirty ? "Save or undo your changes first" : "Start the plan"}>Start plan</button>}
-        </div>
+        <footer className="pane-foot">
+          <Button variant="primary" disabled={!dirty} onClick={save}>Save settings</Button>
+          {dirty && <Button onClick={() => { setEd(initial()); setStepsTouched(false); setCheckEdits({}); }}>Undo</Button>}
+          {onStart && <Button variant="primary" disabled={dirty} onClick={onStart}
+            title={dirty ? "Save or undo your changes first" : "Start the plan"}>Start plan</Button>}
+        </footer>
       ) : (
-        <p className="muted small">The plan finished, its settings can no longer change.</p>
+        <p className="pane-foot muted small">The plan finished, its settings can no longer change.</p>
       )}
     </section>
   );

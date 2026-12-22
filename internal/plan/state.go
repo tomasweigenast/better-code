@@ -83,6 +83,8 @@ type State struct {
 	Final []FinishStep `json:"finish,omitempty"`
 	// Handoff is the session that received the finish steps.
 	Handoff string `json:"handoff,omitempty"`
+	// HandoffAuto: bc opened that session, and closes it once they are done.
+	HandoffAuto bool `json:"handoff_auto,omitempty"`
 
 	path string // state.json; "" disables Save
 }

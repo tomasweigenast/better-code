@@ -1,0 +1,73 @@
+/* Sidebar: brand, project list, footer, and the icon rail used while the agent drawer is open.
+   Overrides the older sidebar rules in shell.css (same selectors, later in the cascade). */
+:root { --sidebar-w: 232px; --rail-w: 56px; }
+
+.sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--panel); border-right: 1px solid var(--line-soft); }
+.brand { display: flex; align-items: center; gap: var(--s-3); flex: none; height: 56px; padding: 0 var(--s-4); border-bottom: 1px solid var(--line-soft); }
+.brand-mark { flex: none; }
+.brand-text { display: grid; min-width: 0; }
+.brand-name { font-size: var(--fs-md); font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.conn { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--faint); }
+.conn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.conn.on { color: var(--work); }
+.conn.on::before { background: var(--work); box-shadow: 0 0 0 3px color-mix(in srgb, var(--work) 18%, transparent); }
+
+.projects { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-3) var(--s-2); }
+.side-title { display: flex; align-items: center; padding: var(--s-2) var(--s-3); font-size: var(--fs-xs); font-weight: 500; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
+.side-empty { padding: var(--s-1) var(--s-3); font-size: var(--fs-sm); color: var(--faint); }
+.project-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.project { position: relative; display: flex; align-items: center; gap: var(--s-3); width: 100%; min-height: 32px; padding: 0 var(--s-3); border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--text); text-align: left; font-size: var(--fs-base); }
+.project:hover { background: var(--raise); }
+.project.current { background: var(--raise); border-color: var(--line-soft); font-weight: 500; }
+.project.current::before { content: ""; position: absolute; left: -9px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--wait); }
+.pinit { display: none; }
+.pdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.pdot.working { background: var(--work); }
+.pdot.waiting { background: var(--wait); animation: beacon 1.6s ease-in-out infinite; }
+.pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcount { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.pbadge { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--wait) 20%, transparent); color: var(--wait); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.side-foot { flex: none; display: grid; gap: var(--s-2); padding: var(--s-3); border-top: 1px solid var(--line-soft); }
+.side-full { padding: var(--s-1) var(--s-3); }
+.side-icon, .side-new-icon { display: none; }
+.side-new { height: var(--h-control-lg); }
+.side-nav { display: flex; align-items: center; gap: var(--s-3); height: var(--h-control); padding: 0 var(--s-3); border: 0; border-radius: var(--r-md); background: none; color: var(--muted); font-size: var(--fs-base); text-align: left; }
+.side-nav:hover { background: var(--raise); color: var(--text); }
+.side-nav.on { background: var(--raise); color: var(--text); font-weight: 500; }
+.theme-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.theme-group .ui-icon-btn { width: 100%; height: var(--h-control-sm); }
+
+/* ---------- icon rail (agent drawer open) ---------- */
+.app.rail .brand { justify-content: center; padding: 0; }
+.app.rail .brand-text, .app.rail .side-title, .app.rail .side-empty, .app.rail .pname, .app.rail .pcount,
+.app.rail .pbadge, .app.rail .side-full, .app.rail .side-nav-label, .app.rail .theme-group, .app.rail .side-new { display: none; }
+.app.rail .side-foot { justify-items: center; padding: var(--s-3) 0; }
+.app.rail .side-icon, .app.rail .side-new-icon { display: inline-grid; place-items: center; }
+.app.rail .side-nav { width: 36px; height: 36px; padding: 0; justify-content: center; }
+.app.rail .side-icon, .app.rail .side-new-icon { width: 36px; height: 36px; }
+.app.rail .side-new-icon { background: var(--wait); border-color: var(--wait); color: var(--on-wait); }
+.app.rail .side-new-icon:hover:not(:disabled) { background: var(--wait-hover); color: var(--on-wait); }
+.app.rail .projects { display: flex; flex-direction: column; align-items: center; padding: var(--s-3) 0; overflow-y: auto; scrollbar-width: none; }
+.app.rail .project-list { width: 100%; display: grid; justify-items: center; align-content: start; gap: var(--s-2); }
+.app.rail .project { width: 40px; min-height: 0; height: 40px; padding: 0; justify-content: center; }
+.app.rail .project.current::before { left: -8px; top: 10px; bottom: 10px; }
+.app.rail .pinit { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-md); background: var(--raise); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+.app.rail .project.current .pinit { color: var(--text); background: var(--line); }
+.app.rail .pdot { position: absolute; right: 2px; bottom: 2px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--panel); }
+
+/* ---------- small screens ---------- */
+@media (max-width: 720px) {
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--line-soft); }
+  .brand { height: 44px; }
+  .projects { flex: none; display: flex; gap: var(--s-1); overflow-x: auto; overflow-y: hidden; padding: var(--s-2) var(--s-3); }
+  .side-title, .side-empty, .side-full, .theme-group, .side-new, .project-list .sr-only { display: none; }
+  .project-list { display: flex; gap: var(--s-1); }
+  .project { width: auto; flex: none; }
+  .project.current::before { display: none; }
+  .side-foot { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-top: 0; }
+  .side-foot > * { flex: none; }
+  .side-icon, .side-new-icon { display: inline-grid; place-items: center; }
+  .side-nav { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .side-nav-label { display: none; }
+}

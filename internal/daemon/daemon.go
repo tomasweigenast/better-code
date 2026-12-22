@@ -25,9 +25,11 @@ import (
 	"github.com/tomasweigenast/better-code/internal/ask"
 	"github.com/tomasweigenast/better-code/internal/delegation"
 	"github.com/tomasweigenast/better-code/internal/events"
+	"github.com/tomasweigenast/better-code/internal/globalcfg"
 	"github.com/tomasweigenast/better-code/internal/hooks"
 	"github.com/tomasweigenast/better-code/internal/ipc"
 	"github.com/tomasweigenast/better-code/internal/live"
+	"github.com/tomasweigenast/better-code/internal/memory"
 	"github.com/tomasweigenast/better-code/internal/notes"
 	"github.com/tomasweigenast/better-code/internal/plan"
 	"github.com/tomasweigenast/better-code/internal/session"
@@ -46,6 +48,7 @@ type Daemon struct {
 	Store    workflow.Store
 	// Delegations tracks `bc delegate` runs reported over IPC.
 	Delegations       *delegation.Registry
+	memScans          sync.Map // project key -> codebase analysis running
 	delegationCancels sync.Map // delegation id -> context.CancelCauseFunc
 	waiting           sync.Map // stalled delegation id -> chan *workflow.AgentSpec
 	stallNoticed      sync.Map // stage session id -> time of the last stall notice
@@ -66,6 +69,12 @@ type Daemon struct {
 	otelAddr  string
 	claudeIDs sync.Map // Claude session id -> bc session id
 
+	// Memory is the per-project memory (bc memory); mem is its supervised
+	// engram process, nil while memory is off. runCtx is Run's context.
+	Memory *memory.Service
+	mem    *memoryState
+	runCtx context.Context
+
 	// Claude is the claude binary (tests replace it with a fake script).
 	Claude string
 	// saved are the interactive sessions recorded in sessions.json (by bc
@@ -85,7 +94,15 @@ func New(log *slog.Logger) *Daemon {
 	d.Notes = &notes.Store{Dir: filepath.Join(ipc.Home(), "notes")}
 	d.Engine = workflow.NewEngine(d, d.delegateAgent, d.Store, log)
 	d.Plans = plan.NewEngine(d, d.Engine, d.delegateAgent, d.Store, log)
+	d.Plans.HandoffModel = func() string {
+		cfg, err := globalcfg.Load()
+		if err != nil {
+			log.Warn("plan", "handoff model", err)
+		}
+		return cfg.HandoffModel
+	}
 	d.Questions = d.Plans.Questions
+	d.memoryInit()
 	mirror := d.Questions.OnChange
 	d.Questions.OnChange = func(q ask.Question) {
 		mirror(q)
@@ -126,12 +143,16 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		Model: del.Agent.Model, Effort: del.Agent.Effort, Out: del.Out,
 		ACPPolicy: del.Agent.ACPPolicy, ApproveACP: d.approveACP(del, name)}
 	start := time.Now()
+	// The project's memories go before the brief (not in it, so a handoff
+	// does not repeat them).
+	req.Context = d.memoryBlock(project, del.Dir, del.Brief, del.Role, del.Session, name)
 	finish := func(out string, err error, author string) (string, error) {
 		// A check whose bc commands failed (a sandbox blocking the socket)
 		// left no notes: bc saves its answer's findings as notes instead.
 		if !d.answerNotes(out, del.Dir, name, author, start) {
 			out = d.withNotes(out, del.Dir, name, start)
 		}
+		d.memoryAfterRun(del, del.Role, out, author)
 		if err == nil && del.Role == workflow.StepTests && reg.Specs[be.Name()].Transport == "acp" &&
 			!workflow.HasTestResult(out) {
 			err = fmt.Errorf("ACP tests finished without an explicit result (bc result or RESULTADO)")
@@ -139,7 +160,7 @@ func (d *Daemon) delegateAgent(ctx context.Context, del workflow.Delegation) (st
 		return out, err
 	}
 	req.OnStall, req.IdleTimeout = stallSettings()
-	if del.Session == "" {
+	if del.Session == "" && !del.Track {
 		if req.OnStall == agent.StallAsk {
 			req.OnStall = agent.StallFallback // nobody to ask: the fallback chain, if any
 		}
@@ -202,10 +223,12 @@ func (w *delegationOut) Write(p []byte) (int, error) {
 
 // Run starts the background workflow and plan engines; it returns when ctx is done.
 func (d *Daemon) Run(ctx context.Context) {
+	d.runCtx = ctx
 	d.Restore()
 	if err := d.Plans.Load(); err != nil {
 		d.log.Warn("plans", "err", err)
 	}
+	d.startMemory(ctx)
 	go d.Plans.Run(ctx)
 	go d.watchLive(ctx)
 	d.Engine.Run(ctx)
@@ -243,6 +266,9 @@ func (d *Daemon) claudeCommand(o plan.SessionOpts) []string {
 	if o.PermissionMode != "" {
 		cmd = append(cmd, "--permission-mode", o.PermissionMode)
 	}
+	if o.Prompt != "" {
+		cmd = append(cmd, o.Prompt)
+	}
 	return cmd
 }
 
@@ -255,7 +281,7 @@ func (d *Daemon) StartSession(dir string, o plan.SessionOpts, out io.Writer) (st
 	if SessionCommand != nil {
 		cmd = SessionCommand(o)
 	}
-	s, err := d.startSession(dir, cmd, startOpts{tee: out})
+	s, err := d.startSession(dir, cmd, startOpts{tee: out, name: o.Name})
 	if err != nil {
 		return "", nil, err
 	}
@@ -676,6 +702,17 @@ func (d *Daemon) handle(c net.Conn) {
 	case ipc.OpHook:
 		d.onHook(req)
 		var output []byte
+		switch req.Event {
+		case "SessionStart":
+			// Pinned and recent memories, at start and after a compaction.
+			if mem := d.memoryContextFor(req.ID); mem != "" {
+				output, _ = json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
+					"hookEventName": "SessionStart", "additionalContext": mem,
+				}})
+			}
+		case "SessionEnd":
+			d.memoryAfterSession(req.ID, req.Payload)
+		}
 		if req.Event == "UserPromptSubmit" {
 			if instruction := d.Engine.ReadyInstruction(req.ID); instruction != "" {
 				output, _ = json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{
@@ -700,6 +737,8 @@ func (d *Daemon) handle(c net.Conn) {
 		reply(c, d.askOp(c, br, req))
 	case ipc.OpNote:
 		reply(c, d.noteOp(req))
+	case ipc.OpMemory:
+		reply(c, d.memoryOp(req))
 	case ipc.OpEvents:
 		d.streamEvents(c)
 	case ipc.OpAttach:

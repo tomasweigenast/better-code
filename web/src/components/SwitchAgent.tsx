@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AgentPicker, type AgentValue } from "./AgentPicker";
+import { Button, Field, Select } from "../ui";
 import type { BackendInfo } from "../types";
 
 // SwitchAgent picks the agent that takes over a running, stalled or stopped
@@ -20,21 +21,23 @@ export function SwitchAgent({ backends, initial, withExecutor, executor: initial
       e.preventDefault();
       onSubmit({ ...value, ...(withExecutor && executor ? { executor } : {}) });
     }}>
-      <div className="agent-grid">
+      <div className="pane-grid">
         {withExecutor && (
-          <label>Executor
-            <select value={executor} onChange={(e) => setExecutor(e.target.value)}>
-              <option value="session">session (claude terminal)</option>
-              <option value="headless">headless (backend)</option>
-            </select>
-          </label>
+          <Field label="Executor">
+            {({ id }) => (
+              <Select id={id} block value={executor} onChange={setExecutor} options={[
+                { value: "session", label: "session (claude terminal)" },
+                { value: "headless", label: "headless (backend)" },
+              ]} />
+            )}
+          </Field>
         )}
         <AgentPicker backends={backends} value={value} onChange={(patch) => setValue({ ...value, ...patch })}
           showBackend={!withExecutor || executor !== "session"} backendDefault="claude" />
       </div>
-      <div className="row">
-        <button className="mini primary">{label}</button>
-        <button type="button" className="mini" onClick={onCancel}>Cancel</button>
+      <div className="pane-actions">
+        <Button size="sm" variant="primary" type="submit">{label}</Button>
+        <Button size="sm" onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );

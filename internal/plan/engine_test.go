@@ -22,8 +22,10 @@ import (
 )
 
 type fakeHost struct {
-	bus *events.Bus
-	mu  sync.Mutex
+	gone string // Send to this session fails
+	opts map[string]SessionOpts
+	bus  *events.Bus
+	mu   sync.Mutex
 	// sessions started for session stages: id -> dir
 	sessions map[string]string
 	done     map[string]chan struct{}
@@ -32,7 +34,7 @@ type fakeHost struct {
 }
 
 func newFakeHost() *fakeHost {
-	return &fakeHost{bus: events.NewBus(), sessions: map[string]string{}, done: map[string]chan struct{}{}, sent: map[string][]string{}}
+	return &fakeHost{bus: events.NewBus(), sessions: map[string]string{}, done: map[string]chan struct{}{}, sent: map[string][]string{}, opts: map[string]SessionOpts{}}
 }
 
 func (h *fakeHost) Publish(e events.Event)                   { h.bus.Publish(e) }
@@ -44,8 +46,11 @@ func (h *fakeHost) StartSession(dir string, o SessionOpts, out io.Writer) (strin
 	h.n++
 	id := fmt.Sprintf("s%d", h.n)
 	h.sessions[id] = dir
+	h.opts[id] = o
 	h.done[id] = make(chan struct{})
-	fmt.Fprintf(out, "claude --model %s\n", o.Model)
+	if out != nil {
+		fmt.Fprintf(out, "claude --model %s\n", o.Model)
+	}
 	if o.Resume {
 		fmt.Fprintf(out, "claude --resume %s\n", o.ClaudeID)
 	}
@@ -54,6 +59,9 @@ func (h *fakeHost) StartSession(dir string, o SessionOpts, out io.Writer) (strin
 func (h *fakeHost) Send(id, text string, enter bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if id == h.gone && id != "" {
+		return fmt.Errorf("session %s has exited", id)
+	}
 	h.sent[id] = append(h.sent[id], text)
 	return nil
 }
@@ -125,6 +133,21 @@ func setup(t *testing.T, del workflow.DelegateFunc) (*Engine, *fakeHost, *workfl
 	e := NewEngine(h, wf, del, st, log)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	// A complete plan is still handed off: let it save before its dir goes.
+	t.Cleanup(func() {
+		waitFor(t, "handoffs settled", func() bool {
+			e.handoffMu.Lock()
+			defer e.handoffMu.Unlock()
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			for _, s := range e.plans {
+				if st := s.Step(StepHandoff); st != nil && st.Status == StepPending {
+					return false
+				}
+			}
+			return true
+		})
+	})
 	go wf.Run(ctx)
 	go e.Run(ctx)
 	time.Sleep(20 * time.Millisecond) // let both subscribe
@@ -959,4 +982,170 @@ stages:
 			}
 		})
 	}
+}
+
+// A handoff that can't be delivered says why, and another session can take it.
+func TestEngineHandoffFailureReason(t *testing.T) {
+	for name, tc := range map[string]struct{ main, want string }{
+		"no session":     {"", "fuera de una sesión"},
+		"session exited": {"gone1", "session gone1 has exited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, h, _, repo := setup(t, fakeDelegate)
+			h.gone = "gone1"
+			e.HandoffModel = func() string { return HandoffOff }
+			s, err := e.Submit(repo, mustParse(t, `name: ho
+finish: [commit, merge]
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a}
+`), tc.main, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := func() FinishStep {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				if st := s.Step(StepHandoff); st != nil {
+					return *st
+				}
+				return FinishStep{}
+			}
+			waitFor(t, "handoff failed", func() bool { return step().Status == StepFailed })
+			if n := step().Note; !strings.Contains(n, tc.want) {
+				t.Fatalf("note %q lacks %q", n, tc.want)
+			}
+			if err := e.Handoff(s.ID, "other"); err != nil {
+				t.Fatal(err)
+			}
+			if st := step(); st.Status != StepDone || st.Note != "" || len(h.Sent("other")) != 1 {
+				t.Fatalf("after resend: %+v, sent %d", st, len(h.Sent("other")))
+			}
+		})
+	}
+}
+
+// Revising a plan from outside a session keeps the main session it had.
+func TestEngineResubmitKeepsMainSession(t *testing.T) {
+	e, _, _, repo := setup(t, fakeDelegate)
+	src := "name: keep\nstages:\n- {id: A, prompt: a}\n"
+	for _, tc := range []struct{ send, want string }{{"main1", "main1"}, {"", "main1"}, {"main2", "main2"}} {
+		s, err := e.Submit(repo, mustParse(t, src), tc.send, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.MainSession != tc.want {
+			t.Fatalf("submit from %q: main session %q, want %q", tc.send, s.MainSession, tc.want)
+		}
+	}
+}
+
+// Without a live main session bc opens a light one for the finish steps, and
+// closes it once they are done.
+func TestEngineHandoffOpensSession(t *testing.T) {
+	src := `name: %s
+finish: [commit, tests]
+defaults: {executor: headless, checks: []}
+stages:
+- {id: A, prompt: a}
+`
+	view := func(e *Engine, s *State) State {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return s.Copy()
+	}
+	start := func(t *testing.T, e *Engine, repo, name, main string) *State {
+		t.Helper()
+		s, err := e.Submit(repo, mustParse(t, fmt.Sprintf(src, name)), main, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "handoff of "+name, func() bool { return view(e, s).Handoff != "" })
+		return s
+	}
+	exited := func(h *fakeHost, id string) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		select {
+		case <-h.done[id]:
+			return true
+		default:
+			return false
+		}
+	}
+	for name, main := range map[string]string{"no main session": "", "main session exited": "gone1"} {
+		t.Run(name, func(t *testing.T) {
+			e, h, _, repo := setup(t, fakeDelegate)
+			h.gone = "gone1"
+			s := start(t, e, repo, "auto", main)
+			v := view(e, s)
+			id := v.Handoff
+			h.mu.Lock()
+			o, dir := h.opts[id], h.sessions[id]
+			h.mu.Unlock()
+			if !v.HandoffAuto || dir != s.Project || o.Model != "sonnet" || o.PermissionMode != "auto" || !strings.Contains(o.Prompt, "Paso tests") || !strings.Contains(o.Prompt, "bc ask") {
+				t.Fatalf("auto %v, dir %q, opts %+v", v.HandoffAuto, dir, o)
+			}
+			// A turn that ends with steps left (a question, say) keeps it open.
+			h.Publish(events.Event{SessionID: id, Name: "Stop"})
+			time.Sleep(50 * time.Millisecond)
+			if exited(h, id) {
+				t.Fatal("closed with steps left")
+			}
+			if err := e.Step(s.ID, FinishTests, StepDone, ""); err != nil {
+				t.Fatal(err)
+			}
+			h.Publish(events.Event{SessionID: id, Name: "Stop"})
+			waitFor(t, "session closed", func() bool { return exited(h, id) })
+			time.Sleep(50 * time.Millisecond)
+			if v := view(e, s); !v.Finished() {
+				t.Fatalf("finish: %+v", v.Final)
+			}
+		})
+	}
+	t.Run("exits early, then resend", func(t *testing.T) {
+		e, h, _, repo := setup(t, fakeDelegate)
+		e.HandoffModel = func() string { return "haiku" }
+		s := start(t, e, repo, "early", "")
+		id := view(e, s).Handoff
+		h.mu.Lock()
+		h.gone = id
+		h.mu.Unlock()
+		_ = h.Kill(id)
+		waitFor(t, "failure reported", func() bool { return view(e, s).Final[0].Status == StepFailed })
+		if v := view(e, s); !strings.Contains(v.Final[0].Note, id) || v.Final[1].Status != StepPending {
+			t.Fatalf("finish: %+v", v.Final)
+		}
+		if err := e.Handoff(s.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		v := view(e, s)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if v.Handoff == id || v.Final[0].Status != StepDone || h.opts[v.Handoff].Model != "haiku" {
+			t.Fatalf("resend: %+v", v)
+		}
+	})
+	t.Run("plans of a project share it", func(t *testing.T) {
+		e, h, _, repo := setup(t, fakeDelegate)
+		a := start(t, e, repo, "one", "")
+		b := start(t, e, repo, "two", "")
+		id := view(e, a).Handoff
+		if got := view(e, b).Handoff; got != id || len(h.Sent(id)) != 1 {
+			t.Fatalf("sessions %s and %s, sent %d", id, got, len(h.Sent(id)))
+		}
+		_ = e.Step(a.ID, FinishTests, StepDone, "")
+		h.Publish(events.Event{SessionID: id, Name: "Stop"})
+		time.Sleep(50 * time.Millisecond)
+		if exited(h, id) {
+			t.Fatal("closed with the other plan's steps left")
+		}
+	})
+	t.Run("a live main session wins", func(t *testing.T) {
+		e, _, _, repo := setup(t, fakeDelegate)
+		s := start(t, e, repo, "main", "main1")
+		if v := view(e, s); v.Handoff != "main1" || v.HandoffAuto {
+			t.Fatalf("handoff %q auto %v", v.Handoff, v.HandoffAuto)
+		}
+	})
 }

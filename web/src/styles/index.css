@@ -1,0 +1,21 @@
+/*
+ * Dashboard styles, imported once from src/main.tsx.
+ * Order matters: later files override earlier ones at equal specificity.
+ * Each area file belongs to one owner (see web/README.md, "Styles").
+ */
+@import "./tokens.css";
+@import "./base.css";
+@import "./ui.css";
+@import "./overlay.css";
+@import "./shell.css";
+@import "./sidebar.css";
+@import "./project.css";
+@import "./canvas.css";
+@import "./plan.css";
+@import "./activity.css";
+@import "./console.css";
+@import "./panels.css";
+@import "./transcript.css";
+@import "./settings.css";
+@import "./memory.css";
+@import "./motion.css";

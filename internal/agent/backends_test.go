@@ -284,6 +284,12 @@ printf '%s\n' '{"type":"result","subtype":"success","finalText":"Final answer"}'
 		{Kind: tlog.KindResult, ID: "c", Error: true, Output: "needs --yolo"},
 		{Kind: tlog.KindAgent, Text: "Final answer"},
 	}
+	for i, e := range out.got {
+		if (e.Kind == tlog.KindTool) != (e.PID != 0) {
+			t.Fatalf("entry %d: pid %d on a %s entry", i, e.PID, e.Kind)
+		}
+		out.got[i].PID = 0
+	}
 	if !reflect.DeepEqual(out.got, want) {
 		t.Fatalf("unexpected transcript: %+v", out.got)
 	}

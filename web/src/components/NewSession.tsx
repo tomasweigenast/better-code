@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { api } from "../api";
+import { Button, Dialog, Field, Input } from "../ui";
 
+// NewSession starts a Claude session in a directory. Name and command are
+// optional; without a command bc runs Claude with its hooks.
 export function NewSession({ suggestions, initial, onClose, onCreated }: {
   suggestions: string[]; initial: string; onClose: () => void; onCreated: (dir: string, id: string) => void;
 }) {
@@ -9,17 +12,12 @@ export function NewSession({ suggestions, initial, onClose, onCreated }: {
   const [name, setName] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const first = useRef<HTMLInputElement>(null);
+  const listId = "bc-dirs";
+  const dirOk = dir.trim() !== "";
 
-  useEffect(() => {
-    first.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!dirOk || busy) return;
     setBusy(true);
     setErr(null);
     try {
@@ -33,28 +31,36 @@ export function NewSession({ suggestions, initial, onClose, onCreated }: {
   };
 
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="dialog" onSubmit={submit} aria-label="New session">
-        <h2>Start a session</h2>
-        <label className="field">
-          <span>Directory</span>
-          <input ref={first} value={dir} onChange={(e) => setDir(e.target.value)} list="bc-dirs" placeholder="/path/to/repo" required />
-          <datalist id="bc-dirs">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
-        </label>
-        <label className="field">
-          <span>Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Optional, e.g. backend-refactor (usable instead of the id)" />
-        </label>
-        <label className="field">
-          <span>Command</span>
-          <input value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="Leave empty to run Claude with bc's hooks" />
-        </label>
-        {err && <p className="error">{err}</p>}
-        <div className="row end">
-          <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy || !dir.trim()}>{busy ? "Starting…" : "Start session"}</button>
-        </div>
+    <Dialog
+      open
+      onOpenChange={(o) => { if (!o) onClose(); }}
+      title="Start a session"
+      description="Claude runs in the directory you choose, with bc's hooks attached."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="new-session" disabled={!dirOk} busy={busy}>
+            {busy ? "Starting…" : "Start session"}
+          </Button>
+        </>
+      }
+    >
+      <form id="new-session" className="form-stack" onSubmit={submit}>
+        <Field label="Directory" hint={suggestions.length ? "Pick a known project or type a path." : undefined}>
+          {({ id, describedBy, invalid }) => (
+            <Input id={id} aria-describedby={describedBy} value={dir} onChange={(e) => setDir(e.target.value)} list={listId}
+              placeholder="/path/to/repo" required mono autoFocus invalid={invalid || (!dirOk && err !== null)} spellCheck={false} />
+          )}
+        </Field>
+        <datalist id={listId}>{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
+        <Field label="Name" hint="Optional. You can use it instead of the id, for example backend-refactor.">
+          {({ id, describedBy }) => <Input id={id} aria-describedby={describedBy} value={name} onChange={(e) => setName(e.target.value)} placeholder="backend-refactor" />}
+        </Field>
+        <Field label="Command" hint="Leave empty to run Claude with bc's hooks.">
+          {({ id, describedBy }) => <Input id={id} aria-describedby={describedBy} value={cmd} onChange={(e) => setCmd(e.target.value)} placeholder="claude --model sonnet" mono spellCheck={false} />}
+        </Field>
+        {err && <p className="error" role="alert">{err}</p>}
       </form>
-    </div>
+    </Dialog>
   );
 }

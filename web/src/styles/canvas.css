@@ -1,0 +1,123 @@
+/* Plan graph, GitHub Actions style: viewport and tools, cards, rows, step chips, edges. */
+/* ---------- viewport, toolbar strip, edge fades ---------- */
+.canvas { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-soft); border-radius: var(--r-lg); background: var(--bg); overflow: hidden; user-select: none; -webkit-user-select: none; }
+.canvas-view { position: relative; overflow: hidden; min-width: 0; cursor: grab; touch-action: pan-y; }
+.canvas-view:focus-visible { outline: 2px solid var(--wait); outline-offset: -2px; }
+.canvas.panning .canvas-view { cursor: grabbing; }
+.canvas.panning * { animation-play-state: paused !important; }
+.canvas-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.graph { position: absolute; }
+.canvas-bar { display: flex; align-items: center; gap: 2px; flex: none; height: 32px; padding: 0 6px 0 12px; border-top: 1px solid var(--line-soft); background: var(--panel); cursor: default; }
+.canvas-hint { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.canvas-spacer { flex: 1; }
+.canvas-zoom { font-size: 11.5px; color: var(--muted); min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
+.canvas-fade { position: absolute; z-index: 2; pointer-events: none; }
+.canvas-fade.r { top: 0; bottom: 0; right: 0; width: 44px; background: linear-gradient(to left, var(--bg), transparent); }
+.canvas-fade.l { top: 0; bottom: 0; left: 0; width: 44px; background: linear-gradient(to right, var(--bg), transparent); }
+.canvas-fade.b { left: 0; right: 0; bottom: 0; height: 36px; background: linear-gradient(to top, var(--bg), transparent); }
+.canvas-fade.t { left: 0; right: 0; top: 0; height: 36px; background: linear-gradient(to bottom, var(--bg), transparent); }
+.canvas.canvas-full { position: fixed; inset: 0; z-index: 40; border: 0; border-radius: 0; }
+.canvas.canvas-full .canvas-view { flex: 1; min-height: 0; }
+.canvas.canvas-full { height: 100vh; }
+@media (max-width: 720px) { .canvas-hint { display: none; } }
+
+/* ---------- edges ---------- */
+.edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.edge { fill: none; stroke: var(--faint); stroke-width: 1.25; stroke-linecap: round; }
+.edge.e-working { stroke: var(--work); stroke-dasharray: 4 4; animation: flow 1s linear infinite; }
+.edge.e-done { stroke: var(--done); }
+.edge.e-waiting { stroke: var(--wait); }
+.edge.e-failed { stroke: var(--fail); }
+.edge.e-pending { stroke: var(--line); stroke-dasharray: 3 3; }
+.edge.e-stopped { stroke: var(--faint); }
+.edge.edge-sel { stroke: var(--wait); stroke-width: 2; }
+.edge-hit { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; cursor: pointer; }
+.arrow-head { fill: var(--faint); fill: context-stroke; }
+@keyframes flow { to { stroke-dashoffset: -8; } }
+
+/* ---------- cards ---------- */
+.gh-card { position: absolute; display: flex; flex-direction: column; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--panel); box-shadow: var(--elev-1); overflow: hidden; }
+.gh-card.selected { border-color: var(--wait); }
+.gh-card.gh-fin { justify-content: flex-start; }
+.gh-row { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 8px 8px 10px; box-sizing: border-box; }
+.gh-row + .gh-row { border-top: 1px solid var(--line-soft); }
+.gh-row.focus { background: var(--raise); }
+.gh-row.selected { background: var(--raise); }
+.gh-row.picked { box-shadow: inset 3px 0 0 var(--wait); }
+.gh-main { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; padding: 0; margin: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--r-sm); }
+.gh-main:disabled { cursor: default; }
+.gh-main:focus-visible { outline: 2px solid var(--wait); outline-offset: 2px; }
+.gh-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gh-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-time { flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gh-sub { display: flex; align-items: center; gap: 5px; height: 18px; padding-left: 24px; min-width: 0; font-size: 13px; line-height: 18px; color: var(--muted); }
+.gh-sub > svg { flex: none; opacity: .8; }
+.gh-sub-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-status { font-weight: 500; }
+.gh-status.t-waiting { color: var(--wait); }
+.gh-status.t-working { color: var(--work); }
+.gh-status.t-failed { color: var(--fail); }
+.gh-status.t-done { color: var(--done); }
+.gh-status.t-pending, .gh-status.t-stopped { color: var(--muted); }
+.gh-icon { display: inline-flex; flex: none; width: 16px; height: 16px; }
+.gh-icon.t-waiting { color: var(--wait); }
+.gh-icon.t-working { color: var(--work); }
+.gh-icon.t-working svg { animation: gh-spin 1s linear infinite; }
+.gh-icon.t-done { color: var(--done); }
+.gh-icon.t-failed { color: var(--fail); }
+.gh-icon.t-fix { color: var(--wait); }
+.gh-icon.t-stopped { color: var(--muted); }
+.gh-icon.t-pending { color: var(--faint); }
+@keyframes gh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .gh-icon svg, .edge.e-working { animation: none !important; }
+}
+
+/* ---------- steps and commits as chips ---------- */
+.gh-steps { display: flex; align-items: center; gap: 3px; height: 22px; min-width: 0; overflow: hidden; padding-left: 22px; }
+.gh-steps > .spacer { flex: 1; }
+.gh-chip { display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 104px; height: 20px; padding: 0 6px; border: 1px solid var(--line);
+  border-radius: var(--r-pill); background: var(--raise); color: var(--muted); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
+.gh-chip:hover { border-color: var(--muted); color: var(--text); }
+.gh-chip:focus-visible { outline: 2px solid var(--wait); outline-offset: -1px; }
+.gh-glyph { font-size: 10.5px; line-height: 1; }
+.gh-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-chip.t-working { color: var(--work); border-color: color-mix(in srgb, var(--work) 50%, transparent); }
+.gh-chip.t-done { color: var(--done); }
+.gh-chip.t-failed { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 50%, transparent); }
+.gh-chip.t-fix, .gh-chip.t-waiting { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 50%, transparent); }
+.gh-chip.t-pending { color: var(--faint); border-style: dashed; background: transparent; }
+.gh-chip.t-stopped { color: var(--muted); }
+.gh-chip.selected { outline: 2px solid var(--wait); outline-offset: -1px; }
+.gh-chip.gh-more { font-size: 11px; }
+.gh-ask { display: inline-flex; color: var(--wait); }
+
+/* ---------- the row's second line: trace and buttons ---------- */
+.gh-l4 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding-left: 24px; overflow: hidden; }
+.gh-l4 .trace { flex: 1; min-width: 60px; height: 20px; }
+.gh-live { min-width: 0; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-l4 > .spacer { flex: 1; }
+.gh-l4 .btn.sm { flex: none; }
+
+/* ---------- finish column ---------- */
+.gh-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-left: 24px; min-width: 0; }
+.gh-acts a.btn { text-decoration: none; }
+.fin-branches { position: absolute; right: 10px; top: 10px; display: flex; gap: 3px; }
+.fin-branches .bdot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.fin-branches .bdot.in { background: var(--done); }
+
+/* ---------- step cards of the project lanes (ProjectView) ---------- */
+.step-card { display: inline-flex; align-items: center; justify-content: center; overflow: hidden; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--raise); color: var(--muted); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.step-card .sdot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.step-card.n-working { color: var(--work); border-color: color-mix(in srgb, var(--work) 45%, transparent); }
+.step-card.n-working .sdot { background: var(--work); animation: beacon 1.6s infinite; }
+.step-card.n-done .sdot { background: var(--done); }
+.step-card.n-failed { color: var(--fail); }
+.step-card.n-failed .sdot { background: var(--fail); }
+.step-card.n-pending { background: var(--panel); border-style: dashed; color: var(--faint); cursor: default; }
+.step-card.selected { outline: 2px solid var(--wait); outline-offset: 1px; }
+/* The settings button of a stage row sits at its top right, out of the main button. */
+.gh-row.has-tool .gh-main { padding-right: 26px; }
+.gh-tool { position: absolute; right: 6px; top: 6px; }

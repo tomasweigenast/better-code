@@ -1,24 +1,64 @@
-import type { Pt } from "./Canvas";
+// Layout for the plan graph, GitHub Actions style.
+//
+// Stages with the same dependencies AND the same dependents share one card
+// (groupStages), so an edge between two cards means the same thing for every
+// stage inside them. layoutGraph then places cards in columns by depth, orders
+// the rows to cut crossings, and reserves a free lane in every column an edge
+// has to cross, so long edges run between cards instead of over them.
 
-// A layered layout for a dependency graph: columns by depth, rows ordered to
-// cut crossings, and a free lane in every column an edge has to cross, so
-// long edges run between cards instead of over them.
+export type Pt = { x: number; y: number };
+
+export type StageIn = { id: string; deps: string[] };
+export type Group = { id: string; members: string[]; deps: string[] };
+
+export const groupId = (first: string) => `g:${first}`;
+
+// groupStages folds stages into cards. Two stages share a card only when they
+// have the same dependencies and the same dependents (plan order is kept).
+// Group deps are group ids. Deps that name no stage are ignored.
+export function groupStages(stages: StageIn[]): Group[] {
+  const ids = new Set(stages.map((s) => s.id));
+  const depsOf = new Map(stages.map((s) => [s.id, [...new Set(s.deps.filter((d) => ids.has(d) && d !== s.id))].sort()]));
+  const dependents = new Map<string, string[]>(stages.map((s) => [s.id, []]));
+  for (const s of stages) for (const d of depsOf.get(s.id)!) dependents.get(d)!.push(s.id);
+
+  const byKey = new Map<string, Group>();
+  const groupOf = new Map<string, string>();
+  for (const s of stages) {
+    const key = JSON.stringify([depsOf.get(s.id), dependents.get(s.id)!.sort()]);
+    let g = byKey.get(key);
+    if (!g) {
+      g = { id: groupId(s.id), members: [], deps: [] };
+      byKey.set(key, g);
+    }
+    g.members.push(s.id);
+    groupOf.set(s.id, g.id);
+  }
+  const groups = [...byKey.values()];
+  for (const g of groups) {
+    const first = g.members[0];
+    g.deps = [...new Set(depsOf.get(first)!.map((d) => groupOf.get(d)!))];
+  }
+  return groups;
+}
 
 export type LNode = { id: string; deps: string[]; h: number };
-// routes holds, per long edge (routeKey), the left end of each lane it runs
-// through: the edge crosses the column there, at that y.
+// routes holds, per long edge (routeKey), the points of the lanes it runs
+// through: the edge crosses each column there, at that y.
 export type Layout = { pos: Record<string, Pt>; routes: Record<string, Pt[]> };
 
 export const routeKey = (from: string, to: string) => `${from}>${to}`;
 
 const LANE_H = 20;
 const LANE_GAP = 8;
-const COL_GAP = 96; // base gap between columns
-const EDGE_GAP = 6; // extra gap per edge crossing it
+const COL_GAP = 32; // base gap between columns
+const EDGE_GAP = 3; // extra gap per edge crossing a column
 const EDGE_MAX = 12;
 
 type Item = { id: string; h: number; real: boolean; ord: number; i: number; y: number; up: Item[]; down: Item[] };
 
+// layoutGraph places cards (x = column, y = top). Cards are w wide and keep
+// rowGap between each other in a column; lanes are invisible.
 export function layoutGraph(nodes: LNode[], w: number, rowGap: number): Layout {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const depsOf = (n: LNode) => n.deps.filter((d) => byId.has(d) && d !== n.id);
@@ -49,7 +89,7 @@ export function layoutGraph(nodes: LNode[], w: number, rowGap: number): Layout {
     b.up.push(a);
   };
   nodes.forEach((n) => add(n.id, n.h, true, depth[n.id]));
-  // Long edges into the same node share one lane per column they cross.
+  // Long edges into the same card share one lane per column they cross.
   const lane = (to: string, c: number) => `>${to}#${c}`;
   const long: [string, string][] = [];
   for (const n of nodes) {

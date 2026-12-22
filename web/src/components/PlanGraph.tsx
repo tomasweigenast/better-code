@@ -1,30 +1,38 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent as RMouseEvent } from "react";
+import { createPortal } from "react-dom";
+import { drawerSlot, useDrawerSlot } from "../drawerSlot";
 import { QuestionBox } from "./QuestionBox";
-import { PromptDialog } from "./PromptDialog";
 import { Trace } from "./Trace";
+import { StagePanel, MultiEdit } from "./StagePanel";
 import { StepsEditor } from "./StepsEditor";
 import { PlanSettings } from "./PlanSettings";
-import { AgentPicker, useBackends } from "./AgentPicker";
-import { SwitchAgent } from "./SwitchAgent";
 import { api } from "../api";
-import { Canvas, bbox, useNodeDrag, type Pt, type Rect } from "./Canvas";
-import { layoutGraph, routeKey, type LNode } from "./planLayout";
-import type { Agent, FinishStep, PlanView, StageEdit, StageView } from "../types";
+import { Canvas, type Rect } from "./Canvas";
+import { groupStages, layoutGraph, routeKey, type Group, type LNode, type Pt } from "./planLayout";
+import { fitSteps } from "./stepFit";
+import { Chip, CommitChip, StatusIcon, worstTone, type Tone } from "./GraphCards";
+import { Bot, Button, CirclePause, Ellipsis, IconButton, Menu, Settings2, Terminal } from "../ui";
+import type { Agent, FinishStep, PlanView, StageView } from "../types";
 import type { Traces } from "../live";
-import { ago, humanize, liveLine, money } from "../format";
+import { humanize, liveLine, money } from "../format";
 import { allow, deny } from "./LivePanel";
+import { closeAgent } from "../nav";
 
-const NODE_W = 248;
-const NODE_H = 104;
-const ROW_GAP = 28;
-const STEPS_H = 72; // lane of workflow-step cards under each node
-const STEP_TOP = 40; // card top, below the node
-const STEP_CARD_H = 24;
-const STEPS_SHOWN = 3;
+export const NODE_W = 240; // one stage card (and a group card) is this wide
+const ROW_BASE = 54; // a stage: 14px padding + 40px name and agent lines
+const ROW_CHIPS = 24; // its steps as chips: 2px gap + 22px row
+const ROW_ACT = 26; // the extra line for a trace or actions: 2px gap + 24px row // the extra line for a trace or actions
+const ROW_SEP = 1;
+const CARD_EDGE = 2; // card borders
+const ROW_GAP = 20; // between cards in one column
+const STEPS_W = 202; // room for chips in a row: card 240, minus paddings and the icon column
 
-const FIN_H = 72; // finish step nodes, stacked in a column after the stages
-const FIN_GAP = 28;
+const FIN = "__fin"; // the finish column as one layout card, fed by the sinks
+const FIN_LABEL: Record<string, string> = {
+  handoff: "Hand off", merge: "Merge", tests: "Tests and build", push: "Push", pr: "Pull request", clean: "Clean up",
+};
 
+type Panel = { kind: "settings" } | { kind: "steps"; id: string } | { kind: "stage"; id: string } | { kind: "multi" } | null;
 type StepSlot = { key: string; name: string; runs: Agent[]; ghost: boolean; commit?: boolean };
 
 // finishRows are the steps after every stage: their recorded progress once
@@ -37,14 +45,7 @@ function finishRows(plan: PlanView): FinishStep[] {
   return ["handoff", ...rest].map((name) => ({ name, status: "pending" }));
 }
 
-const finId = (name: string) => `__fin_${name}`;
-const FIN = "__fin"; // the finish column as one layout node, fed by the sinks
-
-const FIN_LABEL: Record<string, string> = {
-  handoff: "Hand off", merge: "Merge", tests: "Tests and build", push: "Push", pr: "Pull request", clean: "Clean up",
-};
-
-function finTone(f: FinishStep): string {
+function finTone(f: FinishStep): Tone {
   switch (f.status) {
     case "sent": return "working";
     case "done": return "done";
@@ -54,12 +55,30 @@ function finTone(f: FinishStep): string {
   }
 }
 
-// commitTone is the state of a stage's commit card.
-function commitTone(s: StageView): string {
+function tone(s: StageView): Tone {
+  if (s.phase === "awaiting_approval" || s.phase === "awaiting_checks" || s.ask || s.question || s.live?.permission) return "waiting";
+  switch (s.status) {
+    case "running": return "working";
+    case "done": return "done";
+    case "failed": case "blocked": return "failed";
+    case "interrupted": case "cancelled": return "stopped";
+    default: return "pending";
+  }
+}
+
+// commitTone is the state of a stage's commit step.
+function commitTone(s: StageView): Tone {
   if (s.phase === "committing") return "working";
   if (s.status === "done") return "done";
   if (s.status === "failed" || s.status === "blocked") return "failed";
   return "pending";
+}
+
+function stepTone(a?: Agent): Tone {
+  if (!a) return "pending";
+  if (a.running) return "working";
+  if (a.exit || a.verdict === "fail") return "failed";
+  return a.verdict === "fix" ? "fix" : "done";
 }
 
 // stepSlots lists a stage's steps: the planned ones in order, then any other
@@ -75,25 +94,533 @@ function stepSlots(stage: string, runs: Agent[], planned: string[]): StepSlot[] 
   return [...by.entries()].map(([n, rs]) => ({ key: `step-${stage}-${n}`, name: n, runs: rs, ghost: rs.length === 0 }));
 }
 
-function stepTone(a?: Agent): string {
-  if (!a) return "pending";
-  if (a.running) return "working";
-  if (a.exit || a.verdict === "fail") return "failed";
-  return a.verdict === "fix" ? "fix" : "done";
+function elapsed(s: StageView, now: number): string {
+  if (!s.started) return "";
+  const end = s.ended ? Date.parse(s.ended) : now;
+  const secs = Math.max(0, Math.round((end - Date.parse(s.started)) / 1000));
+  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-const STEP_W = 76;
+// agentLine is the short line under a stage's name: where it runs, then model
+// and effort. The backend shows only when it is not Claude; the full text is the title.
+const agentLine = (s: StageView) => {
+  if (s.kind === "checkpoint") return { text: "checkpoint", title: "checkpoint" };
+  const text = [s.backend && s.backend !== "claude" ? s.backend : "", s.model || "default model", s.effort ?? ""].filter(Boolean).join(" · ");
+  return { text, title: agentInfo(s) };
+};
 
-// stepX is the left of the i-th of n step cards, centered under the node.
-function stepX(nodeX: number, i: number, n: number) {
-  const gap = 8;
-  const total = n * STEP_W + (n - 1) * gap;
-  return nodeX + (NODE_W - total) / 2 + i * (STEP_W + gap);
+const agentInfo = (s: StageView) =>
+  s.kind === "checkpoint" ? "checkpoint"
+    : `${s.executor}${s.backend ? `, ${s.backend}` : ""}${s.model ? `/${s.model}` : ""}${s.effort ? ` ${s.effort}` : ""}`;
+
+// stageStatus is the word for the stage's state (the icon shows it too).
+function stageStatus(s: StageView): string {
+  if (s.ask) return "Needs your answer";
+  if (s.live?.permission) return `Needs permission: ${s.live.permission.tool}`;
+  if (s.status === "running" && s.phase === "waiting_confirmation") return "Waiting for agent confirmation";
+  return humanize(s.phase && s.status === "running" ? s.phase : s.status);
+}
+
+export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onChanged }: {
+  plan: PlanView; agents: Agent[]; traces: Traces; now: number; selected: string | null;
+  onSelect: (id: string) => void; onChanged: () => void;
+}) {
+  const [err, setErr] = useState<string | null>(null);
+  // Plan settings open by default until the plan starts: configure, then start.
+  const [panel, setPanelState] = useState<Panel>(() => (!plan.started && !plan.complete ? { kind: "settings" } : null));
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [armDelete, setArmDelete] = useState(false);
+  const [more, setMore] = useState(false);
+  const live = new Set(agents.map((a) => a.id));
+  const stageById = useMemo(() => new Map(plan.stages.map((s) => [s.id, s])), [plan.stages]);
+
+  // Only one panel of the page is open at a time, and the console drawer is
+  // never open next to one: opening a panel closes the drawer, and opening
+  // the drawer closes the panel.
+  const setPanel = (p: Panel) => {
+    setPanelState(p);
+    if (p && selected) closeAgent();
+  };
+  useEffect(() => {
+    if (selected) setPanelState(null);
+  }, [selected]);
+  // The panel lives in the drawer: this plan owns the drawer while its panel is open.
+  const slot = useDrawerSlot();
+  const panelOpen = panel !== null;
+  useEffect(() => {
+    if (panelOpen) drawerSlot.setOwner(plan.id);
+    else if (drawerSlot.getOwner() === plan.id) drawerSlot.setOwner(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelOpen, plan.id]);
+  useEffect(() => {
+    if (panelOpen && slot.owner !== null && slot.owner !== plan.id) setPanelState(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slot.owner]);
+  useEffect(() => () => {
+    if (drawerSlot.getOwner() === plan.id) drawerSlot.setOwner(null);
+  }, [plan.id]);
+
+  // Workflow steps (review, tests, fix...) run as child agents of the stage session.
+  const stepsOf = (st: StageView) => st.session ? agents.filter((a) => a.kind === "delegate" && a.parent === st.session) : [];
+  // Planned checks show as dimmed chips only while the stage has not run them;
+  // a finished stage shows the checks that ran, nothing else.
+  const planned = (st: StageView) => {
+    if (st.status !== "pending" && st.status !== "running") return [];
+    return st.steps?.length ? st.steps.flat().map((x) => x.name) : st.checks ?? [];
+  };
+  const commits = plan.finish_cfg.includes("commit");
+  const hasCommit = (st: StageView) => commits && st.kind !== "checkpoint";
+  const slotsOf = (st: StageView): StepSlot[] => {
+    const all = stepSlots(st.id, stepsOf(st), planned(st));
+    return hasCommit(st) ? [...all, { key: `step-${st.id}-__commit`, name: "commit", runs: [], ghost: false, commit: true }] : all;
+  };
+  const fin = finishRows(plan);
+  // The finish steps are one grouped card under the sinks, one row each.
+  const finInfo = fin.map((f) => {
+    const isHandoff = f.name === "handoff";
+    const merged = Object.entries(f.merged ?? {});
+    const url = f.name === "pr" && f.note?.startsWith("http") ? f.note : "";
+    const canAct = plan.complete && !isHandoff && (f.status === "sent" || f.status === "failed" || f.status === "pending");
+    const canResend = plan.complete && isHandoff && f.status !== "skipped";
+    const word = f.status === "sent" ? (isHandoff ? "Sent" : "In the main session's hands") : humanize(f.status);
+    const target = plan.handoff || plan.main_session;
+    const sub = isHandoff
+      ? (f.status === "failed" && f.note ? f.note : target ? `to session ${target}` : "to a new session")
+      : f.name === "merge" && merged.length ? `${merged.filter(([, v]) => v).length} of ${merged.length} branches in`
+        : url ? "" : f.note ?? "";
+    const short = [word, sub].filter(Boolean).join(" · ");
+    const full = [short, f.note, ...merged.map(([b, v]) => `${v ? "✓" : "·"} ${b}`)].filter(Boolean).join("\n");
+    return { f, isHandoff, merged, url, canAct, canResend, acts: !!url || canResend || canAct, t: finTone(f), word, short, full };
+  });
+  const finRowsH = finInfo.map((x) => ROW_BASE + (x.acts ? ROW_ACT : 0));
+  const finH = fin.length ? 2 * CARD_EDGE + finRowsH.reduce((a, h) => a + h, 0) + (fin.length - 1) * ROW_SEP : 0;
+
+  // Stages with the same dependencies and dependents share one card.
+  const groups = useMemo(() => groupStages(plan.stages.map((s) => ({ id: s.id, deps: s.depends_on ?? [] }))),
+    [plan.stages]);
+  const rowH = (st: StageView) => {
+    const trace = st.status === "running" && !!st.session;
+    const acts = actionsOf(st, live).length > 0;
+    const chips = slotsOf(st).length > 0 || st.on_done === "ask";
+    return ROW_BASE + (chips ? ROW_CHIPS : 0) + (trace || acts ? ROW_ACT : 0);
+  };
+  const cardH = (g: Group) => g.members.reduce((h, id) => h + rowH(stageById.get(id)!), 0) +
+    (g.members.length - 1) * ROW_SEP + 2 * CARD_EDGE;
+  const dependedOn = new Set(plan.stages.flatMap((s) => s.depends_on ?? []));
+  const sinks = groups.filter((g) => !dependedOn.has(g.members[0]));
+  const cards: LNode[] = groups.map((g) => ({ id: g.id, deps: g.deps, h: cardH(g) }));
+  if (fin.length) cards.push({ id: FIN, deps: sinks.map((g) => g.id), h: finH });
+  const shape = JSON.stringify([cards, fin.map((f) => f.name)]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const auto = useMemo(() => layoutGraph(cards, NODE_W, ROW_GAP), [shape]);
+
+  const cardPos = (id: string): Pt => auto.pos[id];
+  const groupOf = new Map(groups.flatMap((g) => g.members.map((m) => [m, g] as const)));
+  // Top of each stage row inside its card (content coordinates).
+  const rowTop = new Map<string, number>();
+  for (const g of groups) {
+    const p = cardPos(g.id);
+    let y = p.y + CARD_EDGE;
+    for (const id of g.members) {
+      rowTop.set(id, y);
+      y += rowH(stageById.get(id)!) + ROW_SEP;
+    }
+  }
+  const finIndex = new Map(fin.map((f, i) => [f.name, i]));
+  const width = Math.max(NODE_W, ...Object.values(auto.pos).map((p) => p.x + NODE_W));
+  const height = Math.max(0, ...cards.map((c) => auto.pos[c.id].y + c.h));
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setErr(null);
+    try {
+      await fn();
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const plain = (action: string, stage = "", text = "") => act(() => api.plan(plan.id, action, stage, text));
+  const running = plan.stages.filter((s) => s.status === "running").length;
+  const handoffLive = !!plan.handoff && agents.some((a) => a.id === plan.handoff && a.running);
+  const handoffFail = fin.find((f) => f.name === "handoff" && f.status === "failed");
+  // Sessions of the project that can take the finish steps instead.
+  const takers = agents.filter((a) => a.kind === "session" && a.running && !a.plan);
+
+  const openBetween = (id: string) => setPanel(panel?.kind === "steps" && panel.id === id ? null : { kind: "steps", id });
+  const togglePick = (id: string) => {
+    const next = new Set(picked);
+    if (!next.delete(id)) next.add(id);
+    setPicked(next);
+  };
+
+  // Esc drops the selection first, then closes the open panel.
+  const open = panel !== null || picked.size > 0;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (picked.size) setPicked(new Set());
+      else setPanelState(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, picked]);
+
+  // The card of the agent shown in the drawer is kept in view.
+  let reveal: Rect | null = null;
+  const at = (id: string, w: number, h: number) => {
+    const p = cardPos(groupOf.get(id)!.id);
+    return { x: p.x, y: rowTop.get(id)!, w, h };
+  };
+  for (const st of plan.stages) {
+    if (!selected || !groupOf.has(st.id)) continue;
+    if (st.session === selected) reveal = at(st.id, NODE_W, rowH(st));
+    else if (stepsOf(st).some((a) => a.id === selected)) reveal = at(st.id, NODE_W, rowH(st));
+  }
+  if (selected && selected === plan.handoff && finIndex.has("handoff")) {
+    const p = cardPos(FIN);
+    reveal = { x: p.x, y: p.y, w: NODE_W, h: finH };
+  }
+
+  // Auto fit keeps the first card that needs attention in view when the graph
+  // is larger than the viewport at its floor.
+  const focusStage = plan.stages.find((st) => ["waiting", "working", "failed"].includes(tone(st)));
+  const focus = focusStage ? at(focusStage.id, NODE_W, rowH(focusStage)) : null;
+  const panelStage = panel && "id" in panel && panel.kind !== "steps" ? stageById.get(panel.id) : undefined;
+  const betweenStage = panel?.kind === "steps" ? stageById.get(panel.id) : undefined;
+  const showSettings = panel?.kind === "settings" && !plan.complete;
+  const edgeFrom = (g: Group) => g.members[0];
+
+  // Edges: one per pair of cards, from the source's right edge to the target's
+  // left edge, through the lanes the layout kept free for long ones.
+  const edge = (from: string, to: string, fromCard: Group | undefined, toCard: Group | undefined, cls: string, key: string, hit?: () => void) => {
+    const a = cardPos(from), b = cardPos(to);
+    const ha = from === FIN ? finH : cardH(fromCard!), hb = to === FIN ? finH : cardH(toCard!);
+    const x1 = a.x + NODE_W, y1 = a.y + ha / 2, x2 = b.x, y2 = b.y + hb / 2;
+    const d = edgePath(x1, y1, x2, y2, auto.routes[routeKey(from, to)]);
+    return (
+      <g key={key}>
+        <path d={d} className={cls} markerEnd="url(#arrow)" />
+        {hit && <path d={d} className="edge-hit" onClick={hit} />}
+      </g>
+    );
+  };
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const groupTone = (g: Group) => worstTone(g.members.map((id) => tone(stageById.get(id)!)));
+
+  return (
+    <div className="plan">
+      <PlanHead plan={plan} running={running} fin={fin.length} armDelete={armDelete} setArmDelete={setArmDelete}
+        more={more} setMore={setMore} panel={panel} setPanel={setPanel} onStart={() => plain("start")}
+        onCancel={() => plain("cancel")} onDelete={() => act(() => api.plan(plan.id, "delete"))} />
+      {err && <p className="error">{err}</p>}
+      {!err && handoffFail?.note && <p className="error">Hand off failed: {handoffFail.note}</p>}
+      {plan.stages.filter((s) => s.ask).map((s) => (
+        <QuestionBox key={s.ask!.id} who={s.title || s.id} q={s.ask!} onReply={(r) => act(() => api.answer(s.ask!.id, r))} />
+      ))}
+      {picked.size > 0 && (
+        <div className="plan-picked" role="status">
+          <span>{picked.size} selected</span>
+          <Button size="sm" onClick={() => setPanel({ kind: "multi" })}>Set agent</Button>
+          <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>Clear selection</Button>
+          <span className="muted">Shift or ⌘ + click a stage to add or remove it.</span>
+        </div>
+      )}
+      <div className="plan-body">
+        {plan.stages.length === 0 ? (
+          <p className="muted plan-empty">This plan has no stages yet.</p>
+        ) : (
+          <Canvas width={width} height={height} label={`Stages of ${plan.title || plan.id}`} reveal={reveal} focus={focus}
+            onBackgroundClick={() => setPicked(new Set())}>
+            <svg className="edges" width={width} height={height} aria-hidden>
+              <defs>
+                <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M0,0 L8,4 L0,8 z" className="arrow-head" />
+                </marker>
+              </defs>
+              {groups.flatMap((h) => h.deps.map((gid) => {
+                const g = groupById.get(gid)!;
+                const cls = `edge e-${groupTone(g)} ${panel?.kind === "steps" && groupOf.get(panel.id)?.id === gid ? "edge-sel" : ""}`;
+                return edge(gid, h.id, g, h, cls, `${gid}-${h.id}`, () => openBetween(edgeFrom(g)));
+              }))}
+              {fin.length > 0 && sinks.map((g) => edge(g.id, FIN, g, undefined, `edge e-${groupTone(g)}`, `fin-${g.id}`))}
+            </svg>
+
+            {groups.map((g) => {
+              const p = cardPos(g.id);
+              return (
+                <div key={g.id} className="gh-card" style={{ left: p.x, top: p.y, width: NODE_W, height: cardH(g) }}>
+                  {g.members.map((id) => {
+                    const st = stageById.get(id)!;
+                    return (
+                      <StageRow key={id} s={st} now={now} live={live} traces={traces}
+                        slots={slotsOf(st)} selected={selected} onSelect={onSelect} picked={picked.has(id)}
+                        focus={panel?.kind === "stage" && panel.id === id} onStage={(e) => stageClick(st, e)}
+                        onSteps={() => openBetween(id)} onAct={act} onPlain={plain} />
+                    );
+                  })}
+                </div>
+              );
+            })}
+
+            {fin.length > 0 && (() => {
+              const p = cardPos(FIN);
+              return (
+                <div className="gh-card gh-fin" style={{ left: p.x, top: p.y, width: NODE_W, height: finH }}>
+                  {finInfo.map((x) => {
+                    const { f, isHandoff, url, canAct, canResend, acts, t, word, short, full, merged } = x;
+                    return (
+                      <div key={f.name} className={`gh-row fin-row t-${t} ${isHandoff && plan.handoff === selected ? "selected" : ""}`} data-fin={f.name}>
+                        <button type="button" className="gh-main" disabled={!(isHandoff && handoffLive)}
+                          onClick={() => isHandoff && plan.handoff && onSelect(plan.handoff)} title={full}>
+                          <span className="gh-line">
+                            <StatusIcon tone={t} word={word} />
+                            <span className="gh-name">{FIN_LABEL[f.name] ?? f.name}</span>
+                            {f.name === "merge" && merged.length > 0 && (
+                              <span className="fin-branches" aria-hidden>
+                                {merged.map(([b, v]) => <span key={b} className={`bdot ${v ? "in" : ""}`} title={b} />)}
+                              </span>
+                            )}
+                          </span>
+                          <span className="gh-sub" title={full}><span className="gh-sub-text">{short}</span></span>
+                        </button>
+                        {acts && (
+                          <div className="gh-l4">
+                            <span className="spacer" />
+                            {url && <a className="btn sm" href={url} target="_blank" rel="noreferrer">Open PR</a>}
+                            {canResend && (f.status !== "done" || !handoffLive) && <>
+                              {(plan.handoff || plan.main_session) && (
+                                <Button size="sm" onClick={() => plain("handoff")} title={`Send the finish steps to session ${plan.handoff || plan.main_session} again`}>Resend</Button>
+                              )}
+                              <Menu label="Send the finish steps to"
+                                trigger={<Button size="sm" title="Choose the session that gets the finish steps">Send to…</Button>}
+                                items={[
+                                  ...takers.map((a) => ({ label: a.name ? `${a.name} (${a.id})` : `Session ${a.id}`, onSelect: () => plain("handoff", "", a.id) })),
+                                  ...(takers.length ? [{ kind: "separator" as const }] : []),
+                                  { label: "New session", onSelect: () => plain("handoff", "", "new") },
+                                ]} />
+                            </>}
+                            {canAct && <>
+                              <Button size="sm" variant="ok" onClick={() => plain("step", f.name, "done")}
+                                title={`Mark ${f.name} done${f.name === "merge" ? " (checked in git)" : ""}`}>Done</Button>
+                              <Button size="sm" onClick={() => plain("step", f.name, "skipped")} title={`Skip ${f.name}`}>Skip</Button>
+                            </>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </Canvas>
+        )}
+        {panel && slot.owner === plan.id && slot.host && createPortal(
+          <>
+            {showSettings && (
+              <PlanSettings plan={plan} onClose={() => setPanel(null)} act={act}
+                onStart={!plan.started ? () => { setPanel(null); plain("start"); } : undefined} />
+            )}
+            {betweenStage && (
+              <StepsEditor key={betweenStage.id} plan={plan} from={betweenStage}
+                next={plan.stages.filter((x) => (x.depends_on ?? []).includes(betweenStage.id))}
+                onClose={() => setPanel(null)} act={act} />
+            )}
+            {panelStage && panel?.kind === "stage" && (
+              <StagePanel key={panelStage.id} plan={plan} stage={panelStage} now={now} live={!!panelStage.session && live.has(panelStage.session)}
+                steps={panelStage.session ? agents.filter((a) => a.kind === "delegate" && a.parent === panelStage.session) : []}
+                selected={selected} onSelect={onSelect} onSteps={() => openBetween(panelStage.id)}
+                onOutput={() => panelStage.session && onSelect(panelStage.session)} onClose={() => setPanel(null)} act={act} />
+            )}
+            {panel?.kind === "multi" && (
+              <MultiEdit key={[...picked].join()} plan={plan} stages={plan.stages.filter((s) => picked.has(s.id))}
+                onClose={() => setPanel(null)} act={act} />
+            )}
+          </>,
+          slot.host,
+        )}
+      </div>
+    </div>
+  );
+
+  function stageClick(st: StageView, e: RMouseEvent) {
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      togglePick(st.id);
+      return;
+    }
+    setPicked(new Set());
+    const isLive = !!st.session && live.has(st.session);
+    // A live stage opens in the drawer (its prompt and options); any other
+    // stage opens its detail here.
+    if (isLive) {
+      setPanelState(null);
+      onSelect(st.session!);
+      return;
+    }
+    setPanel(panel?.kind === "stage" && panel.id === st.id ? null : { kind: "stage", id: st.id });
+  }
+}
+
+// actionsOf lists the buttons a stage row shows: answers to what it is waiting for, and retry.
+function actionsOf(s: StageView, live: Set<string>): ("allow" | "approve" | "retry")[] {
+  const out: ("allow" | "approve" | "retry")[] = [];
+  if (s.status === "running" && s.session && s.live?.permission && live.has(s.session)) out.push("allow");
+  if (s.status === "running" && s.phase === "awaiting_approval") out.push("approve");
+  if (["failed", "cancelled", "interrupted", "blocked"].includes(s.status)) out.push("retry");
+  return out;
+}
+
+// StageRow is one stage inside its card: status, name, duration, agent,
+// steps as chips, and the buttons it needs.
+function StageRow({ s, now, live, traces, slots, selected, onSelect, picked, focus, onStage, onSteps, onAct, onPlain }: {
+  s: StageView; now: number; live: Set<string>; traces: Traces; slots: StepSlot[];
+  selected: string | null; onSelect: (id: string) => void; picked: boolean; focus: boolean;
+  onStage: (e: RMouseEvent) => void; onSteps: () => void;
+  onAct: (fn: () => Promise<unknown>) => Promise<void>; onPlain: (action: string, stage?: string, text?: string) => Promise<void>;
+}) {
+  const t = tone(s);
+  const hasLive = !!s.session && live.has(s.session);
+  const acts = actionsOf(s, live);
+  const trace = s.status === "running" && !!s.session;
+  const line = s.status === "running" ? liveLine(s.live, now) : "";
+  const commitCount = s.commits?.length ?? 0;
+  const { shown, hidden } = fitSteps(slots.map((sl) => {
+    const last = sl.runs[sl.runs.length - 1];
+    const runs = sl.commit ? commitCount : sl.runs.length;
+    return {
+      sl, label: sl.name + (runs > 1 ? ` ×${runs}` : ""),
+      tone: sl.commit ? commitTone(s) : sl.ghost ? "pending" as const : stepTone(last),
+      plain: sl.commit, selected: !!last && last.id === selected,
+    };
+  }), s.on_done === "ask" ? STEPS_W - 15 : STEPS_W);
+  const commitTitle = (() => {
+    const ct = commitTone(s);
+    if (ct === "working") return "commit: committing";
+    if (s.status === "done") return `commit: ${commitCount ? s.commits!.join("\n") : "nothing to commit"}`;
+    return "commit: bc commits the stage once it is approved";
+  })();
+  const stepChip = (sl: StepSlot) => {
+    const last = sl.runs[sl.runs.length - 1];
+    if (sl.commit) return <CommitChip key={sl.key} tone={commitTone(s)} runs={commitCount} title={commitTitle} onClick={onStage} />;
+    if (sl.ghost) return (
+      <Chip key={sl.key} tone="pending" title={`${sl.name} runs after this stage's turn. Click to change the steps`} onClick={onSteps}>{sl.name}</Chip>
+    );
+    const verdict = last.running ? "running" : last.exit ? "failed" : last.verdict === "fix" ? "sent fixes back" : "passed";
+    const tt = stepTone(last);
+    return (
+      <Chip key={sl.key} tone={tt} pressed={last.id === selected} title={`${sl.name}: ${verdict}${sl.runs.length > 1 ? `, run ${sl.runs.length} times` : ""}. Show its output`}
+        label={`${sl.name}, ${verdict}`} onClick={() => onSelect(last.id)}>
+        {sl.name}{sl.runs.length > 1 ? ` ×${sl.runs.length}` : ""}
+      </Chip>
+    );
+  };
+  return (
+    <div className={`gh-row has-tool t-${t} ${focus ? "focus" : ""} ${picked ? "picked" : ""} ${hasLive && s.session === selected ? "selected" : ""}`} data-stage={s.id}>
+      <button type="button" className="gh-main" onClick={onStage} aria-expanded={focus} aria-pressed={picked || undefined}
+        title={`${s.error || s.title || s.id}\nShift or ⌘ + click to select`}>
+        <span className="gh-line">
+          <StatusIcon tone={t} word={stageStatus(s)} />
+          <span className="gh-name">{s.title || s.id}</span>
+          {s.started && <span className="gh-time">{elapsed(s, now)}</span>}
+        </span>
+        <span className="gh-sub" title={agentLine(s).title}>
+          {s.kind === "checkpoint" ? null : s.executor === "session"
+            ? <Terminal size={12} strokeWidth={2.2} aria-label="Interactive session" />
+            : <Bot size={12} strokeWidth={2.2} aria-label="Headless run" />}
+          <span className="gh-sub-text">{agentLine(s).text}{s.attempts && s.attempts > 1 ? ` · attempt ${s.attempts}` : ""}</span>
+        </span>
+      </button>
+      <IconButton className="gh-tool" size="sm" label={`Steps after ${s.title || s.id}`} icon={<Settings2 size={13} aria-hidden />} onClick={onSteps} />
+      {(slots.length > 0 || s.on_done === "ask") && (
+        <div className="gh-steps">
+          {shown.map((x) => stepChip(x.sl))}
+          {hidden.length > 0 && <button type="button" className="gh-chip gh-more" onClick={onStage}
+            title={`${hidden.length} more: ${hidden.map((x) => x.label).join(", ")}. Open the stage`}>+{hidden.length}</button>}
+          {s.on_done === "ask" && (
+            <span className="gh-ask" role="img" aria-label="Waits for your OK before the next stage" title="Waits for your OK before the next stage">
+              <CirclePause size={12} strokeWidth={2.4} aria-hidden />
+            </span>
+          )}
+        </div>
+      )}
+      {(trace || acts.length > 0) && (
+        <div className="gh-l4">
+          {trace && !acts.length && <Trace data={traces[s.session!]} state={t === "waiting" ? "waiting" : "working"} />}
+          {line && <span className="gh-live mono" title={s.live?.permission?.summary || s.live?.todos?.current}>{line}</span>}
+          <span className="spacer" />
+          {acts.includes("allow") && <>
+            <Button size="sm" variant="ok" onClick={() => onAct(() => allow(s.session!))} title={s.live?.permission?.summary || "Allow"}>Allow</Button>
+            <Button size="sm" onClick={() => onAct(() => deny(s.session!))}>Deny</Button>
+          </>}
+          {acts.includes("approve") && <>
+            <Button size="sm" variant="ok" onClick={() => onPlain("approve", s.id)} title="Approve this stage">Approve</Button>
+            <Button size="sm" onClick={() => onPlain("reject", s.id)} title="Reject this stage">Reject</Button>
+          </>}
+          {acts.includes("retry") && <Button size="sm" onClick={() => onPlain("retry", s.id)}>Retry</Button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// PlanHead: title, description (two lines, "more"), summary, and the plan's
+// actions. Secondary actions live in a menu.
+function PlanHead({ plan, running, fin, armDelete, setArmDelete, more, setMore, panel, setPanel, onStart, onCancel, onDelete }: {
+  plan: PlanView; running: number; fin: number; armDelete: boolean; setArmDelete: (v: boolean) => void;
+  more: boolean; setMore: (v: boolean) => void; panel: Panel; setPanel: (p: Panel) => void;
+  onStart: () => void; onCancel: () => void; onDelete: () => void;
+}) {
+  const long = (plan.description?.length ?? 0) > 140;
+  const status = plan.finished || (plan.complete && !fin) ? "Finished" : plan.complete ? "Stages done, finishing"
+    : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started";
+  const settingsOpen = panel?.kind === "settings";
+  return (
+    <div className="plan-head">
+      <div className="plan-title">
+        <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
+        {plan.description && <p className={`plan-desc ${long && !more ? "clamp" : ""}`}>{plan.description}</p>}
+        {long && (
+          <button type="button" className="plan-more" onClick={() => setMore(!more)} aria-expanded={more}>
+            {more ? "Show less" : "Show more"}
+          </button>
+        )}
+        <p className="muted plan-summary">
+          {status}, {plan.summary}
+          {!plan.complete ? `, max ${plan.max_parallel} at once` : ""}{plan.on_done === "ask" && !plan.complete ? ", confirms each stage" : ""}
+          {plan.cost ? `, ${money(plan.cost)}` : ""}
+        </p>
+      </div>
+      <div className="plan-actions">
+        {!plan.complete && (
+          <Button aria-expanded={settingsOpen} className={`is-toggle ${settingsOpen ? "is-open" : ""}`}
+            onClick={() => setPanel(settingsOpen ? null : { kind: "settings" })}
+            title="Stages at once, stage defaults, check agents and steps">Settings</Button>
+        )}
+        {!plan.started && !plan.complete && <Button variant="primary" onClick={onStart}>Start plan</Button>}
+        {plan.active && !plan.complete && <Button variant="danger-ghost" onClick={onCancel}>Cancel plan</Button>}
+        {!(plan.started && !plan.complete) && (
+          <Menu label="More plan actions" align="end" trigger={
+            <IconButton size="sm" label="More plan actions" icon={<Ellipsis size={16} aria-hidden />} />
+          } items={[
+            { label: "Delete plan…", danger: true, onSelect: () => setArmDelete(true) },
+          ]} />
+        )}
+      </div>
+      {armDelete && (
+        <div className="plan-confirm" role="alertdialog" aria-label="Delete plan">
+          <p>Delete this plan? Its logs and worktrees go; the bc/{plan.id}/* branches stay.</p>
+          <div className="row">
+            <Button variant="danger" onClick={onDelete}>Delete for good</Button>
+            <Button onClick={() => setArmDelete(false)}>Keep</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // edgePath curves from one card to the next, running straight through the
-// lanes (via) the layout left free in the columns in between. Lanes a moved
-// card has left behind are skipped.
+// lanes (via) the layout left free in the columns in between.
 function edgePath(x1: number, y1: number, x2: number, y2: number, via: Pt[] = []) {
   let d = `M${x1},${y1}`;
   let cx = x1, cy = y1;
@@ -111,523 +638,4 @@ function edgePath(x1: number, y1: number, x2: number, y2: number, via: Pt[] = []
   }
   curve(x2, y2);
   return d;
-}
-
-function tone(s: StageView): string {
-  if (s.phase === "awaiting_approval" || s.phase === "awaiting_checks" || s.ask || s.question || s.live?.permission) return "waiting";
-  switch (s.status) {
-    case "running": return "working";
-    case "done": return "done";
-    case "failed": case "blocked": return "failed";
-    case "interrupted": case "cancelled": return "stopped";
-    default: return "pending";
-  }
-}
-
-function elapsed(s: StageView, now: number): string {
-  if (!s.started) return "";
-  const end = s.ended ? Date.parse(s.ended) : now;
-  const secs = Math.max(0, Math.round((end - Date.parse(s.started)) / 1000));
-  return secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
-}
-
-export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onChanged, big = false }: {
-  plan: PlanView; agents: Agent[]; traces: Traces; now: number; selected: string | null;
-  onSelect: (id: string) => void; onChanged: () => void; big?: boolean;
-}) {
-  const [err, setErr] = useState<string | null>(null);
-  const [focus, setFocus] = useState<string | null>(null);
-  const [between, setBetween] = useState<string | null>(null); // stage whose outgoing steps are edited
-  // Plan settings open by default until the plan starts: configure, then start.
-  const [settings, setSettings] = useState(() => !plan.started && !plan.complete);
-  const openBetween = (id: string) => { setFocus(null); setSettings(false); setBetween(between === id ? null : id); };
-  const [armDelete, setArmDelete] = useState(false);
-  const live = new Set(agents.map((a) => a.id));
-  // Workflow steps (review, tests, fix...) run as child agents of the stage session.
-  const stepsOf = (st: StageView) => st.session ? agents.filter((a) => a.kind === "delegate" && a.parent === st.session) : [];
-  const planned = (st: StageView) => (st.steps ?? []).flat().map((x) => x.name);
-  const commits = plan.finish_cfg.includes("commit");
-  const hasCommit = (st: StageView) => commits && st.kind !== "checkpoint";
-  // A stage's cards: its workflow steps, then its commit.
-  const slotsOf = (st: StageView): StepSlot[] => {
-    const all = stepSlots(st.id, stepsOf(st), planned(st));
-    return hasCommit(st) ? [...all, { key: `step-${st.id}-__commit`, name: "commit", runs: [], ghost: false, commit: true }] : all;
-  };
-  const hasSteps = plan.stages.some((st) => stepsOf(st).length > 0 || planned(st).length > 0 || hasCommit(st));
-  const slotH = NODE_H + (hasSteps ? STEPS_H : 0);
-  const fin = finishRows(plan);
-  // Stages nothing depends on lead to the hand-off.
-  const sinks = plan.stages.filter((s) => !plan.stages.some((x) => (x.depends_on ?? []).includes(s.id)));
-  // Each stage takes the room of its card plus its steps lane, if it has one.
-  const nodes: LNode[] = plan.stages.map((st) => ({
-    id: st.id, deps: st.depends_on ?? [],
-    h: NODE_H + (stepsOf(st).length > 0 || planned(st).length > 0 || hasCommit(st) ? STEPS_H : 0),
-  }));
-  if (fin.length) nodes.push({ id: FIN, deps: sinks.map((s) => s.id), h: fin.length * (FIN_H + FIN_GAP) - FIN_GAP });
-  const shape = JSON.stringify(nodes);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const auto = useMemo(() => {
-    const l = layoutGraph(nodes, NODE_W, ROW_GAP);
-    const at = l.pos[FIN];
-    if (at) {
-      delete l.pos[FIN];
-      fin.forEach((f, i) => (l.pos[finId(f.name)] = { x: at.x, y: at.y + i * (FIN_H + FIN_GAP) }));
-    }
-    return l;
-  }, [shape, fin.map((f) => f.name).join()]);
-  // pos2: positions saved against the older, tighter layout don't carry over.
-  const drag = useNodeDrag(`bc.plan.${plan.id}.pos2`, auto.pos);
-  const pos = drag.pos;
-  const sizeOf = (id: string) => (id.startsWith(FIN) ? FIN_H : NODE_H);
-  const onMarquee = (r: Rect, additive: boolean) => drag.pick(Object.keys(pos).filter((id) => {
-    const p = pos[id];
-    return p.x < r.x + r.w && p.x + NODE_W > r.x && p.y < r.y + r.h && p.y + sizeOf(id) > r.y;
-  }), additive);
-  const { width, height } = bbox(pos, NODE_W, slotH);
-  const act = async (fn: () => Promise<unknown>) => {
-    setErr(null);
-    try {
-      await fn();
-      onChanged();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const plain = (action: string, stage = "", text = "") => act(() => api.plan(plan.id, action, stage, text));
-  const focused = plan.stages.find((s) => s.id === focus);
-  const betweenStage = between ? plan.stages.find((x) => x.id === between) : undefined;
-  const showSettings = settings && !plan.complete;
-  const side = !!betweenStage || !!focused || showSettings;
-  // Esc closes the open stage or steps panel.
-  useEffect(() => {
-    if (!side) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || drag.picked.size) return; // Esc drops a selection first
-      setFocus(null);
-      setBetween(null);
-      setSettings(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [side, drag.picked.size]);
-  const running = plan.stages.filter((s) => s.status === "running").length;
-  const handoffLive = !!plan.handoff && live.has(plan.handoff);
-  // Keep the card of the agent shown in the console in view.
-  let reveal: Rect | null = null;
-  for (const st of plan.stages) {
-    const p = pos[st.id];
-    if (!p || !selected) continue;
-    if (st.session === selected) reveal = { x: p.x, y: p.y, w: NODE_W, h: NODE_H };
-    else {
-      const slots = slotsOf(st).slice(-STEPS_SHOWN);
-      const i = slots.findIndex((sl) => sl.runs.some((a) => a.id === selected));
-      if (i >= 0) reveal = { x: stepX(p.x, i, slots.length), y: p.y + NODE_H + STEP_TOP, w: STEP_W, h: STEP_CARD_H };
-    }
-  }
-  const hp = pos[finId("handoff")];
-  if (selected && hp && selected === plan.handoff) reveal = { x: hp.x, y: hp.y, w: NODE_W, h: FIN_H };
-
-  return (
-    <div className={`plan ${big ? "plan-big" : ""}`}>
-      <div className="plan-head">
-        <div>
-          <h3>{plan.title || plan.id}{plan.title && <span className="plan-id mono">{plan.id}</span>}</h3>
-          {plan.description && <p className="plan-desc">{plan.description}</p>}
-          <p className="muted">
-            {plan.finished || (plan.complete && !fin.length) ? "Finished" : plan.complete ? "Stages done, finishing" : plan.started ? `Running${running ? `, ${running} at once` : ""}` : "Not started"}, {plan.summary}
-            {!plan.complete ? `, max ${plan.max_parallel} at once` : ""}{plan.on_done === "ask" && !plan.complete ? ", confirms each stage" : ""}
-            {plan.cost ? `, ${money(plan.cost)}` : ""}
-          </p>
-        </div>
-        <div className="plan-actions">
-          {!plan.complete && (
-            <button className={`btn ${showSettings ? "selected" : ""}`} aria-expanded={showSettings}
-              onClick={() => { setFocus(null); setBetween(null); setSettings(!settings); }}
-              title="Stages at once, stage defaults and steps">Settings</button>
-          )}
-          {!plan.started && !plan.complete && <button className="btn primary" onClick={() => plain("start")}>Start plan</button>}
-          {plan.active && !plan.complete && <button className="btn danger-ghost" onClick={() => plain("cancel")}>Cancel plan</button>}
-          {!(plan.started && !plan.complete) && (armDelete ? (
-            <>
-              <button className="btn danger" onClick={() => act(() => api.plan(plan.id, "delete"))}>Delete for good</button>
-              <button className="btn" onClick={() => setArmDelete(false)}>Keep</button>
-            </>
-          ) : (
-            <button className="btn danger-ghost" onClick={() => setArmDelete(true)}
-              title="Removes the plan, its logs and worktrees. The bc/<plan>/* branches stay.">Delete</button>
-          ))}
-        </div>
-      </div>
-      {err && <p className="error">{err}</p>}
-      {plan.stages.filter((s) => s.ask).map((s) => (
-        <QuestionBox key={s.ask!.id} who={s.title || s.id} q={s.ask!} onReply={(r) => act(() => api.answer(s.ask!.id, r))} />
-      ))}
-      <div className={`plan-body ${side ? "has-side" : ""}`}>
-      <Canvas width={width} height={height} storageKey={`bc.plan.${plan.id}.view`} zoom={drag.zoom}
-        onResetLayout={drag.reset} customized={drag.customized} reveal={reveal}
-        onMarquee={onMarquee} onBackgroundClick={drag.clearPicked}>
-          <svg className="edges" width={width} height={height} aria-hidden>
-            <defs>
-              <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M0,0 L8,4 L0,8 z" className="arrow-head" />
-              </marker>
-            </defs>
-            {hasSteps && plan.stages.flatMap((s) => {
-              const p = pos[s.id];
-              const slots = slotsOf(s).slice(-STEPS_SHOWN);
-              return slots.map((sl, i) => {
-                const cx = stepX(p.x, i, slots.length) + STEP_W / 2;
-                const top = p.y + NODE_H, bottom = p.y + NODE_H + STEP_TOP;
-                if (sl.commit) {
-                  const t = commitTone(s);
-                  return <path key={`loop-${sl.key}`} d={`M${cx},${top} L${cx},${bottom - 1}`}
-                    className={`edge edge-out ${t === "pending" ? "ghost" : ""}`} markerEnd="url(#arrow)" />;
-                }
-                const last = sl.runs[sl.runs.length - 1];
-                const t = stepTone(last);
-                const back = !last || last.running ? "edge-back pending" : `edge-back b-${t}`;
-                return (
-                  <g key={`loop-${sl.key}`}>
-                    <path d={`M${cx - 9},${top} L${cx - 9},${bottom - 1}`} className={`edge edge-out ${sl.ghost ? "ghost" : ""}`} markerEnd="url(#arrow)" />
-                    <path d={`M${cx + 9},${bottom} L${cx + 9},${top + 1}`} className={`edge ${back}`} markerEnd="url(#arrow)" />
-                  </g>
-                );
-              });
-            })}
-            {plan.stages.flatMap((s) =>
-              (s.depends_on ?? []).filter((d) => pos[d]).map((d) => {
-                const a = pos[d], b = pos[s.id];
-                const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + NODE_H / 2;
-                const path = edgePath(x1, y1, x2, y2, auto.routes[routeKey(d, s.id)]);
-                return (
-                  <g key={`${d}-${s.id}`}>
-                    <path d={path} className={`edge e-${tone(s)} ${between === d ? "edge-sel" : ""}`} />
-                    <path d={path} className="edge-hit" onClick={() => openBetween(d)} />
-                  </g>
-                );
-              }),
-            )}
-            {fin.length > 0 && pos[finId("handoff")] && sinks.filter((s) => pos[s.id]).map((s) => {
-              const a = pos[s.id], b = pos[finId("handoff")];
-              const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x, y2 = b.y + FIN_H / 2;
-              return <path key={`fin-${s.id}`} d={edgePath(x1, y1, x2, y2, auto.routes[routeKey(s.id, FIN)])}
-                className={`edge e-${finTone(fin[0])}`} markerEnd="url(#arrow)" />;
-            })}
-            {fin.slice(1).map((f, i) => {
-              const a = pos[finId(fin[i].name)], b = pos[finId(f.name)];
-              if (!a || !b) return null;
-              const x1 = a.x + NODE_W / 2, y1 = a.y + FIN_H, x2 = b.x + NODE_W / 2, y2 = b.y;
-              const my = (y1 + y2) / 2;
-              return <path key={`fin-${f.name}`} d={`M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2 - 1}`}
-                className={`edge e-${finTone(f)}`} markerEnd="url(#arrow)" />;
-            })}
-          </svg>
-          {plan.stages.filter((src) => pos[src.id] && plan.stages.some((x) => (x.depends_on ?? []).includes(src.id))).map((src) => {
-            // One gate per stage, where its edges leave the card.
-            const a = pos[src.id];
-            const n = (src.steps ?? []).flat().length;
-            const gate = src.on_done === "ask";
-            return (
-              <button key={`gate-${src.id}`} className={`gate ${gate ? "gate-ask" : ""} ${between === src.id ? "selected" : ""}`}
-                style={{ left: a.x + NODE_W + 10, top: a.y + NODE_H / 2 - 12 }}
-                onClick={() => openBetween(src.id)} aria-expanded={between === src.id}
-                title={`After ${src.id}: ${n} step${n === 1 ? "" : "s"}${gate ? ", waits for your OK" : ""}. Click to change`}>
-                {gate ? "⏸" : n}
-              </button>
-            );
-          })}
-          {plan.stages.map((s) => {
-            const t = tone(s);
-            const p = pos[s.id];
-            const hasLive = !!s.session && live.has(s.session);
-            const isSel = focus === s.id || (!!s.session && s.session === selected);
-            return (
-              <div key={s.id} className={`node n-${t} ${isSel ? "selected" : ""} ${drag.dragging.has(s.id) ? "dragging" : ""} ${drag.picked.has(s.id) ? "picked" : ""}`}
-                style={{ left: p.x, top: p.y, width: NODE_W, height: NODE_H }}
-                onPointerDown={(e) => drag.start(e, s.id)} onClickCapture={drag.clickGuard}>
-                <button className="node-main" onClick={() => {
-                  // A live stage opens in the console (which shows its prompt
-                  // and options); any other stage opens its detail here.
-                  setBetween(null);
-                  setSettings(false);
-                  if (hasLive) {
-                    setFocus(null);
-                    onSelect(s.session!);
-                  } else setFocus(focus === s.id ? null : s.id);
-                }} title={s.error || s.title || s.id} aria-expanded={focus === s.id}>
-                  <span className="node-name">{s.title || s.id}</span>
-                  <span className="node-sub">
-                    {s.kind === "checkpoint" ? "checkpoint" : s.executor}
-                    {s.backend ? `, ${s.backend}` : ""}{s.model ? `/${s.model}` : ""}{s.effort ? ` ${s.effort}` : ""}
-                  </span>
-                  <span className="node-status">
-                    {s.ask ? "Needs your answer" : s.live?.permission ? `Needs permission: ${s.live.permission.tool}` : humanize(s.phase && s.status === "running" ? s.phase : s.status)}
-                    {s.started && <span className="node-time"> · {elapsed(s, now)}</span>}
-                    {s.status === "running" && s.session && <span className="node-sess mono" title="Session id"> · {s.session}</span>}
-                  </span>
-                  {s.status === "running" && liveLine(s.live, now) && <span className="node-sub mono" title={s.live?.permission?.summary || s.live?.todos?.current}>{liveLine(s.live, now)}</span>}
-                  {s.status === "running" && s.session && <Trace data={traces[s.session]} state={t === "waiting" ? "waiting" : "working"} />}
-                </button>
-                {s.status === "running" && s.session && s.live?.permission && (
-                  <span className="node-acts">
-                    <button className="mini ok" onClick={() => act(() => allow(s.session!))} title={s.live.permission.summary || "Allow"}>Allow</button>
-                    <button className="mini" onClick={() => act(() => deny(s.session!))}>Deny</button>
-                  </span>
-                )}
-                {s.status === "running" && s.phase === "awaiting_approval" && (
-                  <span className="node-acts">
-                    <button className="mini ok icon" onClick={() => plain("approve", s.id)} title="Approve this stage" aria-label={`Approve ${s.id}`}>✓</button>
-                    <button className="mini icon" onClick={() => plain("reject", s.id)} title="Reject this stage" aria-label={`Reject ${s.id}`}>✕</button>
-                  </span>
-                )}
-                {s.status === "running" && s.phase === "waiting_confirmation" && <span className="node-sub muted">Waiting for agent confirmation</span>}
-                {(t === "failed" || t === "stopped") && (
-                  <span className="node-acts">
-                    <button className="mini" onClick={() => plain("retry", s.id)}>Retry</button>
-                  </span>
-                )}
-              </div>
-            );
-          })}
-          {hasSteps && plan.stages.flatMap((s) => {
-            const p = pos[s.id];
-            const all = slotsOf(s);
-            const slots = all.slice(-STEPS_SHOWN);
-            const hidden = all.length - slots.length;
-            // Each step: an arrow from the stage to it and one back (its
-            // findings feed the stage; dashed amber when they asked for a fix).
-            return [
-              hidden > 0 && <span key={`more-${s.id}`} className="step-more" style={{ left: p.x - 4, top: p.y + NODE_H + STEP_TOP + 4 }}
-                title={`${hidden} more steps`}>+{hidden}</span>,
-              ...slots.map((sl, i) => {
-                const last = sl.runs[sl.runs.length - 1];
-                const t = sl.ghost ? "pending" : stepTone(last);
-                const style = { left: stepX(p.x, i, slots.length), top: p.y + NODE_H + STEP_TOP, width: STEP_W, height: STEP_CARD_H };
-                if (sl.commit) {
-                  const ct = commitTone(s);
-                  const n = s.commits?.length ?? 0;
-                  const what = ct === "working" ? "committing" : s.status === "done" ? (n ? s.commits!.join("\n") : "nothing to commit")
-                    : "bc commits the stage once it is approved";
-                  return (
-                    <button key={sl.key} className={`step-card n-${ct} ${focus === s.id ? "selected" : ""}`} style={style}
-                      onClick={() => { setBetween(null); setSettings(false); setFocus(focus === s.id ? null : s.id); }}
-                      title={`commit: ${what}`}>
-                      <span className="sdot" />commit{n > 1 && <span className="step-runs">×{n}</span>}
-                    </button>
-                  );
-                }
-                if (sl.ghost) {
-                  return (
-                    <button key={sl.key} className="step-card n-pending" style={style} onClick={() => openBetween(s.id)}
-                      title={`${sl.name} runs after this stage's turn. Click to change the steps`}>{sl.name}</button>
-                  );
-                }
-                const verdict = last.running ? "running" : last.exit ? "failed" : last.verdict === "fix" ? "sent fixes back" : "passed";
-                return (
-                  <button key={sl.key} className={`step-card n-${t} ${last.id === selected ? "selected" : ""}`} style={style}
-                    onClick={() => onSelect(last.id)} aria-pressed={last.id === selected}
-                    title={`${sl.name}: ${verdict}${sl.runs.length > 1 ? `, run ${sl.runs.length} times` : ""}. Show its output`}>
-                    <span className="sdot" />{sl.name}{sl.runs.length > 1 && <span className="step-runs">×{sl.runs.length}</span>}
-                  </button>
-                );
-              }),
-            ];
-          })}
-          {fin.map((f) => {
-            const p = pos[finId(f.name)];
-            if (!p) return null;
-            const t = finTone(f);
-            const isHandoff = f.name === "handoff";
-            const merged = Object.entries(f.merged ?? {});
-            const url = f.name === "pr" && f.note?.startsWith("http") ? f.note : "";
-            const sub = isHandoff
-              ? (plan.handoff ? `to session ${plan.handoff}` : "to the session that started the plan")
-              : f.name === "merge" && merged.length ? `${merged.filter(([, v]) => v).length} of ${merged.length} branches in`
-                : url ? "" : f.note ?? "";
-            const canAct = plan.complete && !isHandoff && (f.status === "sent" || f.status === "failed" || f.status === "pending");
-            const canResend = plan.complete && isHandoff && f.status !== "skipped";
-            return (
-              <div key={finId(f.name)} className={`node fin-node n-${t} ${isHandoff && plan.handoff && plan.handoff === selected ? "selected" : ""} ${drag.dragging.has(finId(f.name)) ? "dragging" : ""} ${drag.picked.has(finId(f.name)) ? "picked" : ""}`}
-                style={{ left: p.x, top: p.y, width: NODE_W, height: FIN_H }}
-                onPointerDown={(e) => drag.start(e, finId(f.name))} onClickCapture={drag.clickGuard}>
-                <button className="node-main" disabled={!(isHandoff && handoffLive)}
-                  onClick={() => isHandoff && plan.handoff && onSelect(plan.handoff)}
-                  title={[f.note, ...merged.map(([b, v]) => `${v ? "✓" : "·"} ${b}`)].filter(Boolean).join("\n") || FIN_LABEL[f.name] || f.name}>
-                  <span className="node-name">{FIN_LABEL[f.name] ?? f.name}</span>
-                  {sub && <span className="node-sub">{sub}</span>}
-                  <span className="node-status">{f.status === "sent" ? (isHandoff ? "Sent" : "In the main session's hands") : humanize(f.status)}</span>
-                </button>
-                {f.name === "merge" && merged.length > 0 && (
-                  <span className="fin-branches" aria-hidden>
-                    {merged.map(([b, v]) => <span key={b} className={`bdot ${v ? "in" : ""}`} title={b} />)}
-                  </span>
-                )}
-                <span className="node-acts">
-                  {url && <a className="mini" href={url} target="_blank" rel="noreferrer">Open PR</a>}
-                  {canResend && (f.status !== "done" || !handoffLive) && (
-                    <button className="mini" onClick={() => plain("handoff")} title="Send the finish steps to the main session again">Resend</button>
-                  )}
-                  {canAct && <>
-                    <button className="mini ok" onClick={() => plain("step", f.name, "done")} title={`Mark ${f.name} done${f.name === "merge" ? " (checked in git)" : ""}`}>Done</button>
-                    <button className="mini" onClick={() => plain("step", f.name, "skipped")} title={`Skip ${f.name}`}>Skip</button>
-                  </>}
-                </span>
-              </div>
-            );
-          })}
-      </Canvas>
-      {side && (
-        <aside className="plan-side">
-          {showSettings && (
-            <PlanSettings plan={plan} onClose={() => setSettings(false)} act={act}
-              onStart={!plan.started ? () => { setSettings(false); plain("start"); } : undefined} />
-          )}
-          {betweenStage && (
-            <StepsEditor key={betweenStage.id} plan={plan} from={betweenStage}
-              next={plan.stages.filter((x) => (x.depends_on ?? []).includes(betweenStage.id))}
-              onClose={() => setBetween(null)} act={act} />
-          )}
-          {focused && (
-            <StagePanel key={focused.id} plan={plan} stage={focused} now={now} live={!!focused.session && live.has(focused.session)}
-              steps={focused.session ? agents.filter((a) => a.kind === "delegate" && a.parent === focused.session) : []}
-              selected={selected} onSelect={onSelect} onSteps={() => openBetween(focused.id)}
-              onOutput={() => focused.session && onSelect(focused.session)} onClose={() => setFocus(null)} act={act} />
-          )}
-        </aside>
-      )}
-      </div>
-    </div>
-  );
-}
-
-
-// StagePanel shows a stage's prompt and options; pending stages can be edited.
-function StagePanel({ plan, stage: s, now, live, steps, selected, onSelect, onSteps, onOutput, onClose, act }: {
-  plan: PlanView; stage: StageView; now: number; live: boolean;
-  steps: Agent[]; selected: string | null; onSelect: (id: string) => void; onSteps: () => void;
-  onOutput: () => void; onClose: () => void; act: (fn: () => Promise<unknown>) => Promise<void>;
-}) {
-  const backends = useBackends({ plan: plan.id });
-  const stopped = ["failed", "cancelled", "interrupted", "blocked"].includes(s.status);
-  const editable = (s.status === "pending" || stopped) && !plan.complete;
-  const running = s.status === "running";
-  const [switching, setSwitching] = useState(false);
-  const initial = (): StageEdit => ({
-    executor: s.executor, backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "",
-    permission_mode: s.permission_mode ?? "", tests_by: s.tests_by ?? "", prompt: s.prompt ?? "",
-  });
-  const [ed, setEd] = useState<StageEdit>(initial);
-  const key = JSON.stringify(initial());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setEd(initial()), [key]);
-  const dirty = JSON.stringify(ed) !== key;
-  const set = (k: keyof StageEdit, v: unknown) => setEd({ ...ed, [k]: v });
-  const checkpoint = s.kind === "checkpoint";
-
-  return (
-    <section className="stage-panel" aria-label={`Stage ${s.id}`}>
-      <header className="stage-panel-head">
-        <div>
-          <h4>{s.title || s.id}</h4>
-          <p className="muted">
-            {checkpoint ? "Checkpoint" : "Task"}, {humanize(s.status)}{s.started ? `, started ${ago(s.started, now)}` : ""}
-            {s.attempts && s.attempts > 1 ? `, attempt ${s.attempts}` : ""}
-          </p>
-          {s.error && <p className="error">{s.error}</p>}
-        </div>
-        <div className="row">
-          {running && <button className="btn" onClick={() => setSwitching(!switching)}
-            title="Hand this stage's work to another agent (it continues from the worktree)">Switch agent</button>}
-          {running && <button className="btn danger-ghost" onClick={() => act(() => api.plan(plan.id, "cancel", s.id))}
-            title="Stop only this stage (Retry runs it again)">Cancel stage</button>}
-          {live && <button className="btn" onClick={onOutput}>Show output</button>}
-          {s.worktree && <button className="btn" onClick={() => act(() => api.open(s.worktree!))}
-            title={`Open ${s.worktree} in your editor (Settings, General)`}>Open in editor</button>}
-          <button className="icon-btn" onClick={onClose} aria-label="Close stage">×</button>
-        </div>
-      </header>
-      {running && switching && (
-        <SwitchAgent backends={backends} withExecutor={!checkpoint} executor={s.executor}
-          initial={{ backend: s.backend ?? "", model: s.model ?? "", effort: s.effort ?? "" }}
-          onCancel={() => setSwitching(false)}
-          onSubmit={(v) => act(() => api.switchStage(plan.id, s.id, v)).then(() => setSwitching(false))} />
-      )}
-
-      {steps.length > 0 && (
-        <div className="stage-steps">
-          <span className="muted">Workflow steps</span>
-          {steps.map((a) => (
-            <button key={a.id} className={`btn step ${a.id === selected ? "selected" : ""}`} onClick={() => onSelect(a.id)}
-              title={`Show the ${a.role} output`} aria-pressed={a.id === selected}>
-              {a.role}{a.waiting ? ", stalled: pick an agent" : a.running ? ", running" : a.exit ? ", failed" : ", done"}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {(s.commits?.length ?? 0) > 0 && (
-        <div className="stage-commits">
-          <span className="muted">Commits</span>
-          <ul className="mono small">{s.commits!.map((c) => <li key={c}>{c}</li>)}</ul>
-        </div>
-      )}
-
-      <div className="stage-opts">
-        {!checkpoint && (
-          <label>Runs as
-            <select disabled={!editable} value={ed.executor} onChange={(e) => set("executor", e.target.value)}>
-              <option value="session">Interactive Claude session</option>
-              <option value="headless">Headless backend</option>
-            </select>
-          </label>
-        )}
-        <AgentPicker disabled={!editable} backends={backends} defaultLabel="plan default" backendDefault="plan default"
-          showBackend={ed.executor === "headless" || checkpoint}
-          value={{ backend: ed.executor === "session" && !checkpoint ? "" : ed.backend ?? "", model: ed.model ?? "", effort: ed.effort ?? "" }}
-          onChange={(p) => setEd({ ...ed, ...p })} />
-        {ed.executor === "session" && !checkpoint && (
-          <label>Permissions
-            <select disabled={!editable} value={ed.permission_mode} onChange={(e) => set("permission_mode", e.target.value)}>
-              <option value="">plan default (auto)</option>
-              {["auto", "acceptEdits", "dontAsk", "bypassPermissions", "manual"].map((x) => <option key={x}>{x}</option>)}
-            </select>
-          </label>
-        )}
-        {!checkpoint && (s.steps ?? []).some((g) => g.some((x) => x.role === "tests")) && (
-          <label title="Who writes the tests: the tests check, or the stage agent (the check audits)">Tests written by
-            <select disabled={!editable} value={ed.tests_by} onChange={(e) => set("tests_by", e.target.value)}>
-              <option value="">plan default</option>
-              <option value="check">check</option>
-              <option value="implementer">implementer</option>
-            </select>
-          </label>
-        )}
-        <div className="opt-steps">
-          <span className="muted small">After the agent confirms completion: {(s.steps ?? []).map((g) => g.map((x) => x.name).join(" + ")).join(", then ") || "no steps"}
-            {s.on_done === "ask" ? ", then waits for your OK" : ""}</span>
-          <button className="btn" onClick={onSteps}>Change steps</button>
-        </div>
-      </div>
-      {editable ? (
-        <div className="set-actions">
-          <button className="btn primary" disabled={!dirty} onClick={() => act(() => api.editStage(plan.id, s.id, ed))}>Save stage</button>
-          {stopped && (
-            <button className="btn" onClick={() => act(async () => {
-              if (dirty) await api.editStage(plan.id, s.id, ed);
-              await api.plan(plan.id, "retry", s.id);
-            })}>{dirty ? "Save and retry" : "Retry"}</button>
-          )}
-          {dirty && <button className="btn" onClick={() => setEd(initial())}>Undo</button>}
-        </div>
-      ) : (
-        <p className="muted small">{running ? "A running stage changes agent with Switch agent." : "Only stages that are not running nor done can be changed."}</p>
-      )}
-
-      {(editable || s.prompt) && <PromptDialog
-        title={checkpoint ? "What the checks are asked" : "Prompt"}
-        prompt={editable ? ed.prompt ?? "" : s.prompt ?? ""}
-        onApply={editable ? (prompt) => set("prompt", prompt) : undefined}
-      />}
-    </section>
-  );
 }

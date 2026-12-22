@@ -38,6 +38,7 @@ type Entry struct {
 	ID     string    `json:"id,omitempty"`    // KindTool/KindResult: pairs a call and its result
 	Output string    `json:"output,omitempty"`
 	Error  bool      `json:"error,omitempty"`
+	PID    int       `json:"pid,omitempty"` // KindTool: the agent process that runs it
 }
 
 // Sink receives structured entries.
@@ -143,6 +144,31 @@ func (s *stepped) Write(p []byte) (int, error) {
 	s.Emit(Entry{Kind: KindOutput, Text: string(p)})
 	return len(p), nil
 }
+
+// WithPID stamps the PID pid returns on tool calls written through it, so a
+// running command can be found among the agent's child processes. pid is
+// read per entry: the process may start after the writer is built. A nil w
+// stays nil.
+func WithPID(w io.Writer, pid func() int) io.Writer {
+	if w == nil {
+		return nil
+	}
+	return &pidded{w: w, pid: pid}
+}
+
+type pidded struct {
+	w   io.Writer
+	pid func() int
+}
+
+func (p *pidded) Emit(e Entry) {
+	if e.Kind == KindTool && e.PID == 0 {
+		e.PID = p.pid()
+	}
+	Emit(p.w, e)
+}
+
+func (p *pidded) Write(b []byte) (int, error) { return p.w.Write(b) }
 
 // Truncate cuts s to at most n bytes on a rune boundary, marking the cut.
 func Truncate(s string, n int) string {

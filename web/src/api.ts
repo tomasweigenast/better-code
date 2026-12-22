@@ -1,4 +1,7 @@
-import type { BackendInfo, BackendsSettings, ExecSpec, GlobalSettings, ProjectConfig, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings } from "./types";
+import type {
+  ApproveResult, BackendInfo, BackendsSettings, ExecSpec, GlobalSettings, Memory, MemoryDraft, MemoryEvent, MemoryList, MemoryStatus, Proposal, ProposalEdit,
+  ProjectConfig, ProjectSettings, PromptSetting, Reply, Snapshot, StageEdit, TelegramSettings,
+} from "./types";
 
 async function post(path: string, body?: unknown, raw = false): Promise<{ message?: string; id?: string }> {
   const res = await fetch(path, {
@@ -68,4 +71,51 @@ export const api = {
   editStage: (plan: string, stage: string, ed: StageEdit) => post(`/api/plans/${plan}/stages/${encodeURIComponent(stage)}`, ed),
   editDefaults: (plan: string, ed: StageEdit) => post(`/api/plans/${plan}/defaults`, ed),
   open: (dir: string) => post("/api/open", { dir }),
+  killCommand: (pid: number, since: string, command: string) => post("/api/commands/kill", { pid, since, command }),
+};
+
+// memReq sends one memory request. Errors carry the daemon's message. A
+// signal aborts the request (a stale search), which rejects with AbortError.
+async function memReq<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: method === "POST" ? { "X-BC": "1", "Content-Type": "application/json" } : undefined,
+    body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+const q = (params: Record<string, string | number | undefined>) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") u.set(k, String(v));
+  const s = u.toString();
+  return s ? `?${s}` : "";
+};
+
+export const memory = {
+  status: () => memReq<MemoryStatus>("GET", "/api/memory/status"),
+  enable: () => memReq<MemoryStatus>("POST", "/api/memory/enable"),
+  disable: () => memReq<unknown>("POST", "/api/memory/disable"),
+  /** Most recent memories, or with q the search result (method says how it was found). */
+  list: (project: string, o: { q?: string; limit?: number; signal?: AbortSignal } = {}) =>
+    memReq<MemoryList>("GET", `/api/memory/list${q({ project, q: o.q, limit: o.limit ?? 200 })}`, undefined, o.signal),
+  activity: (project: string, limit = 100) => memReq<MemoryEvent[] | null>("GET", `/api/memory/activity${q({ project, limit })}`),
+  proposals: (project: string, status = "pending") => memReq<Proposal[] | null>("GET", `/api/memory/proposals${q({ project, status })}`),
+  get: (project: string, id: number, history = false) => memReq<Memory>("GET", `/api/memory/${id}${q({ project, history: history ? "1" : undefined })}`),
+  add: (project: string, d: MemoryDraft) => memReq<Memory>("POST", "/api/memory", { project, ...d }),
+  /** Starts an agent that analyzes the codebase and proposes memories. */
+  scan: (project: string, o: { focus?: string; model?: string }) => memReq<{ agent: string }>("POST", "/api/memory/scan", { project, ...o }),
+  update: (project: string, id: number, patch: Partial<MemoryDraft>) => memReq<Memory>("POST", `/api/memory/${id}/update`, { project, patch }),
+  pin: (project: string, id: number, pinned: boolean) => memReq<Memory>("POST", `/api/memory/${id}/pin`, { project, pinned }),
+  remove: (project: string, id: number, hard = false) => memReq<unknown>("POST", `/api/memory/${id}/delete`, { project, hard }),
+  editProposal: (project: string, pid: string, edit: ProposalEdit) => memReq<Proposal>("POST", `/api/memory/proposals/${encodeURIComponent(pid)}/edit`, { project, edit }),
+  approve: (project: string, pid: string) => memReq<ApproveResult[]>("POST", `/api/memory/proposals/${encodeURIComponent(pid)}/approve`, { project }),
+  reject: (project: string, pid: string, reason = "") => memReq<ApproveResult[]>("POST", `/api/memory/proposals/${encodeURIComponent(pid)}/reject`, { project, reason }),
+  approveMany: (project: string, ids: string[]) => memReq<ApproveResult[]>("POST", "/api/memory/proposals/approve", { project, ids }),
+  /** Changes the memory settings (extract, llm_recall, backend, model); the answer is the status. */
+  config: (patch: { extract?: boolean; llm_recall?: boolean; backend?: string; model?: string }) => memReq<MemoryStatus>("POST", "/api/memory/config", patch),
+  rejectMany: (project: string, ids: string[], reason = "") => memReq<ApproveResult[]>("POST", "/api/memory/proposals/reject", { project, ids, reason }),
 };

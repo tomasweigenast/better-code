@@ -170,9 +170,9 @@ func (e Exec) model(r Request) string {
 func Prompt(r Request) string {
 	sys := r.Role.Prompt()
 	if sys == "" {
-		return r.Brief
+		return r.Input()
 	}
-	return sys + "\n\n---\n\n" + r.Brief
+	return sys + "\n\n---\n\n" + r.Input()
 }
 
 func (s ExecSpec) usesEffort() bool {
@@ -278,6 +278,7 @@ func (e Exec) run(ctx context.Context, r Request) (string, error) {
 		return e.runACP(ctx, r)
 	}
 	cmd := agentCommand(ctx, r.ProcessGroup, e.Spec.Command, e.Args(r)...)
+	r.Out = tlog.WithPID(r.Out, procID(cmd))
 	cmd.Dir = r.Dir
 	cmd.Env = append(e.env(), r.env()...)
 	if e.Spec.Input != "argument" {

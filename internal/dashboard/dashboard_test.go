@@ -68,6 +68,10 @@ func (f *fake) PlanSwitchStage(string, string, plan.StageEdit) (string, error) {
 	return "", nil
 }
 func (f *fake) QuestionList() []ask.Question { return f.questions }
+func (f *fake) KillCommand(pid int, since time.Time, label string) (string, error) {
+	return "command killed", nil
+}
+
 func (f *fake) OpenInEditor(dir string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -525,5 +529,25 @@ func TestBackendsEndpoint(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
+
+// One project per repository: a symlinked path groups with the real one.
+func TestRootFinderCanonicalizesSymlinks(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRootFinder(gitRoot) // not a repo: gitRoot returns the dir itself
+	if got := r.root(link); got != want {
+		t.Fatalf("root(link) = %q, want %q", got, want)
+	}
+	if got := r.root(real); got != want {
+		t.Fatalf("root(real) = %q, want %q", got, want)
 	}
 }

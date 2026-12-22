@@ -55,10 +55,50 @@ type Config struct {
 	// usage limit: ask (default: pause and ask which agent takes over),
 	// fallback (the backend's fallback chain takes over) or fail.
 	OnAgentStall string `yaml:"on_agent_stall,omitempty" json:"on_agent_stall"`
+	// HandoffModel runs a finished plan's last steps (merge, tests...) when
+	// its main session is gone: bc opens a session with it (default sonnet;
+	// "none": report it and wait for the user).
+	HandoffModel string `yaml:"handoff_model,omitempty" json:"handoff_model,omitempty"`
 	// Telemetry: bc-launched claude sessions export OpenTelemetry to the
 	// daemon (authoritative cost/tokens, tool decisions, API errors).
 	// On by default.
 	Telemetry bool `yaml:"telemetry" json:"telemetry"`
+	// Memory is the per-project memory (`bc memory enable`). Nil until the
+	// user changes it, so an older daemon never sees the key by default.
+	Memory *Memory `yaml:"memory,omitempty" json:"memory,omitempty"`
+}
+
+// Memory configures the per-project memory (internal/memory).
+type Memory struct {
+	// Enabled turns memory on: the engram binary is installed and supervised.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Extract lets a finished run propose memories (a memory-role agent).
+	Extract bool `yaml:"extract" json:"extract"`
+	// LLMRecall lets the memory role pick relevant memories when the text
+	// search is weak.
+	LLMRecall bool `yaml:"llm_recall" json:"llm_recall"`
+	// Backend and Model run the memory role (default: claude, haiku).
+	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
+}
+
+// MemoryOn reports whether the project memory is enabled.
+func (c Config) MemoryOn() bool { return c.Memory != nil && c.Memory.Enabled }
+
+// MemorySettings is the memory section with its defaults (memory off until
+// enabled; extraction and the LLM step on, with claude/haiku).
+func (c Config) MemorySettings() Memory {
+	if c.Memory == nil {
+		return Memory{Extract: true, LLMRecall: true, Backend: "claude", Model: "haiku"}
+	}
+	m := *c.Memory
+	if m.Backend == "" {
+		m.Backend = "claude"
+	}
+	if m.Model == "" {
+		m.Model = "haiku"
+	}
+	return m
 }
 
 // StuckAfter is StuckMinutes as a duration (0 when disabled).

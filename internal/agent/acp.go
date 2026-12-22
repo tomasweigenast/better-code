@@ -109,6 +109,7 @@ func (e Exec) runACP(ctx context.Context, r Request) (string, error) {
 	proc, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
 	cmd := agentCommand(proc, true, e.Spec.Command, e.Args(r)...)
+	r.Out = tlog.WithPID(r.Out, procID(cmd))
 	cmd.Dir, cmd.Env = dir, append(e.env(), r.env()...)
 	stderr := &acpStderr{}
 	cmd.Stderr = stderr

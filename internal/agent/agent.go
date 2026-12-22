@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tomasweigenast/better-code/internal/prompts"
+	"github.com/tomasweigenast/better-code/internal/tlog"
 )
 
 // Role is a named job a delegated agent can do.
@@ -51,7 +52,12 @@ var Roles = map[string]Role{
 	"step":      {Name: "step", Internal: true, Model: "sonnet", Effort: "medium", Allowed: append([]string{"Bash"}, readOnly...)},
 	"step-edit": {Name: "step-edit", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash"}, readOnly...)},
 	// Plan internals: resolving dependency-merge conflicts and committing headless stages.
-	"merge":  {Name: "merge", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash(git add:*)", "Bash(git checkout --ours:*)", "Bash(git checkout --theirs:*)", "Bash(git rm:*)", "Bash(bc ask:*)"}, readOnly...)},
+	"merge": {Name: "merge", Internal: true, Model: "sonnet", Effort: "medium", Edits: true, Allowed: append([]string{"Edit", "Write", "MultiEdit", "Bash(git add:*)", "Bash(git checkout --ours:*)", "Bash(git checkout --theirs:*)", "Bash(git rm:*)", "Bash(bc ask:*)"}, readOnly...)},
+	// Memory extraction and the LLM recall step (no bc commands but propose).
+	"memory": {Name: "memory", Internal: true, Model: "haiku", Effort: "low", Allowed: []string{"Bash(bc memory propose:*)"}},
+	// Codebase scan (`bc memory scan`): reads the repo and proposes memories.
+	"memory-scan": {Name: "memory-scan", Internal: true, Model: "sonnet", Effort: "medium", Allowed: []string{
+		"Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git show:*)", "Bash(git blame:*)", "Bash(ls:*)", "Bash(bc memory propose:*)"}},
 	"commit": {Name: "commit", Internal: true, Model: "haiku", Effort: "low", Allowed: append(append([]string{}, gitTools...), readOnly...)},
 }
 
@@ -95,6 +101,21 @@ type Request struct {
 	OnStall string
 	// Recorder, if set, records what the agent did (for a handoff).
 	Recorder *Recorder
+	// Context is background the agent gets before its brief (the project's
+	// memories). It is kept apart from Brief so a handoff does not repeat it.
+	Context string
+	// Env are extra environment variables for the agent (e.g. the memory
+	// source of an extraction).
+	Env []string
+}
+
+// Input is what a backend receives after its system prompt: the context,
+// then the brief.
+func (r Request) Input() string {
+	if r.Context == "" {
+		return r.Brief
+	}
+	return r.Context + "\n\n" + r.Brief
 }
 
 func agentCommand(ctx context.Context, group bool, bin string, args ...string) *exec.Cmd {
@@ -113,6 +134,16 @@ func agentCommand(ctx context.Context, group bool, bin string, args ...string) *
 	return cmd
 }
 
+// procID returns cmd's PID once it started (0 before), for tlog.WithPID.
+func procID(cmd *exec.Cmd) func() int {
+	return func() int {
+		if cmd.Process == nil {
+			return 0
+		}
+		return cmd.Process.Pid
+	}
+}
+
 // env is what bc tells a delegated agent about itself.
 func (r Request) env() []string {
 	name := r.Name
@@ -123,7 +154,7 @@ func (r Request) env() []string {
 	if a := r.AgentLabel(); a != "" {
 		env = append(env, "BC_AGENT="+a)
 	}
-	return env
+	return append(env, r.Env...)
 }
 
 // AgentLabel is "backend/model" (or just the backend) of r; "" without a
@@ -197,8 +228,9 @@ func (c Claude) run(ctx context.Context, r Request) (string, error) {
 		bin = "claude"
 	}
 	cmd := agentCommand(ctx, r.ProcessGroup, bin, c.Args(r)...)
+	r.Out = tlog.WithPID(r.Out, procID(cmd))
 	cmd.Dir = r.Dir
-	cmd.Stdin = strings.NewReader(r.Brief)
+	cmd.Stdin = strings.NewReader(r.Input())
 	cmd.Env = append(childEnv(os.Environ()), r.env()...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
