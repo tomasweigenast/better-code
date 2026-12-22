@@ -1,8 +1,8 @@
+/target
+/.claude/worktrees/
+
+# Build output of the Go version (branch main), left when switching branches.
 /bc
 /dist/
-*.test
-/internal/dashboard/dist/*
-!/internal/dashboard/dist/.gitkeep
-/web/node_modules/
-/web/*.tsbuildinfo
-/.claude/worktrees/
+/internal/
+/web/
