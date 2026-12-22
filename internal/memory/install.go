@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -73,22 +75,9 @@ func installFrom(ctx context.Context, url, sum, dest string) (string, error) {
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("memory: download engram: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("memory: download engram: HTTP %d", resp.StatusCode)
-	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, h), resp.Body); err != nil {
-		return "", fmt.Errorf("memory: download engram: %w", err)
+	if err := download(ctx, url, tmp, h); err != nil {
+		return "", err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return "", fmt.Errorf("memory: engram checksum mismatch: got %s, want %s", got, sum)
@@ -100,6 +89,73 @@ func installFrom(ctx context.Context, url, sum, dest string) (string, error) {
 		return "", err
 	}
 	return dest, nil
+}
+
+// downloadTries is how many times a download is attempted, and downloadWait
+// the pause before the next try (a variable so tests don't wait).
+const downloadTries = 6
+
+var downloadWait = func(try int) time.Duration { return min(time.Duration(try)*2*time.Second, 8*time.Second) }
+
+// downloadClient gives up early on a connection that does not come up, so a
+// flaky network costs a retry on a new connection and not minutes.
+var downloadClient = &http.Client{
+	Timeout: 5 * time.Minute,
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		ForceAttemptHTTP2:     true,
+		DisableKeepAlives:     true,
+	},
+}
+
+// download writes url to f and h, retrying network errors and 5xx/429
+// answers. Each try starts over: the caller checks the checksum.
+func download(ctx context.Context, url string, f *os.File, h hash.Hash) error {
+	var err error
+	for try := 1; ; try++ {
+		var retry bool
+		if retry, err = downloadOnce(ctx, url, f, h); err == nil {
+			return nil
+		}
+		if !retry || ctx.Err() != nil {
+			return fmt.Errorf("memory: download engram: %w", err)
+		}
+		if try == downloadTries {
+			return fmt.Errorf("memory: download engram: no connection to GitHub after %d tries, try again in a moment: %w", try, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("memory: download engram: %w", ctx.Err())
+		case <-time.After(downloadWait(try)):
+		}
+	}
+}
+
+func downloadOnce(ctx context.Context, url string, f *os.File, h hash.Hash) (retry bool, err error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return false, err
+	}
+	if err := f.Truncate(0); err != nil {
+		return false, err
+	}
+	h.Reset()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := downloadClient.Do(req)
+	if err != nil {
+		return true, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	return true, err
 }
 
 // extractEngram reads the verified archive and writes only its "engram"

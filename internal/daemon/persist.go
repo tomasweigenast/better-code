@@ -94,6 +94,7 @@ func (d *Daemon) forgetSaved(id string) {
 func (d *Daemon) Shutdown() {
 	d.mu.Lock()
 	d.closing = true
+	d.persistLocked() // in case the file was changed or lost meanwhile
 	d.mu.Unlock()
 	// No new memory extractions; running ones are cancelled with the daemon's context.
 	d.Memory.Close(0)
