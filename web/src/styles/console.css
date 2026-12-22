@@ -1,6 +1,6 @@
 /* Agent console drawer: header, terminal, composer, decisions, questions. */
 /* ---------- drawer shell (width comes from App through --drawer-w) ---------- */
-.drawer { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.drawer { position: relative; width: var(--drawer-w, 460px); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .drawer > .console { flex: 1; min-height: 0; }
 .drawer-resize { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; z-index: 2; cursor: col-resize; touch-action: none; }
 .drawer-resize::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background var(--dur) var(--ease); }

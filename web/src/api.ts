@@ -106,6 +106,8 @@ export const memory = {
   proposals: (project: string, status = "pending") => memReq<Proposal[] | null>("GET", `/api/memory/proposals${q({ project, status })}`),
   get: (project: string, id: number, history = false) => memReq<Memory>("GET", `/api/memory/${id}${q({ project, history: history ? "1" : undefined })}`),
   add: (project: string, d: MemoryDraft) => memReq<Memory>("POST", "/api/memory", { project, ...d }),
+  /** Starts an agent that analyzes the codebase and proposes memories. */
+  scan: (project: string, o: { focus?: string; model?: string }) => memReq<{ agent: string }>("POST", "/api/memory/scan", { project, ...o }),
   update: (project: string, id: number, patch: Partial<MemoryDraft>) => memReq<Memory>("POST", `/api/memory/${id}/update`, { project, patch }),
   pin: (project: string, id: number, pinned: boolean) => memReq<Memory>("POST", `/api/memory/${id}/pin`, { project, pinned }),
   remove: (project: string, id: number, hard = false) => memReq<unknown>("POST", `/api/memory/${id}/delete`, { project, hard }),

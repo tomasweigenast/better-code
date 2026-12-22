@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { drawerSlot, useDrawerSlot } from "../../drawerSlot";
 import { useMemoryStatus, useProjectMemory } from "../../memory/useMemory";
 import type { BusEvent, Memory } from "../../types";
-import { Button, EmptyState, IconButton, Plus, Settings2, Tooltip } from "../../ui";
-import { AddMemoryDialog } from "./MemoryForm";
+import { Button, EmptyState, IconButton, LoaderCircle, Plus, ScanSearch, Settings2, Tooltip } from "../../ui";
+import { AddMemoryDialog, ScanDialog } from "./MemoryForm";
 import { MemoryDetail } from "./MemoryDetail";
 import { MemoryFeed } from "./MemoryFeed";
 import { MemoryRows } from "./MemoryRows";
@@ -16,6 +16,9 @@ const isMemoryOwner = (o: string | null) => !!o && o.startsWith("memory:");
 
 interface Props {
   root: string;
+  /** The running agent that analyzes the codebase, if any. */
+  scan?: string;
+  onOpenAgent: (id: string) => void;
   bus: BusEvent[];
   connected: boolean;
   /** The agent selected in this project, if any: opening a memory closes it (one drawer). */
@@ -26,13 +29,14 @@ interface Props {
 // MemorySection is the Memory part of a project page: the storage state, the
 // pending proposals, the search and list of memories, and the live feed. A
 // memory opens in the drawer, the same one plan panels and agents use.
-export function MemorySection({ root, bus, connected, selectedAgent, onClearAgent }: Props) {
+export function MemorySection({ root, scan, onOpenAgent, bus, connected, selectedAgent, onClearAgent }: Props) {
   const st = useMemoryStatus(bus);
   const enabled = !!st.status?.enabled;
   const pm = useProjectMemory(root, bus, enabled);
   const slot = useDrawerSlot();
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  const [scanning, setScanning] = useState(false);
   // The button that opened the Add dialog gets the focus back when it closes.
   const addFrom = useRef<HTMLElement | null>(null);
 
@@ -85,6 +89,9 @@ export function MemorySection({ root, bus, connected, selectedAgent, onClearAgen
           {pending > 0 && <span className="mem-stat wait">{pending} to review</span>}
         </div>
         <div className="mem-top-actions">
+          {enabled && (scan
+            ? <Button size="sm" variant="ghost" className="mem-scan-on" icon={<LoaderCircle size={14} aria-hidden />} onClick={() => onOpenAgent(scan)} title="Open the agent that is analyzing the codebase">Analyzing code…</Button>
+            : <Button size="sm" variant="ghost" icon={<ScanSearch size={14} aria-hidden />} onClick={() => setScanning(true)}>Suggest from code</Button>)}
           {enabled && <Button size="sm" variant="ghost" icon={<Plus size={14} aria-hidden />} onClick={() => { addFrom.current = document.activeElement as HTMLElement | null; setAdding(true); }}>Add memory</Button>}
           <Tooltip content="Memory settings (turn it on or off, extraction, model)">
             <IconButton label="Memory settings" icon={<Settings2 size={15} aria-hidden />} onClick={() => { window.location.hash = "settings=general"; }} />
@@ -113,6 +120,7 @@ export function MemorySection({ root, bus, connected, selectedAgent, onClearAgen
         </>
       )}
 
+      <ScanDialog root={root} open={scanning} onOpenChange={setScanning} />
       <AddMemoryDialog root={root} open={adding} onSaved={() => pm.reloadList()}
         onOpenChange={(o) => {
           setAdding(o);

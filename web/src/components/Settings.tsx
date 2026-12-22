@@ -130,6 +130,21 @@ function General() {
         </div>
       </Card>
 
+      <Card title="Plan hand off">
+        <p className="muted small">
+          A finished plan hands its last steps (merge, tests, clean up) to the session that sent it. When that session is closed,
+          or the plan was sent from outside one, bc opens a new session in the project and closes it once the steps are done.
+        </p>
+        <div className="form-grid">
+          <Field label="Model of the new session" hint="Empty uses sonnet. Write none to be asked instead.">
+            {({ id, describedBy }) => (
+              <Input id={id} aria-describedby={describedBy} value={cfg.handoff_model ?? ""} placeholder="sonnet" mono spellCheck={false}
+                onChange={(e) => editCfg({ handoff_model: e.target.value.trim() })} />
+            )}
+          </Field>
+        </div>
+      </Card>
+
       <MemoryCard onChanged={reload} />
 
       <div className="savebar">

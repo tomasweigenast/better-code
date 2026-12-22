@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from "react";
 import { useLive } from "./live";
 import { useTheme } from "./theme";
 import { Sidebar, type SideBadge } from "./components/Sidebar";
@@ -56,13 +56,17 @@ function DrawerResizer({ width, vw, max, onWidth }: { width: number; vw: number;
     e.preventDefault();
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
+    document.documentElement.classList.add("resizing"); // follow the pointer, no easing
     const move = (ev: PointerEvent) => onWidth(vw - ev.clientX);
     const up = () => {
+      document.documentElement.classList.remove("resizing");
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   };
   const onKeyDown = (e: RKeyboardEvent<HTMLDivElement>) => {
     const next = {
@@ -87,6 +91,7 @@ export function App() {
   const [creating, setCreating] = useState(false);
   const drawer = useDrawerWidth();
   const slot = useDrawerSlot();
+  const mainRef = useRef<HTMLElement>(null);
   const hostRef = useCallback((el: HTMLDivElement | null) => drawerSlot.setHost(el), []);
   const planOpen = slot.owner !== null;
 
@@ -147,6 +152,15 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, planOpen, agent, project]);
+  // A new page (project or settings tab) fades in. The Web Animations API
+  // keeps the page mounted: a key would reset its state.
+  const page = sel.settings ? `settings:${sel.settings}` : project?.root ?? "";
+  useEffect(() => {
+    if (!page || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const el = sel.settings ? mainRef.current?.querySelector(".settings-main") : mainRef.current?.firstElementChild;
+    el?.animate?.([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.16, 1, .3, 1)" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
   return (
     <div className={`app ${shell}`} style={{ "--drawer-w": `${drawer.width}px` } as CSSProperties}>
       <Sidebar
@@ -163,7 +177,7 @@ export function App() {
         themePref={th.pref}
         onThemePref={th.setPref}
       />
-      <main className="main">
+      <main className="main" ref={mainRef}>
         {sel.settings ? (
           <Settings tab={sel.settings} onTab={(t) => (window.location.hash = `settings=${t}`)} />
         ) : live.error && !live.snap ? (

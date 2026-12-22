@@ -183,8 +183,9 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
     const canAct = plan.complete && !isHandoff && (f.status === "sent" || f.status === "failed" || f.status === "pending");
     const canResend = plan.complete && isHandoff && f.status !== "skipped";
     const word = f.status === "sent" ? (isHandoff ? "Sent" : "In the main session's hands") : humanize(f.status);
+    const target = plan.handoff || plan.main_session;
     const sub = isHandoff
-      ? (plan.handoff ? `to session ${plan.handoff}` : "to the session that started the plan")
+      ? (f.status === "failed" && f.note ? f.note : target ? `to session ${target}` : "to a new session")
       : f.name === "merge" && merged.length ? `${merged.filter(([, v]) => v).length} of ${merged.length} branches in`
         : url ? "" : f.note ?? "";
     const short = [word, sub].filter(Boolean).join(" · ");
@@ -240,7 +241,10 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
   };
   const plain = (action: string, stage = "", text = "") => act(() => api.plan(plan.id, action, stage, text));
   const running = plan.stages.filter((s) => s.status === "running").length;
-  const handoffLive = !!plan.handoff && live.has(plan.handoff);
+  const handoffLive = !!plan.handoff && agents.some((a) => a.id === plan.handoff && a.running);
+  const handoffFail = fin.find((f) => f.name === "handoff" && f.status === "failed");
+  // Sessions of the project that can take the finish steps instead.
+  const takers = agents.filter((a) => a.kind === "session" && a.running && !a.plan);
 
   const openBetween = (id: string) => setPanel(panel?.kind === "steps" && panel.id === id ? null : { kind: "steps", id });
   const togglePick = (id: string) => {
@@ -310,6 +314,7 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
         more={more} setMore={setMore} panel={panel} setPanel={setPanel} onStart={() => plain("start")}
         onCancel={() => plain("cancel")} onDelete={() => act(() => api.plan(plan.id, "delete"))} />
       {err && <p className="error">{err}</p>}
+      {!err && handoffFail?.note && <p className="error">Hand off failed: {handoffFail.note}</p>}
       {plan.stages.filter((s) => s.ask).map((s) => (
         <QuestionBox key={s.ask!.id} who={s.title || s.id} q={s.ask!} onReply={(r) => act(() => api.answer(s.ask!.id, r))} />
       ))}
@@ -383,9 +388,18 @@ export function PlanGraph({ plan, agents, traces, now, selected, onSelect, onCha
                           <div className="gh-l4">
                             <span className="spacer" />
                             {url && <a className="btn sm" href={url} target="_blank" rel="noreferrer">Open PR</a>}
-                            {canResend && (f.status !== "done" || !handoffLive) && (
-                              <Button size="sm" onClick={() => plain("handoff")} title="Send the finish steps to the main session again">Resend</Button>
-                            )}
+                            {canResend && (f.status !== "done" || !handoffLive) && <>
+                              {(plan.handoff || plan.main_session) && (
+                                <Button size="sm" onClick={() => plain("handoff")} title={`Send the finish steps to session ${plan.handoff || plan.main_session} again`}>Resend</Button>
+                              )}
+                              <Menu label="Send the finish steps to"
+                                trigger={<Button size="sm" title="Choose the session that gets the finish steps">Send to…</Button>}
+                                items={[
+                                  ...takers.map((a) => ({ label: a.name ? `${a.name} (${a.id})` : `Session ${a.id}`, onSelect: () => plain("handoff", "", a.id) })),
+                                  ...(takers.length ? [{ kind: "separator" as const }] : []),
+                                  { label: "New session", onSelect: () => plain("handoff", "", "new") },
+                                ]} />
+                            </>}
                             {canAct && <>
                               <Button size="sm" variant="ok" onClick={() => plain("step", f.name, "done")}
                                 title={`Mark ${f.name} done${f.name === "merge" ? " (checked in git)" : ""}`}>Done</Button>

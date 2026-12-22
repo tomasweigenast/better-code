@@ -127,7 +127,12 @@ export function eventText(e: MemoryEvent): string {
       const q = e.query ? ` for "${shorten(e.query, 80)}"` : "";
       return `recalled ${n} ${n === 1 ? "memory" : "memories"}${q}${e.method ? ` (${METHOD_LABEL[e.method].toLowerCase()})` : ""}`;
     }
-    case "extracting": return `extracting memories${e.stage ? ` from stage ${e.stage}` : ""}`;
+    case "extracting":
+      if (e.role === "memory-scan") {
+        return e.note === "done" ? "finished analyzing the codebase"
+          : e.note?.startsWith("error") ? `could not finish analyzing the codebase (${e.note})` : "started analyzing the codebase";
+      }
+      return `extracting memories${e.stage ? ` from stage ${e.stage}` : ""}`;
     case "engram": return e.note ? `storage: ${e.note}` : "storage state changed";
   }
   return e.kind;

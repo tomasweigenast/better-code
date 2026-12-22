@@ -82,6 +82,17 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
   const [full, setFull] = useState(false);
   const [manual, setManual] = useState<View | null>(null);
   const [panning, setPanning] = useState(false);
+  // Moves made by a control (zoom, fit, reveal) glide; dragging, the wheel and
+  // width changes follow their source directly.
+  const [glide, setGlide] = useState(false);
+  const glideTimer = useRef(0);
+  const glideTo = (next: View | null) => {
+    setGlide(true);
+    window.clearTimeout(glideTimer.current);
+    glideTimer.current = window.setTimeout(() => setGlide(false), 320);
+    setManual(next);
+  };
+  useEffect(() => () => window.clearTimeout(glideTimer.current), []);
 
   useEffect(() => {
     const el = view.current;
@@ -107,11 +118,14 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
   const rk = reveal ? `${reveal.x},${reveal.y},${reveal.w},${reveal.h}` : "";
   const revealRef = useRef(reveal);
   revealRef.current = reveal;
+  const lastRk = useRef("");
   useEffect(() => {
     const r = revealRef.current;
+    const fresh = rk !== lastRk.current;
+    lastRk.current = rk;
     if (!r || !cw) return;
     const next = revealView(viewRef.current, r, cw, viewH);
-    if (next !== viewRef.current) setManual(next);
+    if (next !== viewRef.current) (fresh ? glideTo : setManual)(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rk, cw, viewH]);
 
@@ -158,6 +172,9 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
   }, [full]);
 
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
+    // A menu opened from a card is outside the viewport, but its events still
+    // bubble here through React: capturing the pointer would swallow its click.
+    if (!e.currentTarget.contains(e.target as Node)) return;
     if (e.button !== 0 || (e.target as HTMLElement).closest(NO_PAN)) return;
     window.getSelection()?.removeAllRanges();
     const el = e.currentTarget;
@@ -191,15 +208,16 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
     const k = clamp(cur.k * f, MIN_ZOOM, MAX_ZOOM);
     const next = { k, x: cx - ((cx - cur.x) * k) / cur.k, y: cy - ((cy - cur.y) * k) / cur.k };
     viewRef.current = next;
-    setManual(next);
+    glideTo(next);
   };
 
   const onKey = (e: RKeyboardEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.target as Node)) return;
     const step = 40;
     const pan = (dx: number, dy: number) => {
       const next = { ...viewRef.current, x: viewRef.current.x + dx, y: viewRef.current.y + dy };
       viewRef.current = next;
-      setManual(next);
+      glideTo(next);
     };
     switch (e.key) {
       case "ArrowLeft": pan(step, 0); break;
@@ -208,7 +226,7 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
       case "ArrowDown": pan(0, -step); break;
       case "+": case "=": zoomBy(1.2); break;
       case "-": zoomBy(1 / 1.2); break;
-      case "0": setManual(null); break;
+      case "0": glideTo(null); break;
       default: return;
     }
     e.preventDefault();
@@ -234,7 +252,7 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
   const pct = Math.round(v.k * 100);
   return (
     <div ref={wrap} role="region" aria-label={label}
-      className={cx("canvas", panning && "panning", full && "canvas-full")}>
+      className={cx("canvas", panning && "panning", glide && !panning && "glide", full && "canvas-full")}>
       <div ref={view} tabIndex={0} aria-label="Graph viewport: drag or use arrow keys to pan, plus and minus to zoom"
         className="canvas-view" style={full ? undefined : { height: viewH }}
         onPointerDown={onPointerDown} onKeyDown={onKey} onScroll={onScroll}>
@@ -254,7 +272,7 @@ export function Canvas({ width, height, reveal, focus, label, onBackgroundClick,
         <IconButton size="sm" label="Zoom out" icon={<ZoomOut size={14} aria-hidden />} onClick={() => zoomBy(1 / 1.2)} />
         <span className="canvas-zoom mono" aria-live="polite">{pct}%</span>
         <IconButton size="sm" label="Zoom in" icon={<ZoomIn size={14} aria-hidden />} onClick={() => zoomBy(1.2)} />
-        <IconButton size="sm" label="Fit to view" active={!manual} icon={<Frame size={14} aria-hidden />} onClick={() => setManual(null)} />
+        <IconButton size="sm" label="Fit to view" active={!manual} icon={<Frame size={14} aria-hidden />} onClick={() => glideTo(null)} />
         <IconButton size="sm" label={full ? "Exit full screen (Esc)" : "Full screen"} active={full}
           icon={full ? <Shrink size={14} aria-hidden /> : <Expand size={14} aria-hidden />} onClick={() => setFull(!full)} />
       </div>

@@ -111,7 +111,7 @@ export function ProjectView({ project, projects, connected, feed, traces, select
       </Block>
 
       <Block title="Memory" count={project.memory_pending || undefined} tone={project.memory_pending ? "wait" : undefined}>
-        <MemorySection root={project.root} bus={feed} connected={connected} selectedAgent={selected}
+        <MemorySection root={project.root} scan={project.agents.find((a) => a.role === "memory-scan" && a.running)?.id} onOpenAgent={onSelect} bus={feed} connected={connected} selectedAgent={selected}
           onClearAgent={() => onSelect(selected ?? "")} />
       </Block>
 

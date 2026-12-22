@@ -79,7 +79,8 @@ export function Select<T extends string = string>({
         aria-labelledby={aria["aria-labelledby"]}
         aria-describedby={aria["aria-describedby"]}
       >
-        <RS.Value placeholder={placeholder ?? "Select…"} className="ui-select-value" />
+        {/* Radix drops a className on Value, so the ellipsis goes on a wrapper. */}
+        <span className="ui-select-value"><RS.Value placeholder={placeholder ?? "Select…"} /></span>
         <RS.Icon asChild><ChevronDown size={14} aria-hidden className="ui-select-chevron" /></RS.Icon>
       </RS.Trigger>
       <RS.Portal>

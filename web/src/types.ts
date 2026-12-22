@@ -198,6 +198,8 @@ export interface PlanView {
   // their progress once the stages are done (handoff first)
   finish: FinishStep[];
   handoff?: string;
+  // the session that will get them, unset when the plan was sent from outside one
+  main_session?: string;
   finished: boolean;
   merge_branch?: string;
   pr_base?: string;
@@ -254,6 +256,8 @@ export interface GlobalConfig {
   stuck_minutes?: number;
   agent_idle_minutes?: number;
   on_agent_stall?: "" | "ask" | "fallback" | "fail";
+  // runs a plan's finish steps when it has no main session (default sonnet, "none" = off)
+  handoff_model?: string;
   telemetry: boolean;
   memory?: MemoryConfig;
 }

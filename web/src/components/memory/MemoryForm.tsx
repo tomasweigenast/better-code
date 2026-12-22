@@ -36,7 +36,7 @@ export function MemoryFields({ draft, onChange, disabled }: { draft: Draft; onCh
       <div className="mem-edit-row">
         <Field label="Type">
           {(f) => (
-            <Select value={draft.type} onChange={(v) => set({ type: v as MemoryType })} disabled={disabled} aria-describedby={f.describedBy}
+            <Select block value={draft.type} onChange={(v) => set({ type: v as MemoryType })} disabled={disabled} aria-describedby={f.describedBy}
               aria-label="Type" options={TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))} />
           )}
         </Field>
@@ -103,6 +103,58 @@ export function AddMemoryDialog({ root, open, onOpenChange, onSaved }: {
         {(error || problem && (draft.title || draft.content)) && (
           <p className="mem-error" role="alert">{error ?? problem}</p>
         )}
+      </form>
+    </Dialog>
+  );
+}
+
+const SCAN_MODELS = [
+  { value: "haiku", label: "haiku: fastest and cheapest" },
+  { value: "sonnet", label: "sonnet: recommended" },
+  { value: "opus", label: "opus: deepest and most expensive" },
+];
+
+// ScanDialog starts an agent that reads the codebase and proposes memories.
+export function ScanDialog({ root, open, onOpenChange }: { root: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [focus, setFocus] = useState("");
+  const [model, setModel] = useState("sonnet");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = (o: boolean) => {
+    if (!o) setError(null);
+    onOpenChange(o);
+  };
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await memory.scan(root, { focus: focus.trim() || undefined, model });
+      setFocus("");
+      onOpenChange(false);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onOpenChange={close} title="Suggest memories from the code" size="md"
+      description="An agent reads this repository, its docs and its history, and proposes what later agents should know. It changes no files, and nothing is saved until you approve it."
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => close(false)}>Cancel</Button>
+          <Button variant="primary" busy={busy} disabled={busy} onClick={start}>Analyze codebase</Button>
+        </>
+      }>
+      <form className="mem-fields" onSubmit={(e) => { e.preventDefault(); start(); }}>
+        <Field label="Focus (optional)" hint="Leave it empty to cover the whole repository.">
+          {(f) => <Input id={f.id} value={focus} disabled={busy} maxLength={500} aria-describedby={f.describedBy}
+            onChange={(e) => setFocus(e.target.value)} placeholder="e.g. authentication and permissions" />}
+        </Field>
+        <Field label="Model" hint="It uses your Claude account. A large repository can take several minutes.">
+          {(f) => <Select id={f.id} block value={model} onChange={setModel} disabled={busy} aria-describedby={f.describedBy} options={SCAN_MODELS} />}
+        </Field>
+        {error && <p className="mem-error" role="alert">{error}</p>}
       </form>
     </Dialog>
   );

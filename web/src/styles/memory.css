@@ -60,7 +60,9 @@
   .mem-prop-actions { grid-column: 2; grid-row: auto; flex-direction: row; flex-wrap: wrap; align-items: center; min-width: 0; }
 }
 .mem-edit { display: grid; gap: var(--s-3); }
-.mem-edit-row { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: var(--s-3); }
+.mem-fields { display: grid; gap: var(--s-4); }
+/* Fields keep to the top: a hint under one must not push the other down. */
+.mem-edit-row { display: grid; align-items: start; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: var(--s-3); }
 @container (max-width: 520px) { .mem-edit-row { grid-template-columns: minmax(0, 1fr); } }
 .mem-prop:has(.mem-edit) { grid-template-columns: auto minmax(0, 1fr); }
 .mem-prop:has(.mem-edit) .mem-prop-actions { display: none; }

@@ -197,6 +197,10 @@ export async function memRoute(scenario: string, method: string, path: string, u
     emit(scenario, st, { kind: "saved", id, title: m.title, type: m.type, author: "dashboard" });
     return [200, m];
   }
+  if (sub === "/scan" && method === "POST") {
+    emit(scenario, st, { kind: "extracting", role: "memory-scan", note: "start", author: "claude/sonnet" });
+    return [200, { started: true, agent: "claude/sonnet" }];
+  }
   const memPath = /^\/(\d+)(\/(update|pin|delete))?$/.exec(sub);
   if (memPath) {
     const id = Number(memPath[1]);
