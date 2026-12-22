@@ -542,9 +542,8 @@ fn agents_that_only_read() {
 
     request.role = "analyze".into();
     request.files.clear();
-    assert!(c.error(Request::StartAgent(request.clone())).contains("not a git repository"));
-    let git = Command::new("git").args(["init", "-q"]).current_dir(core.path("api")).status();
-    assert!(git.unwrap().success());
+    // The folder needs no repository.
+    assert!(!core.path("api/.git").exists());
     let agent = c.agent(Request::StartAgent(request));
     assert_eq!(agent.cwd, core.path("api"));
     let (entries, agent, _) = watch(&core, &agent.id);

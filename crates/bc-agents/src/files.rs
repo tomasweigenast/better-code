@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
@@ -49,12 +49,30 @@ pub fn with_files(
 /// A copy of the files of `dir` that git does not ignore, committed or not.
 /// It is deleted when the result is dropped.
 pub fn snapshot(dir: &Path) -> Result<TempDir> {
-    let mut command = Command::new("git");
-    command.args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"]).current_dir(dir);
-    let list = command.output().context("running git")?;
+    let copy = tempfile::Builder::new().prefix("bc-analyze-").tempdir()?;
+    copy_files(dir, copy.path())?;
+    Ok(copy)
+}
+
+fn git(args: &[&str], dir: &Path) -> Result<Output> {
+    Command::new("git").args(args).current_dir(dir).output().context("running git")
+}
+
+fn copy_files(dir: &Path, copy: &Path) -> Result<()> {
+    let list = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+    let list = if git(&["rev-parse", "--is-inside-work-tree"], dir)?.status.success() {
+        git(&list, dir)?
+    } else {
+        // Without a repository, an empty one somewhere else applies the same
+        // rules and leaves nothing in the directory.
+        let empty = tempfile::tempdir()?;
+        let made = git(&["init", "-q", "--bare", "."], empty.path())?;
+        ensure!(made.status.success(), "git init: {}", String::from_utf8_lossy(&made.stderr).trim());
+        let repo = format!("--git-dir={}", empty.path().display());
+        git(&[&[repo.as_str(), "--work-tree=."], &list[..]].concat(), dir)?
+    };
     let error = String::from_utf8_lossy(&list.stderr);
     ensure!(list.status.success(), "listing the files of {}: {}", dir.display(), error.trim());
-    let copy = tempfile::Builder::new().prefix("bc-analyze-").tempdir()?;
     for name in list.stdout.split(|&b| b == 0).filter(|name| !name.is_empty()) {
         let name = path(name)?;
         ensure!(
@@ -63,17 +81,22 @@ pub fn snapshot(dir: &Path) -> Result<TempDir> {
             name.display()
         );
         let from = dir.join(name);
-        // Not links, submodules or what was deleted.
+        let to = copy.join(name);
+        // A repository inside, which has its own rules.
+        if from.join(".git").exists() && fs::symlink_metadata(&from).is_ok_and(|file| file.is_dir()) {
+            copy_files(&from, &to)?;
+            continue;
+        }
+        // Not links or what was deleted.
         if !fs::symlink_metadata(&from).is_ok_and(|file| file.is_file()) {
             continue;
         }
-        let to = copy.path().join(name);
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::copy(&from, &to).with_context(|| format!("copying {}", name.display()))?;
     }
-    Ok(copy)
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -104,7 +127,8 @@ mod tests {
         let brief = |paths: &[&str]| with_files(&Prompts::default(), "why?", &root, paths);
         let text = brief(&["a.go"]).unwrap();
         assert!(text.starts_with("Pregunta:\nwhy?\n"));
-        assert!(text.ends_with(r#"[{"content":"package a","path":"a.go"}]"#), "{text}");
+        let files: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(files, json!([{"content": "package a", "path": "a.go"}]));
         assert!(brief(&[root.join("a.go").to_str().unwrap()]).unwrap().contains(r#""path":"a.go""#));
         for (path, message) in [
             ("../secret", "is outside"),
@@ -121,9 +145,27 @@ mod tests {
     }
 
     #[test]
+    fn snapshots_without_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.go"), "a").unwrap();
+        fs::write(dir.path().join(".gitignore"), "secret\n").unwrap();
+        fs::write(dir.path().join("secret"), "x").unwrap();
+        // One inside brings its files, with its own rules.
+        let inside = dir.path().join("lib");
+        fs::create_dir(&inside).unwrap();
+        assert!(git(&["init", "-q"], &inside).unwrap().status.success());
+        fs::write(inside.join("b.go"), "b").unwrap();
+        fs::write(inside.join(".gitignore"), "c.go\n").unwrap();
+        fs::write(inside.join("c.go"), "c").unwrap();
+        let copy = snapshot(dir.path()).unwrap();
+        let has = |name: &str| copy.path().join(name).exists();
+        assert!(has("a.go") && has("lib/b.go") && !has("secret") && !has("lib/c.go"));
+        assert!(!dir.path().join(".git").exists(), "nothing is left there");
+    }
+
+    #[test]
     fn snapshots() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(snapshot(dir.path()).unwrap_err().to_string().contains("not a git repository"));
         assert!(Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap().success());
         let write = |name: &str| fs::write(dir.path().join(name), name).unwrap();
         fs::create_dir(dir.path().join("sub")).unwrap();
