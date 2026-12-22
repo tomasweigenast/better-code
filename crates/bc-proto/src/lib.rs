@@ -1,0 +1,367 @@
+//! What the core and its clients (app, CLI, hooks) say to each other.
+//!
+//! A connection starts with a [`Hello`] from each side. Then the client sends
+//! [`Request`]s and gets one [`Reply`] for each, in order. Three requests turn
+//! the connection into a stream: [`Request::Subscribe`] is followed by
+//! [`Event`]s, [`Request::WatchAgent`] by [`AgentUpdate`]s, and
+//! [`Request::Attach`] by terminal frames.
+
+mod agent;
+mod question;
+mod state;
+mod transcript;
+mod wire;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub use agent::*;
+pub use question::*;
+pub use state::*;
+pub use transcript::*;
+pub use wire::*;
+
+/// Changes when old clients could no longer understand the core.
+pub const PROTOCOL: u32 = 2;
+
+/// Where all better-code data lives.
+pub fn home() -> PathBuf {
+    if let Some(dir) = std::env::var_os("BC_HOME").filter(|d| !d.is_empty()) {
+        return dir.into();
+    }
+    // Next to the data of the Go version until the switch.
+    std::env::home_dir().unwrap_or_default().join(".better-code-next")
+}
+
+pub fn socket_path() -> PathBuf {
+    home().join("core.sock")
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    /// Version of the program, for messages.
+    pub version: String,
+    pub pid: u32,
+}
+
+impl Hello {
+    pub fn new() -> Self {
+        Self { protocol: PROTOCOL, version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }
+    }
+}
+
+impl Default for Hello {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+    /// Cell size in pixels, 0 if unknown.
+    #[serde(default)]
+    pub cell_width: u16,
+    #[serde(default)]
+    pub cell_height: u16,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        Self { cols: 120, rows: 40, cell_width: 0, cell_height: 0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewFolder {
+    pub path: PathBuf,
+    /// Defaults to the directory's name.
+    #[serde(default)]
+    pub alias: Option<String>,
+}
+
+/// Where a session starts: a folder of a project, or a directory that the
+/// core maps to a project (see [`Request::Resolve`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Folder(FolderId),
+    Directory(PathBuf),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StartSession {
+    pub place: Place,
+    pub kind: SessionKind,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Extra arguments for `claude`; for a shell, the command to run instead
+    /// of an interactive shell.
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub size: Size,
+}
+
+/// Where a `bc` command runs, which tells who runs it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Origin {
+    /// `BC_SESSION`.
+    pub session: Option<SessionId>,
+    /// `BC_AGENT_ID`.
+    pub agent: Option<AgentId>,
+    pub directory: PathBuf,
+    /// Name or id, if the user gave one.
+    pub project: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StartAgent {
+    pub origin: Origin,
+    pub role: String,
+    pub brief: String,
+    /// Files whose content it gets with the brief. Relative to the directory.
+    #[serde(default)]
+    pub files: Vec<PathBuf>,
+    #[serde(default)]
+    pub choice: AgentChoice,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewNote {
+    pub kind: NoteKind,
+    pub title: String,
+    pub body: String,
+}
+
+/// The answer to a permission dialog of Claude Code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionAnswer {
+    Allow,
+    /// Only when [`Permission::can_remember`].
+    AllowAlways,
+    Deny,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    /// → [`Reply::Snapshot`], without subscribing.
+    Snapshot,
+    /// → [`Reply::Snapshot`], then every [`Event`] after it.
+    Subscribe,
+    /// Ends the core. Refused while sessions run, unless forced; they can be
+    /// resumed later.
+    Shutdown {
+        force: bool,
+    },
+
+    /// The first folder is the primary one. → [`Reply::Project`]
+    CreateProject {
+        name: String,
+        folders: Vec<NewFolder>,
+    },
+    RenameProject {
+        project: ProjectId,
+        name: String,
+    },
+    /// Forgets the project; never touches its directories. Refused while it
+    /// has running sessions.
+    DeleteProject {
+        project: ProjectId,
+    },
+    /// → [`Reply::Project`]
+    AddFolder {
+        project: ProjectId,
+        folder: NewFolder,
+    },
+    /// → [`Reply::Project`]
+    UpdateFolder {
+        folder: FolderId,
+        alias: Option<String>,
+        primary: bool,
+    },
+    /// Refused for the last folder. → [`Reply::Project`]
+    RemoveFolder {
+        folder: FolderId,
+    },
+    /// The project of a directory: the one named (or with the id) in
+    /// `project`, or the one with the closest folder. → [`Reply::Resolved`]
+    Resolve {
+        directory: PathBuf,
+        project: Option<String>,
+    },
+
+    /// → [`Reply::Session`]
+    StartSession(StartSession),
+    /// Types text into a session, and Enter if `submit`.
+    Send {
+        session: SessionId,
+        text: String,
+        submit: bool,
+    },
+    AnswerPermission {
+        session: SessionId,
+        answer: PermissionAnswer,
+    },
+    /// Ends the process; the session stays listed as ended.
+    Kill {
+        session: SessionId,
+    },
+    /// Runs an ended session again, under the same id; `claude` continues its
+    /// conversation. → [`Reply::Session`]
+    Resume {
+        session: SessionId,
+        size: Size,
+    },
+    RenameSession {
+        session: SessionId,
+        name: Option<String>,
+    },
+    /// Forgets a session that ended.
+    RemoveSession {
+        session: SessionId,
+    },
+    /// The text on the screen, plus up to `history` lines above. → [`Reply::Text`]
+    ReadScreen {
+        session: SessionId,
+        history: usize,
+    },
+    /// Turns the connection into the session's terminal: [`Reply::Ok`], then
+    /// [`Frame::Output`], [`Frame::Screen`], [`Frame::Size`] and
+    /// [`Frame::Exit`] from the core, and [`Frame::Input`] and
+    /// [`Frame::Size`] from the client. Attaching to an ended session shows
+    /// its last screen, if the core still has it.
+    Attach {
+        session: SessionId,
+        size: Size,
+    },
+
+    /// A Claude Code hook ran in a session. → [`Reply::Hook`]
+    Hook {
+        session: SessionId,
+        /// `BC_RUN` of the process it comes from. The end of an earlier process
+        /// can be reported when the next one already runs. Not checked if
+        /// missing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+        event: String,
+        payload: Value,
+    },
+    /// Claude Code refreshed its status line.
+    StatusLine {
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+        payload: Value,
+    },
+
+    /// Asks the user something. → [`Reply::Question`]
+    Ask {
+        origin: Origin,
+        text: String,
+        #[serde(default)]
+        choices: Option<Choices>,
+    },
+    /// Waits for an answer up to `millis`. → [`Reply::Answer`]
+    WaitAnswer {
+        question: QuestionId,
+        millis: u64,
+    },
+    Answer {
+        question: QuestionId,
+        answer: Answer,
+    },
+    /// Whoever asked is told that there will be no answer.
+    DismissQuestion {
+        question: QuestionId,
+    },
+
+    /// Gives some work to a headless agent. → [`Reply::Agent`]
+    StartAgent(StartAgent),
+    /// Turns the connection into the transcript of an agent: [`Reply::Agent`],
+    /// then [`AgentUpdate`]s until its work is over.
+    WatchAgent {
+        agent: AgentId,
+    },
+    StopAgent {
+        agent: AgentId,
+    },
+    /// Hands the work of an agent, running or stalled, over to another one.
+    SwitchAgent {
+        agent: AgentId,
+        choice: AgentChoice,
+    },
+    /// Forgets an agent whose work is over.
+    RemoveAgent {
+        agent: AgentId,
+    },
+    /// → [`Reply::Backends`]
+    Backends,
+    /// Adds or changes a backend, or removes it without a `spec`. A `spec`
+    /// that is a text is the name of a preset.
+    SetBackend {
+        name: String,
+        spec: Option<Value>,
+    },
+
+    /// → [`Reply::Notes`], with the new one.
+    AddNote {
+        origin: Origin,
+        note: NewNote,
+    },
+    /// The notes of the project, oldest first. → [`Reply::Notes`]
+    Notes {
+        origin: Origin,
+    },
+
+    /// The colors that terminals have from now on, also the ones that run.
+    SetColors {
+        dark: bool,
+    },
+
+    /// Something a UI saves, such as a window layout. → [`Reply::Value`]
+    GetUi {
+        key: String,
+    },
+    SetUi {
+        key: String,
+        value: Value,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "reply", content = "data", rename_all = "snake_case")]
+pub enum Reply {
+    Ok,
+    Error(String),
+    Snapshot(Snapshot),
+    Project(Project),
+    Resolved {
+        project: Project,
+        folder: FolderId,
+    },
+    Session(Box<Session>),
+    Text(String),
+    Question(Question),
+    /// `None`: not yet.
+    Answer(Option<String>),
+    Agent(Box<Agent>),
+    Backends(Vec<BackendInfo>),
+    Notes(Vec<Note>),
+    Hook(HookOutput),
+    Value(Option<Value>),
+}
+
+/// What `bc hook` must print for Claude Code, if anything.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HookOutput {
+    pub stdout: Option<Value>,
+}

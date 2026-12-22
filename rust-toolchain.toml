@@ -1,0 +1,6 @@
+# gpui tracks the latest stable Rust; this is at least the version its own
+# repository pins. Update it together with gpui-kit.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

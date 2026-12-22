@@ -1,0 +1,138 @@
+//! Agents without a terminal, and the notes that all agents leave.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Entry, Millis, ProjectId, SessionId};
+
+/// Short and stable, e.g. "k3f9". Never the id of a session.
+pub type AgentId = String;
+/// Shown as `n12`.
+pub type NoteId = i64;
+
+/// Some work that a headless agent does. Another agent may take it over
+/// without changing its id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: AgentId,
+    pub project: ProjectId,
+    /// The session that asked for it.
+    pub session: Option<SessionId>,
+    pub role: String,
+    /// The first line of what it was asked.
+    pub title: String,
+    pub cwd: PathBuf,
+    /// Who works on it now.
+    pub backend: String,
+    /// None for the default of the role or the backend.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub status: AgentStatus,
+    /// The last thing it did, e.g. "Bash: cargo test".
+    pub doing: Option<String>,
+    pub started_at: Millis,
+    pub ended_at: Option<Millis>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStatus {
+    Running,
+    /// It cannot go on. The user hands its work over to another one, or stops it.
+    Stalled {
+        reason: StallReason,
+        detail: String,
+    },
+    Done,
+    Failed {
+        error: String,
+    },
+    /// By the user.
+    Stopped,
+    /// The core stopped while it worked.
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StallReason {
+    /// It said nothing for too long.
+    Silent,
+    UsageLimit,
+}
+
+impl Agent {
+    /// Whether its work is not over yet.
+    pub fn active(&self) -> bool {
+        matches!(self.status, AgentStatus::Running | AgentStatus::Stalled { .. })
+    }
+
+    /// Whether it is stopped until the user does something.
+    pub fn needs_user(&self) -> bool {
+        matches!(self.status, AgentStatus::Stalled { .. })
+    }
+}
+
+/// Which agent does some work. What is missing is up to the role or the backend.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentChoice {
+    /// `claude` if missing.
+    pub backend: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// Something that runs agents, and what it can be asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendInfo {
+    pub name: String,
+    /// The usual ones: others may work too.
+    pub models: Vec<String>,
+    pub default_model: Option<String>,
+    /// Empty if it has none.
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+}
+
+/// What comes after the reply to [`crate::Request::WatchAgent`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentUpdate {
+    /// In order; first, everything that it did until now.
+    Entries(Vec<Entry>),
+    /// Its work is over: this is the last one.
+    End { agent: Box<Agent>, answer: Option<String> },
+}
+
+/// A short message for the other agents of the project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: NoteId,
+    pub project: ProjectId,
+    pub session: Option<SessionId>,
+    pub agent: Option<AgentId>,
+    /// Who left it, e.g. "review (codex)".
+    pub author: String,
+    pub kind: NoteKind,
+    pub title: String,
+    pub body: String,
+    pub at: Millis,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKind {
+    #[default]
+    Info,
+    Risk,
+    Nit,
+    Handoff,
+    /// The verdict of somebody who checked something.
+    ResultOk,
+    ResultFail,
+}
+
+/// Longer ones belong in the body.
+pub const NOTE_TITLE_MAX: usize = 300;
