@@ -52,6 +52,10 @@ describe("eventText and whoOf", () => {
     expect(eventText(ev({ kind: "proposed", title: "Retry on 429" }))).toBe('proposed "Retry on 429"');
     expect(eventText(ev({ kind: "recalled", count: 1, query: "db", method: "text" }))).toBe('recalled 1 memory for "db" (found by text match)');
     expect(eventText(ev({ kind: "recalled", count: 3, method: "llm" }))).toBe("recalled 3 memories (picked by the memory model)");
+    // what a session gets when it starts
+    expect(eventText(ev({ kind: "recalled", count: 2, method: "recent" }))).toBe("recalled 2 memories (most recent)");
+    // a newer daemon may send a method this build does not know
+    expect(eventText(ev({ kind: "recalled", count: 2, method: "vector" as never }))).toBe("recalled 2 memories (vector)");
     expect(eventText(ev({ kind: "engram", note: "restarted" }))).toBe("storage: restarted");
   });
 

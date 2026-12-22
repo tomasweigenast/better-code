@@ -17,6 +17,7 @@ export const TYPES: MemoryType[] = ["decision", "convention", "gotcha", "fact"];
 
 export const METHOD_LABEL: Record<RecallMethod, string> = {
   list: "Most recent",
+  recent: "Most recent",
   text: "Found by text match",
   llm: "Picked by the memory model",
   none: "Nothing matched",
@@ -125,7 +126,7 @@ export function eventText(e: MemoryEvent): string {
     case "recalled": {
       const n = e.count ?? 0;
       const q = e.query ? ` for "${shorten(e.query, 80)}"` : "";
-      return `recalled ${n} ${n === 1 ? "memory" : "memories"}${q}${e.method ? ` (${METHOD_LABEL[e.method].toLowerCase()})` : ""}`;
+      return `recalled ${n} ${n === 1 ? "memory" : "memories"}${q}${e.method ? ` (${(METHOD_LABEL[e.method] ?? e.method).toLowerCase()})` : ""}`;
     }
     case "extracting":
       if (e.role === "memory-scan") {

@@ -417,7 +417,7 @@ export interface Proposal {
 }
 
 /** How a list or search was answered: the most recent, text match, the model, or nothing. */
-export type RecallMethod = "list" | "text" | "llm" | "none";
+export type RecallMethod = "list" | "recent" | "text" | "llm" | "none";
 
 export interface MemoryList {
   hits: Memory[] | null;
