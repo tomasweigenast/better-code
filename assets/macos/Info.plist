@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>better-code</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.better-code.app</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>better-code</string>
+	<key>CFBundleDisplayName</key>
+	<string>better-code</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD_VERSION__</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Tomás Weigenast. MIT License.</string>
+	<!-- Claude sessions run in the folders of the user's projects, and the app reads them to show
+	     diffs and plans. macOS asks once per folder; the text says why. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>better-code opens the projects you keep in Desktop, and the Claude sessions work in them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>better-code opens the projects you keep in Documents, and the Claude sessions work in them.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>better-code opens the projects you keep in Downloads, and the Claude sessions work in them.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>better-code opens the projects you keep on external drives, and the Claude sessions work in them.</string>
+</dict>
+</plist>
