@@ -877,6 +877,9 @@ pub enum Project {
 
 #[derive(Subcommand)]
 pub enum Core {
+    /// Ends the agents of a core that was killed
+    #[command(hide = true)]
+    Guard,
     /// Show the running core; fails if there is none
     Status,
     /// Stop the core; refused while sessions or agents run

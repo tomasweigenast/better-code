@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+use crate::guardian;
+
 /// Lines may carry whole images; beyond this they are skipped.
 pub(crate) const LINE_MAX: usize = 16 << 20;
 /// Messages that wait to be read. Then the child waits, as with any full pipe.
@@ -87,6 +89,7 @@ impl Process {
         let mut child = command
             .spawn()
             .with_context(|| format!("cannot run {}", command.get_program().to_string_lossy()))?;
+        guardian::started(child.id());
         let (sender, signals) = sync_channel(QUEUE);
         let (stdin, input) = channel::<Vec<u8>>();
         if let Some(mut pipe) = child.stdin.take() {
@@ -181,6 +184,7 @@ impl Process {
             self.wait(self.grace);
         }
         self.signal(true);
+        guardian::ended(self.pid());
         let status = self.child.wait()?;
         self.status = Some(status);
         self.wait_group();

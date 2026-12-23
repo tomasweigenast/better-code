@@ -7,6 +7,7 @@ mod cancel;
 mod claude;
 mod exec;
 mod files;
+mod guardian;
 mod handoff;
 mod permission;
 mod process;
@@ -23,6 +24,7 @@ mod watch;
 
 pub use cancel::Cancel;
 pub use files::{snapshot, with_files};
+pub use guardian::{guard, start_guardian};
 pub use handoff::{Handoff, Recorder, handoff, working_changes};
 pub use prompts::{Prompt, Prompts};
 pub use registry::{Backend, CLAUDE, Info, Registry, validate_name};

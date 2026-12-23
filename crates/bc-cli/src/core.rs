@@ -13,6 +13,10 @@ use crate::output::print;
 pub fn run(command: Option<Core>) -> Result<()> {
     match command {
         None => bc_core::run(),
+        Some(Core::Guard) => {
+            bc_agents::guard(std::io::stdin().lock());
+            Ok(())
+        }
         Some(Core::Status) => status(),
         Some(Core::Stop { force }) => stop(force),
     }

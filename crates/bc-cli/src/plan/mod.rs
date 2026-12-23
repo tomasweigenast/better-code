@@ -154,17 +154,20 @@ struct Chosen {
 }
 
 impl Chosen {
-    /// The flow of a stage that waits for approval.
+    /// The flow of a stage, or of the end, that waits for approval.
     fn waiting(&self, stage: &str) -> Result<String> {
-        let stage = find_stage(&self.plan, stage)?;
-        let flow = PlanRef::stage(&self.plan.id, &stage.id).flow();
-        let waits = self.snapshot.flow(&flow).is_some_and(|flow| flow.stage == Stage::Approval);
-        ensure!(
-            waits,
-            "{flow} does not wait for approval: {}",
-            report::state(&self.snapshot, &self.plan, stage).text
-        );
-        Ok(flow)
+        let work = work(&self.plan, stage)?;
+        let flow = work.flow();
+        if self.snapshot.flow(&flow).is_some_and(|flow| flow.stage == Stage::Approval) {
+            return Ok(flow);
+        }
+        let stage = work.stage.as_deref().and_then(|stage| self.plan.stage(stage));
+        let state = stage.map(|stage| report::state(&self.snapshot, &self.plan, stage).text);
+        bail!(
+            "{} does not wait for approval{}",
+            work_name(&work),
+            state.map(|state| format!(": {state}")).unwrap_or_default()
+        )
     }
 }
 

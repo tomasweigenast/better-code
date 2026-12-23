@@ -513,7 +513,7 @@ pub enum Request {
         plan: PlanId,
         force: bool,
     },
-    /// Cleans it, and forgets it with its files.
+    /// Cleans it, and forgets it with its files. → [`Reply::Cleaned`]
     RemovePlan {
         origin: Origin,
         plan: PlanId,

@@ -47,6 +47,10 @@ pub fn run() -> Result<()> {
     }
     log::to_file(&config.home.join("core.log"));
     log!("core {} started, pid {}", env!("CARGO_PKG_VERSION"), std::process::id());
+    let mut guardian = std::process::Command::new(&config.bc);
+    if let Err(e) = bc_agents::start_guardian(guardian.args(["core", "guard"])) {
+        log!("{e:#}");
+    }
     let result = serve(config, IDLE_EXIT);
     match &result {
         Ok(()) => log!("core stopped"),
