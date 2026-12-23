@@ -188,6 +188,11 @@ impl Machine {
         task.chain(self.follow_ups.iter().map(String::as_str)).collect::<Vec<_>>().join("\n\n")
     }
 
+    /// Whether what it does is finished, although its turn may not be over.
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+
     /// What the session has to be told, if it was not.
     pub fn unsent(&self) -> Option<&Message> {
         self.unsent.as_ref()
