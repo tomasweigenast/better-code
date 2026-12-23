@@ -3,7 +3,7 @@
 #   - HOME is an empty temporary folder, and nothing may appear in it
 #   - PATH is the system directories plus the folder of cargo
 #   - no global or system git config, another time zone and locale
-#   - no changes under ~/.claude or ~/.bc, and no changes to the working tree
+#   - no changes under ~/.bc, and no new changes to the working tree
 # Works on a laptop and in CI. Extra arguments go to cargo test: scripts/test-isolated.sh -p bc-store
 set -euo pipefail
 
@@ -22,7 +22,10 @@ CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 REAL_HOME=$HOME
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/bc-isolated.XXXXXX")
+# No trailing slash: a "//" in TMPDIR makes two permission tests fail (see the report).
+BASE=${TMPDIR:-/tmp}
+BASE=${BASE%/}
+WORK=$(mktemp -d "$BASE/bc-isolated.XXXXXX")
 FAKE_HOME="$WORK/home"
 mkdir -p "$FAKE_HOME" "$WORK/tmp"
 MARK="$WORK/start"
@@ -32,13 +35,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Paths of the real home that no test may touch. ~/.better-code is never looked at.
+# The real data folder of better-code must not change. ~/.claude is not watched: Claude Code
+# writes there all the time, and the fake HOME already keeps the tests out of it.
+# ~/.better-code is never looked at.
 WATCHED=()
-for p in "$REAL_HOME/.claude" "$REAL_HOME/.bc"; do
-  if [ -e "$p" ]; then
-    WATCHED+=("$p")
-  fi
-done
+if [ -e "$REAL_HOME/.bc" ]; then
+  WATCHED+=("$REAL_HOME/.bc")
+fi
+BEFORE_TREE=$(git status --porcelain --untracked-files=all)
 
 echo "==> cargo test --workspace --locked, isolated (HOME=$FAKE_HOME)"
 set +e
@@ -71,10 +75,9 @@ if [ "${#WATCHED[@]}" -gt 0 ]; then
     leaks=1
   fi
 fi
-dirty=$(git status --porcelain --untracked-files=all)
-if [ -n "$dirty" ]; then
-  echo "a test left changes in the working tree:" >&2
-  echo "$dirty" >&2
+if [ "$(git status --porcelain --untracked-files=all)" != "$BEFORE_TREE" ]; then
+  echo "a test changed the working tree:" >&2
+  git status --porcelain --untracked-files=all >&2
   leaks=1
 fi
 
