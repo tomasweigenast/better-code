@@ -101,6 +101,68 @@ on it and what it changed in each repository, or to edit it, hand it over to ano
 agent, try it again or cancel it. The last card shows the end, one repository at a
 time. What a plan needs from you is in the Inbox.
 
+## Memory
+
+Each project can remember decisions, conventions, gotchas and facts, so that nobody finds
+them out twice. It is off until you turn it on:
+
+```sh
+bc memory enable                        # for all projects; `disable` keeps what is saved
+bc memory add --title "Amounts are int64 cents" --type decision --topic billing/amounts < why.txt
+bc memory search "cómo se guardan los montos"
+bc memory pending                       # what agents propose
+bc memory approve --all
+```
+
+It is in the same database as the rest: nothing else runs and nothing is downloaded. A
+memory belongs to a project, and can be about only one of its folders.
+
+- **Only you save.** Agents propose; you approve in the Inbox, in the Memory of the project,
+  or here. Every memory keeps what it said before (`bc memory get m12 --history`).
+- **Where they come from.** Claude proposes while it works. When a task, a stage, a session
+  or an agent ends, a cheap agent reads what was said and proposes too (`--no-extract` stops
+  that). `bc memory scan --focus auth` sends one to read the project.
+- **Who gets them.** New sessions and agents, also those of plans, start with the pinned ones
+  and those that look relevant, as notes that can be out of date.
+- **Search** looks for the words, in Spanish and English, with or without accents. If they say
+  little, it asks a small model to choose, which costs a fraction of a cent. If that fails or
+  takes long, the words decide. `--text`, or `--no-model-search` for all, never asks.
+- **Secrets** (tokens, keys, passwords in URLs) are removed before anything is saved, looked for
+  or sent to a model. It goes by their shape: don't write them there.
+
+If the memory fails or is slow, the work goes on without it. `bc memory log` says what it did.
+
+## Costs
+
+`bc usage`, and Usage in the app, show what the work cost by day, project, plan, stage, task,
+session, agent, role or model:
+
+```sh
+bc usage --by plan --since 7d
+```
+
+Dollars are an **estimate** of Claude Code, not what you are billed. Agents say what they used
+when they end. Sessions of Claude tell the core with OpenTelemetry, which only listens on
+`127.0.0.1`; if you already have OpenTelemetry configured, bc leaves it alone and reads the cost
+from the status line. What a backend does not say is shown as "no data", never as zero.
+`bc config general set telemetry off` turns it off.
+
+## Settings
+
+Everything is in Settings in the app, and the same with `bc config`:
+
+```sh
+bc config general                       # memory, telemetry, how long things are kept
+bc config                               # what the project does with tasks
+bc config prompts                       # what agents are told; set, reset
+bc backends ls                          # what runs agents; `presets` has ready ones
+bc config export bc.yml                 # all of it in a file, for another computer
+bc config import bc.yml
+```
+
+A prompt that would not work is not saved, and bc says why. The activity log is kept for 90 days
+and what agents did for 30, unless you change it.
+
 ## Development
 
 ```sh
