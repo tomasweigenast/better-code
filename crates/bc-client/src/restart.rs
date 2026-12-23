@@ -98,7 +98,22 @@ impl Client {
         send(self.stream_mut(), &Request::Snapshot)?;
         let reply: Value =
             receive(self.stream_mut())?.ok_or_else(|| anyhow::anyhow!("the core closed the connection"))?;
-        Ok(reply.get("snapshot").cloned().unwrap_or(reply))
+        snapshot_of(reply)
+    }
+}
+
+/// The state inside a reply to a snapshot request: `{"reply":"snapshot","data":…}`.
+/// An error reply is an error here, so nothing is taken for an empty state.
+fn snapshot_of(reply: Value) -> Result<Value> {
+    match reply.get("reply").and_then(Value::as_str) {
+        Some("snapshot") => {
+            reply.get("data").cloned().ok_or_else(|| anyhow::anyhow!("the core sent a snapshot without data"))
+        }
+        Some("error") => {
+            let why = reply.get("data").and_then(Value::as_str).unwrap_or("the core refused the snapshot");
+            anyhow::bail!("{why}")
+        }
+        _ => Ok(reply),
     }
 }
 
@@ -141,5 +156,13 @@ mod tests {
         let quiet = impact(Some(&json!({ "sessions": [{ "kind": "claude", "status": "running" }] })));
         assert_eq!(quiet.claude, ["a session"]);
         assert!(!quiet.loses_work());
+    }
+
+    #[test]
+    fn a_snapshot_reply_gives_its_data_and_an_error_gives_none() {
+        let reply = json!({"reply": "snapshot", "data": {"sessions": [{"status": "running"}]}});
+        assert_eq!(snapshot_of(reply).unwrap()["sessions"][0]["status"], "running");
+        let error = json!({"reply": "error", "data": "boom"});
+        assert_eq!(snapshot_of(error).unwrap_err().to_string(), "boom");
     }
 }
