@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bc_agents::{Answer, Cancel, Event, Prompts, Registry, Request, Role, RunError, run};
 use bc_proto::{Usage, What};
@@ -115,7 +115,17 @@ impl Done {
     }
 }
 
+/// Whether a process that should be over is still there after a moment: the
+/// system takes a while to forget those that were killed.
 pub fn alive(pid: &str) -> bool {
     assert!(!pid.is_empty(), "no pid");
-    Command::new("kill").args(["-0", pid]).output().unwrap().status.success()
+    let there = || Command::new("kill").args(["-0", pid]).output().unwrap().status.success();
+    let until = Instant::now() + Duration::from_secs(2);
+    while there() {
+        if Instant::now() >= until {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
 }
