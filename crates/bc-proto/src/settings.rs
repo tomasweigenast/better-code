@@ -13,6 +13,9 @@ pub struct Settings {
     pub agent_idle_minutes: u32,
     pub retention: Retention,
     pub memory: MemorySettings,
+    /// Say when a newer better-code is out. The app asks GitHub once a day;
+    /// nothing else is sent.
+    pub check_updates: bool,
 }
 
 /// 0 keeps it for ever.
@@ -46,6 +49,7 @@ impl Default for Settings {
             agent_idle_minutes: 10,
             retention: Retention::default(),
             memory: MemorySettings::default(),
+            check_updates: true,
         }
     }
 }
@@ -95,4 +99,18 @@ pub struct Imported {
 pub struct Preset {
     pub name: String,
     pub spec: Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn saved_settings_without_check_updates_still_load_and_check() {
+        let saved: Settings = serde_json::from_value(json!({"telemetry": false})).unwrap();
+        assert!(saved.check_updates, "the default is on");
+        assert!(!saved.telemetry);
+    }
 }

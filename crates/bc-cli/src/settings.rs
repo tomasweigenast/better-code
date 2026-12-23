@@ -65,6 +65,7 @@ fn pointer(key: GeneralKey) -> &'static str {
         GeneralKey::MemoryModelSearch => "/memory/model_search",
         GeneralKey::MemoryBackend => "/memory/backend",
         GeneralKey::MemoryModel => "/memory/model",
+        GeneralKey::CheckUpdates => "/check_updates",
     }
 }
 

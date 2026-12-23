@@ -42,6 +42,8 @@ pub enum GeneralKey {
     MemoryBackend,
     /// The model for both
     MemoryModel,
+    /// Say when a newer better-code is out (the app asks GitHub once a day)
+    CheckUpdates,
 }
 
 #[derive(Subcommand)]
