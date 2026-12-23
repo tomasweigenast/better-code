@@ -2,6 +2,7 @@
 
 mod agent_panel;
 mod appearance;
+mod arguments;
 mod checks_view;
 #[cfg(unix)]
 mod command_line;
@@ -86,6 +87,15 @@ fn init(link: Arc<dyn Link>, cx: &mut App) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match arguments::answer(&args) {
+        arguments::Answer::Open => {}
+        arguments::Answer::Print(text) => return println!("{text}"),
+        arguments::Answer::Fail(text) => {
+            eprintln!("{text}");
+            std::process::exit(2);
+        }
+    }
     gpui_kit::application().with_assets(appearance::AppAssets).run(move |cx| {
         init(link(), cx);
         #[cfg(unix)]
