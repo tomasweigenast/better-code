@@ -111,6 +111,12 @@ pub struct Core {
     pub core_version: Option<String>,
     /// What the core that runs has, read from it when it is not ours.
     pub running: Option<bc_client::Running>,
+    /// A newer release than this app, if there is one.
+    pub release: Option<crate::updates::Release>,
+    /// The last check and the dismissed version, as the core keeps them.
+    saved_update: crate::updates::Saved,
+    /// Whether the release was asked for in this run of the app.
+    update_checked: bool,
     /// The revisions of flows on which the user decided, until they change or
     /// the core refuses it.
     decided: HashSet<(SessionId, u64)>,
@@ -147,6 +153,9 @@ impl Core {
             backends: vec![],
             core_version: None,
             running: None,
+            release: None,
+            saved_update: Default::default(),
+            update_checked: false,
             decided: HashSet::new(),
             drafts: HashMap::new(),
             saving: HashMap::new(),
@@ -167,6 +176,10 @@ impl Core {
                             && (this.epoch != epoch || this.connection == Connection::OtherVersion)
                         {
                             this.load_running(cx);
+                        }
+                        if this.epoch != epoch && !this.update_checked {
+                            this.update_checked = true;
+                            this.check_release(cx);
                         }
                         cx.notify();
                     });
@@ -258,6 +271,63 @@ impl Core {
     /// What a restart of the core that runs takes away and brings back.
     pub fn impact(&self) -> bc_client::Impact {
         bc_client::impact(self.running.as_ref().and_then(|r| r.state.as_ref()))
+    }
+
+    /// Asks for a newer release, at most once a day, if the user wants it.
+    fn check_release(&self, cx: &mut Context<Self>) {
+        if !self.snapshot.settings.check_updates {
+            return;
+        }
+        let Some(fetcher) = cx.try_global::<crate::updates::Fetcher>().map(|f| f.0.clone()) else { return };
+        let link = self.link();
+        let checking = cx.background_spawn(async move {
+            let saved: crate::updates::Saved = match link.call(&Request::GetUi { key: UPDATES.into() }) {
+                Ok(Reply::Value(Some(value))) => serde_json::from_value(value).unwrap_or_default(),
+                _ => Default::default(),
+            };
+            let now =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if !crate::updates::due(&saved, now) {
+                return (saved, None);
+            }
+            // Written first: a check that fails is not repeated until the next day.
+            let saved = crate::updates::Saved { checked: now, ..saved };
+            if let Ok(value) = serde_json::to_value(&saved) {
+                let _ = link.call(&Request::SetUi { key: UPDATES.into(), value });
+            }
+            let release = fetcher().ok().and_then(|body| crate::updates::parse_release(&body));
+            let newer =
+                release.filter(|(version, _)| crate::updates::newer(version, env!("CARGO_PKG_VERSION")));
+            (saved, newer.map(|(_, release)| release))
+        });
+        cx.spawn(async move |this, cx| {
+            let (saved, release) = checking.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saved_update = saved;
+                if release.is_some() {
+                    this.release = release;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The user does not want to hear about this version again.
+    pub fn dismiss_release(&mut self, version: String, cx: &mut Context<Self>) {
+        self.saved_update.dismissed = Some(version);
+        let saved = self.saved_update.clone();
+        cx.notify();
+        let link = self.link();
+        if let Ok(value) = serde_json::to_value(&saved) {
+            cx.background_spawn(async move { link.call(&Request::SetUi { key: UPDATES.into(), value }) })
+                .detach();
+        }
+    }
+
+    /// Whether the user dismissed the newer release that there is.
+    pub fn release_offered(&self) -> Option<&crate::updates::Release> {
+        self.release.as_ref().filter(|r| self.saved_update.dismissed.as_deref() != Some(r.version.as_str()))
     }
 
     pub fn is_connected(&self) -> bool {
@@ -468,6 +538,9 @@ impl Core {
         Self::perform(request, window, cx, |_, _, _| {});
     }
 }
+
+/// The key of the UI state with the update check.
+const UPDATES: &str = "updates";
 
 /// What a restart does to what runs, in sentences for the user.
 pub fn restart_summary(impact: &bc_client::Impact) -> String {

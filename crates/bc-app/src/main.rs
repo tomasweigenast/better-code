@@ -37,6 +37,7 @@ mod terminal_view;
 #[cfg(test)]
 mod tests;
 mod transcript;
+mod updates;
 mod usage_panel;
 mod workflow_form;
 mod workspace;
@@ -73,6 +74,7 @@ fn init(link: Arc<dyn Link>, cx: &mut App) {
 fn main() {
     gpui_kit::application().with_assets(appearance::AppAssets).run(move |cx| {
         init(link(), cx);
+        cx.set_global(updates::Fetcher(std::sync::Arc::new(updates::fetch)));
         #[cfg(unix)]
         command_line::install(command_line::Installer::system(), cx);
         cx.on_window_closed(|cx, _| {

@@ -84,6 +84,19 @@ pub fn general(settings: &Settings) -> Vec<SettingGroup> {
             .description("An agent that says nothing this long is shown as stalled."),
         ),
         SettingGroup::new().title("Telemetry").item(telemetry),
+        SettingGroup::new().title("Updates").item(
+            switch(
+                "check-updates",
+                "Check for updates",
+                settings.check_updates,
+                |on| json!({ "check_updates": on }),
+            )
+            .description(
+                "Once a day, asks GitHub whether a newer release of better-code is out, and shows a note \
+                 with a link. Nothing is downloaded or installed, and nothing about you is sent: the \
+                 request has no account, no cookies and no data.",
+            ),
+        ),
         SettingGroup::new().title("Keep").items([
             row("Activity log", move |_, _| {
                 choose("keep-log", &KEEP, logs, |days| json!({ "retention": { "log_days": days } }))

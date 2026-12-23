@@ -7,6 +7,7 @@ mod core_update;
 mod memory;
 mod plans;
 mod settings;
+mod updates;
 mod usage;
 mod workflow;
 
@@ -53,6 +54,8 @@ struct Fake {
     typed: Arc<Mutex<Vec<u8>>>,
     attached: Mutex<Vec<(String, Sender<ScreenEvent>)>>,
     layout: Mutex<Option<Value>>,
+    /// The check of the release, as the core keeps it.
+    release_check: Mutex<Option<Value>>,
     appearance: Mutex<Option<Value>>,
     /// Whether terminals are dark, every time that the core was told.
     colors: Mutex<Vec<bool>>,
@@ -100,6 +103,13 @@ impl Link for Fake {
                 if let Some(reply) = self.config.lock().handle(request) {
                     return reply;
                 }
+            }
+            Request::GetUi { key } if key == "updates" => {
+                return Ok(Reply::Value(self.release_check.lock().clone()));
+            }
+            Request::SetUi { key, value } if key == "updates" => {
+                *self.release_check.lock() = Some(value.clone());
+                return Ok(Reply::Ok);
             }
             Request::GetUi { .. } | Request::SetUi { .. } | Request::SetColors { .. } => {}
             _ => self.requests.lock().push(serde_json::to_value(request)?),

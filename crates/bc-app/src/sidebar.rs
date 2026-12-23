@@ -535,6 +535,7 @@ impl Render for Sidebar {
         let lost = core.is_loaded() && !core.is_connected();
         let other_version = core.connection == Connection::OtherVersion;
         let stale = core.stale() && core.is_connected();
+        let offered = core.release_offered().cloned();
         let notice = core.core_version.clone().unwrap_or_default();
         self.update_rows(cx);
         if self.is_moving() {
@@ -596,6 +597,34 @@ impl Render for Sidebar {
                         false => bar.child("Reconnecting to the core…"),
                     });
                 sidebar.child(motion::fade_in("lost", bar, cx))
+            })
+            .when_some(offered, |sidebar, release| {
+                // Quiet: a link to the release, and it can be dismissed for that version.
+                let (url, version) = (release.url.clone(), release.version.clone());
+                let bar = h_flex()
+                    .min_h_8()
+                    .px_4()
+                    .py_1()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(theme.sidebar_border)
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(div().flex_1().child(format!("better-code {} is out.", release.version)))
+                    .child(Button::new("update-open").ghost().xsmall().label("Release notes").on_click(
+                        move |_, _, cx| {
+                            if crate::updates::is_release_page(&url) {
+                                cx.open_url(&url);
+                            }
+                        },
+                    ))
+                    .child(Button::new("update-dismiss").ghost().xsmall().label("Dismiss").on_click(
+                        move |_, _, cx| {
+                            let version = version.clone();
+                            Core::global(cx).update(cx, |core, cx| core.dismiss_release(version, cx));
+                        },
+                    ));
+                sidebar.child(motion::fade_in("release", bar, cx))
             })
             .when(stale, |sidebar| {
                 // Quiet: the sessions keep running until the user restarts the core.
