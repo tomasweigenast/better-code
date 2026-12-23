@@ -1,4 +1,4 @@
-//! `bc memory`: what each project remembers.
+//! `bcode memory`: what each project remembers.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -96,7 +96,7 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
             };
             let named = kind.is_some() || title.is_some() || topic.is_some() || folder.is_some();
             let content = piped()?.map(|text| text.trim().to_owned());
-            ensure!(named || content.is_some(), "nothing to change: see `bc memory edit --help`");
+            ensure!(named || content.is_some(), "nothing to change: see `bcode memory edit --help`");
             let edit = MemoryEdit { kind: kind.map(Into::into), title, content, topic, folder };
             saved(one(ask(MemoryAction::Edit { memory, edit })?)?)?;
         }
@@ -232,7 +232,7 @@ fn status(project: Option<String>, json: bool) -> Result<()> {
     }
     let switch = |on| if on { "on" } else { "off" };
     let mut text = match memory.enabled {
-        false => "The memory is off: `bc memory enable` turns it on\n".to_owned(),
+        false => "The memory is off: `bcode memory enable` turns it on\n".to_owned(),
         true => format!(
             "The memory is on, with {} {}\nLooks for memories in the work that ends: {}\nAsks a model when a search finds little: {}\n",
             memory.backend,
@@ -244,7 +244,7 @@ fn status(project: Option<String>, json: bool) -> Result<()> {
     if let (Some(project), Some(counts)) = (found, counts) {
         let waiting = match counts.pending {
             0 => String::new(),
-            n => format!(", and {n} that wait for you: `bc memory pending`"),
+            n => format!(", and {n} that wait for you: `bcode memory pending`"),
         };
         text += &format!("{}: {} saved{waiting}\n", project.name, counts.memories);
     }
@@ -262,7 +262,7 @@ fn print_found(found: &Found) -> Result<()> {
         let MemoryDraft { title, content, .. } = &memory.draft;
         let cut = content.char_indices().nth(SHOWN).map(|(i, _)| i);
         let (shown, more) = match cut {
-            Some(end) => (&content[..end], format!("…\n(more in `bc memory get m{}`)", memory.id)),
+            Some(end) => (&content[..end], format!("…\n(more in `bcode memory get m{}`)", memory.id)),
             None => (&content[..], String::new()),
         };
         format!("{}\n{title}\n{shown}{more}\n", head(memory))
@@ -286,7 +286,7 @@ fn head(memory: &Memory) -> String {
 fn saved(memory: Memory) -> Result<()> {
     print(&format!("m{}\n", memory.id))?;
     if memory.revision > 1 {
-        say(&format!("it is revision {}: `bc memory get m{} --history`", memory.revision, memory.id));
+        say(&format!("it is revision {}: `bcode memory get m{} --history`", memory.revision, memory.id));
     }
     Ok(())
 }
@@ -329,7 +329,7 @@ fn pending(proposals: &[Proposal]) -> Result<()> {
         format!("{head}\n{title}\n{content}\n")
     });
     print_text(&whole.collect::<Vec<_>>().join("\n"))?;
-    say("`bc memory approve p1 p2` saves them, or --all; `bc memory reject` discards them");
+    say("`bcode memory approve p1 p2` saves them, or --all; `bcode memory reject` discards them");
     Ok(())
 }
 

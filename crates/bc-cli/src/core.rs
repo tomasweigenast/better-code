@@ -1,4 +1,4 @@
-//! `bc core`: running, looking at and stopping the core.
+//! `bcode core`: running, looking at and stopping the core.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ fn status() -> Result<()> {
         print(&format!("notice    {notice}\n"))?;
     }
     if core.protocol != PROTOCOL {
-        return print("this bc can't talk to it; replace it with `bc core stop`\n");
+        return print("this bcode can't talk to it; replace it with `bcode core stop`\n");
     }
     let Reply::Snapshot(snapshot) = client.request(&Request::Snapshot)? else { bail!("unexpected reply") };
     let running = snapshot.sessions.iter().filter(|s| s.running()).count();
@@ -52,7 +52,7 @@ fn stop(force: bool) -> Result<()> {
         Err(e) if force => return Err(e),
         Err(e) => bail!("{e:#}; end them first, or stop it even so with --force"),
     }
-    // So that a `bc` that comes next starts a new core, not talks to this one.
+    // So that a `bcode` that comes next starts a new core, not talks to this one.
     let end = Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(socket_path()).is_ok() {
         if Instant::now() > end {

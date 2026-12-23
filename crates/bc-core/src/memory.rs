@@ -31,7 +31,7 @@ const RESULTS: usize = 5;
 const MAX_RESULTS: usize = 50;
 const MAX_LOG: usize = 1000;
 
-const OFF: &str = "the memory is off: the user turns it on with `bc memory enable` or in the settings";
+const OFF: &str = "the memory is off: the user turns it on with `bcode memory enable` or in the settings";
 
 /// The roles that work for the memory itself.
 pub(crate) const EXTRACTOR: &str = "memory";
@@ -61,7 +61,7 @@ impl Core {
         };
         if user_only {
             self.only_user(origin).context(
-                "nothing is saved without the user: propose it with `bc memory propose`, and they decide",
+                "nothing is saved without the user: propose it with `bcode memory propose`, and they decide",
             )?;
         }
         let who = author(&caller);

@@ -15,7 +15,7 @@ use crate::fake::{
     Core, agent, bc, end, home, run_with_input, run_with_open_pipe, run_without_reader, stderr, stdout,
 };
 
-const GO_ON: &str = "Agent a1b2 is still working. Go on waiting with: bc agents wait a1b2\n";
+const GO_ON: &str = "Agent a1b2 is still working. Go on waiting with: bcode agents wait a1b2\n";
 const STARTED: &str = "agent a1b2 started: review with claude/opus\n";
 /// Longer than any test.
 const FOREVER: Duration = Duration::from_secs(60);
@@ -125,7 +125,7 @@ fn an_agent_can_not_delegate() {
     command.env("BC_AGENT_ID", "a1b2");
     let output = run_with_open_pipe(command);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).starts_with("bc: an agent can't delegate"));
+    assert!(stderr(&output).starts_with("bcode: an agent can't delegate"));
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
@@ -138,7 +138,7 @@ fn says_how_the_work_ended() {
     };
     let (code, out, err) = run(AgentStatus::Failed { error: "no credit".into() }, Some("Half of it"));
     assert_eq!((code, &*out), (1, "Half of it\n"));
-    assert_eq!(err, "bc: agent a1b2 failed: no credit; see what it did with `bc agents log a1b2`\n");
+    assert_eq!(err, "bcode: agent a1b2 failed: no credit; see what it did with `bcode agents log a1b2`\n");
     let (code, out, err) = run(AgentStatus::Done, None);
     assert_eq!((code, &*out, &*err), (0, "", "agent a1b2 ended without an answer\n"));
     let (code, _, err) = run(AgentStatus::Stopped, None);
@@ -155,8 +155,8 @@ fn says_why_the_work_can_not_start() {
         _ => None,
     });
     assert_eq!(core.error(&["delegate", "x", "--brief", "x"]), "unknown role \"x\"");
-    assert_eq!(core.error(&["agents", "wait", "zz"]), "there is no agent zz; see `bc agents ls --all`");
-    assert_eq!(core.error(&["agents", "log", "zz"]), "there is no agent zz; see `bc agents ls --all`");
+    assert_eq!(core.error(&["agents", "wait", "zz"]), "there is no agent zz; see `bcode agents ls --all`");
+    assert_eq!(core.error(&["agents", "log", "zz"]), "there is no agent zz; see `bcode agents ls --all`");
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn says_that_a_stalled_agent_needs_the_user() {
     let core = Core::with(Hello::new(), |_| None, on_stream);
     let output = core.bc(&["delegate", "review", "--brief", "x"]);
     let expected = "agent a1b2 is stalled: no output. The user must decide: \
-        `bc agents switch a1b2 --backend <name>` or `bc agents stop a1b2`\nagent a1b2 goes on with codex\n";
+        `bcode agents switch a1b2 --backend <name>` or `bcode agents stop a1b2`\nagent a1b2 goes on with codex\n";
     assert_eq!(stderr(&output), format!("{STARTED}{expected}"));
     assert_eq!(stdout(&output), "Done\n");
 }

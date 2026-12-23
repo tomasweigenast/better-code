@@ -37,15 +37,15 @@ implement)
   *DO-FILTER*) printf 'one\nfilter\nthree\n' > old.txt ;;
   *DO-PAGE*) echo page > page.txt ;;
   esac
-  bc ready "did it" >/dev/null ;;
+  bcode ready "did it" >/dev/null ;;
 merge)
-  case "$(bc ask 'Which one?' -o both -o one --recommended 1)" in
+  case "$(bcode ask 'Which one?' -o both -o one --recommended 1)" in
   *both*) printf 'one\nendpoint\nfilter\nthree\n' > old.txt; crash conflict ;;
   esac ;;
 tests)
-  bc diff >/dev/null
+  bcode diff >/dev/null
   case "$PWD" in */_end/*) crash tests ;; esac
-  bc result ok "they pass" >/dev/null ;;
+  bcode result ok "they pass" >/dev/null ;;
 esac
 echo '{"type":"result","result":"done"}'
 "#;
@@ -131,8 +131,8 @@ impl Run {
     fn script(&self, name: &str, text: &str) {
         let text = format!("#!/bin/sh\n{CRASH}{text}");
         let text = text.replace("HOME/", &format!("{}/", self.path("").display()).replace("//", "/"));
-        // Not the `bc` of whoever runs the tests.
-        let text = text.replace("BC core", &format!("{} core", env!("CARGO_BIN_EXE_bc")));
+        // Not the `bcode` of whoever runs the tests.
+        let text = text.replace("BC core", &format!("{} core", env!("CARGO_BIN_EXE_bcode")));
         fs::write(self.path(name), text).unwrap();
         fs::set_permissions(self.path(name), fs::Permissions::from_mode(0o755)).unwrap();
     }

@@ -127,7 +127,7 @@ fn shows_how_the_tasks_go() {
     let quiet = Core::new();
     assert_eq!(quiet.ok(&["wf", "status"]), "no session has a task\n");
     let error = quiet.error(&["wf", "status", "k3f9"]);
-    assert_eq!(error, "k3f9 (fix login) has no task; give it one with `bc workflow start`");
+    assert_eq!(error, "k3f9 (fix login) has no task; give it one with `bcode workflow start`");
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn does_not_guess_what_to_decide_about() {
     let error = core.error(&["wf", "approve", "--yes"]);
     assert_eq!(error, "which session? More than one waits for approval: k3f9 (fix login), d4e5 (claude)");
     let error = core.error(&["wf", "check"]);
-    let expected = "no session of \"Shop\" is stopped without having finished; see `bc workflow status`";
+    let expected = "no session of \"Shop\" is stopped without having finished; see `bcode workflow status`";
     assert_eq!(error, expected);
     let error = core.error(&["wf", "skip", "k3f9"]);
     assert_eq!(error, "k3f9 (fix login) is not stopped; it is waiting for approval");
@@ -212,7 +212,7 @@ fn says_why_a_commit_came_back() {
     let output = core.bc(&["wf", "approve", "--yes"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(stdout(&output).ends_with("\napi: 1a2b3c4 fix: api\n"), "{}", stdout(&output));
-    assert!(stderr(&output).ends_with("bc: not all was committed: a hook refused it\n"));
+    assert!(stderr(&output).ends_with("bcode: not all was committed: a hook refused it\n"));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn nothing_is_approved_without_a_yes() {
     let output = core.bc(&["wf", "approve"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(stdout(&output).contains("fix: api"), "it shows what it would do");
-    assert_eq!(stderr(&output), "bc: pass --yes to approve this\n");
+    assert_eq!(stderr(&output), "bcode: pass --yes to approve this\n");
     assert_eq!(decisions(&core), [] as [Value; 0]);
 }
 
@@ -255,7 +255,7 @@ fn a_project_may_not_commit() {
     });
     let output = core.bc(&["wf", "approve"]);
     assert_eq!(stdout(&output), "api: nothing is committed\nweb: nothing is committed\n");
-    assert!(core.error(&["wf", "approve", "-m", "x"]).contains("bc config set commit on"));
+    assert!(core.error(&["wf", "approve", "-m", "x"]).contains("bcode config set commit on"));
 }
 
 #[test]
@@ -304,8 +304,8 @@ fn sessions_are_told_which_messages_are_missing() {
         _ => None,
     });
     let told = core.ok(&["ready", "done"]);
-    assert!(told.contains("  bc propose --repo api \"<message>\"\n"), "{told}");
-    assert!(told.contains("  bc propose --repo 'my web' \"<message>\"\n"), "{told}");
+    assert!(told.contains("  bcode propose --repo api \"<message>\"\n"), "{told}");
+    assert!(told.contains("  bcode propose --repo 'my web' \"<message>\"\n"), "{told}");
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn lists_what_changed() {
     api.made = vec!["wip".into()];
     let core = answer(true, vec![api, repo("web")], Some("docs: git failed"));
     let expected = "\
-3 files changed. See their changes with `bc diff <file>...`, several at once if they are short.
+3 files changed. See their changes with `bcode diff <file>...`, several at once if they are short.
   M +8 -2      api/a.rs
   M +8 -2      api/Cargo.lock  (generated)
   M +8 -2      web/a.rs
@@ -348,7 +348,10 @@ Could not look at everything: docs: git failed
     long.files = (0..1000).map(|n| file(&format!("src/some/long/folder/{n}.rs"), Before::No)).collect();
     let core = answer(false, vec![long], None);
     let first = core.ok(&["diff"]);
-    assert!(first.len() < 25_000 && first.ends_with("\nThe list goes on: `bc diff --part 2`\n"), "{first}");
+    assert!(
+        first.len() < 25_000 && first.ends_with("\nThe list goes on: `bcode diff --part 2`\n"),
+        "{first}"
+    );
     let last = core.ok(&["diff", "--part", "3"]);
     assert!(last.contains("/999.rs\n") && !last.contains("goes on"), "{last}");
     assert_eq!(core.error(&["diff", "--part", "9"]), "the list has 3 parts");
@@ -369,8 +372,8 @@ fn shows_the_changes_of_files_in_parts() {
 @@ -1 +1 @@
 +1
 
-It goes on: `bc diff api/a.rs --part 2`
-These did not fit: `bc diff 'my b.rs' c.rs`
+It goes on: `bcode diff api/a.rs --part 2`
+These did not fit: `bcode diff 'my b.rs' c.rs`
 ";
     assert_eq!(core.ok(&["diff", "api/a.rs", "my b.rs", "c.rs"]), expected);
     let last = core.ok(&["diff", "a.rs", "--part", "2"]);

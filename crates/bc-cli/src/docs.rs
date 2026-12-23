@@ -1,5 +1,5 @@
 //! What the prompts and skills say to agents must exist: every skill that is
-//! named, every `bc` command and flag that is written as one, and every skill
+//! named, every `bcode` command and flag that is written as one, and every skill
 //! directory that is delivered. Checked against the commands that clap knows.
 
 use std::path::Path;
@@ -14,7 +14,7 @@ struct Word {
     quoted: bool,
 }
 
-/// The words of the command that starts after `bc `, up to where the line
+/// The words of the command that starts after `bcode `, up to where the line
 /// stops (a pipe, a redirection, a closing quote of the code span...).
 fn words(rest: &str) -> Vec<Word> {
     let mut out = Vec::new();
@@ -50,13 +50,13 @@ fn words(rest: &str) -> Vec<Word> {
     out
 }
 
-/// Checks the command line that starts after `bc `. Strict: every command and
+/// Checks the command line that starts after `bcode `. Strict: every command and
 /// flag must exist. Lenient (prose): only a known first word is checked.
 /// Returns how many subcommands it named, or the problem.
 fn check_line(root: &Command, rest: &str, strict: bool) -> Result<usize, String> {
     let words = words(rest);
     let Some(first) = words.first() else { return Ok(0) };
-    // Placeholders such as `bc <command>` describe a shape, not a command.
+    // Placeholders such as `bcode <command>` describe a shape, not a command.
     if first.text.contains(['<', '[', '{']) {
         return Ok(0);
     }
@@ -64,7 +64,7 @@ fn check_line(root: &Command, rest: &str, strict: bool) -> Result<usize, String>
         return Ok(0);
     }
     let mut node = root;
-    let mut path = String::from("bc");
+    let mut path = String::from("bcode");
     let mut named = 0;
     let mut at = 0;
     while let Some(word) = words.get(at) {
@@ -85,7 +85,7 @@ fn check_line(root: &Command, rest: &str, strict: bool) -> Result<usize, String>
         if takes_values || !strict {
             break;
         }
-        return Err(format!("`{path} {}` is not a bc command", word.text));
+        return Err(format!("`{path} {}` is not a bcode command", word.text));
     }
     if !strict {
         return Ok(named);
@@ -134,7 +134,7 @@ fn texts() -> Vec<(String, String)> {
     out
 }
 
-/// Each `bc` command line in a text, with whether it is code (`strict`).
+/// Each `bcode` command line in a text, with whether it is code (`strict`).
 /// Code is a fenced block or a code span.
 fn command_lines(text: &str) -> Vec<(bool, String)> {
     let mut out = Vec::new();
@@ -156,20 +156,20 @@ fn command_lines(text: &str) -> Vec<(bool, String)> {
     out
 }
 
-/// The text after each `bc ` that starts a word in `line`.
+/// The text after each `bcode ` that starts a word in `line`.
 fn occurrences(line: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for (index, _) in line.match_indices("bc ") {
+    for (index, _) in line.match_indices("bcode ") {
         let before = line[..index].chars().next_back();
         let starts_word = before.is_none_or(|c| !(c.is_alphanumeric() || "-_./".contains(c)));
         if starts_word {
-            out.push(line[index + 3..].to_owned());
+            out.push(line[index + "bcode ".len()..].to_owned());
         }
     }
     out
 }
 
-/// Every `bc` command that the texts write must exist; code must be exact.
+/// Every `bcode` command that the texts write must exist; code must be exact.
 pub fn problems_in_commands() -> Vec<String> {
     let mut root = Args::command();
     root.build();
@@ -177,8 +177,10 @@ pub fn problems_in_commands() -> Vec<String> {
     for (name, text) in texts() {
         for (strict, rest) in command_lines(&text) {
             if let Err(problem) = check_line(&root, &rest, strict) {
-                problems
-                    .push(format!("{name}: {problem} (in `bc {}`)", rest.lines().next().unwrap_or_default()));
+                problems.push(format!(
+                    "{name}: {problem} (in `bcode {}`)",
+                    rest.lines().next().unwrap_or_default()
+                ));
             }
         }
     }
@@ -246,7 +248,8 @@ mod tests {
     #[test]
     fn the_allowed_commands_exist() {
         for allowed in bc_core::ALLOWED_COMMANDS {
-            let rest = allowed.strip_prefix("bc ").unwrap_or_else(|| panic!("{allowed} starts with bc"));
+            let rest =
+                allowed.strip_prefix("bcode ").unwrap_or_else(|| panic!("{allowed} starts with bcode"));
             let named = check_line(&root(), rest, true).unwrap_or_else(|e| panic!("{allowed}: {e}"));
             assert!(named >= 1, "{allowed} names a command");
         }

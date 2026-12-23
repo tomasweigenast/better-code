@@ -265,16 +265,16 @@ fn finds_traces_only_in_what_is_new_and_chosen() {
     t.write("a.txt", "one\nBC_HOME is old\n");
     t.git(&["commit", "-qam", "x"]);
     t.write("a.txt", "zero\nBC_HOME is old\nfine\n");
-    t.write("b.txt", "one\n+++ b/x\nrun bc note add\n");
-    t.write("bc/x y.txt", "BC_RUN\n");
+    t.write("b.txt", "one\n+++ b/x\nrun bcode note add\n");
+    t.write("bcode/x y.txt", "BC_RUN\n");
     let traces = |leave_out: &[&str]| {
         let leave_out: Vec<_> = leave_out.iter().map(|name| (*name).to_owned()).collect();
         t.changes().traces(&leave_out).unwrap()
     };
     let trace = |file: &str, text: &str| Trace { place: TracePlace::File(file.into()), text: text.into() };
-    let inside = [trace("bc/x y.txt", "bc/x"), trace("bc/x y.txt", "BC_RUN")];
+    let inside = [trace("bcode/x y.txt", "bcode/x"), trace("bcode/x y.txt", "BC_RUN")];
     assert_eq!(traces(&["b.txt"]), inside);
-    assert_eq!(traces(&["bc/x y.txt"]), [trace("b.txt", "bc note")]);
+    assert_eq!(traces(&["bcode/x y.txt"]), [trace("b.txt", "bcode note")]);
 }
 
 #[test]

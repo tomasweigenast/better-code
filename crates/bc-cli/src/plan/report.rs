@@ -160,7 +160,7 @@ pub fn whole(snapshot: &Snapshot, plan: &Plan) -> String {
         field(&mut out, "Waits for", &waits.join(", "));
     }
     if matches!(plan.status, PlanStatus::Draft | PlanStatus::Stopped) {
-        field(&mut out, "Next", &format!("`bc plan start {id}`"));
+        field(&mut out, "Next", &format!("`bcode plan start {id}`"));
     }
     for one in &plan.stages {
         out.push('\n');
@@ -204,9 +204,13 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
     }
     if stage.status.active() {
         if let Some(session) = &stage.session {
-            field(out, "  Session", &format!("{session}, see it with `bc attach {session}`"));
+            field(out, "  Session", &format!("{session}, see it with `bcode attach {session}`"));
         } else if let Some(agent) = &stage.agent {
-            field(out, "  Agent", &format!("{agent}, see it with `bc plan logs {} {}`", plan.id, stage.id));
+            field(
+                out,
+                "  Agent",
+                &format!("{agent}, see it with `bcode plan logs {} {}`", plan.id, stage.id),
+            );
         }
     }
     if let Some(reason) = flow.and_then(|flow| flow.reason.as_ref()) {
@@ -221,7 +225,7 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
     match (stage.status, flow) {
         (StageStatus::Running, Some(flow)) => decide(out, flow, plan, id),
         (StageStatus::Failed | StageStatus::Interrupted | StageStatus::Cancelled, _) => {
-            field(out, "  Next", &format!("`bc plan retry {plan} {id}`"));
+            field(out, "  Next", &format!("`bcode plan retry {plan} {id}`"));
         }
         _ => {}
     }
@@ -232,7 +236,7 @@ fn decide(out: &mut String, flow: &Flow, plan: &str, stage: &str) {
     match flow.stage {
         Stage::Approval => {
             let next = format!(
-                "`bc workflow status {}`, `bc plan approve {plan} {stage}` or `bc plan reject {plan} {stage} <feedback>`",
+                "`bcode workflow status {}`, `bcode plan approve {plan} {stage}` or `bcode plan reject {plan} {stage} <feedback>`",
                 flow.id
             );
             field(out, "  Next", &next);
@@ -247,7 +251,11 @@ fn asked(out: &mut String, snapshot: &Snapshot, work: &PlanRef) {
     for question in questions(snapshot, work) {
         let (id, stage) = (question.id, work.stage.as_deref().unwrap_or(END));
         field(out, &format!("  Question q{id}"), &first_line(&question.text));
-        field(out, "  Next", &format!("`bc plan answer {} {stage} <answer>`; see `bc questions`", work.plan));
+        field(
+            out,
+            "  Next",
+            &format!("`bcode plan answer {} {stage} <answer>`; see `bcode questions`", work.plan),
+        );
     }
 }
 
@@ -263,7 +271,7 @@ fn end(out: &mut String, snapshot: &Snapshot, plan: &Plan) {
         decide(out, flow, &plan.id, END);
     }
     if plan.failed_step().is_some() {
-        field(out, "  Next", &format!("correct what is wrong, and `bc plan retry {}`", plan.id));
+        field(out, "  Next", &format!("correct what is wrong, and `bcode plan retry {}`", plan.id));
     }
     plan.repos.iter().for_each(|one| repo(out, one));
 }
@@ -387,7 +395,10 @@ pub mod tests {
         let mut out = String::new();
         end(&mut out, &snapshot, &plan);
         assert!(out.contains("Why: Not all is well."), "{out}");
-        assert!(out.contains("`bc plan approve m9 end` or `bc plan reject m9 end <feedback>`"), "{out}");
+        assert!(
+            out.contains("`bcode plan approve m9 end` or `bcode plan reject m9 end <feedback>`"),
+            "{out}"
+        );
     }
 
     #[test]

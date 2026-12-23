@@ -1,4 +1,4 @@
-//! `bc diff`: what changed, in pieces that an agent can read.
+//! `bcode diff`: what changed, in pieces that an agent can read.
 
 use std::io::{self, IsTerminal};
 
@@ -26,7 +26,7 @@ fn list(part: usize) -> Result<String> {
     ensure!((1..=count).contains(&part), "the list has {count} part{s}");
     let mut text = parts.swap_remove(part - 1);
     if part < count {
-        text.push_str(&format!("\nThe list goes on: `bc diff --part {}`\n", part + 1));
+        text.push_str(&format!("\nThe list goes on: `bcode diff --part {}`\n", part + 1));
     }
     Ok(text)
 }
@@ -50,7 +50,7 @@ fn index(many: bool, repos: &[RepoChanges], problem: Option<&str>) -> String {
     let mut out = match new.len() + more {
         0 => "nothing changed\n".to_owned(),
         n => format!(
-            "{n} file{} changed. See their changes with `bc diff <file>...`, several at once if they are short.\n",
+            "{n} file{} changed. See their changes with `bcode diff <file>...`, several at once if they are short.\n",
             if n == 1 { "" } else { "s" }
         ),
     };
@@ -87,11 +87,11 @@ fn changes(files: &[String], part: Option<usize>) -> Result<String> {
         .collect();
     let goes_on = shown.iter().filter(|part| part.part < part.parts);
     let mut rest: Vec<_> = goes_on
-        .map(|part| format!("It goes on: `bc diff {} --part {}`\n", word(&part.file), part.part + 1))
+        .map(|part| format!("It goes on: `bcode diff {} --part {}`\n", word(&part.file), part.part + 1))
         .collect();
     let missing: Vec<_> = files.iter().skip(shown.len()).map(|file| word(file)).collect();
     if !missing.is_empty() {
-        rest.push(format!("These did not fit: `bc diff {}`\n", missing.join(" ")));
+        rest.push(format!("These did not fit: `bcode diff {}`\n", missing.join(" ")));
     }
     let rest = if rest.is_empty() { String::new() } else { format!("\n{}", rest.concat()) };
     Ok(format!("{}{rest}", texts.join("\n")))

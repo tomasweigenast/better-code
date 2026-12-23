@@ -28,7 +28,7 @@ fn args(attempt: &Attempt) -> Vec<String> {
     add("--output-format", "stream-json");
     add("--append-system-prompt", &attempt.system);
     // It must not start agents of its own. Nobody would answer its questions:
-    // it asks with `bc ask`.
+    // it asks with `bcode ask`.
     add("--disallowedTools", "Agent,AskUserQuestion");
     add("--model", &attempt.model);
     add("--effort", &attempt.effort);

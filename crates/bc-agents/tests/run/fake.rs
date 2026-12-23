@@ -60,7 +60,7 @@ impl Fake {
 
     /// Adds a backend. The first one is used by default.
     pub fn backend(mut self, name: &str, script: &str, mut spec: Value) -> Self {
-        // By its name, bc knows how some of them report.
+        // By its name, better-code knows how some of them report.
         let command = spec.get("command").and_then(Value::as_str).unwrap_or(name).to_owned();
         spec["command"] = self.script(&command, script).into();
         self.backends[name] = spec;

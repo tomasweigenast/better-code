@@ -62,7 +62,7 @@ pub fn attach(session: &str) -> Result<ExitCode> {
     let say = |text: String| drop(writeln!(io::stderr(), "[{text}]"));
     match end {
         End::Detached => {
-            say(format!("detached; `bc attach {session}` comes back"));
+            say(format!("detached; `bcode attach {session}` comes back"));
             Ok(ExitCode::SUCCESS)
         }
         End::Exited(code) => {

@@ -1,4 +1,4 @@
-//! `bc workflow approve`: what is committed, and how it ends.
+//! `bcode workflow approve`: what is committed, and how it ends.
 
 use std::io::{self, IsTerminal};
 use std::path::Path;
@@ -38,7 +38,7 @@ pub fn approve(args::Approve { session, options }: args::Approve, project: Optio
             "{}",
             match &flow.plan {
                 Some(_) => "the plan does not commit",
-                None => "the project does not commit; change it with `bc config set commit on`",
+                None => "the project does not commit; change it with `bcode config set commit on`",
             }
         );
         vec![]
@@ -98,7 +98,7 @@ fn plan(flow: &Flow, changes: &Changes) -> Result<Vec<RepoCommit>> {
     repos.retain(|repo| repo.commit.is_none());
     let shown = |path: &String| repos.iter().any(|r| r.files.iter().any(|f| f.path == *path));
     if let Some(path) = changes.leave_out.iter().find(|path| !shown(path)) {
-        bail!("{path} is not one of the changed files that `bc workflow status {}` shows", word(&flow.id));
+        bail!("{path} is not one of the changed files that `bcode workflow status {}` shows", word(&flow.id));
     }
     let mut commits = vec![];
     for repo in repos {
@@ -165,7 +165,7 @@ fn finish(events: &Receiver<Option<Flow>>, approved: &Flow, commits: &[RepoCommi
     let back = loop {
         let flow = events
             .recv()
-            .context("lost the connection to the core before the end; see `bc workflow status`")?;
+            .context("lost the connection to the core before the end; see `bcode workflow status`")?;
         let Some(flow) = flow else { break None };
         // The next task has none.
         let now = made_by(&flow, commits);
@@ -185,7 +185,7 @@ fn finish(events: &Receiver<Option<Flow>>, approved: &Flow, commits: &[RepoCommi
     match back {
         Some(flow) => bail!(
             "not all was committed: {}",
-            flow.reason.as_deref().unwrap_or("it waits for approval again; see `bc workflow status`")
+            flow.reason.as_deref().unwrap_or("it waits for approval again; see `bcode workflow status`")
         ),
         None if made.is_empty() => print_text("approved"),
         None => Ok(()),

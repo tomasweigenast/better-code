@@ -178,7 +178,7 @@ pub fn title(session: &Session) -> String {
 /// By id, exact name (of a running session first: names are reused), or the
 /// start of an id.
 pub fn find<'a>(sessions: &'a [Session], wanted: &str) -> Result<&'a Session> {
-    ensure!(!wanted.is_empty(), "which session? See `bc ls --all`");
+    ensure!(!wanted.is_empty(), "which session? See `bcode ls --all`");
     if let Some(session) = sessions.iter().find(|s| s.id == wanted) {
         return Ok(session);
     }
@@ -186,7 +186,7 @@ pub fn find<'a>(sessions: &'a [Session], wanted: &str) -> Result<&'a Session> {
     let running: Vec<_> = named.iter().copied().filter(|s| s.running()).collect();
     let prefixed: Vec<_> = sessions.iter().filter(|s| s.id.starts_with(wanted)).collect();
     match [running, named, prefixed].into_iter().find(|found| !found.is_empty()).as_deref() {
-        None => bail!("there is no session \"{wanted}\"; see `bc ls --all`"),
+        None => bail!("there is no session \"{wanted}\"; see `bcode ls --all`"),
         Some([session]) => Ok(session),
         Some(several) => {
             let ids: Vec<_> = several.iter().map(|s| &*s.id).collect();
@@ -238,7 +238,7 @@ mod tests {
         let error = |wanted| find(&sessions, wanted).unwrap_err().to_string();
         assert_eq!(error("k3"), "\"k3\" can be any of the sessions k3f9, k3a1; use the id");
         assert_eq!(error("old"), "\"old\" can be any of the sessions c111, c222; use the id");
-        assert_eq!(error("ap"), "there is no session \"ap\"; see `bc ls --all`");
+        assert_eq!(error("ap"), "there is no session \"ap\"; see `bcode ls --all`");
         assert!(error("").contains("which session"));
     }
 }

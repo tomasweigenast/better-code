@@ -1,4 +1,4 @@
-//! `bc` in a real terminal: a PTY whose other side is the test.
+//! `bcode` in a real terminal: a PTY whose other side is the test.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -22,7 +22,7 @@ pub struct Terminal {
     keys: Box<dyn Write + Send>,
     output: Receiver<Vec<u8>>,
     seen: String,
-    /// Keeps the terminal and its modes after `bc` ends.
+    /// Keeps the terminal and its modes after `bcode` ends.
     slave: File,
     before: Modes,
 }
@@ -50,7 +50,7 @@ impl Terminal {
         let pair = native_pty_system().openpty(size).unwrap();
         let slave = File::options().read(true).write(true).open(pair.master.tty_name().unwrap()).unwrap();
         let before = modes(&slave);
-        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_bc"));
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_bcode"));
         command.args(args);
         command.cwd(dir);
         // macOS disconnects a terminal when the process it controls ends, and
@@ -228,7 +228,7 @@ fn a_lost_connection_is_an_error() {
     let (code, rest) = terminal.finish();
     assert_eq!(code, 1);
     assert_modes_off(&rest);
-    assert!(rest.contains("bc: lost the connection to the core"), "{rest:?}");
+    assert!(rest.contains("bcode: lost the connection to the core"), "{rest:?}");
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn a_refused_attach_does_not_touch_the_terminal() {
         _ => None,
     });
     let result = Terminal::run(&core, &["attach", "b2c4"]).finish();
-    assert_eq!(result, (1, "bc: the session ended\r\n".into()));
+    assert_eq!(result, (1, "bcode: the session ended\r\n".into()));
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn a_session_does_not_attach_to_itself() {
     let core = Core::new();
     let env = [("BC_SESSION", "k3f9")];
     let result = Terminal::run_in(&core, Path::new("/"), &["attach", "k3f9"], &env).finish();
-    assert_eq!(result, (1, "bc: this terminal is session k3f9\r\n".into()));
+    assert_eq!(result, (1, "bcode: this terminal is session k3f9\r\n".into()));
 }
 
 #[test]

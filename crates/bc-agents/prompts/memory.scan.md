@@ -24,7 +24,7 @@ guesses, or secrets.
 
 At most {{ max }}; few and good is better. Check each one in the code before you propose it, and name in its content the
 files that prove it. Propose each one as soon as you have it, with:
-bc memory propose --type decision|convention|gotcha|fact --title "<one line>" --topic <area/topic> <<'EOF'
+bcode memory propose --type decision|convention|gotcha|fact --title "<one line>" --topic <area/topic> <<'EOF'
 <1 to 8 lines, with the reason and the files>
 EOF
 Write them in the language of the project's documentation. The user approves them later. End with a summary of at most 5

@@ -1,4 +1,4 @@
-//! What can be typed after `bc config` that is not of a project.
+//! What can be typed after `bcode config` that is not of a project.
 
 use std::path::PathBuf;
 
@@ -57,7 +57,7 @@ pub enum Prompts {
     /// Print the text of one
     Show {
         key: String,
-        /// The one that comes with bc, whatever you wrote
+        /// The one that comes with better-code, whatever you wrote
         #[arg(long)]
         default: bool,
     },
@@ -67,7 +67,7 @@ pub enum Prompts {
         /// Its text; the standard input if it is missing or -
         text: Option<String>,
     },
-    /// Go back to the one that comes with bc
+    /// Go back to the one that comes with better-code
     Reset { key: String },
 }
 

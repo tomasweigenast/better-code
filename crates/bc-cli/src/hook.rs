@@ -1,4 +1,4 @@
-//! `bc hook`: tells the core what Claude Code is doing.
+//! `bcode hook`: tells the core what Claude Code is doing.
 //!
 //! Claude waits for this and a failure would show up in the session, so
 //! whatever goes wrong the answer is silence.

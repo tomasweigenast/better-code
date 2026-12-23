@@ -173,7 +173,7 @@ fn gives_up_on_a_core_that_never_answers() {
         assert!(time < Duration::from_secs(2), "{event}: {time:?}");
     }
     let (time, output) = time_with_a_stuck_core(&["statusline"]);
-    assert_eq!(output.stdout, b"bc\n");
+    assert_eq!(output.stdout, b"bcode\n");
     assert!(time < Duration::from_secs(2), "{time:?}");
     // The answer to these matters, so it waits more, but not forever.
     let (time, output) = time_with_a_stuck_core(&["hook", "Stop"]);
@@ -187,7 +187,7 @@ fn statusline_reports_and_prints_the_default_line() {
     let payload = json!({"model": {"display_name": "Opus"}, "context_window": {"used_percentage": 42}});
     let command = in_session(core.home.path(), &["statusline"]);
     let output = run_with_input(command, payload.to_string().as_bytes());
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "bc · Opus · ctx 42%\n");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "bcode · Opus · ctx 42%\n");
     assert_eq!(
         core.requests(),
         [json!({"op": "status_line", "session": "k3f9", "run": 12, "payload": payload})]

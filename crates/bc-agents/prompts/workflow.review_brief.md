@@ -1,11 +1,11 @@
-Review the changes of the repository that `bc diff` lists.
+Review the changes of the repository that `bcode diff` lists.
 {% if repos %}
 
 The project has several repositories, review the changes of all of them:
 {{ repos }}
 {% endif %}
 
-Start with `bc diff`, which lists the files that changed, and open with `bc diff <file>...` every one that is not generated,
+Start with `bcode diff`, which lists the files that changed, and open with `bcode diff <file>...` every one that is not generated,
 also the parts that follow in the long ones: the user is shown what was not looked at.
 {% if before %}
 

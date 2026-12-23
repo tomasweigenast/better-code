@@ -1,4 +1,4 @@
-//! `bc plan logs`: what the agents of a stage did, one after the other.
+//! `bcode plan logs`: what the agents of a stage did, one after the other.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -76,9 +76,11 @@ fn session(snapshot: &Snapshot, work: &PlanRef) -> Option<String> {
     let id = snapshot.plan(&work.plan)?.stage(work.stage.as_deref()?)?.session.as_ref()?;
     Some(match snapshot.session(id) {
         Some(session) if session.running() => {
-            format!("Session {id} does {}: open it with `bc attach {id}`", work.flow())
+            format!("Session {id} does {}: open it with `bcode attach {id}`", work.flow())
         }
-        Some(_) => format!("Session {id}, which ended, did {}: open it with `bc resume {id}`", work.flow()),
+        Some(_) => {
+            format!("Session {id}, which ended, did {}: open it with `bcode resume {id}`", work.flow())
+        }
         None => format!("Session {id} did {}, and is gone", work.flow()),
     })
 }

@@ -1,6 +1,6 @@
 [package]
 name = "bc-cli"
-description = "The bc command"
+description = "The bcode command"
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -34,5 +34,5 @@ portable-pty.workspace = true
 workspace = true
 
 [[bin]]
-name = "bc"
+name = "bcode"
 path = "src/main.rs"

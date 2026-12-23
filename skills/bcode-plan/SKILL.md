@@ -1,5 +1,5 @@
 ---
-name: bc-plan
+name: bcode-plan
 description: How to turn a request into a plan of stages that better-code runs by itself, each in its own worktrees, with checks and a merge at the end in one or several repositories. Use it when the user asks for a plan, wants to split a big piece of work or run parts of it in parallel or with different models, or asks how a plan goes.
 ---
 
@@ -10,9 +10,9 @@ for the work itself. The user starts the plan, unless they asked you to.
 
 ## 1. Look before you split
 
-Read the code that the request touches (delegate big reads: `bc delegate analyze`) and find
-out what is already there. Decisions that change the split are the user's: ask with `bc ask`
-before writing. `bc project ls` shows the folders of the project and their aliases.
+Read the code that the request touches (delegate big reads: `bcode delegate analyze`) and find
+out what is already there. Decisions that change the split are the user's: ask with `bcode ask`
+before writing. `bcode project ls` shows the folders of the project and their aliases.
 
 ## 2. Split it
 
@@ -31,7 +31,7 @@ before writing. `bc project ls` shows the folders of the project and their alias
   A stage also sees the work of its dependencies in the other repositories.
 - **Who does it.** A strong model for contracts and delicate parts, a cheaper one for work that
   is well described. `executor: headless` for mechanical work, or for another backend
-  (`bc backends ls`); `session` if the user may want to talk to it.
+  (`bcode backends ls`); `session` if the user may want to talk to it.
 - `on_done: ask` where the user has to see the result before others build on it.
 
 ## 3. Write the prompts
@@ -47,12 +47,12 @@ says:
   `tests_by: implementer`, or without that check, ask for them in the prompt.
 
 Don't ask it to commit, push, merge or create branches, nor to write reports or notes in files.
-What another stage has to know goes in `bc note add --kind handoff`.
+What another stage has to know goes in `bcode note add --kind handoff`.
 
 ### Leave no trace
 
 Commit messages, the title and text of the PR, branch names, code and comments must never
-mention better-code, `bc`, the plan, its stages or agents: write them as if a person had done
+mention better-code, `bcode`, the plan, its stages or agents: write them as if a person had done
 the work. The names of the plan and of the stages end up in temporary branches, and the title in
 the one of the PR, so take them from the change (`orders`, `endpoint`; not `stage-1`). In the
 prompts, describe the work and don't talk about "the plan" or "stage 2".
@@ -63,23 +63,23 @@ better-code keeps the files. Never write them in the repositories, and never edi
 they are: save them again.
 
 ```sh
-bc plan put orders contract.md <<'EOF'
+bcode plan put orders contract.md <<'EOF'
 ...
 EOF
-bc plan new orders <<'EOF'
+bcode plan new orders <<'EOF'
 ...the plan.yml, last...
 EOF
-bc plan validate orders
-bc plan submit orders
+bcode plan validate orders
+bcode plan submit orders
 ```
 
 - `new` saves the plan and checks it. If something is wrong, it says what: correct it and run it
-  again. `bc plan show orders [file]` prints a file, and `-l` lists them.
+  again. `bcode plan show orders [file]` prints a file, and `-l` lists them.
 - `validate` prints the stages, the waves, the merge order and what the user should know. Look
   at it: are the waves what you wanted? Show it to the user in a few lines.
 - `submit` hands it over **without starting it**, and prints its id. Submitting it again
   replaces it while it has not started.
-- Only if the user asked you to run it: `bc plan submit orders --start`, or `bc plan start <id>`.
+- Only if the user asked you to run it: `bcode plan submit orders --start`, or `bcode plan start <id>`.
 
 ## The format
 
@@ -101,7 +101,7 @@ conflict_agent: {model: opus}   # who solves the conflicts between stages
 stages:
   - id: contract
     title: The types of an order
-    prompt_file: contract.md    # saved with `bc plan put`; or `prompt: |` for a short one
+    prompt_file: contract.md    # saved with `bcode plan put`; or `prompt: |` for a short one
     folders: [api, web]         # aliases of folders of the project
     model: opus
     on_done: ask
@@ -118,7 +118,7 @@ stages:
     folders: [web]
     depends_on: [contract]
     executor: headless
-    backend: codex              # one of `bc backends ls`, with a model of its own
+    backend: codex              # one of `bcode backends ls`, with a model of its own
     commit: {message: "feat(orders): show the history"}
   - id: together
     kind: checkpoint
@@ -174,17 +174,17 @@ nowhere else. The branch of the PR stays.
 ## Follow it
 
 ```sh
-bc plan ls
-bc plan status orders            # every stage, what it waits for and what to do
-bc plan logs orders endpoint     # what its agents did; `end` for the merge
+bcode plan ls
+bcode plan status orders            # every stage, what it waits for and what to do
+bcode plan logs orders endpoint     # what its agents did; `end` for the merge
 ```
 
 - Starting, approving, rejecting, cancelling, retrying and cleaning are the user's decisions:
-  `bc plan start|approve|reject|cancel|retry|clean`. Tell them what waits for them, and run one
+  `bcode plan start|approve|reject|cancel|retry|clean`. Tell them what waits for them, and run one
   only if they say so. Never use `--force` by yourself: it removes work.
-- `bc plan answer <plan> <stage> <text>` gives a stage the answer of the user, not yours.
-- When the end stopped, `bc plan status` says why. Once it is corrected, `bc plan retry <plan>`
-  goes on from there. `bc plan retry <plan> <stage>` tries a stage again.
-- `bc plan switch <plan> <stage> --backend <name> --model <name>` has another agent go on with a
+- `bcode plan answer <plan> <stage> <text>` gives a stage the answer of the user, not yours.
+- When the end stopped, `bcode plan status` says why. Once it is corrected, `bcode plan retry <plan>`
+  goes on from there. `bcode plan retry <plan> <stage>` tries a stage again.
+- `bcode plan switch <plan> <stage> --backend <name> --model <name>` has another agent go on with a
   stage, for example if one ran out of quota. The user decides that too.
 - After a crash or a restart, it goes on by itself.

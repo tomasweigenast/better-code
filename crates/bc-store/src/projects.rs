@@ -146,7 +146,7 @@ impl Store {
             let Some(found) = found else {
                 if projects.is_empty() {
                     bail!(
-                        "there is no project \"{wanted}\"; create it with `bc project new <name> <dir>...`"
+                        "there is no project \"{wanted}\"; create it with `bcode project new <name> <dir>...`"
                     );
                 }
                 bail!("there is no project \"{wanted}\"; the projects are {}", names(&projects));
@@ -170,7 +170,7 @@ impl Store {
         let found = projects.pop().and_then(|p| closest(&p, directory).map(|(_, f)| f.id).map(|id| (p, id)));
         found.with_context(|| {
             format!(
-                "{} is not in any project; create one with `bc project new <name> <dir>...`",
+                "{} is not in any project; create one with `bcode project new <name> <dir>...`",
                 directory.display()
             )
         })

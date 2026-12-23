@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::fake::{Core, bc, home, run_with_input, run_with_open_pipe, run_without_reader, stderr, stdout};
 
 const ANSWER: &str = "Answer: Postgres (the recommended one)\n";
-const GO_ON: &str = "No answer yet. Don't ask again; go on waiting with: bc ask --wait q12\n";
+const GO_ON: &str = "No answer yet. Don't ask again; go on waiting with: bcode ask --wait q12\n";
 
 fn ask_in(dir: &Path, core: &Core, args: &[&str]) -> Command {
     let mut command = bc(core.home.path(), args);
@@ -65,7 +65,7 @@ fn wrong_questions_are_not_asked() {
     let error = core.error(&["ask", "x", "-o", "a", "-o", "b", "--recommended", "3"]);
     assert!(error.contains("\"3\" is not an option"), "{error}");
     let output = run_with_input(bc(core.home.path(), &["ask", "-"]), b"a\xff");
-    assert_eq!(stderr(&output), "bc: the standard input is not UTF-8 text\n");
+    assert_eq!(stderr(&output), "bcode: the standard input is not UTF-8 text\n");
     assert_eq!(core.requests(), [] as [Value; 0]);
 }
 
@@ -88,7 +88,7 @@ fn an_input_that_never_ends_does_not_block() {
     assert_eq!(stdout(&output), ANSWER);
     let output = run_with_open_pipe(bc(core.home.path(), &["ask"]));
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).starts_with("bc: what is the question?"));
+    assert!(stderr(&output).starts_with("bcode: what is the question?"));
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn answers_questions() {
     ];
     assert_eq!(core.requests(), expected);
     for args in [&["answer", "q9", "x"][..], &["dismiss", "q9"]] {
-        assert_eq!(core.error(args), "no question q9 waits for an answer; see `bc questions`");
+        assert_eq!(core.error(args), "no question q9 waits for an answer; see `bcode questions`");
     }
 }
 

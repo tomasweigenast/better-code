@@ -54,7 +54,7 @@ pub struct Request {
     /// Longest silence of an agent that works. None to wait forever.
     pub idle_timeout: Option<Duration>,
     pub on_stall: OnStall,
-    /// Who it is for the `bc` commands that it runs. Defaults to the role.
+    /// Who it is for the `bcode` commands that it runs. Defaults to the role.
     pub name: Option<String>,
     /// More settings for Claude Code, such as hooks.
     pub claude_settings: Map<String, Value>,

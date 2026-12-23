@@ -1,4 +1,4 @@
-//! Runs the real `bc` against a fake core.
+//! Runs the real `bcode` against a fake core.
 #![cfg(unix)]
 
 mod agents;

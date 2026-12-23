@@ -96,7 +96,7 @@ stages:
         assert!(args.contains(text), "no {text:?} in {args}");
     }
     w.receives(&session, "do both");
-    // What another stage says is seen, and `bc diff` works in a worktree.
+    // What another stage says is seen, and `bcode diff` works in a worktree.
     w.change("both", &[("api/new.txt", "new\n"), ("web/new.txt", "new\n")]);
     let origin = Origin { directory: w.tree("both", "api/src"), ..Origin::default() };
     match w.c.ask(Request::Changes { origin }) {
@@ -158,7 +158,7 @@ fn an_agent_corrects_what_the_checks_find() {
     w.checks("endpoint", "tests", false);
     let second = w.next(&first);
     let brief = w.brief(&second);
-    for text in ["tests found a bug", "did endpoint", "do the endpoint", "bc ready"] {
+    for text in ["tests found a bug", "did endpoint", "do the endpoint", "bcode ready"] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
     w.change("endpoint", &[("api/new.txt", "better\n")]);

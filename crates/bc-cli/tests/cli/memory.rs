@@ -55,7 +55,7 @@ fn a_long_memory_is_cut_only_in_a_search() {
         Request::Memory { action: MemoryAction::Get { .. }, .. } => Some(Reply::Memory(long(3).into())),
         _ => None,
     });
-    assert!(core.ok(&["memory", "search", "x"]).ends_with("ñ…\n(more in `bc memory get m3`)\n"));
+    assert!(core.ok(&["memory", "search", "x"]).ends_with("ñ…\n(more in `bcode memory get m3`)\n"));
     assert!(core.ok(&["memory", "get", "m3"]).contains(&"ñ".repeat(2000)));
 }
 
@@ -168,7 +168,7 @@ fn turns_it_on_and_off() {
 
 #[test]
 fn tells_how_it_is() {
-    assert!(Core::new().ok(&["memory", "status"]).contains("`bc memory enable` turns it on"));
+    assert!(Core::new().ok(&["memory", "status"]).contains("`bcode memory enable` turns it on"));
     let core = Core::answering(|request| match request {
         Request::Snapshot => {
             let mut settings = Settings::default();
@@ -180,7 +180,10 @@ fn tells_how_it_is() {
     });
     let status = core.ok(&["memory", "status"]);
     assert!(status.starts_with("The memory is on, with claude haiku\n"), "{status}");
-    assert!(status.ends_with("Shop: 12 saved, and 3 that wait for you: `bc memory pending`\n"), "{status}");
+    assert!(
+        status.ends_with("Shop: 12 saved, and 3 that wait for you: `bcode memory pending`\n"),
+        "{status}"
+    );
     let json: Value = serde_json::from_str(&core.ok(&["memory", "status", "--json"])).unwrap();
     assert_eq!((&json["settings"]["enabled"], &json["pending"]), (&json!(true), &json!(3)));
 }

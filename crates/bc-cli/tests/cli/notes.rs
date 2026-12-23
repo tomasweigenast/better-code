@@ -45,7 +45,7 @@ fn wrong_notes_are_not_left() {
     let error = core.error(&["result", "ok", &"ñ".repeat(301)]);
     assert!(error.contains("301 characters") && error.contains("--body"), "{error}");
     let output = run_with_input(bc(core.home.path(), &["note", "add", "x", "--body", "-"]), b"\xff");
-    assert_eq!(stderr(&output), "bc: the standard input is not UTF-8 text\n");
+    assert_eq!(stderr(&output), "bcode: the standard input is not UTF-8 text\n");
     assert_eq!(core.requests(), [] as [Value; 0]);
 }
 
@@ -71,7 +71,10 @@ fn prints_a_note() {
     let expected = "n12 · risk · review (claude) · 3m ago\na.rs:3 unwrap\n\nIt can be empty.\nSee b.rs\n";
     assert_eq!(core.ok(&["note", "get", "n12"]), expected);
     assert_eq!(core.ok(&["note", "get", "13"]), "n13 · ok · review (claude) · 3m ago\na.rs:3 unwrap\n");
-    assert_eq!(core.error(&["note", "get", "n9"]), "there is no note n9 in this project; see `bc note ls`");
+    assert_eq!(
+        core.error(&["note", "get", "n9"]),
+        "there is no note n9 in this project; see `bcode note ls`"
+    );
 }
 
 #[test]

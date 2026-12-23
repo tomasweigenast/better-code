@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks what scripts/package.sh wrote: architectures, minimum macOS, linked libraries,
 # no driver and no paths of the build machine, the Info.plist, the signatures, the
-# version printed by bc, the .dmg mounted read only, the archive and SHA256SUMS.
+# version printed by bcode, the .dmg mounted read only, the archive and SHA256SUMS.
 #
 #   scripts/verify-package.sh <package dir> <version> <universal|arm64|x86_64>
 set -euo pipefail
@@ -9,7 +9,7 @@ set -euo pipefail
 OUT=${1:?usage: verify-package.sh <package dir> <version> <label>}
 VERSION=${2:?usage: verify-package.sh <package dir> <version> <label>}
 LABEL=${3:?usage: verify-package.sh <package dir> <version> <label>}
-BC_DIR="bc-$VERSION-macos-$LABEL"
+BC_DIR="bcode-$VERSION-macos-$LABEL"
 DMG="$OUT/better-code-$VERSION-macos-$LABEL.dmg"
 TAR="$OUT/$BC_DIR.tar.gz"
 APP="$OUT/better-code.app"
@@ -88,11 +88,11 @@ check_bundle() {
   local app=$1
   check_plist "$app/Contents/Info.plist"
   check_binary "$app/Contents/MacOS/better-code"
-  check_binary "$app/Contents/MacOS/bc"
+  check_binary "$app/Contents/MacOS/bcode"
   for f in AppIcon.icns LICENSE THIRD-PARTY-NOTICES.html; do
     [ -s "$app/Contents/Resources/$f" ] || die "missing Contents/Resources/$f"
   done
-  check_signature "$app/Contents/MacOS/bc"
+  check_signature "$app/Contents/MacOS/bcode"
   check_signature "$app/Contents/MacOS/better-code"
   check_signature "$app"
 }
@@ -100,10 +100,10 @@ check_bundle() {
 echo "==> bundle"
 check_bundle "$APP"
 
-echo "==> version printed by bc"
+echo "==> version printed by bcode"
 # Only --version: nothing that starts a core or reads a data folder.
-PRINTED=$(env -i HOME="$WORK/home" BC_HOME="$WORK/bc-home" LANG=C.UTF-8 PATH=/usr/bin:/bin "$APP/Contents/MacOS/bc" --version)
-[ "$PRINTED" = "bc $VERSION" ] || die "bc --version printed '$PRINTED'"
+PRINTED=$(env -i HOME="$WORK/home" BC_HOME="$WORK/bc-home" LANG=C.UTF-8 PATH=/usr/bin:/bin "$APP/Contents/MacOS/bcode" --version)
+[ "$PRINTED" = "bcode $VERSION" ] || die "bcode --version printed '$PRINTED'"
 ok "$PRINTED"
 
 echo "==> dmg (mounted read only)"
@@ -125,15 +125,15 @@ if [ "$(cat "$OUT/signing.txt" 2>/dev/null)" != "ad hoc signed, not notarized" ]
   ok "spctl accepts the app and the .dmg; tickets stapled"
 fi
 
-echo "==> archive of bc"
+echo "==> archive of bcode"
 LISTING=$(tar -tzf "$TAR")
-EXPECTED_LISTING=$(printf '%s\n' "$BC_DIR/" "$BC_DIR/LICENSE" "$BC_DIR/THIRD-PARTY-NOTICES.html" "$BC_DIR/bc")
+EXPECTED_LISTING=$(printf '%s\n' "$BC_DIR/" "$BC_DIR/LICENSE" "$BC_DIR/THIRD-PARTY-NOTICES.html" "$BC_DIR/bcode")
 [ "$(printf '%s\n' "$LISTING" | sort)" = "$(printf '%s\n' "$EXPECTED_LISTING" | sort)" ] || die "archive content: $LISTING"
 tar -xzf "$TAR" -C "$WORK"
-check_binary "$WORK/$BC_DIR/bc"
-PRINTED=$(env -i HOME="$WORK/home" BC_HOME="$WORK/bc-home" LANG=C.UTF-8 PATH=/usr/bin:/bin "$WORK/$BC_DIR/bc" --version)
-[ "$PRINTED" = "bc $VERSION" ] || die "bc from the archive printed '$PRINTED'"
-ok "$BC_DIR.tar.gz: bc, LICENSE, THIRD-PARTY-NOTICES.html"
+check_binary "$WORK/$BC_DIR/bcode"
+PRINTED=$(env -i HOME="$WORK/home" BC_HOME="$WORK/bc-home" LANG=C.UTF-8 PATH=/usr/bin:/bin "$WORK/$BC_DIR/bcode" --version)
+[ "$PRINTED" = "bcode $VERSION" ] || die "bcode from the archive printed '$PRINTED'"
+ok "$BC_DIR.tar.gz: bcode, LICENSE, THIRD-PARTY-NOTICES.html"
 
 echo "==> checksums"
 (cd "$OUT" && shasum -a 256 -c SHA256SUMS >/dev/null) || die "SHA256SUMS does not match"

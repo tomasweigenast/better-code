@@ -1,4 +1,4 @@
-//! `bc`: the command line client, and the core itself (`bc core`).
+//! `bcode`: the command line client, and the core itself (`bcode core`).
 
 mod agents;
 mod args;
@@ -37,7 +37,7 @@ fn main() -> ExitCode {
     match run(Args::parse().command) {
         Ok(code) => code,
         Err(e) => {
-            let _ = writeln!(std::io::stderr(), "bc: {e:#}");
+            let _ = writeln!(std::io::stderr(), "bcode: {e:#}");
             ExitCode::FAILURE
         }
     }

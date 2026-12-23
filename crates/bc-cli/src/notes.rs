@@ -29,7 +29,7 @@ pub fn run(command: args::Note) -> Result<()> {
             let note = notes
                 .iter()
                 .find(|n| n.id == note)
-                .with_context(|| format!("there is no note n{note} in this project; see `bc note ls`"))?;
+                .with_context(|| format!("there is no note n{note} in this project; see `bcode note ls`"))?;
             print_text(&whole(note))
         }
     }

@@ -74,11 +74,11 @@ pub(crate) fn summary(text: &str) -> String {
 /// of tools: they are long, and the agent says what matters.
 pub fn plain(entry: &Entry) -> String {
     match &entry.what {
-        What::Note { text } => format!("\n[bc] {text}\n"),
-        What::Phase { text } => format!("\n[bc] ── {text} ──\n"),
+        What::Note { text } => format!("\n[bcode] {text}\n"),
+        What::Phase { text } => format!("\n[bcode] ── {text} ──\n"),
         What::Brief { role, text } => {
             let text = text.trim_end().replace('\n', "\n  │ ");
-            format!("\n[bc] brief ({role}):\n  │ {text}\n[bc] ─────\n")
+            format!("\n[bcode] brief ({role}):\n  │ {text}\n[bcode] ─────\n")
         }
         What::Text { text } => format!("{text}\n"),
         What::Tool { name, summary, .. } => format!("  → {}\n", tool_line(name, summary)),
@@ -130,10 +130,10 @@ mod tests {
     #[test]
     fn plain_text() {
         let text = |what| plain(&Entry { at: 0, what });
-        assert_eq!(text(What::Phase { text: "review".into() }), "\n[bc] ── review ──\n");
+        assert_eq!(text(What::Phase { text: "review".into() }), "\n[bcode] ── review ──\n");
         assert_eq!(
             text(What::Brief { role: "implement".into(), text: "a\nb\n".into() }),
-            "\n[bc] brief (implement):\n  │ a\n  │ b\n[bc] ─────\n"
+            "\n[bcode] brief (implement):\n  │ a\n  │ b\n[bcode] ─────\n"
         );
         assert_eq!(text(tool("1", "Bash", &json!({"command": "ls"}))), "  → Bash: ls\n");
         assert_eq!(text(tool("1", "TodoWrite", &json!({"n": 1}))), "  → TodoWrite\n");

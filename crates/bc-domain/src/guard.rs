@@ -15,8 +15,8 @@ static TEXT: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     compile(&[
         r"(?i)\b(better-code)\b",
         // Our branches, not a directory in the middle of a path.
-        r#"(?m)(?:^|[\s"'`(\[<=:,;])(bc/[\w.-]+)"#,
-        r#"(?m)(?:^|[\s"'`(\[$;&|])(bc +(?:agents|ask|backends|config|core|delegate|hook|memory|note|plan|project|propose|questions|queue|ready|result|session|statusline|workflow)\b)"#,
+        r#"(?m)(?:^|[\s"'`(\[<=:,;])(bcode/[\w.-]+)"#,
+        r#"(?m)(?:^|[\s"'`(\[$;&|])(bcode +(?:agents|ask|backends|config|core|delegate|hook|memory|note|plan|project|propose|questions|queue|ready|result|session|statusline|workflow)\b)"#,
         r"\b(BC_[A-Z][A-Z0-9_]*)\b",
         r"(?m)(?:^|[\s/(`])(\.plan/)",
         r"(?im)^\W*(co-authored-by:.*\b(?:claude|anthropic|codex|openai|chatgpt|copilot|gemini|cursor|opencode|aider|devin)\b.*)$",
@@ -83,9 +83,9 @@ mod tests {
     fn finds_traces_in_messages() {
         for (message, trace) in [
             ("fix: x\n\nDone with Better-Code", "Better-Code"),
-            ("merge bc/stage-1", "bc/stage-1"),
-            ("fix: as `bc note` said", "bc note"),
-            ("run $(bc ready \"x\")", "bc ready"),
+            ("merge bcode/stage-1", "bcode/stage-1"),
+            ("fix: as `bcode note` said", "bcode note"),
+            ("run $(bcode ready \"x\")", "bcode ready"),
             ("use BC_HOME", "BC_HOME"),
             ("see .plan/plan.yml", ".plan/"),
             (
@@ -115,7 +115,7 @@ mod tests {
             "write better code",
             "docs: explain how to call Claude from the API",
             "compute it with bc -l, or echo 1+1 | bc",
-            "abc/def and src/bc/mod.rs and abc note",
+            "abcode/def and src/bcode/mod.rs and abcode note",
             "ABC_HOME and BC_ and bc_home",
             "created by the user, generated with protoc",
             "the plan/ directory",
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn finds_traces_in_branches() {
-        for name in ["bc/checkout", "claude/fix-1", "Codex/x", "fix-better-code"] {
+        for name in ["bcode/checkout", "claude/fix-1", "Codex/x", "fix-better-code"] {
             assert_eq!(in_branch(name).len(), 1, "{name}");
         }
         for name in ["main", "feat/checkout", "abc/x", "feature/claude-client"] {
@@ -136,13 +136,13 @@ mod tests {
 
     #[test]
     fn finds_traces_in_files() {
-        let found = in_file("bc/notes.md", true, ["fine", "run bc note add", "and bc note again"]);
-        assert_eq!(texts(found.clone()), ["bc/notes.md", "bc note"]);
-        assert_eq!(found[0].place, TracePlace::File("bc/notes.md".into()));
+        let found = in_file("bcode/notes.md", true, ["fine", "run bcode note add", "and bcode note again"]);
+        assert_eq!(texts(found.clone()), ["bcode/notes.md", "bcode note"]);
+        assert_eq!(found[0].place, TracePlace::File("bcode/notes.md".into()));
         assert_eq!(texts(in_file(".plan/plan.yml", true, [])), [".plan/"]);
         // What was already there is not something that we do.
-        assert_eq!(in_file("bc/notes.md", false, ["fine"]), []);
-        assert_eq!(in_file("src/bc/mod.rs", true, ["use a::b;"]), []);
+        assert_eq!(in_file("bcode/notes.md", false, ["fine"]), []);
+        assert_eq!(in_file("src/bcode/mod.rs", true, ["use a::b;"]), []);
     }
 
     #[test]

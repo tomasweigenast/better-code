@@ -104,7 +104,7 @@ fn commands_on_a_session() {
         json!({"op": "resume", "session": "b2c4"}),
     ];
     assert_eq!(requests, expected);
-    assert_eq!(core.error(&["kill", "zz"]), "there is no session \"zz\"; see `bc ls --all`");
+    assert_eq!(core.error(&["kill", "zz"]), "there is no session \"zz\"; see `bcode ls --all`");
 }
 
 #[test]
@@ -182,9 +182,9 @@ fn a_core_with_another_protocol_can_be_stopped() {
     let hello = Hello { protocol: 99, version: "9.9.9".into(), pid: 1 };
     let core = Core::with(hello, |_| None, |_, _| {});
     let error = core.error(&["ls"]);
-    assert!(error.contains("9.9.9") && error.contains("bc core stop"), "{error}");
+    assert!(error.contains("9.9.9") && error.contains("bcode core stop"), "{error}");
     let status = core.ok(&["core", "status"]);
-    assert!(status.contains("9.9.9") && status.contains("bc core stop"), "{status}");
+    assert!(status.contains("9.9.9") && status.contains("bcode core stop"), "{status}");
     core.ok(&["core", "stop"]);
     assert_eq!(core.requests(), [json!({"op": "shutdown", "force": false})]);
 }
@@ -194,7 +194,7 @@ fn core_status_does_not_start_it() {
     let home = home();
     let output = bc(home.path(), &["core", "status"]).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).starts_with("bc: the better-code core is not running"));
+    assert!(stderr(&output).starts_with("bcode: the better-code core is not running"));
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 

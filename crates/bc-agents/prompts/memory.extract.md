@@ -3,7 +3,7 @@ conventions, gotchas, and verified facts. Don't keep what is obvious, what is sh
 paths, "the tests were run") or secrets.
 
 At most {{ max }} memories. For each one, run:
-bc memory propose --type decision|convention|gotcha|fact --title "<one line>" [--topic <stable-key>] <<'EOF'
+bcode memory propose --type decision|convention|gotcha|fact --title "<one line>" [--topic <stable-key>] <<'EOF'
 <1 to 8 lines, with the reason>
 EOF
 {% if folders %}

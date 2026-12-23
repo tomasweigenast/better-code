@@ -20,21 +20,21 @@ const HOOKS: [(&str, bool); 9] = [
     ("SessionEnd", false),
 ];
 
-/// The skills that bc gives its sessions: their directories in `skills/`.
+/// The skills that better-code gives its sessions: their directories in `skills/`.
 /// Every directory there must be one of them.
-pub const SKILLS: [&str; 3] = ["bc", "bc-plan", "bc-memory"];
+pub const SKILLS: [&str; 3] = ["bcode", "bcode-plan", "bcode-memory"];
 /// Only while there is a memory.
-const MEMORY_SKILL: &str = "bc-memory";
+const MEMORY_SKILL: &str = "bcode-memory";
 const MANIFEST: &str = ".claude-plugin/plugin.json";
 const DESCRIPTION: &str = "How to work inside a better-code session: ask the user, leave notes, delegate, plan work in stages, and remember what matters of each project";
 
 /// The text of a skill, compiled in: it is always the one of this version.
 fn skill_text(name: &str) -> &'static str {
     match name {
-        "bc" => include_str!("../../../skills/bc/SKILL.md"),
-        "bc-plan" => include_str!("../../../skills/bc-plan/SKILL.md"),
-        "bc-memory" => include_str!("../../../skills/bc-memory/SKILL.md"),
-        other => panic!("{other} is not a skill that bc gives"),
+        "bcode" => include_str!("../../../skills/bcode/SKILL.md"),
+        "bcode-plan" => include_str!("../../../skills/bcode-plan/SKILL.md"),
+        "bcode-memory" => include_str!("../../../skills/bcode-memory/SKILL.md"),
+        other => panic!("{other} is not a skill that better-code gives"),
     }
 }
 
@@ -42,7 +42,7 @@ fn plugin_dir(home: &Path) -> PathBuf {
     home.join("plugin")
 }
 
-/// Puts the plugin where sessions read it from. Its version is the one of bc.
+/// Puts the plugin where sessions read it from. Its version is the one of better-code.
 pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
     let names: Vec<&str> = SKILLS.into_iter().filter(|name| memory || *name != MEMORY_SKILL).collect();
     let manifest = json!({
@@ -68,40 +68,40 @@ pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
 pub const ALLOWED: [&str; 34] = [
-    "bc ask",
-    "bc ready",
-    "bc diff",
-    "bc propose",
-    "bc plan new",
-    "bc plan put",
-    "bc plan show",
-    "bc plan path",
-    "bc plan validate",
-    "bc plan ls",
-    "bc plan status",
-    "bc plan logs",
-    "bc plan --help",
-    "bc queue ls",
-    "bc workflow status",
-    "bc questions",
-    "bc note",
-    "bc result",
-    "bc agents ls",
-    "bc agents log",
-    "bc agents wait",
-    "bc backends ls",
-    "bc memory status",
-    "bc memory search",
-    "bc memory get",
-    "bc memory ls",
-    "bc memory propose",
-    "bc memory pending",
-    "bc memory context",
-    "bc memory log",
-    "bc delegate read",
-    "bc delegate analyze",
-    "bc delegate explore",
-    "bc delegate review",
+    "bcode ask",
+    "bcode ready",
+    "bcode diff",
+    "bcode propose",
+    "bcode plan new",
+    "bcode plan put",
+    "bcode plan show",
+    "bcode plan path",
+    "bcode plan validate",
+    "bcode plan ls",
+    "bcode plan status",
+    "bcode plan logs",
+    "bcode plan --help",
+    "bcode queue ls",
+    "bcode workflow status",
+    "bcode questions",
+    "bcode note",
+    "bcode result",
+    "bcode agents ls",
+    "bcode agents log",
+    "bcode agents wait",
+    "bcode backends ls",
+    "bcode memory status",
+    "bcode memory search",
+    "bcode memory get",
+    "bcode memory ls",
+    "bcode memory propose",
+    "bcode memory pending",
+    "bcode memory context",
+    "bcode memory log",
+    "bcode delegate read",
+    "bcode delegate analyze",
+    "bcode delegate explore",
+    "bcode delegate review",
 ];
 
 /// Settings only for this session: nothing is written in the project.
@@ -208,7 +208,7 @@ mod tests {
             claude: vec!["claude".into()],
             claude_dir: dir.join("claude"),
             shell: "sh".into(),
-            bc: "/Applications/it's here/bc".into(),
+            bc: "/Applications/it's here/bcode".into(),
             env: Some(vec![]),
             silent_start: std::time::Duration::MAX,
             idle_timeout: Some(std::time::Duration::MAX),
@@ -264,7 +264,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plugin = plugin_dir(dir.path());
         // An old one is replaced.
-        for (memory, expected) in [(true, vec!["bc", "bc-plan", "bc-memory"]), (false, vec!["bc", "bc-plan"])]
+        for (memory, expected) in
+            [(true, vec!["bcode", "bcode-plan", "bcode-memory"]), (false, vec!["bcode", "bcode-plan"])]
         {
             write_plugin(dir.path(), memory).unwrap();
             let manifest = std::fs::read(plugin.join(MANIFEST)).unwrap();
@@ -282,16 +283,16 @@ mod tests {
     #[test]
     fn only_agents_that_read_start_without_asking() {
         for role in bc_agents::Role::all() {
-            let allowed = ALLOWED.contains(&format!("bc delegate {}", role.name).as_str());
+            let allowed = ALLOWED.contains(&format!("bcode delegate {}", role.name).as_str());
             assert!(!(role.edits && allowed), "{}", role.name);
         }
     }
 
     #[test]
     fn hooks_survive_spaces_and_quotes_in_the_path() {
-        let settings = settings(Path::new("/Applications/it's here/bc"));
+        let settings = settings(Path::new("/Applications/it's here/bcode"));
         let command = settings.pointer("/hooks/Stop/0/hooks/0/command").unwrap();
-        assert_eq!(command, r"'/Applications/it'\''s here/bc' hook Stop");
+        assert_eq!(command, r"'/Applications/it'\''s here/bcode' hook Stop");
         assert_eq!(settings.pointer("/hooks/PreToolUse/0/matcher").unwrap(), "*");
         assert_eq!(settings.pointer("/hooks/Stop/0/matcher"), None);
     }

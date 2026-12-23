@@ -1,4 +1,4 @@
-//! `bc project`, and what other commands need to know about projects.
+//! `bcode project`, and what other commands need to know about projects.
 
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ fn ls(projects: &[Project], json: bool) -> Result<()> {
         return print_json(&projects);
     }
     if projects.is_empty() {
-        return print("no projects; create one with `bc project new <name> <dir>...`\n");
+        return print("no projects; create one with `bcode project new <name> <dir>...`\n");
     }
     let mut rows: Vec<[Cell; 5]> = Vec::new();
     for project in projects {

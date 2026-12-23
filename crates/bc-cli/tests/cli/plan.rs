@@ -160,12 +160,16 @@ fn a_plan_is_a_name_or_a_file() {
     assert_eq!(sources, [json!({"saved": "m9"}), file.clone(), file.clone(), file.clone(), file]);
 
     let error = |wanted: &str| stderr(&run(wanted));
-    assert!(error("nope.yaml").starts_with("bc: can't read nope.yaml"), "{}", error("nope.yaml"));
-    assert!(error("a/m9").starts_with("bc: can't read a/m9"));
+    assert!(error("nope.yaml").starts_with("bcode: can't read nope.yaml"), "{}", error("nope.yaml"));
+    assert!(error("a/m9").starts_with("bcode: can't read a/m9"));
     fs::remove_file(dir.join("a.md")).unwrap();
     assert!(error("plan.yml").contains("a stage has a prompt that is missing: can't read a.md"));
     fs::write(dir.join("plan.yml"), "stages: [").unwrap();
-    assert!(error("plan.yml").starts_with("bc: plan.yml: it is not a valid plan"), "{}", error("plan.yml"));
+    assert!(
+        error("plan.yml").starts_with("bcode: plan.yml: it is not a valid plan"),
+        "{}",
+        error("plan.yml")
+    );
     assert_eq!(sent(&core).len(), 5);
 }
 
@@ -230,9 +234,9 @@ Take into account:
 fn submits_a_plan() {
     let core = Core::new();
     let told = core.ok(&["plan", "submit", "m9"]);
-    assert_eq!(told, "submitted m9-2; the user starts it in the app or with `bc plan start m9-2`\n");
+    assert_eq!(told, "submitted m9-2; the user starts it in the app or with `bcode plan start m9-2`\n");
     let told = core.ok(&["plan", "submit", "m9", "--start"]);
-    assert_eq!(told, "started m9-2; follow it with `bc plan status m9-2`\n");
+    assert_eq!(told, "started m9-2; follow it with `bcode plan status m9-2`\n");
     let submit = |start| json!({"op": "submit_plan", "source": {"saved": "m9"}, "start": start});
     assert_eq!(sent(&core), [submit(false), submit(true)]);
 }
@@ -309,7 +313,7 @@ api (The endpoint): done
 web: checking (review), round 0/2
   Branch: wip/m9-web
   web: no commits
-  Agent: a1b2, see it with `bc plan logs m9 web`
+  Agent: a1b2, see it with `bcode plan logs m9 web`
 ";
     assert_eq!(core.ok(&["plan", "status", "m"]), expected);
     let json: Value = serde_json::from_str(&core.ok(&["plan", "status", "m9", "--json"])).unwrap();
@@ -326,17 +330,20 @@ fn says_what_each_stage_waits_for() {
     });
     assert!(approval.contains("\nWaits for: your approval (api)\n"), "{approval}");
     assert!(approval.contains("api (The endpoint): waits for your approval, round 0/2\n  Why: a risk\n"));
-    assert!(approval.contains("`bc plan approve m9 api` or `bc plan reject m9 api <feedback>`"));
+    assert!(approval.contains("`bcode plan approve m9 api` or `bcode plan reject m9 api <feedback>`"));
 
     let stopped = status(&|s| s.flows = vec![stage_flow("api", Stage::Stopped)]);
-    assert!(stopped.contains("  Next: `bc workflow check m9/api`, `bc workflow skip m9/api`"), "{stopped}");
+    assert!(
+        stopped.contains("  Next: `bcode workflow check m9/api`, `bcode workflow skip m9/api`"),
+        "{stopped}"
+    );
 
     let asked = status(&|s| {
         s.agents.push(agent_of("e5f6", api()));
         s.questions.push(question(20, Some("e5f6"), None));
     });
     assert!(asked.contains("api (The endpoint): waits for an answer\n  Question q20: Question 20? [+]\n"));
-    assert!(asked.contains("  Next: `bc plan answer m9 api <answer>`"), "{asked}");
+    assert!(asked.contains("  Next: `bcode plan answer m9 api <answer>`"), "{asked}");
 
     let permission = status(&|s| {
         let live = Live { state: Activity::Permission, ..Live::default() };
@@ -361,11 +368,11 @@ fn says_what_each_stage_waits_for() {
         (stage.status, stage.error) = (StageStatus::Failed, Some("no\nluck".into()));
         s.plans[0].stages[1].status = StageStatus::Blocked;
     });
-    assert!(failed.contains("  Error: no\n         luck\n  Next: `bc plan retry m9 api`\n"), "{failed}");
+    assert!(failed.contains("  Error: no\n         luck\n  Next: `bcode plan retry m9 api`\n"), "{failed}");
     assert!(failed.contains("\nweb: blocked by one that failed\n"), "{failed}");
 
     let draft = status(&|s| s.plans[0].status = PlanStatus::Draft);
-    assert!(draft.contains("\nNext: `bc plan start m9`\n"), "{draft}");
+    assert!(draft.contains("\nNext: `bcode plan start m9`\n"), "{draft}");
 }
 
 #[test]
@@ -412,7 +419,7 @@ At the end:
   done     merge: 2 stages
   failed   integrate: web has changes in the way
   pending  pr
-  Next: correct what is wrong, and `bc plan retry m9`
+  Next: correct what is wrong, and `bcode plan retry m9`
 
 api on feat/public-api: integrated, pushed
   PR: https://example.com/1
@@ -462,7 +469,7 @@ fn prints_what_the_agents_of_a_stage_did() {
         }
         _ => None,
     });
-    let session = "Session k3f9 does m9/api: open it with `bc attach k3f9`\n";
+    let session = "Session k3f9 does m9/api: open it with `bcode attach k3f9`\n";
     assert_eq!(core.ok(&["plan", "logs", "m9", "api"]), format!("{session}{FIRST}{SECOND}"));
     assert_eq!(core.ok(&["plan", "logs", "m9", "end"]), SECOND, "only the ones of the end");
     assert_eq!(core.ok(&["plan", "logs", "m9", "web"]), "no agent has worked on m9/web yet\n");
@@ -616,24 +623,24 @@ fn answers_the_question_of_a_stage() {
     assert_eq!(answers, [(json!(20), json!("use a map")), (json!(21), json!("2"))]);
     let error = core.error(&["plan", "answer", "m9", "web", "x"]);
     let expected = "\
-which question? Answer it with `bc answer <question> <answer>`:
+which question? Answer it with `bcode answer <question> <answer>`:
   q22 Question 22? [+]
   q23 Question 23? [+]";
     assert_eq!(error, expected);
     let quiet = with(|_| {});
     let error = quiet.error(&["plan", "answer", "m9", "end", "x"]);
-    assert_eq!(error, "no question of the end of m9 waits for an answer; see `bc questions`");
+    assert_eq!(error, "no question of the end of m9 waits for an answer; see `bcode questions`");
 }
 
 #[test]
 fn controls_plans_and_stages() {
     let core = with(|_| {});
     let told = core.ok(&["plan", "start", "m9"]);
-    assert_eq!(told, "started m9; follow it with `bc plan status m9`\n");
+    assert_eq!(told, "started m9; follow it with `bcode plan status m9`\n");
     assert_eq!(core.ok(&["plan", "retry", "m9"]), "trying m9 again\n");
     assert_eq!(core.ok(&["plan", "retry", "m", "api"]), "trying m9/api again\n");
-    assert!(core.ok(&["plan", "cancel", "m9"]).ends_with("Go on with `bc plan start m9`\n"));
-    assert!(core.ok(&["plan", "cancel", "m9", "api"]).ends_with("Go on with `bc plan retry m9 api`\n"));
+    assert!(core.ok(&["plan", "cancel", "m9"]).ends_with("Go on with `bcode plan start m9`\n"));
+    assert!(core.ok(&["plan", "cancel", "m9", "api"]).ends_with("Go on with `bcode plan retry m9 api`\n"));
     core.ok(&["plan", "switch", "m9", "api", "--executor", "headless", "--backend", "codex"]);
     core.ok(&["plan", "switch", "m9", "api", "--model", "opus", "--effort", "high"]);
     let request = |op: &str, stage: Option<&str>| json!({"op": op, "plan": "m9", "stage": stage});
@@ -666,7 +673,7 @@ Kept, because it is nowhere else:
 Removed, although it was nowhere else:
   api: wip/m9-api; get it back with `git branch wip/m9-api 1a2b3c4d5e6f`
 ";
-    let more = "`bc plan clean m9 --force` removes it too.\n";
+    let more = "`bcode plan clean m9 --force` removes it too.\n";
     assert_eq!(core.ok(&["plan", "clean", "m9"]), format!("cleaned m9\n{kept}{more}"));
     assert_eq!(core.ok(&["plan", "clean", "m9", "--force"]), format!("cleaned m9\n{lost}"));
     assert_eq!(core.ok(&["plan", "rm", "m9"]), format!("forgot m9\n{kept}"));
@@ -709,7 +716,7 @@ fn workflow_does_not_choose_the_stage_of_a_plan() {
     core.ok(&["wf", "reject", "m9/api", "use a map"]);
     assert!(core.ok(&["wf", "diff", "m9/api", "--repo", "web"]).contains("/none/web"));
     let error = core.error(&["wf", "stop", "m9/api"]);
-    assert_eq!(error, "m9/api is a stage of a plan; stop it with `bc plan cancel m9 api`");
+    assert_eq!(error, "m9/api is a stage of a plan; stop it with `bcode plan cancel m9 api`");
     let flows: Vec<_> = sent(&core).into_iter().map(|r| r["flow"].clone()).collect();
     assert_eq!(flows, ["m9/web", "m9/api", "m9/api"]);
 }

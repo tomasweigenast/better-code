@@ -1,4 +1,4 @@
-//! `bc workflow`: the way of the tasks to their commits, and what sessions and
+//! `bcode workflow`: the way of the tasks to their commits, and what sessions and
 //! agents say in it.
 
 mod commit;
@@ -38,7 +38,7 @@ pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
         WorkflowCommand::Stop { session } => {
             let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Any)?;
             if let Some(PlanRef { plan, stage: Some(stage) }) = &flow.plan {
-                bail!("{name} is a stage of a plan; stop it with `bc plan cancel {plan} {stage}`");
+                bail!("{name} is a stage of a plan; stop it with `bcode plan cancel {plan} {stage}`");
             }
             client.request(&Request::StopFlow { flow: flow.id })?;
             print(&format!("{name} has no task any more; its files stay as they are\n"))
@@ -57,7 +57,7 @@ pub fn ready(summary: &[String]) -> Result<()> {
         );
     }
     let commands: Vec<_> =
-        missing.iter().map(|repo| format!("  bc propose --repo {} \"<message>\"\n", word(repo))).collect();
+        missing.iter().map(|repo| format!("  bcode propose --repo {} \"<message>\"\n", word(repo))).collect();
     print(&format!(
         "Noted. Only the commit messages are missing. Propose one for each of these repositories, about what \
          changed and why, in the style of its last commits and without mentioning agents or AI:\n{}\
@@ -99,7 +99,7 @@ fn free_session<'a>(snapshot: &'a Snapshot, project: &Project, own: Option<&str>
     // The others do what their plan says.
     found.retain(|s| s.plan.is_none());
     match found[..] {
-        [] => bail!("no session of \"{}\" runs claude; start one with `bc run`", project.name),
+        [] => bail!("no session of \"{}\" runs claude; start one with `bcode run`", project.name),
         [session] => Ok(session),
         _ => {
             let names: Vec<_> = found.iter().map(|s| sessions::title(s)).collect();
@@ -261,7 +261,7 @@ fn choose(session: Option<String>, project: Option<String>, wanted: Wanted) -> R
     Ok(Chosen { client, snapshot, flow, name })
 }
 
-/// The stages of plans are not chosen: `bc plan` is for them.
+/// The stages of plans are not chosen: `bcode plan` is for them.
 fn only<'a>(snapshot: &'a Snapshot, project: &Project, wanted: Wanted) -> Result<&'a Flow> {
     let fits = |flow: &&Flow| flow.project == project.id && wanted.fits(flow);
     let (stages, found): (Vec<_>, Vec<_>) =
@@ -271,7 +271,7 @@ fn only<'a>(snapshot: &'a Snapshot, project: &Project, wanted: Wanted) -> Result
             let names: Vec<_> = stages.iter().map(|flow| &*flow.id).collect();
             bail!("only stages of plans {}; say which one: {}", wanted.several(), names.join(", "))
         }
-        [] => bail!("no session of \"{}\" {}; see `bc workflow status`", project.name, wanted.name()),
+        [] => bail!("no session of \"{}\" {}; see `bcode workflow status`", project.name, wanted.name()),
         [flow] => Ok(flow),
         _ => {
             let names: Vec<_> = found.iter().map(|flow| report::name(snapshot, flow)).collect();
@@ -287,7 +287,7 @@ fn flow_of<'a>(snapshot: &'a Snapshot, session: &str) -> Result<&'a Flow> {
     }
     let session = sessions::find(&snapshot.sessions, session)?;
     snapshot.session_flow(&session.id).with_context(|| {
-        format!("{} has no task; give it one with `bc workflow start`", sessions::title(session))
+        format!("{} has no task; give it one with `bcode workflow start`", sessions::title(session))
     })
 }
 

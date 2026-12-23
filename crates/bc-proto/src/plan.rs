@@ -151,7 +151,7 @@ pub struct StageRepo {
     pub declared: bool,
     /// The commit where its own work starts.
     pub start: Option<String>,
-    /// The commit that `bc diff` compares with: `start`, or before what a
+    /// The commit that `bcode diff` compares with: `start`, or before what a
     /// checkpoint puts together.
     pub since: Option<String>,
     /// The last commit of its branch, once it is done.

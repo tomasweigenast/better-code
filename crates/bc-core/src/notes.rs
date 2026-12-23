@@ -1,4 +1,4 @@
-//! What agents tell each other, and who runs a `bc` command.
+//! What agents tell each other, and who runs a `bcode` command.
 
 use anyhow::{Result, ensure};
 use bc_proto::{Agent, NOTE_TITLE_MAX, NewNote, Note, Origin, PlanRef, ProjectId, Session, now};
@@ -9,7 +9,7 @@ use crate::Core;
 /// Notes that are listed.
 const NOTES: usize = 500;
 
-/// Whoever runs a `bc` command, as far as we know them.
+/// Whoever runs a `bcode` command, as far as we know them.
 pub(crate) struct Caller {
     pub project: ProjectId,
     pub agent: Option<Agent>,

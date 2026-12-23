@@ -1,4 +1,4 @@
-//! `bc plan`: work split in stages, from its `plan.yml` to the end of all of
+//! `bcode plan`: work split in stages, from its `plan.yml` to the end of all of
 //! them.
 
 mod check;
@@ -53,7 +53,7 @@ pub fn run(args::Plan { command, project }: args::Plan) -> Result<()> {
         PlanCommand::Start { plan } => {
             let Chosen { mut client, plan: Plan { id, .. }, .. } = choose(&plan, project)?;
             client.request(&Request::StartPlan { origin: origin(None)?, plan: id.clone() })?;
-            print(&format!("started {id}; follow it with `bc plan status {id}`\n"))
+            print(&format!("started {id}; follow it with `bcode plan status {id}`\n"))
         }
         PlanCommand::Retry { plan, stage } => {
             let Chosen { mut client, plan, .. } = choose(&plan, project)?;
@@ -66,8 +66,8 @@ pub fn run(args::Plan { command, project }: args::Plan) -> Result<()> {
             let name = name(&plan, stage.as_deref())?;
             let id = plan.id;
             let again = match &stage {
-                Some(stage) => format!("bc plan retry {id} {stage}"),
-                None => format!("bc plan start {id}"),
+                Some(stage) => format!("bcode plan retry {id} {stage}"),
+                None => format!("bcode plan start {id}"),
             };
             client.request(&Request::CancelPlan { origin: origin(None)?, plan: id, stage })?;
             print(&format!("stopped {name}; its files stay as they are. Go on with `{again}`\n"))
@@ -89,7 +89,7 @@ pub fn run(args::Plan { command, project }: args::Plan) -> Result<()> {
             let Reply::Cleaned(cleaned) = client.request(&request)? else { bail!("unexpected reply") };
             let mut out = format!("cleaned {id}\n{}", report::cleaned(&cleaned));
             if !cleaned.kept.is_empty() && !force {
-                out.push_str(&format!("`bc plan clean {id} --force` removes it too.\n"));
+                out.push_str(&format!("`bcode plan clean {id} --force` removes it too.\n"));
             }
             print_text(&out)
         }
@@ -125,12 +125,12 @@ fn answer(chosen: &Chosen, stage: &str, text: &[String]) -> Result<()> {
     let work = work(&chosen.plan, stage)?;
     let questions: Vec<_> = questions(&chosen.snapshot, &work).collect();
     match questions[..] {
-        [] => bail!("no question of {} waits for an answer; see `bc questions`", work_name(&work)),
+        [] => bail!("no question of {} waits for an answer; see `bcode questions`", work_name(&work)),
         [question] => ask::answer(question.id, text),
         _ => {
             let list: Vec<_> =
                 questions.iter().map(|q| format!("\n  q{} {}", q.id, first_line(&q.text))).collect();
-            bail!("which question? Answer it with `bc answer <question> <answer>`:{}", list.concat())
+            bail!("which question? Answer it with `bcode answer <question> <answer>`:{}", list.concat())
         }
     }
 }
@@ -184,14 +184,16 @@ fn choose(wanted: &str, project: Option<String>) -> Result<Chosen> {
 
 /// By id or the start of an id.
 fn find<'a>(plans: &'a [Plan], wanted: &str, project: Option<ProjectId>) -> Result<&'a Plan> {
-    ensure!(!wanted.is_empty(), "which plan? See `bc plan ls`");
+    ensure!(!wanted.is_empty(), "which plan? See `bcode plan ls`");
     let plans = || plans.iter().filter(|plan| project.is_none_or(|id| plan.project == id));
     if let Some(plan) = plans().find(|plan| plan.id == wanted) {
         return Ok(plan);
     }
     let found: Vec<_> = plans().filter(|plan| plan.id.starts_with(wanted)).collect();
     match found[..] {
-        [] => bail!("there is no plan \"{wanted}\"; see `bc plan ls`, or hand it over with `bc plan submit`"),
+        [] => bail!(
+            "there is no plan \"{wanted}\"; see `bcode plan ls`, or hand it over with `bcode plan submit`"
+        ),
         [plan] => Ok(plan),
         _ => {
             let ids: Vec<_> = found.iter().map(|plan| &*plan.id).collect();

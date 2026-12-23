@@ -958,7 +958,7 @@ pub fn judge(status: &AgentStatus, notes: Vec<Note>) -> Option<Outcome> {
     };
     let summary = verdict.map(|note| note.title).or_else(|| {
         // Silence is not an approval.
-        (state == CheckState::Error).then(|| "it ended without saying `bc result`".to_owned())
+        (state == CheckState::Error).then(|| "it ended without saying `bcode result`".to_owned())
     });
     Some(Outcome { state, approved, summary, findings, ..Outcome::default() })
 }

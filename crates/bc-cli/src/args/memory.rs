@@ -1,4 +1,4 @@
-//! What can be typed after `bc memory` and `bc usage`.
+//! What can be typed after `bcode memory` and `bcode usage`.
 
 use std::time::Duration;
 

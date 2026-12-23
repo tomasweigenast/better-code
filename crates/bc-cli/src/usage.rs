@@ -1,4 +1,4 @@
-//! `bc usage`: what the work cost.
+//! `bcode usage`: what the work cost.
 
 use anyhow::{Result, bail};
 use bc_client::Client;

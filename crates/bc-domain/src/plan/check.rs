@@ -359,7 +359,7 @@ mod tests {
     fn tells_what_would_give_better_code_away() {
         let mut spec = spec(
             "name: better-code\nfinish: [commit, merge, pr]\nstages:\n\
-             - {id: a, prompt: use better-code, commit: {message: 'fix: bc note', messages: {api: 'feat: 🤖'}}}\n",
+             - {id: a, prompt: use better-code, commit: {message: 'fix: bcode note', messages: {api: 'feat: 🤖'}}}\n",
         );
         let places = |spec: &PlanSpec| traces(spec).into_iter().map(|(place, _)| place).collect::<Vec<_>>();
         assert_eq!(

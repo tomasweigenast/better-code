@@ -204,7 +204,7 @@ pub struct Terminal {
 }
 
 /// Variables of the process that launched us that must not reach a terminal:
-/// they make a nested claude or bc act as part of the outer session.
+/// they make a nested claude or bcode act as part of the outer session.
 fn is_foreign(var: &str) -> bool {
     var == "CLAUDECODE"
         || var.starts_with("CLAUDE_CODE_")

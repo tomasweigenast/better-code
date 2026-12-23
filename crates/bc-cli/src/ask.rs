@@ -99,7 +99,7 @@ fn wait(mut client: Client, question: QuestionId, timeout: Duration) -> Result<E
         // It gave up early: not again at once.
         thread::sleep(Duration::from_millis(20));
     }
-    print(&format!("No answer yet. Don't ask again; go on waiting with: bc ask --wait q{question}\n"))?;
+    print(&format!("No answer yet. Don't ask again; go on waiting with: bcode ask --wait q{question}\n"))?;
     Ok(ExitCode::from(NOT_YET))
 }
 
@@ -122,7 +122,7 @@ pub fn dismiss(question: QuestionId) -> Result<()> {
 fn find(snapshot: &Snapshot, id: QuestionId) -> Result<&Question> {
     snapshot
         .question(id)
-        .with_context(|| format!("no question q{id} waits for an answer; see `bc questions`"))
+        .with_context(|| format!("no question q{id} waits for an answer; see `bcode questions`"))
 }
 
 pub fn questions(json: bool) -> Result<()> {

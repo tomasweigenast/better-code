@@ -1,4 +1,4 @@
-//! `bc backends`: what runs agents.
+//! `bcode backends`: what runs agents.
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::call;
@@ -35,8 +35,8 @@ pub fn run(command: args::Backends) -> Result<()> {
         args::Backends::Show { name } => {
             let Reply::Backends(backends) = call(&Request::Backends)? else { bail!("unexpected reply") };
             let backend = backends.into_iter().find(|backend| backend.name == name);
-            let backend =
-                backend.with_context(|| format!("there is no backend \"{name}\"; see `bc backends ls`"))?;
+            let backend = backend
+                .with_context(|| format!("there is no backend \"{name}\"; see `bcode backends ls`"))?;
             let spec = backend.spec.with_context(|| format!("{name} is always there, and has no spec"))?;
             print_json(&spec)
         }

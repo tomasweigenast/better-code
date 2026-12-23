@@ -219,7 +219,7 @@ fn agents_propose_and_only_the_user_decides() {
         MemoryAction::Scan { focus: String::new(), choice: AgentChoice::default() },
     ] {
         let error = w.refused(as_agent.clone(), action);
-        assert!(error.contains("bc memory propose"), "{error}");
+        assert!(error.contains("bcode memory propose"), "{error}");
     }
     let Reply::Memories(approved) = w.act(MemoryAction::Approve { proposals: vec![proposal.id] }) else {
         panic!()
@@ -246,21 +246,21 @@ fn it_is_off_until_the_user_turns_it_on() {
         MemoryAction::Scan { focus: String::new(), choice: AgentChoice::default() },
     ] {
         let reply = ask(action);
-        assert!(matches!(&reply, Reply::Error(e) if e.contains("bc memory enable")), "{reply:?}");
+        assert!(matches!(&reply, Reply::Error(e) if e.contains("bcode memory enable")), "{reply:?}");
     }
     // What the user writes is kept, and nobody is told.
     let reply = ask(MemoryAction::Add { draft: draft("Regla", "Fija"), pinned: true });
     assert!(matches!(reply, Reply::Memory(_)), "{reply:?}");
     let reply = ask(MemoryAction::Context { query: String::new() });
     assert!(matches!(&reply, Reply::Text(text) if text.is_empty()), "{reply:?}");
-    let skill = core.path("plugin/bc-memory/SKILL.md");
+    let skill = core.path("plugin/bcode-memory/SKILL.md");
     assert!(
-        !fs::read_to_string(core.path("plugin/.claude-plugin/plugin.json")).unwrap().contains("bc-memory")
+        !fs::read_to_string(core.path("plugin/.claude-plugin/plugin.json")).unwrap().contains("bcode-memory")
     );
     change(&mut c, json!({"enabled": true}));
     assert!(skill.exists());
     assert!(
-        fs::read_to_string(core.path("plugin/.claude-plugin/plugin.json")).unwrap().contains("bc-memory")
+        fs::read_to_string(core.path("plugin/.claude-plugin/plugin.json")).unwrap().contains("bcode-memory")
     );
 }
 
@@ -370,7 +370,7 @@ fn a_secret_is_nowhere() {
     w.act(MemoryAction::Propose { draft: draft("Otra", &format!("password={SECRET}")) });
     let proposal = w.pending()[0].id;
     w.act(MemoryAction::Reject { proposals: vec![proposal], reason: format!("tiene {SECRET}") });
-    // Claude Code keeps what was said in a session; bc reads it from there.
+    // Claude Code keeps what was said in a session; better-code reads it from there.
     let session = w.c.start(Place::Directory(w.core.path("api")), SessionKind::Claude, &[]);
     let path = format!("claude/projects/x/{}.jsonl", session.claude_id.as_ref().unwrap());
     let said = long(&format!("the token is {SECRET}"));
@@ -545,7 +545,7 @@ fn one_scan_at_a_time_looks_at_all_the_folders() {
     let error = w.refused(w.origin(), scan());
     assert!(error.contains("already"), "{error}");
     let brief = w.brief(&agent);
-    for text in ["Focus on: auth", "bc memory propose", "sonnet", "api, web", "- Lo que ya se sabe"] {
+    for text in ["Focus on: auth", "bcode memory propose", "sonnet", "api, web", "- Lo que ya se sabe"] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
     let web = w.core.path("web");

@@ -2,14 +2,14 @@
 
 A release is a tag `v<version>` on `main`. CI builds it, and the release is created as a **draft** on GitHub. Nothing is published until someone reviews the draft and clicks Publish.
 
-The macOS app and the `bc` command are built by `scripts/package.sh`. The same script runs on a laptop and in CI. Linux and Windows compile in CI but are not released.
+The macOS app and the `bcode` command are built by `scripts/package.sh`. The same script runs on a laptop and in CI. Linux and Windows compile in CI but are not released.
 
 ## What a release contains
 
 | File | What it is |
 | --- | --- |
 | `better-code-<version>-macos-universal.dmg` | The app, with a link to Applications. Opens on Apple silicon and Intel. |
-| `bc-<version>-macos-universal.tar.gz` | The `bc` command alone, with LICENSE and the third-party notices. |
+| `bcode-<version>-macos-universal.tar.gz` | The `bcode` command alone, with LICENSE and the third-party notices. |
 | `SHA256SUMS` | Checksums of the two files above. |
 
 The release notes are the section of `CHANGELOG.md` for the version. If the build is not notarized, they also say how to open the app.
@@ -43,7 +43,7 @@ The release notes are the section of `CHANGELOG.md` for the version. If the buil
 - The `release` workflow is green, including the checks of CI.
 - The `.dmg` opens from Finder after a fresh install and the app starts. If it is not notarized, follow the notes to open it once.
 - With the app: a project with two folders, a session, a delegation, a plan across two repositories, and a memory approved from the Inbox.
-- `bc --version` prints the version. `bc core status` prints the version of the running core.
+- `bcode --version` prints the version. `bcode core status` prints the version of the running core.
 - The checksums match `SHA256SUMS`.
 
 ### If something is wrong
@@ -57,7 +57,7 @@ Without secrets, the build is signed **ad hoc** (`codesign -s -`). Apple's Gatek
 
 With secrets, the build is signed with a **Developer ID Application** certificate, with the hardened runtime and a secure timestamp, notarized by Apple (`notarytool`), and stapled to the app and the `.dmg`. Then Gatekeeper opens it without warnings.
 
-Signing is inside out: `bc`, then `better-code`, then the bundle. Never `--deep`. Entitlements: none. The hardened runtime needs none of the exceptions for this app: Metal needs no JIT or unsigned memory, the app loads only system libraries (`verify-package.sh` checks that), it does not use the camera, microphone or Apple Events, and the `claude` and `git` processes it starts run with their own signatures. `scripts/package.sh` refuses a Developer ID signature without notarization, because Gatekeeper rejects it.
+Signing is inside out: `bcode`, then `better-code`, then the bundle. Never `--deep`. Entitlements: none. The hardened runtime needs none of the exceptions for this app: Metal needs no JIT or unsigned memory, the app loads only system libraries (`verify-package.sh` checks that), it does not use the camera, microphone or Apple Events, and the `claude` and `git` processes it starts run with their own signatures. `scripts/package.sh` refuses a Developer ID signature without notarization, because Gatekeeper rejects it.
 
 ### Secrets
 

@@ -91,7 +91,7 @@ impl Core {
     pub fn error(&self, args: &[&str]) -> String {
         let output = self.bc(args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
-        stderr(&output).strip_prefix("bc: ").expect("errors start with bc:").trim_end().into()
+        stderr(&output).strip_prefix("bcode: ").expect("errors start with bcode:").trim_end().into()
     }
 
     /// The requests so far, except those that only look.
@@ -102,7 +102,7 @@ impl Core {
 }
 
 pub fn bc(home: &Path, args: &[impl AsRef<OsStr>]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bc"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bcode"));
     command.args(args).env("BC_HOME", home).stdin(Stdio::null());
     // The tests may run inside a session.
     for var in ["BC_SESSION", "BC_AGENT_ID", "BC_RUN", "CLAUDE_PROJECT_DIR", "NO_COLOR"] {

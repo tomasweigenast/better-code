@@ -1,4 +1,4 @@
-//! What can be typed after `bc`.
+//! What can be typed after `bcode`.
 
 mod memory;
 mod settings;
@@ -19,7 +19,7 @@ pub use settings::*;
 /// Wherever a command takes a session, give its id, the start of its id, or
 /// its exact name.
 #[derive(Parser)]
-#[command(name = "bc", version, arg_required_else_help = true)]
+#[command(name = "bcode", version, arg_required_else_help = true)]
 pub struct Args {
     #[command(subcommand)]
     pub command: Command,
@@ -83,7 +83,7 @@ pub enum Command {
     /// Only the answer goes to the standard output. Without one in time, it
     /// exits with code 3 and says how to go on waiting: the question stays.
     Ask(Ask),
-    /// Answer a question that somebody asked with `bc ask`
+    /// Answer a question that somebody asked with `bcode ask`
     Answer {
         /// The question, e.g. q12
         #[arg(value_parser = question_id)]
@@ -148,7 +148,7 @@ pub enum Command {
     /// Made for agents. It shows as many files as they can read at once, and
     /// the long ones in parts: it says how to see the rest.
     Diff {
-        /// Files as `bc diff` lists them; without any, the list
+        /// Files as `bcode diff` lists them; without any, the list
         files: Vec<String>,
         /// Go on with a long file, or a long list
         #[arg(long, value_name = "N")]
@@ -170,7 +170,7 @@ pub enum Command {
     },
     /// See and change how a project wants its work: checks, commits, limits
     Config(Config),
-    /// See and change what bc remembers of each project
+    /// See and change what better-code remembers of each project
     Memory(Memory),
     Usage(Usage),
     /// Manage projects and their folders
@@ -305,7 +305,7 @@ pub enum Filter {
     Risk,
     Nit,
     Handoff,
-    /// Verdicts left with `bc result`
+    /// Verdicts left with `bcode result`
     Result,
 }
 
@@ -343,7 +343,7 @@ pub struct Delegate {
 
 #[derive(clap::Args)]
 pub struct Choice {
-    /// What runs it: claude or one of `bc backends ls`
+    /// What runs it: claude or one of `bcode backends ls`
     #[arg(long)]
     pub backend: Option<String>,
     #[arg(long)]
@@ -364,7 +364,7 @@ pub enum Agents {
         #[arg(long)]
         json: bool,
     },
-    /// Wait for an agent and print its answer, as `bc delegate` does
+    /// Wait for an agent and print its answer, as `bcode delegate` does
     Wait {
         agent: String,
         /// Stop waiting after this long, e.g. 90s or 1h30m; the agent goes on
@@ -411,7 +411,7 @@ pub enum Backends {
     },
     /// Remove a backend
     Rm { name: String },
-    /// Print the spec of a backend as JSON, as `bc backends add` takes it
+    /// Print the spec of a backend as JSON, as `bcode backends add` takes it
     Show { name: String },
     /// Print the ones that are ready to add, as JSON
     Presets,
@@ -490,7 +490,7 @@ pub struct Workflow {
 }
 
 /// Without a session, it is the only one of the project that waits for that.
-/// The stage of a plan is given as <plan>/<stage>; see also `bc plan`.
+/// The stage of a plan is given as <plan>/<stage>; see also `bcode plan`.
 #[derive(Subcommand)]
 pub enum WorkflowCommand {
     /// Give a session some work; by default, the next task of the queue
@@ -557,7 +557,7 @@ pub struct ApproveOptions {
     /// Commit only in this repository; give it once for each
     #[arg(long = "repo", value_name = "NAME")]
     pub repos: Vec<String>,
-    /// Don't commit this file, given as `bc workflow status` shows it; give it once for each
+    /// Don't commit this file, given as `bcode workflow status` shows it; give it once for each
     #[arg(long, value_name = "PATH")]
     pub leave_out: Vec<String>,
     /// Commit also the files that are as they were before the task
@@ -581,7 +581,7 @@ pub struct Plan {
 pub enum PlanCommand {
     /// Save the plan.yml of a plan, given in the standard input, and check it
     ///
-    /// It is saved even if something in it is wrong. bc keeps it, outside of
+    /// It is saved even if something in it is wrong. better-code keeps it, outside of
     /// the repositories.
     New {
         name: String,
@@ -747,7 +747,7 @@ pub enum ConfigCommand {
     /// The values of the environment of the backends are in it: look for keys
     /// before you share it.
     Export(Export),
-    /// Apply what `bc config export` wrote; - reads the standard input
+    /// Apply what `bcode config export` wrote; - reads the standard input
     ///
     /// Each part of the file takes the place of what there is. If something in
     /// it is wrong, nothing changes.
@@ -808,7 +808,7 @@ pub enum Key {
     ReadGuard,
     /// Compact the session above this percentage of its context, or off
     CompactAbove,
-    /// The checks, as JSON; `bc config checks` is easier
+    /// The checks, as JSON; `bcode config checks` is easier
     Checks,
 }
 
@@ -957,7 +957,7 @@ mod tests {
 
     #[test]
     fn run_separates_the_arguments_of_the_program() {
-        let args = Args::try_parse_from(["bc", "run", "--shell", "--", "ls", "--all"]).unwrap();
+        let args = Args::try_parse_from(["bcode", "run", "--shell", "--", "ls", "--all"]).unwrap();
         let Command::Run(run) = args.command else { panic!() };
         assert_eq!(run.dir, PathBuf::from("."));
         assert_eq!(run.args, ["ls", "--all"]);
@@ -965,7 +965,7 @@ mod tests {
 
     #[test]
     fn options_can_go_before_and_after_a_question() {
-        let args = ["bc", "ask", "--multi", "Which", "-o", "a", "ones?", "-o", "b", "--recommended", "2"];
+        let args = ["bcode", "ask", "--multi", "Which", "-o", "a", "ones?", "-o", "b", "--recommended", "2"];
         let Command::Ask(ask) = Args::try_parse_from(args).unwrap().command else { panic!() };
         assert_eq!(
             (ask.text, ask.options),
@@ -1002,7 +1002,7 @@ mod tests {
             &["config", "checks", "add", "x", "--with", "a", "--before", "b"],
             &["config", "checks", "edit", "x"],
         ] {
-            assert!(Args::try_parse_from([&["bc"], args].concat()).is_err(), "{args:?}");
+            assert!(Args::try_parse_from([&["bcode"], args].concat()).is_err(), "{args:?}");
         }
     }
 
@@ -1025,24 +1025,24 @@ mod tests {
             &["config", "set", "commit", "off", "-p", "x"],
             &["config", "checks", "rm", "a", "-p", "x"],
         ] {
-            let args = Args::try_parse_from([&["bc"], args].concat()).unwrap();
+            let args = Args::try_parse_from([&["bcode"], args].concat()).unwrap();
             assert!(matches!(args.command, Command::Config(c) if c.project.as_deref() == Some("x")));
         }
-        let args = Args::try_parse_from(["bc", "wf", "status", "--project", "x"]).unwrap();
+        let args = Args::try_parse_from(["bcode", "wf", "status", "--project", "x"]).unwrap();
         assert!(matches!(args.command, Command::Workflow(w) if w.project.as_deref() == Some("x")));
     }
 
     #[test]
     fn a_summary_can_be_a_list() {
-        let args = Args::try_parse_from(["bc", "ready", "- one\n- two"]).unwrap();
+        let args = Args::try_parse_from(["bcode", "ready", "- one\n- two"]).unwrap();
         assert!(matches!(args.command, Command::Ready { summary } if summary == ["- one\n- two"]));
-        let help = Args::try_parse_from(["bc", "ready", "--help"]).err().unwrap();
+        let help = Args::try_parse_from(["bcode", "ready", "--help"]).err().unwrap();
         assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
     }
 
     #[test]
     fn a_lone_dash_is_a_text() {
-        let args = Args::try_parse_from(["bc", "send", "a", "-", "--no-enter"]).unwrap();
+        let args = Args::try_parse_from(["bcode", "send", "a", "-", "--no-enter"]).unwrap();
         assert!(matches!(args.command, Command::Send { text, no_enter: true, .. } if text == "-"));
     }
 }

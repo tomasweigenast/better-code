@@ -1,4 +1,4 @@
-//! `bc config` for what is not of a project: the settings of all, the prompts,
+//! `bcode config` for what is not of a project: the settings of all, the prompts,
 //! and taking everything to another place.
 
 use std::io::Write;
@@ -120,8 +120,8 @@ pub fn prompts(command: Option<Prompts>) -> Result<()> {
         }
         Prompts::Show { key, default } => {
             let prompt = all_prompts()?.into_iter().find(|prompt| prompt.key == key);
-            let PromptInfo { default: ours, text, variables, problem, .. } =
-                prompt.with_context(|| format!("there is no prompt \"{key}\"; see `bc config prompts`"))?;
+            let PromptInfo { default: ours, text, variables, problem, .. } = prompt
+                .with_context(|| format!("there is no prompt \"{key}\"; see `bcode config prompts`"))?;
             if !default && let Some(problem) = problem {
                 say(&format!("your text is not used: {problem}"));
             }

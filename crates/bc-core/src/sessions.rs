@@ -174,7 +174,7 @@ impl Core {
         };
         let run = state.next_run;
         state.next_run += 1;
-        // Agents must find this bc, not another one or the calculator.
+        // Agents must find this bcode, not another one.
         let bc = self.config.bc.parent().unwrap_or(&self.config.home);
         let mut env = env::with_path(self.session_env(), bc);
         env.push(("BC_HOME".into(), self.config.home.to_string_lossy().into_owned()));

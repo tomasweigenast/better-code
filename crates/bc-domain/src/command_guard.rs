@@ -752,7 +752,7 @@ mod tests {
     fn only_the_arguments_count() {
         for command in [
             "cd ~/better-code && git commit -m \"fix: x\"",
-            "cd ~/better-code; git add . && git commit -m 'fix: x' && git push origin bc/x",
+            "cd ~/better-code; git add . && git commit -m 'fix: x' && git push origin bcode/x",
             "BC_HOME=/tmp/better-code git commit -m 'fix: x'",
             "env BC_HOME=/tmp git commit -m 'fix: x'",
             "git -C ~/better-code commit -m 'fix: x'",
@@ -764,7 +764,7 @@ mod tests {
             "git commit -m 'fix: x' &> better-code.log",
             "git commit -m 'fix: x' # better-code",
             "git commit -m 'fix: x' better-code/a.rs",
-            "echo better-code\n# git commit -m no\ngit commit -m 'fix: x'\necho bc note",
+            "echo better-code\n# git commit -m no\ngit commit -m 'fix: x'\necho bcode note",
             "sudo -n rtk git commit -m 'fix: x' || echo 'better-code'",
         ] {
             says(command, &["fix: x"]);

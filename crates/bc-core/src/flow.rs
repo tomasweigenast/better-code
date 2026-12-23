@@ -230,7 +230,7 @@ impl Core {
         let mut state = self.state();
         let flow = state.flows.get(session).context(NO_TASK)?;
         if let Some(plan) = &flow.flow().plan {
-            bail!("it is part of a plan: use `bc plan cancel {}`", plan.plan);
+            bail!("it is part of a plan: use `bcode plan cancel {}`", plan.plan);
         }
         ensure!(flow.flow().stage != Stage::Committing, "it is being committed: wait a moment");
         let agents = working_agents(flow);
@@ -244,7 +244,7 @@ impl Core {
     /// repositories whose commit message it still has to propose.
     pub(crate) fn ready(self: &Arc<Self>, origin: &Origin, summary: &str) -> Result<(Flow, Vec<String>)> {
         let Caller { agent, session, .. } = self.caller(origin)?;
-        ensure!(!summary.trim().is_empty(), "say what changed: bc ready \"<summary>\"");
+        ensure!(!summary.trim().is_empty(), "say what changed: bcode ready \"<summary>\"");
         if let Some(agent) = agent {
             return self.agent_ready(&agent.id, summary);
         }
@@ -279,7 +279,7 @@ impl Core {
         let id = {
             let mut state = self.state();
             let id = state.agent_flow(agent);
-            let id = id.context("only who does the work says that it finished: use `bc result`")?;
+            let id = id.context("only who does the work says that it finished: use `bcode result`")?;
             // A stopped agent may take a moment to end.
             let stopped = state.flows.get(&id).is_none_or(|flow| flow.flow().stage == Stage::Stopped);
             ensure!(!stopped && !self.is_paused(&state, &id), "its stage was stopped: nobody waits for this");

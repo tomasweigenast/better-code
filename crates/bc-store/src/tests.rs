@@ -239,8 +239,8 @@ fn resolve() {
         })
     };
     let is = |p: &str, f: &str| (p.to_string(), f.to_string());
-    fails(at("/w", None), "bc project new <name> <dir>...");
-    fails(at("/w", Some("shop")), "bc project new");
+    fails(at("/w", None), "bcode project new <name> <dir>...");
+    fails(at("/w", Some("shop")), "bcode project new");
 
     let shop = s.create_project("Shop", &[dir("/w/shop"), dir("/w/shop/api"), dir("/w/lib")]).unwrap();
     s.create_project("Libs", &[dir("/w/lib"), dir("/w/lib/deep")]).unwrap();

@@ -330,7 +330,7 @@ impl Work {
             let mut all = git(&self.core, repo, &["log", "--all", "--format=%B%an%ae%cn%ce%D"]);
             all += &self.branches(repo).join("\n");
             let all = all.to_lowercase();
-            for text in ["better-code", "better code", "claude", "wip/", "worktree", "bc "] {
+            for text in ["better-code", "better code", "claude", "wip/", "worktree", "bcode"] {
                 assert!(!all.contains(text), "{text:?} in {all}");
             }
         }

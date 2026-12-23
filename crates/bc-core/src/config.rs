@@ -13,7 +13,7 @@ pub struct Config {
     pub claude_dir: PathBuf,
     /// The user's shell.
     pub shell: String,
-    /// The `bc` program, for hooks.
+    /// The `bcode` program, for hooks.
     pub bc: PathBuf,
     /// The environment of sessions. `None`: ask the user's login shell, since
     /// an app opened from Finder does not get the PATH of terminals.

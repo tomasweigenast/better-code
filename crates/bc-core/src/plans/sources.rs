@@ -63,7 +63,7 @@ impl Core {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let submitted = self.store.plan_source(name)?.filter(|_| file == PLAN);
                 submitted
-                    .with_context(|| format!("the plan {name} has no {file}: save it with `bc plan put`"))
+                    .with_context(|| format!("the plan {name} has no {file}: save it with `bcode plan put`"))
             }
             text => text.with_context(|| format!("reading {}", path.display())),
         }

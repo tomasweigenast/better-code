@@ -71,7 +71,7 @@ fn find<'a>(
         found.extend(path.map(|path| (i, path.to_owned())));
     }
     match &found[..] {
-        [] => bail!("{name} is not one of the files that changed; see `bc diff`"),
+        [] => bail!("{name} is not one of the files that changed; see `bcode diff`"),
         [(i, path)] => Ok((*i, path.clone(), &all[*i])),
         _ => {
             let names: Vec<_> = found.iter().map(|(i, path)| label(all, &all[*i], path)).collect();
@@ -212,7 +212,7 @@ impl Core {
             let kept: String = kept.flat_map(|line| [line, "\n"]).collect();
             excerpts.push_str(&kept);
             if kept.len() < patch.len() {
-                excerpts.push_str(&format!("… `bc diff {}`\n", label(all, repo, path)));
+                excerpts.push_str(&format!("… `bcode diff {}`\n", label(all, repo, path)));
             }
         }
         Ok(excerpts)

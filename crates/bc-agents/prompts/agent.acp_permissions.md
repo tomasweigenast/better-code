@@ -4,5 +4,5 @@ Commands approved in advance, from the root of the worktree (copy the exact comm
 {{ commands }}
 {% endif %}
 {% if strict %}
-Use only the commands approved in advance. If `bc note` or `bc result` need one that is not in that list, put the findings and the result in your final answer.
+Use only the commands approved in advance. If `bcode note` or `bcode result` need one that is not in that list, put the findings and the result in your final answer.
 {% endif %}

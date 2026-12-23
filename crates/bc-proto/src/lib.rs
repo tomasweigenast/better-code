@@ -181,7 +181,7 @@ pub struct StartSession {
     pub size: Size,
 }
 
-/// Where a `bc` command runs, which tells who runs it.
+/// Where a `bcode` command runs, which tells who runs it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Origin {
@@ -734,7 +734,7 @@ pub enum Reply {
     Value(Option<Value>),
 }
 
-/// What `bc hook` must print for Claude Code, if anything.
+/// What `bcode hook` must print for Claude Code, if anything.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HookOutput {
     pub stdout: Option<Value>,

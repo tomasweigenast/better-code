@@ -88,14 +88,14 @@ fn moves_and_removes_tasks() {
 #[test]
 fn mistakes_change_nothing() {
     let core = Core::new();
-    let none = "there is no task t9 in the queue; see `bc queue ls`";
+    let none = "there is no task t9 in the queue; see `bcode queue ls`";
     for args in
         [&["queue", "rm", "t12", "t9"][..], &["queue", "move", "9", "1"], &["queue", "edit", "t9", "x"]]
     {
         assert_eq!(core.error(args), none);
     }
     assert!(core.error(&["queue", "add"]).contains("the task is empty"));
-    assert!(core.error(&["queue", "edit", "t12", " "]).contains("bc queue rm t12"));
+    assert!(core.error(&["queue", "edit", "t12", " "]).contains("bcode queue rm t12"));
     assert!(core.error(&["queue", "add", "x", "-s", "zz"]).contains("no session \"zz\""));
     let output = run_with_open_pipe(bc(core.home.path(), &["queue", "edit", "t12"]));
     assert!(stderr(&output).contains("what changes?"));

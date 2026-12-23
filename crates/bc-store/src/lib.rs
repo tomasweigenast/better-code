@@ -1,4 +1,4 @@
-//! The only database of better-code. One process opens it (`bc core`) and
+//! The only database of better-code. One process opens it (`bcode core`) and
 //! shares the [`Store`] between its threads.
 //!
 //! Error messages reach the user as they are.

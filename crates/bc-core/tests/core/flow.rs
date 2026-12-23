@@ -128,7 +128,7 @@ impl Work {
 
     /// The session says that it finished and ends its turn.
     fn finishes(&mut self, summary: &str) {
-        self.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bc ready"}}));
+        self.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
         self.ready(summary);
         assert!(
             self.flow().needs_user()
@@ -323,7 +323,7 @@ fn two_tasks_get_to_their_commits_in_two_repositories() {
     let flow = w.start(FlowStart::Next);
     assert_eq!((flow.stage, flow.task.as_deref()), (Stage::Working, Some("task one")));
     assert_eq!(w.c.snapshot().tasks, [second], "it is not in the queue any more");
-    w.typed("bc ready");
+    w.typed("bcode ready");
     w.receives("task one");
     let error = w.c.error(Request::StartFlow { session: w.session.clone(), start: FlowStart::Next });
     assert!(error.contains("already has a task"), "{error}");
@@ -535,7 +535,7 @@ fn an_agent_that_does_not_say_what_it_found_is_not_a_yes() {
     w.ends(&agent);
     let flow = w.at(Stage::Approval);
     let reason = flow.reason.unwrap();
-    assert!(reason.contains("review: it ended without saying `bc result`: done"), "{reason}");
+    assert!(reason.contains("review: it ended without saying `bcode result`: done"), "{reason}");
     assert_eq!(flow.repos.len(), 2, "without commits there is still something to see");
 
     // The user stops one.
@@ -604,8 +604,8 @@ fn commits_what_the_user_saw_and_nothing_else() {
 #[test]
 fn the_guard_looks_at_the_files_and_the_branch_too() {
     let mut w = changed(ProjectConfig { checks: vec![], auto_approve: true, ..Default::default() });
-    w.write("api/a.txt", "run bc note add\n");
-    git(&w.core, "web", &["switch", "-qc", "bc/task-1"]);
+    w.write("api/a.txt", "run bcode note add\n");
+    git(&w.core, "web", &["switch", "-qc", "bcode/task-1"]);
     w.finishes("did X");
     let writer = w.writer();
     let refused = w.propose(&writer, "api", "feat: x, as BC_HOME says");
@@ -614,10 +614,10 @@ fn the_guard_looks_at_the_files_and_the_branch_too() {
     let flow = w.at(Stage::Approval);
     assert!(flow.reason.as_deref().unwrap().contains("better-code or an AI was there"));
     let trace = |place, text: &str| vec![Trace { place, text: text.into() }];
-    assert_eq!(flow.repos[0].traces, trace(TracePlace::File("a.txt".into()), "bc note"));
-    assert_eq!(flow.repos[1].traces, trace(TracePlace::Branch, "bc/task-1"));
+    assert_eq!(flow.repos[0].traces, trace(TracePlace::File("a.txt".into()), "bcode note"));
+    assert_eq!(flow.repos[1].traces, trace(TracePlace::Branch, "bcode/task-1"));
     let request = w.approval(&flow, Work::commits(&flow));
-    assert!(w.c.error(request).contains("\"bc note\" in a.txt"));
+    assert!(w.c.error(request).contains("\"bcode note\" in a.txt"));
     // Each project decides.
     let config = ProjectConfig { guard: false, clear: false, next: false, ..w.project.config.clone() };
     w.config(config);
@@ -894,7 +894,7 @@ fn tells_claude_how_to_do_some_things() {
         })
     };
     let reason = before("AskUserQuestion", json!({"questions": []})).unwrap();
-    assert!(reason.contains("`bc ask`"), "{reason}");
+    assert!(reason.contains("`bcode ask`"), "{reason}");
     let long = w.core.path("web/long.txt");
     std::fs::write(&long, "x\n".repeat(351)).unwrap();
     std::fs::write(w.core.path("api/short.txt"), "x\n".repeat(350)).unwrap();
@@ -946,7 +946,7 @@ fn the_user_knows_what_the_review_did_not_open() {
     w.finishes("did X");
     let agent = w.runs("review");
     let brief = w.brief(&agent);
-    assert!(brief.contains("bc diff") && !brief.contains("git diff"), "{brief}");
+    assert!(brief.contains("bcode diff") && !brief.contains("git diff"), "{brief}");
 
     let (many, repos) = w.changes(&agent);
     let names: Vec<_> = repos.iter().flat_map(|r| r.files.iter().map(|f| f.path.as_str())).collect();
@@ -1016,7 +1016,7 @@ fn the_agent_that_writes_the_messages_has_all_it_needs() {
     for text in ["## api (", "- A a.txt +1 -0", "+a\n", "- A yarn.lock", "- first", "+two", "do X", "did X"] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
-    assert!(brief.contains("… `bc diff api/long.txt`") && !brief.contains("+secret"), "{brief}");
+    assert!(brief.contains("… `bcode diff api/long.txt`") && !brief.contains("+secret"), "{brief}");
     assert!(brief.len() < 30_000, "{}", brief.len());
     assert_eq!(w.c.snapshot().agent(&writer).unwrap().model.as_deref(), Some("sonnet"));
 }
@@ -1026,7 +1026,7 @@ fn the_session_can_propose_the_messages() {
     let config = ProjectConfig { checks: vec![], messages: MessagesBy::Session, ..Default::default() };
     let mut w = changed(config);
     w.write("web/.gitignore", "x\n");
-    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bc ready"}}));
+    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
     let ready = |w: &mut Work| match w.c.ask(Request::Ready { origin: w.origin(), summary: "did X".into() }) {
         Reply::Ready { missing, .. } => missing,
         other => panic!("{other:?}"),

@@ -69,7 +69,7 @@ impl Core {
             claude: vec![self.path("bin/claude").display().to_string()],
             claude_dir: self.path("claude"),
             shell: "/bin/sh".into(),
-            bc: self.path("bin/bc"),
+            bc: self.path("bin/bcode"),
             env: Some(vec![
                 ("FROM_SHELL".into(), "sí".into()),
                 ("PATH".into(), self.search_path()),

@@ -387,7 +387,7 @@ fn mistakes_are_explained() {
         })
     };
     let error = c.error(start(&core.path("api"), &["cat"]));
-    assert!(error.contains("bc project new"), "{error}");
+    assert!(error.contains("bcode project new"), "{error}");
     core.project();
     let error = c.error(start(&core.path("api"), &["/no/such/program"]));
     assert!(error.contains("/no/such/program"), "{error}");

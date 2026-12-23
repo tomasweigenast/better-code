@@ -1,1 +1,1 @@
-Big file ({{ file }}, more than {{ min_lines }} lines). Don't read it whole: use Read with offset/limit, `rg -n -C 3 <pattern> <file>` or `sed -n 'A,Bp'`. If you need to understand all of it, delegate: bc delegate read --path <file> --brief "<question>" (see the better-code:bc skill).
+Big file ({{ file }}, more than {{ min_lines }} lines). Don't read it whole: use Read with offset/limit, `rg -n -C 3 <pattern> <file>` or `sed -n 'A,Bp'`. If you need to understand all of it, delegate: bcode delegate read --path <file> --brief "<question>" (see the better-code:bcode skill).

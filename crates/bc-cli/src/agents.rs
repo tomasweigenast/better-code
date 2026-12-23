@@ -136,13 +136,13 @@ fn find_agent(wanted: &str) -> Result<(Client, Agent)> {
     // The core knows older agents than those it lists.
     match Client::connect()?.watch_agent(wanted) {
         Ok((agent, _)) => Ok((client, agent)),
-        Err(e) => bail!("{e:#}; see `bc agents ls --all`"),
+        Err(e) => bail!("{e:#}; see `bcode agents ls --all`"),
     }
 }
 
 /// By id or the start of an id.
 fn find<'a>(agents: &'a [Agent], wanted: &str) -> Result<Option<&'a Agent>> {
-    ensure!(!wanted.is_empty(), "which agent? See `bc agents ls --all`");
+    ensure!(!wanted.is_empty(), "which agent? See `bcode agents ls --all`");
     if let Some(agent) = agents.iter().find(|a| a.id == wanted) {
         return Ok(Some(agent));
     }
@@ -260,7 +260,7 @@ pub fn wait(client: Client, id: &str, since: Millis, timeout: Duration) -> Resul
                 if stalled != detail {
                     say(&match &detail {
                         Some(detail) => format!(
-                            "agent {id} is stalled: {detail}. The user must decide: `bc agents switch {id} --backend <name>` or `bc agents stop {id}`"
+                            "agent {id} is stalled: {detail}. The user must decide: `bcode agents switch {id} --backend <name>` or `bcode agents stop {id}`"
                         ),
                         None => format!("agent {id} goes on with {}", runner(&agent)),
                     });
@@ -273,7 +273,7 @@ pub fn wait(client: Client, id: &str, since: Millis, timeout: Duration) -> Resul
         }
     }
     let state = if stalled.is_some() { "is stalled until the user decides" } else { "is still working" };
-    print(&format!("Agent {id} {state}. Go on waiting with: bc agents wait {id}\n"))?;
+    print(&format!("Agent {id} {state}. Go on waiting with: bcode agents wait {id}\n"))?;
     Ok(ExitCode::from(NOT_YET))
 }
 
@@ -305,7 +305,7 @@ fn finish(agent: &Agent, answer: Option<String>) -> Result<ExitCode> {
     match &agent.status {
         AgentStatus::Done => Ok(ExitCode::SUCCESS),
         AgentStatus::Failed { error } => {
-            bail!("agent {id} failed: {}; see what it did with `bc agents log {id}`", visible(error))
+            bail!("agent {id} failed: {}; see what it did with `bcode agents log {id}`", visible(error))
         }
         AgentStatus::Stopped => bail!("the user stopped agent {id}; ask them how to go on"),
         AgentStatus::Interrupted => {
@@ -415,8 +415,8 @@ mod tests {
         assert_eq!(line(tool("")).unwrap(), "→ Bash");
         let long = line(tool(&"ñ".repeat(500))).unwrap();
         assert!(long.ends_with("ñ…") && long.chars().count() == 161);
-        assert_eq!(line(What::Phase { text: "check".into() }).unwrap(), "[bc] ── check ──");
-        assert_eq!(line(What::Note { text: "a\nb".into() }).unwrap(), "[bc] a b");
+        assert_eq!(line(What::Phase { text: "check".into() }).unwrap(), "[bcode] ── check ──");
+        assert_eq!(line(What::Note { text: "a\nb".into() }).unwrap(), "[bcode] a b");
         let result = What::ToolResult { id: "1".into(), output: "x".into(), error: false };
         for what in [What::Text { text: "x".into() }, What::Output { text: "x".into() }, result] {
             assert_eq!(line(what), None);

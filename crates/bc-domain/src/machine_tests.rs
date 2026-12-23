@@ -368,7 +368,7 @@ fn asks_about_what_nobody_has_seen() {
     assert_eq!(stage(&drafted(changes(), None)), Stage::Committing);
     assert_eq!(reason(&drafted(changes(), Some("git failed"))), "git failed");
     assert_eq!(reason(&drafted(vec![repo(&[("a", Before::Partly)])], None)), MIXED);
-    let trace = Trace { place: TracePlace::Branch, text: "bc/x".into() };
+    let trace = Trace { place: TracePlace::Branch, text: "bcode/x".into() };
     let traced = RepoChanges { traces: vec![trace], ..repo(&[("a", Before::No)]) };
     assert_eq!(reason(&drafted(vec![traced], None)), TRACES);
     // What is as it was stays out.

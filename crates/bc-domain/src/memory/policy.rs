@@ -16,9 +16,9 @@ pub const CANDIDATE_MAX: usize = 50;
 pub const CANDIDATE_CHARS: usize = 200;
 /// Characters of memory that a model reads in full.
 pub const FULL_BUDGET: usize = 24_000;
-/// Bounds the whole recall when bc injects context on its own.
+/// Bounds the whole recall when better-code injects context on its own.
 pub const AUTO_TIMEOUT: Duration = Duration::from_secs(12);
-/// Bounds the whole recall of `bc memory search`.
+/// Bounds the whole recall of `bcode memory search`.
 pub const EXPLICIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long an answer of the model is reused for the same query and revision.
 pub const CACHE_TTL: Duration = Duration::from_secs(30 * 60);

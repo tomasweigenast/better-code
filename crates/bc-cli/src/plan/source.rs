@@ -86,9 +86,9 @@ pub fn submit(wanted: &str, start: bool, project: Option<String>) -> Result<()> 
     let Reply::Plan(plan) = call(&request)? else { bail!("unexpected reply") };
     let id = &plan.id;
     print(&if start {
-        format!("started {id}; follow it with `bc plan status {id}`\n")
+        format!("started {id}; follow it with `bcode plan status {id}`\n")
     } else {
-        format!("submitted {id}; the user starts it in the app or with `bc plan start {id}`\n")
+        format!("submitted {id}; the user starts it in the app or with `bcode plan start {id}`\n")
     })
 }
 

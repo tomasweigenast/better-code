@@ -1,4 +1,4 @@
-//! What agents ask the user with `bc ask`.
+//! What agents ask the user with `bcode ask`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;

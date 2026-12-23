@@ -1,4 +1,4 @@
-//! `bc queue`: the tasks that wait for a session.
+//! `bcode queue`: the tasks that wait for a session.
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::Client;
@@ -90,7 +90,7 @@ fn edit(id: TaskId, words: &[String], session: Option<String>, any: bool) -> Res
         [] => None,
         words => Some(text(words)?.trim().to_owned()),
     };
-    ensure!(new_text.as_deref() != Some(""), "the task is empty; to remove it use `bc queue rm t{id}`");
+    ensure!(new_text.as_deref() != Some(""), "the task is empty; to remove it use `bcode queue rm t{id}`");
     let (mut client, snapshot) = find_all(&[id])?;
     let task = find(&snapshot, id)?;
     let session = match session {
@@ -114,7 +114,7 @@ fn find_all(tasks: &[TaskId]) -> Result<(Client, Snapshot)> {
 
 fn find(snapshot: &Snapshot, id: TaskId) -> Result<&Task> {
     let task = snapshot.tasks.iter().find(|t| t.id == id);
-    task.with_context(|| format!("there is no task t{id} in the queue; see `bc queue ls`"))
+    task.with_context(|| format!("there is no task t{id} in the queue; see `bcode queue ls`"))
 }
 
 #[cfg(test)]

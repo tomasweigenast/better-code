@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the macOS release into target/package: better-code.app (with bc inside),
-# the .dmg, the tar.gz of bc and SHA256SUMS. The same script runs on a laptop and in CI.
+# Builds the macOS release into target/package: better-code.app (with bcode inside),
+# the .dmg, the tar.gz of bcode and SHA256SUMS. The same script runs on a laptop and in CI.
 #
 #   scripts/package.sh                 universal build (arm64 and x86_64)
 #   scripts/package.sh --native-only   quick local run: this Mac's architecture only
@@ -117,7 +117,7 @@ RES_DIR="$APP/Contents/Resources"
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 # One executable per name, joined with lipo when there are two architectures.
-for name in better-code bc; do
+for name in better-code bcode; do
   paths=()
   for arch in $ARCHS; do
     paths+=("$ROOT/target/$(triple_for "$arch")/release/$name")
@@ -174,7 +174,7 @@ if [ "$NOTARY_SET" = 1 ]; then
 fi
 
 echo "==> signing (${IDENTITY:-ad hoc})"
-sign "$MACOS_DIR/bc"
+sign "$MACOS_DIR/bcode"
 sign "$MACOS_DIR/better-code"
 sign "$APP"
 
@@ -205,10 +205,10 @@ if [ "$NOTARY_SET" = 1 ]; then
   xcrun stapler staple "$DMG"
 fi
 
-echo "==> archive of bc"
-BC_DIR="bc-$VERSION-macos-$LABEL"
+echo "==> archive of bcode"
+BC_DIR="bcode-$VERSION-macos-$LABEL"
 mkdir -p "$WORK/$BC_DIR"
-cp "$MACOS_DIR/bc" "$WORK/$BC_DIR/bc"
+cp "$MACOS_DIR/bcode" "$WORK/$BC_DIR/bcode"
 cp LICENSE "$WORK/$BC_DIR/LICENSE"
 cp "$WORK/THIRD-PARTY-NOTICES.html" "$WORK/$BC_DIR/THIRD-PARTY-NOTICES.html"
 COPYFILE_DISABLE=1 tar -czf "$OUT/$BC_DIR.tar.gz" -C "$WORK" --uid 0 --gid 0 --uname root --gname wheel "$BC_DIR"

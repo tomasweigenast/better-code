@@ -47,7 +47,7 @@ merge: {instructions: keep the order}
     assert_eq!(contract.cwd, w.tree("contract", "api"));
     let brief = w.brief(&contract);
     let web = format!("- web: {}", w.tree("contract", "web").display());
-    for text in ["write the types", &web, "read-only", "- docs: ", "bc ready"] {
+    for text in ["write the types", &web, "read-only", "- docs: ", "bcode ready"] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
 

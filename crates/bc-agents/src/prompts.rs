@@ -42,7 +42,7 @@ const PROMPTS: &[Prompt] = prompts! {
     "hooks.deny_agent" ()
         "Reason shown to Claude when a native subagent is blocked (forced delegation).",
     "hooks.deny_ask" ()
-        "Reason shown to Claude when AskUserQuestion is blocked in a session (questions go through bc ask).",
+        "Reason shown to Claude when AskUserQuestion is blocked in a session (questions go through bcode ask).",
     "hooks.read_guard" ("file", "min_lines")
         "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
     "hooks.write_guard" ("file", "folders")
@@ -76,7 +76,7 @@ const PROMPTS: &[Prompt] = prompts! {
     "role.explore" ()
         "System prompt of the explore agent.",
     "role.implement" ()
-        "System prompt of the implement agent (headless plan stages, bc delegate implement).",
+        "System prompt of the implement agent (headless plan stages, bcode delegate implement).",
     "role.memory" ()
         "System prompt of the memory agent: it extracts memories from a finished run and recalls them when asked.",
     "role.memory-scan" ()
@@ -86,7 +86,7 @@ const PROMPTS: &[Prompt] = prompts! {
     "role.read" ()
         "System prompt of the read agent (question about selected files).",
     "role.review" ()
-        "System prompt of the review agent (bc delegate review, workflow and plan checks).",
+        "System prompt of the review agent (bcode delegate review, workflow and plan checks).",
     "role.step" ()
         "System prompt of a custom workflow step that may not edit files (its instructions come in the brief).",
     "role.step-edit" ()
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn who_commits_does_not_talk_about_us() {
         let text = Prompts::default().render("role.commit", &[]).unwrap();
-        assert!(text.contains("never mention better-code, bc, plans, stages, agents or AI"));
+        assert!(text.contains("never mention better-code, bcode, plans, stages, agents or AI"));
     }
 
     #[test]
@@ -310,14 +310,14 @@ mod tests {
         let variables = [("prompt", "do X"), ("summary", "did X"), ("before", "- a.rs"), ("repos", "- api")];
         let brief = Prompts::default().render("workflow.review_brief", &variables).unwrap();
         assert!(
-            brief.starts_with("Review the changes of the repository that `bc diff` lists.\n\nThe project"),
+            brief.starts_with("Review the changes of the repository that `bcode diff` lists.\n\nThe project"),
             "{brief}"
         );
         assert!(
             brief.ends_with("Original prompt:\ndo X\n\nSummary of the agent when it finished:\ndid X"),
             "{brief}"
         );
-        assert!(brief.contains("`bc diff <file>"), "{brief}");
+        assert!(brief.contains("`bcode diff <file>"), "{brief}");
         let variables = [("name", "api"), ("root", "/api"), ("files", "- M a.rs"), ("diff", "+x")];
         let repo = Prompts::default().render("workflow.commit_repo", &variables).unwrap();
         assert_eq!(repo, "## api (/api)\n\nFiles:\n- M a.rs\n\nChanges:\n+x");
@@ -328,6 +328,6 @@ mod tests {
     #[test]
     fn a_session_is_told_how_to_say_that_it_finished() {
         let ready = Prompts::default().render("workflow.ready", &[]).unwrap();
-        assert!(ready.contains("`bc ready \"") && !ready.contains("BC_READY"));
+        assert!(ready.contains("`bcode ready \"") && !ready.contains("BC_READY"));
     }
 }

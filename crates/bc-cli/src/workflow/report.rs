@@ -67,7 +67,7 @@ pub fn whole(snapshot: &Snapshot, flow: &Flow) -> String {
 pub fn after_stop(flow: &Flow) -> String {
     // Without a session, a command does not choose the stage of a plan.
     let id = flow.plan.as_ref().map(|_| format!(" {}", flow.id)).unwrap_or_default();
-    format!("`bc workflow check{id}`, `bc workflow skip{id}`, or talk to the session")
+    format!("`bcode workflow check{id}`, `bcode workflow skip{id}`, or talk to the session")
 }
 
 /// A text with a title. Its other lines go under the first one.
@@ -305,6 +305,6 @@ web without a branch: 0 files
     fn says_what_can_be_done_with_a_stopped_one() {
         let flow = Flow { stage: Stage::Stopped, task: None, ..flow(vec![]) };
         let text = whole(&Snapshot::default(), &flow);
-        assert!(text.contains("Task: check what already changed\n") && text.contains("bc workflow skip"));
+        assert!(text.contains("Task: check what already changed\n") && text.contains("bcode workflow skip"));
     }
 }

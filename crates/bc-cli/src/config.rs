@@ -1,4 +1,4 @@
-//! `bc config`: how a project wants the work in it.
+//! `bcode config`: how a project wants the work in it.
 
 use std::io::{self, IsTerminal};
 
@@ -298,7 +298,7 @@ fn take(checks: &mut Groups, name: &str) -> Result<Step> {
 fn find(checks: &Groups, name: &str) -> Result<(usize, usize)> {
     let mut all = checks.iter().enumerate().flat_map(|(g, steps)| (0..steps.len()).map(move |i| (g, i)));
     all.find(|(group, i)| checks[*group][*i].name == name)
-        .with_context(|| format!("there is no check \"{name}\"; see `bc config checks`"))
+        .with_context(|| format!("there is no check \"{name}\"; see `bcode config checks`"))
 }
 
 #[cfg(test)]
@@ -364,6 +364,6 @@ mod tests {
         let itself = Checks::Move { name: "b".into(), spot: spot(Some("b"), None) };
         assert!(change_checks(&mut checks, itself).unwrap_err().to_string().contains("beside itself"));
         let error = put(&mut checks, step("d"), &spot(Some("nope"), None)).unwrap_err().to_string();
-        assert_eq!(error, "there is no check \"nope\"; see `bc config checks`");
+        assert_eq!(error, "there is no check \"nope\"; see `bcode config checks`");
     }
 }

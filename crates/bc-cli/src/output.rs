@@ -10,7 +10,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// still happen.
 pub const NOT_YET: u8 = 3;
 
-/// Prints to the standard output. A reader that left (`bc ls | head`) is fine.
+/// Prints to the standard output. A reader that left (`bcode ls | head`) is fine.
 pub fn print(text: &str) -> Result<()> {
     print_more(text).map(drop)
 }
