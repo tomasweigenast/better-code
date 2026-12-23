@@ -94,7 +94,9 @@ fn check_line(root: &Command, rest: &str, strict: bool) -> Result<usize, String>
         if word.quoted {
             continue;
         }
-        let Some(flag) = word.text.strip_prefix("--").or_else(|| word.text.strip_prefix('-')) else { continue };
+        let Some(flag) = word.text.strip_prefix("--").or_else(|| word.text.strip_prefix('-')) else {
+            continue;
+        };
         if flag.is_empty() {
             continue;
         }
@@ -175,7 +177,8 @@ pub fn problems_in_commands() -> Vec<String> {
     for (name, text) in texts() {
         for (strict, rest) in command_lines(&text) {
             if let Err(problem) = check_line(&root, &rest, strict) {
-                problems.push(format!("{name}: {problem} (in `bc {}`)", rest.lines().next().unwrap_or_default()));
+                problems
+                    .push(format!("{name}: {problem} (in `bc {}`)", rest.lines().next().unwrap_or_default()));
             }
         }
     }
@@ -216,7 +219,8 @@ mod tests {
             .filter(|entry| entry.path().is_dir())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
-        let delivered: BTreeSet<String> = bc_core::DELIVERED_SKILLS.iter().map(|name| name.to_string()).collect();
+        let delivered: BTreeSet<String> =
+            bc_core::DELIVERED_SKILLS.iter().map(|name| name.to_string()).collect();
         assert_eq!(dirs, delivered, "every directory of skills/ is given to sessions, and only those");
         for name in bc_core::DELIVERED_SKILLS {
             let text = std::fs::read_to_string(skills.join(name).join("SKILL.md")).unwrap();

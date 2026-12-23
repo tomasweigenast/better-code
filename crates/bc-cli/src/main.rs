@@ -8,9 +8,9 @@ mod attach;
 mod backends;
 mod config;
 mod core;
+mod diff;
 #[cfg(test)]
 mod docs;
-mod diff;
 mod hook;
 mod input;
 mod memory;
