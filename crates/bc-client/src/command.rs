@@ -20,13 +20,20 @@ pub struct Place {
     pub backup: PathBuf,
 }
 
+/// The name of the command that a terminal runs.
+pub const COMMAND_NAME: &str = "bcode";
+
+/// The file name of the program inside the app. It is the only place that
+/// names it: rename it here.
+pub const PROGRAM_NAME: &str = "bc";
+
 /// Name of the file that keeps what was at the link: next to it.
-pub const BACKUP_NAME: &str = "bc.before-better-code";
+pub const BACKUP_NAME: &str = "bcode.before-better-code";
 
 impl Place {
-    /// `/usr/local/bin/bc`, the place of the command.
+    /// `/usr/local/bin/bcode`, the place of the command.
     pub fn system() -> Self {
-        Self::at("/usr/local/bin/bc")
+        Self::at("/usr/local/bin/bcode")
     }
 
     pub fn at(link: impl Into<PathBuf>) -> Self {
@@ -57,12 +64,12 @@ pub enum Status {
     },
 }
 
-/// Whether a path is the `bc` inside a better-code app.
+/// Whether a path is the program inside a better-code app.
 pub fn is_ours(target: &Path) -> bool {
     let mut parts = target.components().rev();
     let name_is = |c: Option<Component>, want: &str| c.is_some_and(|c| c.as_os_str() == want);
     let app = target.parent().and_then(Path::parent).and_then(Path::parent);
-    name_is(parts.next(), "bc")
+    name_is(parts.next(), PROGRAM_NAME)
         && name_is(parts.next(), "MacOS")
         && name_is(parts.next(), "Contents")
         && app.and_then(Path::file_name).is_some_and(|n| {
@@ -155,10 +162,6 @@ impl Plan {
 
 pub fn install_plan(place: &Place, program: &Path) -> Result<Plan> {
     check_program(program)?;
-    ensure!(
-        place.link != Path::new("/usr/bin/bc"),
-        "/usr/bin/bc is the calculator of macOS and is never touched"
-    );
     let current = status(place, program)?;
     let mut steps = vec![Step::MakeDir(place.dir().to_owned())];
     let mut replaces = None;
@@ -355,19 +358,19 @@ pub fn login_path(shell: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Which `bc` a terminal would run, and whether it is ours.
+/// Which `bcode` a terminal would run, and whether it is ours.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shadow {
     None,
     Ours(PathBuf),
-    /// Another program comes first: its path, and whether it is the calculator.
+    /// Another program comes first: its path.
     Other(PathBuf),
 }
 
-/// `Ours` when the first `bc` of the PATH is the link of the command, or the
-/// `bc` of this copy.
+/// `Ours` when the first `bcode` of the PATH is the link of the command, or the
+/// program of this copy.
 pub fn first_bc(path: &str, place: &Place, program: &Path) -> Shadow {
-    match find_in_path(path, "bc") {
+    match find_in_path(path, COMMAND_NAME) {
         None => Shadow::None,
         Some(found) if same_file(&found, &place.link) || same_file(&found, program) => Shadow::Ours(found),
         Some(found) => Shadow::Other(found),
@@ -378,7 +381,7 @@ pub fn first_bc(path: &str, place: &Place, program: &Path) -> Shadow {
 mod tests {
     use super::*;
 
-    /// A fake app with a `bc` that runs; returns the path of that `bc`.
+    /// A fake app with a program that runs; returns the path of that `bc`.
     fn app(root: &Path, name: &str) -> PathBuf {
         let bin = root.join(name).join("Contents/MacOS");
         fs::create_dir_all(&bin).unwrap();
@@ -431,7 +434,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
-        let place = Place::at(bin.join("bc"));
+        let place = Place::at(bin.join(COMMAND_NAME));
         (dir, bin, place)
     }
 
@@ -595,13 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn never_touches_the_calculator() {
-        let program = Path::new("/nonexistent");
-        let err = install_plan(&Place::at("/usr/bin/bc"), program).unwrap_err().to_string();
-        assert!(err.contains("calculator") || err.contains("inside"), "{err}");
-    }
-
-    #[test]
     fn uninstall_removes_our_link_only() {
         let (dir, _, place) = tree();
         let program = app(&dir.path().join("apps"), "better-code.app");
@@ -655,16 +651,16 @@ mod tests {
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
         fs::create_dir_all(&a).unwrap();
         fs::create_dir_all(&b).unwrap();
-        fs::write(a.join("bc"), "not executable").unwrap();
-        fs::write(b.join("bc"), "x").unwrap();
-        fs::set_permissions(b.join("bc"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(a.join(COMMAND_NAME), "not executable").unwrap();
+        fs::write(b.join(COMMAND_NAME), "x").unwrap();
+        fs::set_permissions(b.join(COMMAND_NAME), fs::Permissions::from_mode(0o755)).unwrap();
         let path = std::env::join_paths([&a, &b]).unwrap().into_string().unwrap();
-        assert_eq!(find_in_path(&path, "bc"), Some(b.join("bc")));
-        assert_eq!(find_in_path("/no/such", "bc"), None);
+        assert_eq!(find_in_path(&path, COMMAND_NAME), Some(b.join(COMMAND_NAME)));
+        assert_eq!(find_in_path("/no/such", COMMAND_NAME), None);
     }
 
     #[test]
-    fn says_when_another_bc_comes_first() {
+    fn says_when_another_command_comes_first() {
         let (dir, _, place) = tree();
         let program = app(&dir.path().join("apps"), "better-code.app");
         symlink(&program, &place.link).unwrap();
@@ -672,10 +668,10 @@ mod tests {
         assert!(matches!(first_bc(&ours, &place, &program), Shadow::Ours(_)));
         let other = dir.path().join("npm");
         fs::create_dir_all(&other).unwrap();
-        fs::write(other.join("bc"), "x").unwrap();
-        fs::set_permissions(other.join("bc"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(other.join(COMMAND_NAME), "x").unwrap();
+        fs::set_permissions(other.join(COMMAND_NAME), fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:{ours}", other.display());
-        assert_eq!(first_bc(&path, &place, &program), Shadow::Other(other.join("bc")));
+        assert_eq!(first_bc(&path, &place, &program), Shadow::Other(other.join(COMMAND_NAME)));
         assert_eq!(first_bc("/no/such", &place, &program), Shadow::None);
     }
 

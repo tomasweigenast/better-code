@@ -1,4 +1,4 @@
-//! The `bc` command in Settings, over temporary folders: the prompt of the
+//! The `bcode` command in Settings, over temporary folders: the prompt of the
 //! administrator is replaced by the same script run without privileges.
 
 use std::fs;
@@ -50,7 +50,7 @@ fn unapple(command: &str) -> String {
     out
 }
 
-/// A `bc` inside a better-code.app of the test folder.
+/// The program inside a better-code.app of the test folder.
 fn program(root: &Path) -> PathBuf {
     let bin = root.join("better-code.app/Contents/MacOS");
     fs::create_dir_all(&bin).unwrap();
@@ -64,7 +64,7 @@ fn program(root: &Path) -> PathBuf {
 fn setup(root: &Path, elevate: Arc<dyn Elevate>) -> (Installer, PathBuf) {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let place = Place::at(bin.join("bc"));
+    let place = Place::at(bin.join("bcode"));
     let setup = Installer {
         place,
         elevate,
@@ -106,7 +106,7 @@ async fn somebody_elses_bc_is_asked_about_and_comes_back(cx: &mut TestAppContext
     let mut ui = Ui::new(cx, Arc::default()).await;
     let (setup, bin) = setup(dir.path(), Arc::new(Local));
     let (link, backup) = (setup.place.link.clone(), setup.place.backup.clone());
-    let other = dir.path().join("npm-bc");
+    let other = dir.path().join("npm-bcode");
     fs::write(&other, "npm").unwrap();
     symlink(&other, &link).unwrap();
     ui.cx.update(|cx| command_line::install(setup, cx));
@@ -153,7 +153,7 @@ async fn without_the_app_there_is_no_command_to_install(cx: &mut TestAppContext)
     let dir = tempfile::tempdir().unwrap();
     let mut ui = Ui::new(cx, Arc::default()).await;
     let (mut setup, _) = setup(dir.path(), Arc::new(Local));
-    setup.program = Err("bc is missing: install better-code again".into());
+    setup.program = Err("the program of better-code is missing: install better-code again".into());
     ui.cx.update(|cx| command_line::install(setup, cx));
     ui.settle();
     ui.show_settings(Page::General);

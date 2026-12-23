@@ -150,7 +150,7 @@ pub fn init(cx: &mut App) {
             MenuItem::action("About better-code", About),
             MenuItem::separator(),
             MenuItem::action("Settings", OpenSettings),
-            MenuItem::action("Install bc command…", InstallCommand),
+            MenuItem::action("Install bcode command…", InstallCommand),
             MenuItem::separator(),
             MenuItem::action("Hide better-code", Hide),
             MenuItem::action("Hide Others", HideOthers),
@@ -213,14 +213,14 @@ pub fn shortcuts() -> Vec<(&'static str, Vec<Command>)> {
     ]
 }
 
-/// The `bc` command is a link to the app: there is none where it cannot be made.
+/// The `bcode` command is a link to the app: there is none where it cannot be made.
 fn install_command(window: &mut Window, cx: &mut App) {
     #[cfg(unix)]
     crate::command_line::change(true, window, cx);
     #[cfg(not(unix))]
     {
         let note = gpui_kit::component::notification::Notification::error(
-            "The bc command is not available on this system",
+            "The bcode command is not available on this system",
         );
         gpui_kit::component::WindowExt::push_notification(window, note, cx);
     }
