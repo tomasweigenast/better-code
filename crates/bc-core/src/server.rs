@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bc_proto::{AgentUpdate, Frame, Hello, Reply, Request, Size, UnixListener, UnixStream, receive, send};
 use bc_term::Output;
 
@@ -214,8 +214,8 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             Reply::Ok
         }
         Request::StartFlow { session, start } => Reply::Flow(Box::new(core.start_flow(&session, start)?)),
-        Request::StopFlow { session } => {
-            core.stop_flow(&session)?;
+        Request::StopFlow { flow } => {
+            core.stop_flow(&flow)?;
             Reply::Ok
         }
         Request::Ready { origin, summary } => {
@@ -230,22 +230,40 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.propose(&origin, repo.as_deref(), &message)?;
             Reply::Ok
         }
-        Request::DecideChecks { origin, session, revision, run } => {
-            core.decide_checks(&origin, &session, revision, run)?;
+        Request::DecideChecks { origin, flow, revision, run } => {
+            core.decide_checks(&origin, &flow, revision, run)?;
             Reply::Ok
         }
-        Request::Approve { origin, session, revision, commits } => {
-            core.approve_flow(&origin, &session, revision, commits)?;
+        Request::Approve { origin, flow, revision, commits } => {
+            core.approve_flow(&origin, &flow, revision, commits)?;
             Reply::Ok
         }
-        Request::Reject { session, revision, feedback } => {
-            core.reject(&session, revision, &feedback)?;
+        Request::Reject { flow, revision, feedback } => {
+            core.reject(&flow, revision, &feedback)?;
             Reply::Ok
         }
-        Request::Diff { session, root, path } => Reply::Text(core.diff(&session, &root, path.as_deref())?),
+        Request::Diff { flow, root, path } => Reply::Text(core.diff(&flow, &root, path.as_deref())?),
         Request::SetConfig { origin, project, config } => {
             Reply::Project(core.set_config(&origin, project, config)?)
         }
+        Request::PutPlanFile { .. }
+        | Request::PlanFile { .. }
+        | Request::PlanFiles { .. }
+        | Request::CheckPlan { .. }
+        | Request::SubmitPlan { .. }
+        | Request::StartPlan { .. }
+        | Request::CancelPlan { .. }
+        | Request::RetryPlan { .. }
+        | Request::EditStage { .. }
+        | Request::EditPlan { .. }
+        | Request::SetCheckAgent { .. }
+        | Request::SwitchStage { .. }
+        | Request::CleanPlan { .. }
+        | Request::RemovePlan { .. }
+        | Request::StageChanges { .. }
+        | Request::StageDiff { .. }
+        | Request::PlanAgents { .. }
+        | Request::AgentHook { .. } => bail!("plans are not ready yet"),
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

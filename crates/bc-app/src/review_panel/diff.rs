@@ -43,7 +43,7 @@ fn parse(patch: &str) -> Option<Vec<DiffFile>> {
 impl DiffPane {
     pub fn new(flow: &Flow, root: PathBuf, path: String, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
-            session: flow.session.clone(),
+            session: flow.id.clone(),
             root,
             path,
             revision: flow.revision,
@@ -81,7 +81,7 @@ impl DiffPane {
 
     fn read(&mut self, cx: &mut Context<Self>) {
         let (session, root) = (self.session.clone(), self.root.clone());
-        let reply = Core::request(Request::Diff { session, root, path: Some(self.path.clone()) }, cx);
+        let reply = Core::request(Request::Diff { flow: session, root, path: Some(self.path.clone()) }, cx);
         self._reading = cx.spawn(async move |this, cx| {
             let reply = reply.await;
             let parsed = cx

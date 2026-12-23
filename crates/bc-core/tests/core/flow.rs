@@ -269,7 +269,7 @@ impl Work {
 
     fn approval(&mut self, flow: &Flow, commits: Vec<RepoCommit>) -> Request {
         let (session, revision) = (self.session.clone(), flow.revision);
-        Request::Approve { origin: Origin::default(), session, revision, commits }
+        Request::Approve { origin: Origin::default(), flow: session, revision, commits }
     }
 
     #[track_caller]
@@ -366,7 +366,7 @@ fn two_tasks_get_to_their_commits_in_two_repositories() {
     assert_eq!(api.message, "feat: add new");
     let files: Vec<_> = api.files.iter().map(|file| (file.path.as_str(), file.before)).collect();
     assert_eq!(files, [("mine.txt", Before::Yes), ("src/new.txt", Before::No)]);
-    let diff = Request::Diff { session: w.session.clone(), root: api.root.clone(), path: None };
+    let diff = Request::Diff { flow: w.session.clone(), root: api.root.clone(), path: None };
     let Reply::Text(diff) = w.c.ask(diff) else { panic!("no diff") };
     assert!(diff.contains("+better") && diff.contains("+mine"), "{diff}");
     w.approves();
@@ -448,7 +448,7 @@ fn a_restart_at_any_moment_loses_and_repeats_nothing() {
     w.restart();
     assert_eq!(w.flow(), stopped);
     let (session, revision) = (w.session.clone(), stopped.revision);
-    w.c.ok(Request::DecideChecks { origin: Origin::default(), session, revision, run: true });
+    w.c.ok(Request::DecideChecks { origin: Origin::default(), flow: session, revision, run: true });
     w.passes("review");
     w.passes("tests");
 
@@ -517,7 +517,7 @@ fn a_risk_that_survives_the_corrections_is_never_committed_alone() {
     // Rejected, it has all the rounds again.
     let revision = w.flow().revision;
     let feedback = "do it differently".into();
-    w.c.ok(Request::Reject { session: w.session.clone(), revision, feedback });
+    w.c.ok(Request::Reject { flow: w.session.clone(), revision, feedback });
     w.receives("do it differently");
     w.finishes("other way");
     w.passes("review");
@@ -540,7 +540,7 @@ fn an_agent_that_does_not_say_what_it_found_is_not_a_yes() {
 
     // The user stops one.
     let revision = flow.revision;
-    w.c.ok(Request::Reject { session: w.session.clone(), revision, feedback: String::new() });
+    w.c.ok(Request::Reject { flow: w.session.clone(), revision, feedback: String::new() });
     w.receives("Preguntame");
     w.finishes("again");
     let agent = w.runs("review");
@@ -584,7 +584,7 @@ fn commits_what_the_user_saw_and_nothing_else() {
     // Neither the session nor an agent approves its own work.
     let origin = w.origin();
     let (session, revision) = (w.session.clone(), w.flow().revision);
-    let request = Request::Approve { origin: origin.clone(), session, revision, commits: vec![] };
+    let request = Request::Approve { origin: origin.clone(), flow: session, revision, commits: vec![] };
     assert!(w.c.error(request).contains("only the user"));
     let config = ProjectConfig { guard: false, ..Default::default() };
     let request = Request::SetConfig { origin, project: w.project.id, config };
@@ -671,7 +671,7 @@ fn talking_to_the_session_withdraws_the_approval() {
     let stopped = w.at(Stage::Stopped);
     let mut skip = |revision| {
         let (session, origin) = (w.session.clone(), Origin::default());
-        w.c.ask(Request::DecideChecks { origin, session, revision, run: false })
+        w.c.ask(Request::DecideChecks { origin, flow: session, revision, run: false })
     };
     assert!(matches!(skip(flow.revision), Reply::Error(_)));
     assert!(matches!(skip(stopped.revision), Reply::Ok));
@@ -700,7 +700,7 @@ fn talking_to_the_session_during_the_checks_starts_them_again() {
     assert_ne!(w.runs("review"), old);
     let session = w.session.clone();
     let new = w.runs("review");
-    w.c.ok(Request::StopFlow { session });
+    w.c.ok(Request::StopFlow { flow: session });
     w.closed();
     w.c.wait_agent(&new, |agent| agent.status == AgentStatus::Stopped);
 }
@@ -736,9 +736,9 @@ fn work_that_was_not_a_task() {
     assert!(flow.reason.unwrap().contains("nobody has seen them"));
     assert_eq!(flow.repos[0].files[0].before, Before::No);
     let session = w.session.clone();
-    w.c.ok(Request::StopFlow { session: session.clone() });
+    w.c.ok(Request::StopFlow { flow: session.clone() });
     w.closed();
-    assert!(w.c.error(Request::StopFlow { session }).contains("no task"));
+    assert!(w.c.error(Request::StopFlow { flow: session }).contains("no task"));
     // Or the session says it.
     w.finishes("did it on my own");
     assert_eq!(w.at(Stage::Drafting).summary.as_deref(), Some("did it on my own"));
@@ -1054,7 +1054,7 @@ fn the_session_can_propose_the_messages() {
 
     // What it said before still counts.
     let revision = flow.revision;
-    w.c.ok(Request::Reject { session: w.session.clone(), revision, feedback: "more".into() });
+    w.c.ok(Request::Reject { flow: w.session.clone(), revision, feedback: "more".into() });
     w.receives("more");
     assert!(matches!(propose(&mut w, "web", "feat: web"), Reply::Ok));
     w.finishes("did more");

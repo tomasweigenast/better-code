@@ -7,10 +7,10 @@ use bc_proto::{Agent, Entry, Millis};
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
 
+use crate::plans::read_plan_ref;
 use crate::{Store, json, path_text, removed};
 
-const COLUMNS: &str =
-    "id, project, session, role, title, cwd, backend, model, effort, status, started_at, ended_at";
+pub(crate) const COLUMNS: &str = "id, project, session, role, title, cwd, backend, model, effort, status, started_at, ended_at, plan, stage";
 
 impl Store {
     /// Those that work and the last `ended` that did, oldest first. All
@@ -48,7 +48,7 @@ impl Store {
         let added = self.conn.lock().execute(
             &format!(
                 "INSERT INTO agents ({COLUMNS}, brief)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
             ),
             params![
                 a.id,
@@ -63,6 +63,8 @@ impl Store {
                 serde_json::to_string(&a.status)?,
                 a.started_at,
                 a.ended_at,
+                a.plan.as_ref().map(|p| &p.plan),
+                a.plan.as_ref().map(|p| &p.stage),
                 brief
             ],
         );
@@ -135,10 +137,10 @@ impl Store {
     }
 
     /// Forgets the agents that ended, and the questions that were closed,
-    /// before a moment.
+    /// before a moment. Those of a plan stay as long as it does.
     pub fn forget_agents(&self, before: Millis) -> Result<()> {
         self.write(|db| {
-            db.execute("DELETE FROM agents WHERE ended_at < ?1", [before])?;
+            db.execute("DELETE FROM agents WHERE ended_at < ?1 AND plan IS NULL", [before])?;
             db.execute("DELETE FROM questions WHERE closed_at < ?1", [before])?;
             Ok(())
         })
@@ -180,13 +182,14 @@ impl Store {
     }
 }
 
-fn read_agent(r: &Row) -> Result<Agent> {
+pub(crate) fn read_agent(r: &Row) -> Result<Agent> {
     let id: String = r.get(0)?;
     let status = json(&r.get::<_, String>(9)?).with_context(|| format!("agent {id} is damaged"))?;
     Ok(Agent {
         id,
         project: r.get(1)?,
         session: r.get(2)?,
+        plan: read_plan_ref(r, 12)?,
         role: r.get(3)?,
         title: r.get(4)?,
         cwd: r.get::<_, String>(5)?.into(),

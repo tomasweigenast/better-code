@@ -334,6 +334,7 @@ fn what_a_core_that_was_killed_leaves() {
         model: None,
         effort: None,
         status,
+        plan: None,
         doing: None,
         started_at: now(),
         ended_at,

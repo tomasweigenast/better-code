@@ -219,8 +219,8 @@ impl TasksPanel {
     fn render_flow(&self, flow: &Flow, leaving: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let snapshot = &self.core.read(cx).snapshot;
-        let session = snapshot.session(&flow.session);
-        let (id, menu_id) = (flow.session.clone(), flow.session.clone());
+        let session = snapshot.session(&flow.id);
+        let (id, menu_id) = (flow.id.clone(), flow.id.clone());
         let label = session.map_or_else(String::new, model::label);
         let mut facts = vec![model::flow::stage_sentence(flow)];
         facts.extend(model::flow::round(flow));
@@ -559,7 +559,7 @@ impl TasksPanel {
         let snapshot = &self.core.read(cx).snapshot;
         let time = if self.filled { duration } else { Duration::ZERO };
         let flows = snapshot.flows.iter().filter(|f| f.project == self.project).cloned();
-        self.flows.set(flows, |flow| flow.session.clone(), now, time);
+        self.flows.set(flows, |flow| flow.id.clone(), now, time);
         self.tasks.set(snapshot.tasks(self.project).cloned(), |task| task.id, now, time);
         self.filled = true;
         if self.editing.as_ref().is_some_and(|e| !snapshot.tasks.iter().any(|t| t.id == e.task)) {
@@ -630,7 +630,7 @@ impl Render for TasksPanel {
         let (now, duration) = (cx.background_executor().now(), motion::row_duration(cx));
         let mut flows = vec![];
         for (flow, progress, leaving) in self.flows.iter(now, duration) {
-            let id = SharedString::from(format!("flow-row-{}", flow.session));
+            let id = SharedString::from(format!("flow-row-{}", flow.id));
             flows.push(motion::reveal(id, progress, self.render_flow(flow, leaving, cx)));
         }
         let (mut tasks, mut count) = (vec![], 0);

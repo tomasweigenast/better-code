@@ -35,7 +35,7 @@ pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
         WorkflowCommand::Reject { words } => reject(&words, project),
         WorkflowCommand::Stop { session } => {
             let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Any)?;
-            client.request(&Request::StopFlow { session: flow.session })?;
+            client.request(&Request::StopFlow { flow: flow.id })?;
             print(&format!("{name} has no task any more; its files stay as they are\n"))
         }
     }
@@ -126,7 +126,7 @@ fn diff(session: Option<String>, repo: Option<String>, project: Option<String>) 
     let names: Vec<_> = repo.into_iter().collect();
     let repos = commit::select(&flow, &names)?;
     for repo in &repos {
-        let request = Request::Diff { session: flow.session.clone(), root: repo.root.clone(), path: None };
+        let request = Request::Diff { flow: flow.id.clone(), root: repo.root.clone(), path: None };
         let Reply::Text(patch) = client.request(&request)? else { bail!("unexpected reply") };
         if repos.len() > 1 {
             print_text(&format!("# {}", repo.name))?;
@@ -139,8 +139,8 @@ fn diff(session: Option<String>, repo: Option<String>, project: Option<String>) 
 
 fn decide(session: Option<String>, run: bool, project: Option<String>) -> Result<()> {
     let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Stopped)?;
-    let Flow { session, revision, .. } = flow;
-    client.request(&Request::DecideChecks { origin: origin(None)?, session, revision, run })?;
+    let Flow { id, revision, .. } = flow;
+    client.request(&Request::DecideChecks { origin: origin(None)?, flow: id, revision, run })?;
     print(&if run { format!("checking {name}\n") } else { format!("{name} goes on without checks\n") })
 }
 
@@ -150,8 +150,8 @@ fn reject(words: &[String], project: Option<String>) -> Result<()> {
         split_feedback(words, |word| sessions::find(&snapshot.sessions, word).map(drop))?;
     let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Approval)?;
     let feedback = if feedback == "-" { stdin()? } else { feedback };
-    let Flow { session, revision, .. } = flow;
-    client.request(&Request::Reject { session, revision, feedback: feedback.trim().into() })?;
+    let Flow { id, revision, .. } = flow;
+    client.request(&Request::Reject { flow: id, revision, feedback: feedback.trim().into() })?;
     print(&format!("sent back to {name}\n"))
 }
 

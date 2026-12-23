@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, AgentId, Flow, ProjectConfig, Question, QuestionId, Task};
+use crate::{Agent, AgentId, Flow, FlowId, Plan, PlanId, PlanRef, ProjectConfig, Question, QuestionId, Task};
 
 pub type ProjectId = i64;
 pub type FolderId = i64;
@@ -78,6 +78,9 @@ pub struct Session {
     pub status: SessionStatus,
     /// Claude Code's id of the conversation.
     pub claude_id: Option<String>,
+    /// The stage that it does, if any.
+    #[serde(default)]
+    pub plan: Option<PlanRef>,
     pub started_at: Millis,
     pub ended_at: Option<Millis>,
     pub live: Live,
@@ -155,9 +158,12 @@ pub struct Snapshot {
     /// The ones of a project are together and in order.
     #[serde(default)]
     pub tasks: Vec<Task>,
-    /// At most one for each session.
+    /// At most one for each session, and one for each stage of a plan.
     #[serde(default)]
     pub flows: Vec<Flow>,
+    /// Oldest first.
+    #[serde(default)]
+    pub plans: Vec<Plan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,7 +196,10 @@ pub enum Change {
     /// Started or changed.
     Flow(Box<Flow>),
     /// Its work is over.
-    FlowClosed(SessionId),
+    FlowClosed(FlowId),
+    /// Submitted or changed.
+    Plan(Box<Plan>),
+    PlanRemoved(PlanId),
 }
 
 impl Snapshot {
@@ -215,8 +224,17 @@ impl Snapshot {
         self.tasks.iter().filter(move |t| t.project == project)
     }
 
-    pub fn flow(&self, session: &str) -> Option<&Flow> {
-        self.flows.iter().find(|f| f.session == session)
+    pub fn flow(&self, id: &str) -> Option<&Flow> {
+        self.flows.iter().find(|f| f.id == id)
+    }
+
+    /// What a session does, also if it is a stage of a plan.
+    pub fn session_flow(&self, session: &str) -> Option<&Flow> {
+        self.flows.iter().find(|f| f.session.as_deref() == Some(session))
+    }
+
+    pub fn plan(&self, id: &str) -> Option<&Plan> {
+        self.plans.iter().find(|p| p.id == id)
     }
 
     pub fn apply(&mut self, event: Event) {
@@ -230,11 +248,12 @@ impl Snapshot {
                 self.questions.retain(|q| q.project != id);
                 self.tasks.retain(|t| t.project != id);
                 self.flows.retain(|f| f.project != id);
+                self.plans.retain(|p| p.project != id);
             }
             Change::Session(s) => upsert(&mut self.sessions, *s, |a, b| a.id == b.id),
             Change::SessionRemoved(id) => {
                 self.sessions.retain(|s| s.id != id);
-                self.flows.retain(|f| f.session != id);
+                self.flows.retain(|f| f.id != id);
             }
             Change::Agent(a) => upsert(&mut self.agents, *a, |a, b| a.id == b.id),
             Change::AgentRemoved(id) => self.agents.retain(|a| a.id != id),
@@ -244,8 +263,16 @@ impl Snapshot {
                 self.tasks.retain(|t| t.project != project);
                 self.tasks.extend(tasks);
             }
-            Change::Flow(f) => upsert(&mut self.flows, *f, |a, b| a.session == b.session),
-            Change::FlowClosed(id) => self.flows.retain(|f| f.session != id),
+            Change::Flow(f) => upsert(&mut self.flows, *f, |a, b| a.id == b.id),
+            Change::FlowClosed(id) => self.flows.retain(|f| f.id != id),
+            Change::Plan(p) => upsert(&mut self.plans, *p, |a, b| a.id == b.id),
+            Change::PlanRemoved(id) => {
+                self.plans.retain(|p| p.id != id);
+                let of_it = |plan: &Option<PlanRef>| plan.as_ref().is_some_and(|plan| plan.plan == id);
+                self.flows.retain(|f| !of_it(&f.plan));
+                self.agents.iter_mut().filter(|a| of_it(&a.plan)).for_each(|a| a.plan = None);
+                self.sessions.iter_mut().filter(|s| of_it(&s.plan)).for_each(|s| s.plan = None);
+            }
         }
     }
 }

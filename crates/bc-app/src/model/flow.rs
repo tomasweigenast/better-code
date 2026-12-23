@@ -229,7 +229,10 @@ pub mod tests {
 
     pub fn flow(session: &str, stage: Stage) -> Flow {
         Flow {
-            session: session.into(),
+            id: session.into(),
+            session: Some(session.into()),
+            agent: None,
+            plan: None,
             project: 1,
             task: Some("Fix the **login**\nAnd its test".into()),
             stage,

@@ -197,8 +197,8 @@ impl Workspace {
             window.activate_window();
             let _ = workspace.update(cx, |w, cx| {
                 let snapshot = &w.core.read(cx).snapshot;
-                let review = snapshot.flows.iter().find(|f| model::flow_key(&f.session) == tag);
-                let review = review.filter(|f| f.stage == Stage::Approval).map(|f| f.session.clone());
+                let review = snapshot.flows.iter().find(|f| model::flow_key(&f.id) == tag);
+                let review = review.filter(|f| f.stage == Stage::Approval).map(|f| f.id.clone());
                 if snapshot.session(&tag).is_some() {
                     w.open(&tag, None, window, cx);
                 } else if let Some(session) = review {

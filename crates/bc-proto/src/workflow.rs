@@ -5,10 +5,12 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentChoice, AgentId, Millis, Note, ProjectId, SessionId};
+use crate::{AgentChoice, AgentId, Millis, Note, PlanRef, ProjectId, SessionId};
 
 /// Shown as `t12`.
 pub type TaskId = i64;
+/// The id of its session, or `<plan>/<stage>`.
+pub type FlowId = String;
 
 /// Some work that waits for a session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,10 +23,17 @@ pub struct Task {
     pub created_at: Millis,
 }
 
-/// What a session does since it starts a task until its changes are committed.
+/// Some work since it starts until its changes are committed. A session does
+/// it, or an agent if it is a stage of a plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Flow {
-    pub session: SessionId,
+    pub id: FlowId,
+    pub session: Option<SessionId>,
+    /// The agent that does it, or the last one that did.
+    #[serde(default)]
+    pub agent: Option<AgentId>,
+    #[serde(default)]
+    pub plan: Option<PlanRef>,
     pub project: ProjectId,
     /// None for changes that were already there.
     pub task: Option<String>,

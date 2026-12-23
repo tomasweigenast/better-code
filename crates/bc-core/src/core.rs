@@ -150,6 +150,7 @@ impl Core {
             questions: store.pending_questions()?,
             tasks: store.tasks()?,
             flows: flows.values().map(|flow| flow.flow().clone()).collect(),
+            plans: vec![],
         };
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
         let core = Arc::new(Self {

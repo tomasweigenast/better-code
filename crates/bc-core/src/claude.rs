@@ -172,6 +172,7 @@ mod tests {
             cwd: dir.join("api/src"),
             status: SessionStatus::Running,
             claude_id: Some("id-1".into()),
+            plan: None,
             started_at: 0,
             ended_at: None,
             live: Default::default(),

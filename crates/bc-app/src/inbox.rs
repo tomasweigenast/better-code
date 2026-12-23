@@ -168,7 +168,7 @@ impl InboxPanel {
     fn render_flow(&self, flow: &Flow, id: &str, leaving: bool, cx: &App) -> Div {
         let core = self.core.read(cx);
         let muted = cx.theme().muted_foreground;
-        let session = core.snapshot.session(&flow.session);
+        let session = core.snapshot.session(&flow.id);
         let approval = flow.stage == Stage::Approval;
         let mut facts = vec![];
         if approval {
@@ -206,9 +206,9 @@ impl InboxPanel {
             actions = actions
                 .children(stopped_buttons(flow, id, cx).map(|b| if leaving { b.disabled(true) } else { b }));
         }
-        let menu_id = flow.session.clone();
+        let menu_id = flow.id.clone();
         let actions = actions
-            .child(button("open", id, "Go to session").ghost().on_click(go_to(flow.session.clone())))
+            .child(button("open", id, "Go to session").ghost().on_click(go_to(flow.id.clone())))
             .child(
                 Button::new(SharedString::from(format!("flow-menu-{id}")))
                     .ghost()

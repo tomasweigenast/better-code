@@ -3,8 +3,8 @@
 
 use anyhow::{Result, bail, ensure};
 use bc_proto::{
-    AgentStatus, Before, Check, CheckState, Flow, Note, NoteKind, ProjectConfig, ProjectId, RepoChanges,
-    RepoCommit, SessionId, Stage, Step,
+    AgentStatus, Before, Check, CheckState, Flow, FlowId, Note, NoteKind, PlanRef, ProjectConfig, ProjectId,
+    RepoChanges, RepoCommit, SessionId, Stage, Step,
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,9 +98,12 @@ pub struct Machine {
 }
 
 impl Machine {
-    fn new(session: SessionId, project: ProjectId, task: Option<String>) -> Self {
+    fn new(id: FlowId, project: ProjectId, task: Option<String>) -> Self {
         let flow = Flow {
-            session,
+            id,
+            session: None,
+            agent: None,
+            plan: None,
             project,
             task,
             stage: Stage::Working,
@@ -128,15 +131,43 @@ impl Machine {
 
     /// The session gets a task.
     pub fn start(session: SessionId, project: ProjectId, task: String) -> (Self, Vec<Action>) {
-        let mut machine = Self::new(session, project, Some(task.clone()));
+        let mut machine = Self::of_session(session, project, Some(task.clone()));
         let actions = machine.send(Stage::Working, Message::Task(task));
+        (machine, actions)
+    }
+
+    fn of_session(session: SessionId, project: ProjectId, task: Option<String>) -> Self {
+        let mut machine = Self::new(session.clone(), project, task);
+        machine.flow.session = Some(session);
+        machine
+    }
+
+    /// A stage of a plan. Who does it is not up to the machine.
+    pub fn stage(stage: PlanRef, project: ProjectId, task: String) -> (Self, Vec<Action>) {
+        let mut machine = Self::new(stage.flow(), project, Some(task.clone()));
+        machine.flow.plan = Some(stage);
+        let actions = machine.send(Stage::Working, Message::Task(task));
+        (machine, actions)
+    }
+
+    /// A stage that only checks what others did.
+    pub fn checkpoint(
+        stage: PlanRef,
+        project: ProjectId,
+        about: String,
+        config: &ProjectConfig,
+    ) -> (Self, Vec<Action>) {
+        let mut machine = Self::new(stage.flow(), project, Some(about));
+        machine.flow.plan = Some(stage);
+        machine.ready = true;
+        let actions = machine.finished(config);
         (machine, actions)
     }
 
     /// The session finished something that was not a task. Its checks begin when
     /// its turn ends. The user has to see it: it is not known what is new.
     pub fn adopt(session: SessionId, project: ProjectId, summary: &str) -> Self {
-        let mut machine = Self::new(session, project, None);
+        let mut machine = Self::of_session(session, project, None);
         machine.flow.summary = some(summary);
         machine.ready = true;
         machine
@@ -280,12 +311,41 @@ impl Machine {
         self.stopped(ENDED);
     }
 
-    /// The session cannot go on, or was not told what to do.
+    /// Whoever does it cannot go on, or was not told what to do.
     pub fn stopped(&mut self, reason: &str) {
         if Self::is_turn(self.flow.stage) {
             self.enter(Stage::Stopped);
             self.flow.reason = Some(reason.to_owned());
         }
+    }
+
+    /// The user stops the work wherever it is. What was finished still is.
+    pub fn pause(&mut self, reason: &str) -> Result<Vec<Action>> {
+        match self.flow.stage {
+            Stage::Committing | Stage::Clearing => bail!("it is being committed: wait a moment"),
+            Stage::Checking | Stage::Drafting | Stage::Approval => self.ready = true,
+            Stage::Working | Stage::Fixing | Stage::Continuing | Stage::Stopped => {}
+        }
+        self.enter(Stage::Stopped);
+        self.flow.reason = some(reason);
+        Ok(vec![Action::StopAgents])
+    }
+
+    /// Goes on with work that stopped, maybe with another task.
+    pub fn go_on(&mut self, task: Option<String>, config: &ProjectConfig) -> Vec<Action> {
+        if self.flow.stage != Stage::Stopped {
+            return vec![];
+        }
+        if let Some(task) = task.filter(|task| self.flow.task.as_ref() != Some(task)) {
+            self.flow.task = Some(task.clone());
+            self.flow.round = 0;
+            return self.send(Stage::Working, Message::Task(task));
+        }
+        if self.ready {
+            return self.finished(config);
+        }
+        let message = self.unsent.clone().unwrap_or(Message::Continue);
+        self.send(self.turn, message)
     }
 
     /// The session is back: it has to be told what it was not.
@@ -444,7 +504,7 @@ impl Machine {
                 Some(TRACES.into())
             } else if !config.auto_approve {
                 None
-            } else if self.flow.task.is_none() {
+            } else if self.flow.task.is_none() && self.flow.plan.is_none() {
                 Some(UNSEEN.into())
             } else if self.flow.checks.iter().any(|check| !check.denied.is_empty()) {
                 Some(DENIED.into())

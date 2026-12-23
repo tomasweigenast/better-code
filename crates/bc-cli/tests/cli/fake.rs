@@ -227,7 +227,10 @@ fn task(id: i64, session: Option<&str>) -> Task {
 
 pub fn flow(session: &str, stage: Stage) -> Flow {
     Flow {
-        session: session.into(),
+        id: session.into(),
+        session: Some(session.into()),
+        agent: None,
+        plan: None,
         project: 1,
         task: Some("Fix the login".into()),
         stage,
@@ -253,6 +256,7 @@ pub fn session(id: &str) -> Session {
         cwd: "/none/api".into(),
         status: SessionStatus::Running,
         claude_id: None,
+        plan: None,
         started_at: now() - 3 * 60_000 - 500,
         ended_at: None,
         live: Live::default(),
@@ -265,6 +269,7 @@ pub fn agent(id: &str) -> Agent {
         id: id.into(),
         project: 1,
         session: Some("k3f9".into()),
+        plan: None,
         role: "review".into(),
         title: "Check the login".into(),
         cwd: "/none/api".into(),
@@ -349,6 +354,7 @@ pub fn snapshot() -> Snapshot {
         questions: vec![question, of_agent],
         tasks: vec![task(12, None), task(13, Some("k3f9"))],
         flows: vec![],
+        plans: vec![],
     }
 }
 

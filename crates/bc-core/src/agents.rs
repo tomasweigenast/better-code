@@ -167,6 +167,7 @@ impl Core {
             model: choice.model,
             effort: choice.effort,
             status: AgentStatus::Running,
+            plan: None,
             doing: None,
             started_at: now(),
             ended_at: None,

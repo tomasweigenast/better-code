@@ -1,7 +1,7 @@
 //! The queues of tasks, and what the sessions do with the ones they took.
 
 use anyhow::{Context, Result, bail, ensure};
-use bc_proto::{ProjectConfig, ProjectId, SessionId, Task, TaskId, now};
+use bc_proto::{Flow, FlowId, ProjectConfig, ProjectId, Task, TaskId, now};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
@@ -79,44 +79,49 @@ impl Store {
         })
     }
 
-    pub fn flows(&self) -> Result<Vec<(SessionId, Value)>> {
+    pub fn flows(&self) -> Result<Vec<(FlowId, Value)>> {
         let conn = self.conn.lock();
-        let mut query = conn.prepare_cached("SELECT session, state FROM flows ORDER BY session")?;
+        let mut query = conn.prepare_cached("SELECT id, state FROM flows ORDER BY id")?;
         let mut rows = query.query([])?;
         let mut flows = vec![];
         while let Some(r) = rows.next()? {
-            let (session, state): (String, String) = (r.get(0)?, r.get(1)?);
-            let state = serde_json::from_str(&state)
-                .with_context(|| format!("the flow of session {session} is damaged"))?;
-            flows.push((session, state));
+            let (id, state): (String, String) = (r.get(0)?, r.get(1)?);
+            let state = serde_json::from_str(&state).with_context(|| format!("the flow {id} is damaged"))?;
+            flows.push((id, state));
         }
         Ok(flows)
     }
 
-    /// Creates or replaces the flow of a session. `took` is the task that it
-    /// starts with, which leaves the queue at the same time.
-    pub fn save_flow(&self, session: &str, state: &Value, took: Option<TaskId>) -> Result<()> {
+    /// Creates or replaces a flow, with what is needed to go on with it.
+    /// `took` is the task that it starts with, which leaves the queue at the
+    /// same time.
+    pub fn save_flow(&self, flow: &Flow, state: &Value, took: Option<TaskId>) -> Result<()> {
         self.write(|db| {
             if let Some(task) = took {
                 let taken = db.execute("DELETE FROM tasks WHERE id = ?1", [task])?;
                 ensure!(taken == 1, no_task(task));
             }
+            let plan = flow.plan.as_ref().map(|plan| &plan.plan);
+            // The one of a stage outlives the session that does it.
+            let session = flow.session.as_ref().filter(|_| plan.is_none());
             let saved = db
                 .prepare_cached(
-                    "INSERT INTO flows (session, state, saved_at) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (session) DO UPDATE SET state = excluded.state, saved_at = excluded.saved_at",
+                    "INSERT INTO flows (id, session, plan, state, saved_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (id) DO UPDATE SET state = excluded.state, saved_at = excluded.saved_at",
                 )?
-                .execute(params![session, state.to_string(), now()]);
+                .execute(params![flow.id, session, plan, state.to_string(), now()]);
             match saved {
-                Err(e) if removed(&e) => bail!("cannot save the flow: session {session} was removed"),
+                Err(e) if removed(&e) => {
+                    bail!("cannot save the flow {}: what it belongs to was removed", flow.id)
+                }
                 saved => saved.map(drop).context("cannot save the flow"),
             }
         })
     }
 
     /// Does nothing if it is not there.
-    pub fn delete_flow(&self, session: &str) -> Result<()> {
-        self.conn.lock().execute("DELETE FROM flows WHERE session = ?1", [session])?;
+    pub fn delete_flow(&self, id: &str) -> Result<()> {
+        self.conn.lock().execute("DELETE FROM flows WHERE id = ?1", [id])?;
         Ok(())
     }
 }

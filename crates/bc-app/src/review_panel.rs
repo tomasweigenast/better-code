@@ -209,10 +209,10 @@ impl ReviewPanel {
     fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((flow, draft)) = self.flow(cx).zip(self.draft(cx)) else { return };
         let commits = if self.commits(&flow, cx) { draft.commits(&flow) } else { vec![] };
-        let (session, revision) = (flow.session.clone(), flow.revision);
+        let (session, revision) = (flow.id.clone(), flow.revision);
         self.decide(
             &flow,
-            Request::Approve { origin: Origin::default(), session, revision, commits },
+            Request::Approve { origin: Origin::default(), flow: session, revision, commits },
             window,
             cx,
         );
@@ -224,8 +224,8 @@ impl ReviewPanel {
         if flow.stage != Stage::Approval || feedback.is_empty() {
             return;
         }
-        let (session, revision) = (flow.session.clone(), flow.revision);
-        self.decide(&flow, Request::Reject { session, revision, feedback }, window, cx);
+        let (session, revision) = (flow.id.clone(), flow.revision);
+        self.decide(&flow, Request::Reject { flow: session, revision, feedback }, window, cx);
     }
 
     fn set_rejecting(&mut self, rejecting: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -264,12 +264,12 @@ impl ReviewPanel {
 
     fn render_header(&self, flow: &Flow, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let session = self.core.read(cx).snapshot.session(&flow.session).map(model::label);
+        let session = self.core.read(cx).snapshot.session(&flow.id).map(model::label);
         let mut facts: Vec<_> = session.into_iter().collect();
         facts.push(flow::changes(&flow.repos));
         facts.push(flow::checks_result(&flow.checks));
         facts.extend(flow::round(flow));
-        let id = flow.session.clone();
+        let id = flow.id.clone();
         h_flex()
             .flex_shrink_0()
             .gap_3()

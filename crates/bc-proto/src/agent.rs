@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Entry, Millis, ProjectId, SessionId};
+use crate::{Entry, Millis, PlanRef, ProjectId, SessionId};
 
 /// Short and stable, e.g. "k3f9". Never the id of a session.
 pub type AgentId = String;
@@ -19,6 +19,9 @@ pub struct Agent {
     pub project: ProjectId,
     /// The session that asked for it.
     pub session: Option<SessionId>,
+    /// The plan that it works for.
+    #[serde(default)]
+    pub plan: Option<PlanRef>,
     pub role: String,
     /// The first line of what it was asked.
     pub title: String,

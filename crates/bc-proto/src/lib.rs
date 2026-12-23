@@ -7,6 +7,7 @@
 //! [`Request::Attach`] by terminal frames.
 
 mod agent;
+mod plan;
 mod question;
 mod state;
 mod transcript;
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use agent::*;
+pub use plan::*;
 pub use question::*;
 pub use state::*;
 pub use transcript::*;
@@ -26,7 +28,7 @@ pub use wire::*;
 pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// Where all better-code data lives.
 pub fn home() -> PathBuf {
@@ -354,7 +356,7 @@ pub enum Request {
     },
     /// Forgets the flow. The session and the files stay as they are.
     StopFlow {
-        session: SessionId,
+        flow: FlowId,
     },
     /// The session finished: what it did, in a few lines. The checks begin
     /// when its turn ends. → [`Reply::Ready`]
@@ -387,7 +389,7 @@ pub enum Request {
     /// them.
     DecideChecks {
         origin: Origin,
-        session: SessionId,
+        flow: FlowId,
         revision: u64,
         run: bool,
     },
@@ -396,14 +398,14 @@ pub enum Request {
     /// the ones that were shown.
     Approve {
         origin: Origin,
-        session: SessionId,
+        flow: FlowId,
         revision: u64,
         #[serde(default)]
         commits: Vec<RepoCommit>,
     },
-    /// Sends the work back to the session.
+    /// Sends the work back to whoever did it.
     Reject {
-        session: SessionId,
+        flow: FlowId,
         revision: u64,
         #[serde(default)]
         feedback: String,
@@ -411,7 +413,7 @@ pub enum Request {
     /// The uncommitted changes of a repository that a flow has, as a patch:
     /// all, or the ones of a file. → [`Reply::Text`]
     Diff {
-        session: SessionId,
+        flow: FlowId,
         root: PathBuf,
         #[serde(default)]
         path: Option<String>,
@@ -421,6 +423,123 @@ pub enum Request {
         origin: Origin,
         project: ProjectId,
         config: ProjectConfig,
+    },
+
+    /// Saves a file of a plan: `plan.yml`, or one that it mentions.
+    PutPlanFile {
+        origin: Origin,
+        plan: String,
+        file: String,
+        text: String,
+    },
+    /// → [`Reply::Text`]
+    PlanFile {
+        origin: Origin,
+        plan: String,
+        file: String,
+    },
+    /// The names of the files of a plan. → [`Reply::Names`]
+    PlanFiles {
+        origin: Origin,
+        plan: String,
+    },
+    /// → [`Reply::PlanCheck`]
+    CheckPlan {
+        origin: Origin,
+        source: PlanSource,
+    },
+    /// Takes the place of one with that name that has not started.
+    /// → [`Reply::Plan`]
+    SubmitPlan {
+        origin: Origin,
+        source: PlanSource,
+        start: bool,
+    },
+    /// Also goes on with one that was stopped.
+    StartPlan {
+        origin: Origin,
+        plan: PlanId,
+    },
+    /// Stops a stage, or all of the plan. The files stay as they are.
+    CancelPlan {
+        origin: Origin,
+        plan: PlanId,
+        stage: Option<StageId>,
+    },
+    /// Goes on with a stage that did not finish, or with the end of the plan.
+    RetryPlan {
+        origin: Origin,
+        plan: PlanId,
+        stage: Option<StageId>,
+    },
+    /// Changes a stage that is neither running nor done. → [`Reply::Plan`]
+    EditStage {
+        origin: Origin,
+        plan: PlanId,
+        stage: Box<StageSpec>,
+    },
+    /// → [`Reply::Plan`]
+    EditPlan {
+        origin: Origin,
+        plan: PlanId,
+        settings: Box<PlanSettings>,
+    },
+    /// Who runs the checks of a kind. What is missing stays as it is. With
+    /// `everywhere`, also in the stages that chose another one, if they have
+    /// not started. → [`Reply::Plan`]
+    SetCheckAgent {
+        origin: Origin,
+        plan: PlanId,
+        kind: StepKind,
+        choice: AgentChoice,
+        everywhere: bool,
+    },
+    /// Another agent goes on with a stage, whether it runs or not.
+    SwitchStage {
+        origin: Origin,
+        plan: PlanId,
+        stage: StageId,
+        to: StageSwitch,
+    },
+    /// Removes the worktrees and the branches of the stages. What nothing else
+    /// has stays, unless `force`. → [`Reply::Cleaned`]
+    CleanPlan {
+        origin: Origin,
+        plan: PlanId,
+        force: bool,
+    },
+    /// Cleans it, and forgets it with its files.
+    RemovePlan {
+        origin: Origin,
+        plan: PlanId,
+        force: bool,
+    },
+    /// What a stage changed, without the patches. → [`Reply::Changes`]
+    StageChanges {
+        plan: PlanId,
+        stage: StageId,
+    },
+    /// The patch of a stage in a repository, by its name: all, or the one of a
+    /// file. → [`Reply::Text`]
+    StageDiff {
+        plan: PlanId,
+        stage: StageId,
+        repo: String,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// The agents that worked for a plan, oldest first, also those that are no
+    /// longer shown. → [`Reply::Agents`]
+    PlanAgents {
+        plan: PlanId,
+        #[serde(default)]
+        stage: Option<StageId>,
+    },
+    /// A hook of an agent that runs Claude Code. → [`Reply::Hook`]
+    AgentHook {
+        agent: AgentId,
+        event: String,
+        payload: Value,
     },
 
     /// The colors that terminals have from now on, also the ones that run.
@@ -475,6 +594,11 @@ pub enum Reply {
     /// Those that are missing did not fit.
     Diff(Vec<DiffPart>),
     Hook(HookOutput),
+    Plan(Box<Plan>),
+    PlanCheck(Box<PlanCheck>),
+    Cleaned(Cleaned),
+    Agents(Vec<Agent>),
+    Names(Vec<String>),
     Value(Option<Value>),
 }
 

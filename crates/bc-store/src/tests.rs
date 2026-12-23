@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use bc_proto::{
-    Activity, Agent, AgentStatus, Choices, Entry, Note, NoteKind, Project, ProjectConfig, Question,
-    StallReason, Step, StepKind, What,
+    Activity, Agent, AgentStatus, Choices, Entry, Flow, Note, NoteKind, PlanRef, Project, ProjectConfig,
+    Question, Stage, StallReason, Step, StepKind, What,
 };
 use serde_json::json;
 
@@ -44,6 +44,7 @@ fn session(id: &str, p: &Project, folder: usize, status: SessionStatus) -> Sessi
         cwd: "/w/api/src".into(),
         status,
         claude_id: Some("c-1".into()),
+        plan: None,
         started_at: 10,
         ended_at: None,
         live: Live::default(),
@@ -55,6 +56,7 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         id: id.into(),
         project: p.id,
         session: Some("s1".into()),
+        plan: None,
         role: "review".into(),
         title: "look".into(),
         cwd: "/a".into(),
@@ -524,7 +526,14 @@ fn a_database_of_the_first_version() {
     let s = Store { conn: Mutex::new(db::open(&path, &db::MIGRATIONS[..1]).unwrap()) };
     let p = s.create_project("p", &[dir("/a")]).unwrap();
     let one = session("s1", &p, 0, SessionStatus::Interrupted);
-    s.save_session(&one).unwrap();
+    s.conn
+        .lock()
+        .execute(
+            "INSERT INTO sessions (id, project, folder, kind, name, title, cwd, status, claude_id, started_at)
+             VALUES ('s1', 1, 1, 'claude', 'fix', '✳ title', '/w/api/src', 'interrupted', 'c-1', 10)",
+            [],
+        )
+        .unwrap();
     s.add_event(Some(p.id), Some("s1"), "tick", &json!(1)).unwrap();
     s.set_setting("k", Some(&json!(2))).unwrap();
     drop(s);
@@ -586,25 +595,122 @@ fn tasks() {
     assert_eq!(queue(&s), ["x"]);
 }
 
+fn flow(id: &str, plan: Option<PlanRef>) -> Flow {
+    Flow {
+        id: id.into(),
+        session: Some("s1".into()),
+        agent: None,
+        plan,
+        project: 1,
+        task: None,
+        stage: Stage::Working,
+        revision: 1,
+        since: 0,
+        summary: None,
+        round: 0,
+        max_rounds: 0,
+        checks: vec![],
+        reason: None,
+        repos: vec![],
+    }
+}
+
 #[test]
 fn flows() {
     let (_dir, s, p) = working();
     let task = s.add_task(p.id, "do it", None).unwrap();
-    s.save_flow("s1", &json!({"stage": "working"}), Some(task.id)).unwrap();
+    let one = flow("s1", None);
+    s.save_flow(&one, &json!({"stage": "working"}), Some(task.id)).unwrap();
     assert_eq!((s.tasks().unwrap(), s.flows().unwrap().len()), (vec![], 1));
-    s.save_flow("s1", &json!({"stage": "checking"}), None).unwrap();
+    s.save_flow(&one, &json!({"stage": "checking"}), None).unwrap();
     let saved = vec![("s1".to_owned(), json!({"stage": "checking"}))];
     assert_eq!(s.flows().unwrap(), saved);
     // A task is taken once, and nothing changes if it was already.
-    fails(s.save_flow("s1", &json!({}), Some(task.id)), "no task t");
+    fails(s.save_flow(&one, &json!({}), Some(task.id)), "no task t");
     assert_eq!(s.flows().unwrap(), saved);
-    fails(s.save_flow("nope", &json!({}), None), "session nope was removed");
+    let nope = Flow { session: Some("nope".into()), ..flow("nope", None) };
+    fails(s.save_flow(&nope, &json!({}), None), "flow nope: what it belongs to was removed");
     s.delete_flow("s1").unwrap();
     s.delete_flow("s1").unwrap();
     assert_eq!(s.flows().unwrap(), []);
-    s.save_flow("s1", &json!({}), None).unwrap();
+    s.save_flow(&one, &json!({}), None).unwrap();
     s.delete_session("s1").unwrap();
     assert_eq!(s.flows().unwrap(), [], "they go with their session");
+}
+
+#[test]
+fn plans() {
+    let (_dir, s, p) = working();
+    let state = |n: i32| json!({ "n": n });
+    s.add_plan("m9", p.id, "name: m9", &state(1)).unwrap();
+    s.add_plan("m8", p.id, "name: m8", &state(2)).unwrap();
+    s.save_plan("m9", &state(3)).unwrap();
+    let plan = |id: &str, n| StoredPlan { id: id.into(), state: state(n) };
+    assert_eq!(s.plans().unwrap(), [plan("m9", 3), plan("m8", 2)]);
+    assert_eq!(s.plan_source("m9").unwrap().as_deref(), Some("name: m9"));
+    assert_eq!(s.plan_source("m7").unwrap(), None);
+    fails(s.save_plan("m7", &state(1)), "it was removed");
+    fails(s.add_plan("m7", 99, "", &state(1)), "no project with id 99");
+
+    let api = PlanRef::stage("m9", "api");
+    let mut one = session("s1", &p, 0, SessionStatus::Interrupted);
+    one.plan = Some(api.clone());
+    s.save_session(&one).unwrap();
+    let end = PlanRef { plan: "m9".into(), stage: None };
+    for (id, plan) in [("a", &api), ("b", &end)] {
+        let work = agent(id, &p, AgentStatus::Done, Some(5));
+        s.add_agent(&Agent { plan: Some(plan.clone()), ..work }, "").unwrap();
+    }
+    assert_eq!(s.sessions().unwrap(), [one]);
+    let ids =
+        |stage| s.plan_agents("m9", stage).unwrap().into_iter().map(|a| (a.id, a.plan)).collect::<Vec<_>>();
+    assert_eq!(ids(None), [("a".into(), Some(api.clone())), ("b".into(), Some(end))]);
+    assert_eq!(ids(Some("api")), [("a".into(), Some(api.clone()))]);
+    s.forget_agents(100).unwrap();
+    assert_eq!(ids(None).len(), 2, "they stay as long as the plan");
+
+    // The flow of a stage goes with the plan, not with the session.
+    s.save_flow(&flow("m9/api", Some(api)), &json!({}), None).unwrap();
+    s.delete_session("s1").unwrap();
+    assert_eq!(s.flows().unwrap().len(), 1);
+    s.delete_plan("m9").unwrap();
+    assert_eq!((s.flows().unwrap(), s.plans().unwrap()), (vec![], vec![plan("m8", 2)]));
+    assert_eq!(s.agent("a").unwrap().unwrap().plan, None);
+    s.delete_project(p.id).unwrap();
+    assert_eq!(s.plans().unwrap(), []);
+}
+
+#[test]
+fn a_plan_takes_the_place_of_another() {
+    let (_dir, s, p) = working();
+    s.add_plan("m9", p.id, "old", &json!(1)).unwrap();
+    s.save_flow(&flow("m9/api", Some(PlanRef::stage("m9", "api"))), &json!({}), None).unwrap();
+    s.add_plan("m9", p.id, "new", &json!(2)).unwrap();
+    assert_eq!(s.plan_source("m9").unwrap().as_deref(), Some("new"));
+    assert_eq!((s.plans().unwrap().len(), s.flows().unwrap()), (1, vec![]));
+}
+
+#[test]
+fn the_flows_of_the_third_version() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("bc.db");
+    let conn = db::open(&path, &db::MIGRATIONS[..3]).unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects VALUES (1, 'p', 'p', 1);
+         INSERT INTO project_folders VALUES (1, 1, 'a', 'a', '/a', NULL, 1);
+         INSERT INTO sessions (id, project, folder, kind, cwd, status, started_at)
+             VALUES ('s1', 1, 1, 'claude', '/a', 'running', 1);",
+    )
+    .unwrap();
+    let state = r#"{"machine":{"flow":{"session":"s1","round":2},"group":0}}"#;
+    conn.execute("INSERT INTO flows VALUES ('s1', ?1, 1)", [state]).unwrap();
+    drop(conn);
+
+    let s = Store::open(&path).unwrap();
+    let flow = json!({"machine": {"flow": {"id": "s1", "session": "s1", "round": 2}, "group": 0}});
+    assert_eq!(s.flows().unwrap(), [("s1".to_owned(), flow)]);
+    s.delete_session("s1").unwrap();
+    assert_eq!(s.flows().unwrap(), []);
 }
 
 /// The cases of TestStore in the Go version that are not about its files.

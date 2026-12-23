@@ -194,7 +194,7 @@ impl Core {
 
     /// What the user changed in an approval, up to date with it.
     pub fn draft(&mut self, flow: &Flow) -> &mut Draft {
-        let draft = self.drafts.entry(flow.session.clone()).or_default();
+        let draft = self.drafts.entry(flow.id.clone()).or_default();
         draft.update(flow);
         draft
     }
@@ -318,7 +318,7 @@ impl Core {
     }
 
     pub fn is_decided(&self, flow: &Flow) -> bool {
-        self.decided.contains(&(flow.session.clone(), flow.revision))
+        self.decided.contains(&(flow.id.clone(), flow.revision))
     }
 
     /// Sends what the user decided about a flow: once for each revision,
@@ -330,7 +330,7 @@ impl Core {
         cx: &mut App,
         failed: impl FnOnce(anyhow::Error, &mut Window, &mut App) + 'static,
     ) {
-        let decision = (flow.session.clone(), flow.revision);
+        let decision = (flow.id.clone(), flow.revision);
         let core = Self::global(cx);
         let first = core.update(cx, |core, cx| {
             cx.notify();

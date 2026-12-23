@@ -45,10 +45,10 @@ pub fn approve(args: args::Approve, project: Option<String>) -> Result<()> {
             return Ok(());
         }
     }
-    let events = follow(&flow.session)?;
+    let events = follow(&flow.id)?;
     let request = Request::Approve {
         origin: origin(None)?,
-        session: flow.session.clone(),
+        flow: flow.id.clone(),
         revision: flow.revision,
         commits: commits.clone(),
     };
@@ -133,9 +133,7 @@ fn follow(session: &str) -> Result<Receiver<Option<Flow>>> {
         let _ = client.subscribe(|update| {
             let flow = match update {
                 Update::Snapshot(snapshot) => snapshot.flow(&session).cloned(),
-                Update::Event(Event { change: Change::Flow(flow), .. }) if flow.session == session => {
-                    Some(*flow)
-                }
+                Update::Event(Event { change: Change::Flow(flow), .. }) if flow.id == session => Some(*flow),
                 Update::Event(Event { change: Change::FlowClosed(id), .. }) if id == session => None,
                 _ => return true,
             };

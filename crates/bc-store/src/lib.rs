@@ -5,6 +5,7 @@
 
 mod agents;
 mod db;
+mod plans;
 mod projects;
 mod questions;
 #[cfg(test)]
@@ -21,6 +22,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use plans::StoredPlan;
 pub use projects::FolderSpec;
 pub use questions::Outcome;
 
@@ -59,7 +61,7 @@ impl Store {
     pub fn sessions(&self) -> Result<Vec<Session>> {
         let conn = self.conn.lock();
         let mut query = conn.prepare_cached(
-            "SELECT id, project, folder, kind, name, title, cwd, status, exit_code, claude_id, started_at, ended_at
+            "SELECT id, project, folder, kind, name, title, cwd, status, exit_code, claude_id, started_at, ended_at, plan, stage
              FROM sessions ORDER BY started_at, rowid",
         )?;
         let mut rows = query.query([])?;
@@ -85,17 +87,18 @@ impl Store {
         let conn = self.conn.lock();
         let saved = conn
             .prepare_cached(
-                "INSERT INTO sessions (id, project, folder, kind, name, title, cwd, status, exit_code, claude_id, started_at, ended_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                "INSERT INTO sessions (id, project, folder, kind, name, title, cwd, status, exit_code, claude_id, started_at, ended_at, plan, stage)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT (id) DO UPDATE SET
                      project = excluded.project, folder = excluded.folder, kind = excluded.kind,
                      name = excluded.name, title = excluded.title, cwd = excluded.cwd,
                      status = excluded.status, exit_code = excluded.exit_code, claude_id = excluded.claude_id,
-                     started_at = excluded.started_at, ended_at = excluded.ended_at",
+                     started_at = excluded.started_at, ended_at = excluded.ended_at,
+                     plan = excluded.plan, stage = excluded.stage",
             )?
             .execute(params![
                 s.id, s.project, s.folder, kind, s.name, s.title, cwd, status, code, s.claude_id, s.started_at,
-                s.ended_at
+                s.ended_at, s.plan.as_ref().map(|p| &p.plan), s.plan.as_ref().map(|p| &p.stage)
             ]);
         match saved {
             Err(e) if removed(&e) => {
@@ -244,6 +247,7 @@ fn read_session(r: &Row) -> Result<Session> {
         cwd: r.get::<_, String>(6)?.into(),
         status,
         claude_id: r.get(9)?,
+        plan: plans::read_plan_ref(r, 12)?,
         started_at: r.get(10)?,
         ended_at: r.get(11)?,
         live: Live::default(),

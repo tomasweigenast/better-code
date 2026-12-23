@@ -77,6 +77,7 @@ impl Core {
             cwd,
             status: SessionStatus::Running,
             claude_id: None,
+            plan: None,
             started_at: now(),
             ended_at: None,
             live: Live { since: now(), ..Live::default() },

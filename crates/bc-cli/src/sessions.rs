@@ -212,6 +212,7 @@ mod tests {
             cwd: "/".into(),
             status: if running { SessionStatus::Running } else { SessionStatus::Ended { code: 0 } },
             claude_id: None,
+            plan: None,
             started_at: 0,
             ended_at: None,
             live: Live::default(),

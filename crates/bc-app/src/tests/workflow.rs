@@ -45,7 +45,7 @@ fn approval() -> Flow {
 
 fn approve(revision: u64, commits: Value) -> Value {
     json!({
-        "op": "approve", "origin": bc_proto::Origin::default(), "session": "a", "revision": revision,
+        "op": "approve", "origin": bc_proto::Origin::default(), "flow": "a", "revision": revision,
         "commits": commits,
     })
 }
@@ -173,7 +173,7 @@ async fn a_session_that_stopped_waits_once_for_a_decision(cx: &mut TestAppContex
 
     let decide = |revision: u64, run: bool| {
         json!({
-            "op": "decide_checks", "origin": bc_proto::Origin::default(), "session": "a",
+            "op": "decide_checks", "origin": bc_proto::Origin::default(), "flow": "a",
             "revision": revision, "run": run,
         })
     };
@@ -274,7 +274,7 @@ async fn sends_the_work_back_with_a_comment(cx: &mut TestAppContext) {
     ui.press("cmd-w");
     ui.click("review-flow-a");
     ui.click("send-back");
-    let reject = json!({ "op": "reject", "session": "a", "revision": 7, "feedback": "Use the other table" });
+    let reject = json!({ "op": "reject", "flow": "a", "revision": 7, "feedback": "Use the other table" });
     assert_eq!(ui.link.asked(), [reject]);
     ui.flow(Flow { revision: 8, ..flow("a", Stage::Fixing) });
     assert_eq!(ui.tabs(), "[inbox]");
@@ -300,7 +300,7 @@ async fn a_project_that_does_not_commit_only_approves(cx: &mut TestAppContext) {
 async fn shows_what_changed_in_a_file(cx: &mut TestAppContext) {
     let mut ui = reviewing(cx).await;
     *ui.link.diff.lock() = DIFF.into();
-    let asked = json!({ "op": "diff", "session": "a", "root": "/work/api", "path": "a" });
+    let asked = json!({ "op": "diff", "flow": "a", "root": "/work/api", "path": "a" });
     ui.click("file-api-a");
     assert_eq!(ui.link.asked(), std::slice::from_ref(&asked));
     assert_eq!(ui.label("diff-pane").as_deref(), Some("Changes of a"));
@@ -340,7 +340,7 @@ async fn the_tabs_of_the_workflow_are_restored(cx: &mut TestAppContext) {
         let mut ui = Ui::new(cx, link.clone()).await;
         ui.snapshot(vec![idle("a", 1), idle("b", 1)]);
         ui.flow(approval());
-        ui.flow(Flow { session: "b".into(), ..approval() });
+        ui.flow(Flow { id: "b".into(), session: Some("b".into()), ..approval() });
         ui.click("tasks-1");
         ui.click("review-a");
         ui.click("tasks-1");

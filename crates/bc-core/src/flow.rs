@@ -227,7 +227,7 @@ impl Core {
         let late =
             matches!(flow.stage, Stage::Drafting | Stage::Approval | Stage::Committing | Stage::Clearing);
         ensure!(origin.agent.is_some() || !late, "it is too late: the user already sees the messages");
-        let (session, project) = (flow.session.clone(), self.store.project(flow.project)?);
+        let (id, project) = (flow.id.clone(), self.store.project(flow.project)?);
         let all = repos(&project);
         let found = match repo {
             Some(name) => all.iter().find(|repo| repo.name == name || repo.root == Path::new(name)),
@@ -241,7 +241,7 @@ impl Core {
             // It can still write another one.
             bail!("the message must not say \"{}\": write it without that", trace.text);
         }
-        self.step(&mut state, &session, |flow, _| {
+        self.step(&mut state, &id, |flow, _| {
             flow.messages.insert(found.root.clone(), message.to_owned());
             Ok(vec![])
         })
@@ -484,8 +484,8 @@ impl Core {
 
     fn save(&self, state: &mut State, new: FlowState, took: Option<i64>) -> Result<()> {
         let flow = new.flow().clone();
-        self.store.save_flow(&flow.session, &serde_json::to_value(&new)?, took)?;
-        let old = state.flows.insert(flow.session.clone(), new);
+        self.store.save_flow(&flow, &serde_json::to_value(&new)?, took)?;
+        let old = state.flows.insert(flow.id.clone(), new);
         if old.is_none_or(|old| *old.flow() != flow) {
             self.publish(state, Change::Flow(Box::new(flow)));
         }
@@ -497,15 +497,15 @@ impl Core {
         let flow = new.machine.flow_mut();
         flow.since = now();
         // Never one that a thread of an earlier flow works for.
-        let last = state.flows.get(&flow.session).map_or(0, |old| old.flow().revision);
+        let last = state.flows.get(&flow.id).map_or(0, |old| old.flow().revision);
         flow.revision = (now() as u64).max(last + 1);
-        let (session, project, task) = (flow.session.clone(), flow.project, flow.task.clone());
+        let (id, project, task) = (flow.id.clone(), flow.project, flow.task.clone());
         self.save(state, new, took)?;
         if took.is_some() {
             self.publish_queue(state, project)?;
         }
         let title = task.map(|task| clip(&task, 200));
-        self.record(project, Some(&session), "flow.start", json!({"task": title}));
+        self.record(project, Some(&id), "flow.start", json!({"task": title}));
         Ok(())
     }
 
@@ -823,7 +823,7 @@ impl Core {
         choice: AgentChoice,
         trail: Arc<Mutex<Trail>>,
     ) -> Result<Agent> {
-        let session = self.state().snapshot.session(&flow.flow().session).cloned();
+        let session = self.state().snapshot.session(&flow.flow().id).cloned();
         let session = session.context("the session was removed")?;
         self.launch_agent(NewAgent {
             project: self.store.project(session.project)?,

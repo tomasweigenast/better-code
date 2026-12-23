@@ -34,7 +34,7 @@ pub fn go_to_agent(agent: AgentId) -> impl Fn(&ClickEvent, &mut Window, &mut App
 
 /// The button that goes on with a flow that waits for its approval.
 pub fn review_button(flow: &Flow, id: &str) -> Button {
-    let session = flow.session.clone();
+    let session = flow.id.clone();
     button("review", id, "Review").primary().on_click(move |_, window, cx| {
         let id = session.clone();
         Workspace::defer(window, cx, move |w, window, cx| w.open_review(&id, window, cx));
@@ -47,8 +47,8 @@ pub fn stopped_buttons(flow: &Flow, id: &str, cx: &App) -> [Button; 2] {
     let decide = |button: Button, run: bool| {
         let flow = flow.clone();
         button.disabled(decided).on_click(move |_, window, cx| {
-            let (session, revision) = (flow.session.clone(), flow.revision);
-            let request = Request::DecideChecks { origin: Origin::default(), session, revision, run };
+            let (session, revision) = (flow.id.clone(), flow.revision);
+            let request = Request::DecideChecks { origin: Origin::default(), flow: session, revision, run };
             Core::decide(&flow, request, window, cx, |e, window, cx| show_error(&e, window, cx));
         })
     };

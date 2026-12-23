@@ -152,9 +152,9 @@ fn decides_about_the_only_session_that_waits() {
     for request in &mut sent {
         request.as_object_mut().unwrap().remove("origin");
     }
-    let check = |run| json!({"op": "decide_checks", "session": "k3f9", "revision": 5, "run": run});
-    let reject = |text| json!({"op": "reject", "session": "d4e5", "revision": 5, "feedback": text});
-    let stop = json!({"op": "stop_flow", "session": "k3f9"});
+    let check = |run| json!({"op": "decide_checks", "flow": "k3f9", "revision": 5, "run": run});
+    let reject = |text| json!({"op": "reject", "flow": "d4e5", "revision": 5, "feedback": text});
+    let stop = json!({"op": "stop_flow", "flow": "k3f9"});
     let expected =
         [check(true), check(false), reject("use a map"), reject("use a map"), reject("one\ntwo"), stop];
     assert_eq!(sent, expected);

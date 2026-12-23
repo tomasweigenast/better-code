@@ -14,7 +14,7 @@ const LISTED: usize = 10;
 
 /// The session of a flow.
 pub fn name(snapshot: &Snapshot, flow: &Flow) -> String {
-    snapshot.session(&flow.session).map_or_else(|| flow.session.clone(), sessions::title)
+    snapshot.session(&flow.id).map_or_else(|| flow.id.clone(), sessions::title)
 }
 
 /// What the session is doing.
@@ -190,7 +190,10 @@ pub mod tests {
 
     pub fn flow(repos: Vec<RepoChanges>) -> Flow {
         Flow {
-            session: "k3f9".into(),
+            id: "k3f9".into(),
+            session: Some("k3f9".into()),
+            agent: None,
+            plan: None,
             project: 1,
             task: Some("Fix the login\nand the logout".into()),
             stage: Stage::Approval,

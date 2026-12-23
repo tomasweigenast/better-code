@@ -376,6 +376,7 @@ mod tests {
             model: None,
             effort: None,
             status: AgentStatus::Done,
+            plan: None,
             doing: None,
             started_at: 0,
             ended_at: None,

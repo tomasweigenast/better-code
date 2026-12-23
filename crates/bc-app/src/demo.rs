@@ -50,7 +50,7 @@ impl Demo {
 
     fn change_flow(&self, id: &str, change: impl FnOnce(&mut Flow)) -> Result<Reply> {
         let mut snapshot = self.snapshot.lock();
-        let Some(flow) = snapshot.flows.iter_mut().find(|f| f.session == id) else {
+        let Some(flow) = snapshot.flows.iter_mut().find(|f| f.id == id) else {
             bail!("The session has no flow")
         };
         change(flow);
@@ -189,20 +189,22 @@ impl Link for Demo {
                 Ok(Reply::Ok)
             }
             Request::StartFlow { session, start } => self.start_flow(session, start),
-            Request::StopFlow { session } => {
-                self.snapshot.lock().flows.retain(|f| f.session != *session);
+            Request::StopFlow { flow: session } => {
+                self.snapshot.lock().flows.retain(|f| f.id != *session);
                 self.emit(Change::FlowClosed(session.clone()));
                 Ok(Reply::Ok)
             }
-            Request::DecideChecks { session, run, .. } => self.change_flow(session, |flow| {
+            Request::DecideChecks { flow: session, run, .. } => self.change_flow(session, |flow| {
                 flow.stage = if *run { Stage::Checking } else { Stage::Approval };
                 flow.reason = (!run).then(|| "The checks were skipped".into());
             }),
             Request::Approve { commits, .. } if commits.iter().any(|c| c.message.contains("Claude")) => {
                 bail!("The message of api says “Claude”: change it, or turn the guard off in the settings")
             }
-            Request::Approve { session, .. } => self.change_flow(session, |f| f.stage = Stage::Committing),
-            Request::Reject { session, .. } => self.change_flow(session, |f| f.stage = Stage::Fixing),
+            Request::Approve { flow: session, .. } => {
+                self.change_flow(session, |f| f.stage = Stage::Committing)
+            }
+            Request::Reject { flow: session, .. } => self.change_flow(session, |f| f.stage = Stage::Fixing),
             Request::Diff { path, .. } => Ok(Reply::Text(diff(path.as_deref().unwrap_or_default()))),
             Request::SetConfig { project, config, .. } => {
                 if config.checks.iter().flatten().any(|step| step.name == "bad") {

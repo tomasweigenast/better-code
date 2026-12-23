@@ -231,7 +231,7 @@ impl Wait {
             Wait::Session(s) => (s.id.clone(), s.live.since),
             Wait::Question(q) => (format!("question-{}", q.id), q.asked_at),
             Wait::Agent(a) => (format!("agent-{}", a.id), a.started_at),
-            Wait::Flow(f) => (flow_key(&f.session), f.since),
+            Wait::Flow(f) => (flow_key(&f.id), f.since),
         }
     }
 
@@ -250,7 +250,7 @@ impl Wait {
             Wait::Session(s) => Some(&s.id),
             Wait::Question(q) => q.session.as_ref(),
             Wait::Agent(a) => a.session.as_ref(),
-            Wait::Flow(f) => Some(&f.session),
+            Wait::Flow(f) => Some(&f.id),
         }
     }
 
@@ -411,6 +411,7 @@ pub mod tests {
             cwd: "/work".into(),
             status: SessionStatus::Running,
             claude_id: None,
+            plan: None,
             started_at: 1,
             ended_at: None,
             live: Live { state: activity, since: 1, ..Live::default() },
@@ -429,6 +430,7 @@ pub mod tests {
             model: None,
             effort: None,
             status,
+            plan: None,
             doing: None,
             started_at: 1,
             ended_at: None,

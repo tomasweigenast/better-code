@@ -2,7 +2,7 @@
 //! one, and the ones that are new here. The ones about the engine, with
 //! sessions and agents, are in bc-core.
 
-use bc_proto::{ChangedFile, FileChange, StepKind, Trace, TracePlace};
+use bc_proto::{ChangedFile, FileChange, PlanRef, StepKind, Trace, TracePlace};
 
 use super::*;
 
@@ -521,4 +521,77 @@ fn what_a_check_could_not_do_only_stops_what_goes_on_by_itself() {
         assert_eq!((m.flow().stage, m.flow().reason.as_deref()), (Stage::Approval, reason));
         assert_eq!(m.flow().checks[0].denied, ["Bash: make"]);
     }
+}
+
+#[test]
+fn a_stage_goes_on_by_itself_until_it_is_done() {
+    let config = ProjectConfig { auto_approve: true, clear: false, next: false, ..only(StepKind::Tests) };
+    let (mut m, actions) = Machine::stage(PlanRef::stage("m9", "api"), 1, "do X".into());
+    assert_eq!(actions, [Action::Send(Message::Task("do X".into()))]);
+    assert_eq!((m.flow().id.as_str(), &m.flow().session), ("m9/api", &None));
+    m.prompted("do X");
+    finish(&mut m, "did X", &config);
+    m.checked("tests", ok(), &config);
+    let actions = m.drafted(changes(), None, &config);
+    assert!(matches!(actions[..], [Action::Commit(_)]), "{actions:?}");
+    assert_eq!(m.committed(&config), [Action::Done]);
+}
+
+#[test]
+fn a_checkpoint_only_checks() {
+    let config = ProjectConfig { auto_approve: true, clear: false, next: false, ..only(StepKind::Tests) };
+    let (mut m, actions) = Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config);
+    assert!(matches!(&actions[..], [Action::Check(steps), Action::Compact] if steps.len() == 1));
+    m.checked("tests", ok(), &config);
+    // Nobody has anything to commit.
+    assert_eq!(m.drafted(vec![], None, &config), [Action::Done]);
+
+    // Nobody corrects it either.
+    let config = ProjectConfig { max_rounds: 0, ..config.clone() };
+    let (mut m, _) = Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config);
+    m.checked("tests", found(NoteKind::Risk, "broken"), &config);
+    assert_eq!(m.drafted(vec![], None, &config), []);
+    assert_eq!((stage(&m), m.flow().reason.as_deref()), (Stage::Approval, Some(UNRESOLVED)));
+}
+
+/// TestHeadlessRetryUsesUnconfirmedWork and TestRetryAfterRestartRechecksConfirmedWork
+/// of the Go version, without what is about the engine.
+#[test]
+fn stopped_work_goes_on_where_it_was() {
+    let config = only(StepKind::Tests);
+    // Nobody said that it was done: whoever takes it is told to go on.
+    let mut m = begin("do X");
+    assert_eq!(m.pause("Cancelled.").unwrap(), [Action::StopAgents]);
+    assert_eq!((stage(&m), m.flow().reason.as_deref()), (Stage::Stopped, Some("Cancelled.")));
+    assert_eq!(m.go_on(None, &config), [Action::Send(Message::Continue)]);
+    assert_eq!(stage(&m), Stage::Working);
+
+    // It was done: only the checks are missing.
+    m.prompted("go on");
+    finish(&mut m, "did X", &config);
+    m.pause("").unwrap();
+    assert!(matches!(m.go_on(None, &config)[0], Action::Check(_)));
+
+    // It was not told yet.
+    m.checked("tests", found(NoteKind::Risk, "broken"), &config);
+    let fix = m.unsent().cloned().unwrap();
+    m.pause("").unwrap();
+    assert_eq!(m.go_on(None, &config), [Action::Send(fix)]);
+    assert_eq!(stage(&m), Stage::Fixing);
+    assert_eq!(m.go_on(None, &config), [], "only if it stopped");
+
+    // The task is another one.
+    m.pause("").unwrap();
+    assert_eq!(m.go_on(Some("do Y".into()), &config), [Action::Send(Message::Task("do Y".into()))]);
+    assert_eq!((m.request(), m.flow().round), ("do Y".into(), 0));
+}
+
+#[test]
+fn what_is_being_committed_does_not_stop() {
+    let config = config();
+    let mut m = begin("do X");
+    finish(&mut m, "did X", &ProjectConfig { checks: vec![], ..config.clone() });
+    m.drafted(changes(), None, &config);
+    m.approve(m.flow().revision, m.proposed(), &config).unwrap();
+    assert!(m.pause("").unwrap_err().to_string().contains("being committed"));
 }

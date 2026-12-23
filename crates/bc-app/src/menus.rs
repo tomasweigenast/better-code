@@ -305,7 +305,7 @@ pub fn flow_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
             format!("Stop following “{title}”?"),
             "The session and its changes stay as they are, but nobody checks or commits them.",
             "Stop following",
-            Request::StopFlow { session: id.clone() },
+            Request::StopFlow { flow: id.clone() },
             window,
             cx,
         )
