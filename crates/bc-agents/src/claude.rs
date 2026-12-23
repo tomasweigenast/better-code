@@ -33,7 +33,9 @@ fn args(attempt: &Attempt) -> Vec<String> {
     add("--model", &attempt.model);
     add("--effort", &attempt.effort);
     add("--allowedTools", &role.allowed.join(","));
-    add("--permission-mode", if role.edits { "acceptEdits" } else { "" });
+    // Never the mode that the user has for themselves: with "auto", an agent
+    // that only reads could do anything. What is not allowed is denied.
+    add("--permission-mode", if role.edits { "acceptEdits" } else { "default" });
     let mut settings = request.claude_settings.clone();
     // Nothing about tools in the user's history.
     settings.insert("attribution".into(), json!({"commit": "", "pr": "", "sessionUrl": false}));
@@ -192,7 +194,7 @@ mod tests {
         assert!(!args.contains(&"B".into()), "the brief goes to stdin");
 
         request.role = Role::find("review").unwrap();
-        assert_eq!(value(&args_of(&request), "--permission-mode"), None);
+        assert_eq!(value(&args_of(&request), "--permission-mode"), Some("default"));
     }
 
     #[test]
