@@ -7,6 +7,7 @@ use bc_proto::{
 use super::*;
 use crate::model::flow::tests::{check, file, repo};
 use crate::model::plan::tests::{plan, running, stage_flow};
+use crate::model::tests::question;
 
 impl Ui<'_> {
     fn plan(&mut self, plan: Plan) {
@@ -352,4 +353,20 @@ async fn the_work_of_a_plan_is_under_it(cx: &mut TestAppContext) {
     ui.link.change(Change::PlanRemoved("first".into()));
     ui.settle();
     assert_eq!(ui.tabs(), "");
+}
+
+#[gpui_kit::test]
+async fn an_agent_that_asks_is_seen_waiting(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    let merge = Agent { plan: Some(PlanRef::stage("m", "a")), ..agent("x", None, AgentStatus::Running) };
+    ui.link.change(Change::Agent(Box::new(merge)));
+    ui.settle();
+    assert!(ui.label("agent-x").unwrap().ends_with("Working"));
+    ui.link.change(Change::Question(question(1, None, Some("x"))));
+    ui.settle();
+    assert!(!ui.label("agent-x").unwrap().ends_with("Working"));
+    assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
+    ui.click("inbox");
+    assert!(ui.sees("wait-question-1"));
 }

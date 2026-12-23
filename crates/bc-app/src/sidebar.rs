@@ -24,9 +24,10 @@ use crate::menus::{
     session_menu,
 };
 use crate::model;
+use crate::model::plan::Doing;
 use crate::motion::{self, Rows};
 use crate::settings_panel::more_menu;
-use crate::state_icon::{agent_icon, plan_icon, state_icon};
+use crate::state_icon::{agent_icon, doing_icon, plan_icon, state_icon};
 use crate::workspace::Workspace;
 
 /// How often the relative times are painted again.
@@ -462,14 +463,21 @@ impl Sidebar {
         let selected = self.selected == Some(Selected::Agent(agent.id.clone()));
         let label = format!("{}: {}", agent.role, agent.title);
         let doing = agent.doing.clone().filter(|_| !agent.needs_user());
-        let doing = doing.unwrap_or_else(|| model::agent_state(agent).into());
+        let asks = Doing::Asking;
+        let asking =
+            self.core.read(cx).snapshot.questions.iter().any(|q| q.agent.as_ref() == Some(&agent.id));
+        let state = if asking { asks.label() } else { model::agent_state(agent).into() };
+        let doing = doing.filter(|_| !asking).unwrap_or_else(|| state.clone());
         self.row(SharedString::from(format!("agent-{id}")), selected, window, cx)
             .test_support()
-            .aria_label(format!("{label}, {}", model::agent_state(agent)))
+            .aria_label(format!("{label}, {state}"))
             .ml_6()
             .h_6()
             .text_xs()
-            .child(agent_icon(agent, cx))
+            .child(match asking {
+                true => doing_icon(&asks, cx).into_any_element(),
+                false => agent_icon(agent, cx).into_any_element(),
+            })
             .child(div().flex_shrink_0().max_w(relative(0.5)).truncate().child(agent.role.clone()))
             .child(div().flex_1().min_w_0().truncate().text_color(muted).child(doing))
             .child(div().flex_shrink_0().text_color(muted).child(model::ago(now(), agent.started_at)))

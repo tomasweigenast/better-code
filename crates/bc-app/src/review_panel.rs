@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use bc_proto::{Before, ChangedFile, Flow, FlowId, Origin, RepoChanges, Request, Stage};
+use bc_proto::{Before, ChangedFile, Flow, FlowId, Origin, RepoChanges, Request, Snapshot, Stage};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -266,10 +266,7 @@ impl ReviewPanel {
     fn render_header(&self, flow: &Flow, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let snapshot = &self.core.read(cx).snapshot;
-        let title = match &flow.plan {
-            Some(of) => plan::work_title(snapshot, of),
-            None => flow::title(flow),
-        };
+        let title = title(snapshot, flow);
         let mut facts = vec![
             model::flow_whose(snapshot, flow),
             flow::changes(&flow.repos),
@@ -746,20 +743,25 @@ impl BasePanel for ReviewPanel {
     }
 }
 
+/// What the work is called, by itself or in its plan.
+fn title(snapshot: &Snapshot, flow: &Flow) -> String {
+    match &flow.plan {
+        Some(of) => plan::work_title(snapshot, of),
+        None => flow::title(flow),
+    }
+}
+
 impl Panel for ReviewPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let flow = self.flow(cx);
+        let snapshot = &self.core.read(cx).snapshot;
+        let title = flow.as_ref().map(|flow| format!("Review: {}", title(snapshot, flow)));
         h_flex()
             .gap_2()
             .max_w_56()
             .text_sm()
             .children(flow.as_ref().map(|flow| stage_icon(flow.stage, cx)))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .children(flow.as_ref().map(|flow| format!("Review: {}", flow::title(flow)))),
-            )
+            .child(div().min_w_0().truncate().children(title))
     }
 
     fn dropdown_menu(&mut self, menu: PopupMenu, _: &mut Window, cx: &mut Context<Self>) -> PopupMenu {

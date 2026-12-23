@@ -96,6 +96,11 @@ changes in the way it stops, and goes on with `bc plan retry orders`. Conflicts 
 an agent that asks you when in doubt. It pushes and opens PRs only if the plan says so
 (`push` or `pr` in its `finish`), and work that is nowhere else is never removed without `--force`.
 
+In the app a plan is a graph. Click a stage to see its prompt, its checks, who worked
+on it and what it changed in each repository, or to edit it, hand it over to another
+agent, try it again or cancel it. The last card shows the end, one repository at a
+time. What a plan needs from you is in the Inbox.
+
 ## Development
 
 ```sh
