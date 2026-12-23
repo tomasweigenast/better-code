@@ -566,6 +566,10 @@ impl Core {
             // Its questions are only seen in the terminal.
             return self.prompts().render("hooks.deny_ask", &[]).ok();
         }
+        if matches!(tool, "Agent" | "Task") {
+            // `bcode delegate` does it, where the user sees it. Task is its old name.
+            return self.prompts().render("hooks.deny_agent", &[]).ok();
+        }
         let project = self.store.project(session.project).ok()?;
         if let Some(reason) = self.forbids(&project, session.plan.as_ref(), payload) {
             return Some(reason);

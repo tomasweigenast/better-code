@@ -895,6 +895,11 @@ fn tells_claude_how_to_do_some_things() {
     };
     let reason = before("AskUserQuestion", json!({"questions": []})).unwrap();
     assert!(reason.contains("`bcode ask`"), "{reason}");
+    for tool in ["Agent", "Task"] {
+        let reason = before(tool, json!({"prompt": "look for x"})).unwrap();
+        assert!(reason.starts_with("Native subagents are disabled"), "{tool}: {reason}");
+    }
+    assert_eq!(before("TaskCreate", json!({})), None, "it is only a list of things to do");
     let long = w.core.path("web/long.txt");
     std::fs::write(&long, "x\n".repeat(351)).unwrap();
     std::fs::write(w.core.path("api/short.txt"), "x\n".repeat(350)).unwrap();
@@ -909,6 +914,20 @@ fn tells_claude_how_to_do_some_things() {
     let request =
         Request::Hook { session: w.session.clone(), run: None, event: "PreToolUse".into(), payload };
     assert!(matches!(w.c.ask(request), Reply::Hook(HookOutput { stdout: None })));
+}
+
+#[test]
+fn refuses_subagents_with_the_text_of_the_user() {
+    let mut w = Work::new();
+    let text = Some("Ask me first".into());
+    w.c.ok(Request::SetPrompt { origin: Origin::default(), key: "hooks.deny_agent".into(), text });
+    for tool in ["Agent", "Task"] {
+        let payload = json!({"tool_name": tool, "tool_input": {}, "cwd": w.core.path("api")});
+        let request =
+            Request::Hook { session: w.session.clone(), run: None, event: "PreToolUse".into(), payload };
+        let Reply::Hook(HookOutput { stdout: Some(answer) }) = w.c.ask(request) else { panic!("{tool}") };
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecisionReason"], "Ask me first");
+    }
 }
 
 #[test]

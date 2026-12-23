@@ -369,6 +369,23 @@ fn an_agent_cannot_write_out_of_its_folders() {
 }
 
 #[test]
+fn the_session_of_a_stage_cannot_use_subagents() {
+    let mut w = Work::new();
+    w.start(&format!("name: orders\ndefaults: {{executor: session, checks: []}}\nfinish: [commit]\n{ONE}"));
+    let session = w.session("endpoint");
+    for tool in ["Agent", "Task"] {
+        let payload = json!({"tool_name": tool, "tool_input": {"prompt": "x"}, "cwd": session.cwd});
+        let event = "PreToolUse".into();
+        let request = Request::Hook { session: session.id.clone(), run: None, event, payload };
+        let Reply::Hook(HookOutput { stdout: Some(answer) }) = w.c.ask(request) else { panic!("{tool}") };
+        let answer = &answer["hookSpecificOutput"];
+        assert_eq!(answer["permissionDecision"], "deny");
+        let reason = answer["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.starts_with("Native subagents are disabled"), "{tool}: {reason}");
+    }
+}
+
+#[test]
 fn an_agent_writes_the_messages_that_the_plan_does_not_say() {
     let mut w = Work::new();
     w.start(
