@@ -36,12 +36,12 @@ fi
 grep -q "^## \[$SECTION\]" CHANGELOG.md || die "CHANGELOG.md has no section [$SECTION] for $TAG"
 
 {
-  # The lines of the section, without its heading, and without the trailing blank lines.
+  # The lines of the section, without its heading and its blank lines at both ends.
   awk -v heading="## [$SECTION]" '
     $0 == heading || index($0, heading " ") == 1 { inside = 1; next }
     inside && /^## \[/ { exit }
     inside { print }
-  ' CHANGELOG.md | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+  ' CHANGELOG.md | sed -e '/./,$!d' -e :a -e '/^\n*$/{$d;N;ba' -e '}'
   if [ -n "$SIGNING" ] && [ "$(cat "$SIGNING")" != "Developer ID signed, notarized and stapled" ]; then
     cat <<'TEXT'
 
