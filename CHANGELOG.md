@@ -28,38 +28,57 @@ is not read, changed or deleted.
 
 ### Changed
 
+Commands of 0.25.1 are named here as they were (`bc ...`). Their new names are in the same line.
+
 - Project settings are flat keys of `bcode config`: `max-rounds`, `auto-approve`, `commit`, `clear`, `next`,
-  `messages`, `read-guard`, `guard`, `compact-above`. The keys `pipeline`, `on_done`, `after_approval`,
+  `messages`, `read-guard`, `guard`, `compact-above`. The old keys `pipeline`, `on_done`, `after_approval`,
   `hold`, `limits` and `commit_prompt` are gone. The checks are set with `bcode config checks`.
-- A session says it is ready with `bcode ready`, not with a `BC_READY` line at the end of a turn.
+- A session says it is ready with `bcode ready`. In 0.25.1 it ended its last line with `BC_READY`.
 - Tasks never push, tag or merge. A plan pushes or opens pull requests only when its `finish` asks for them.
 - `plan.yml`: `commit.files`, `acp_policy`, `compact` and `role` are refused, with a message that says what to
   do. Giving both `checks` and `steps` is refused. `bcode plan new <name>` reads the plan from standard input.
-  The steps `bcode plan step` and `bcode plan handoff` are gone: the core runs the end of a plan.
-- Memory keeps its own database. The engram engine and its download are gone. The `--no-llm` flag is replaced
-  by `bcode config general set memory-model-search off`.
-- Prompts are edited in Settings or with `bcode config prompts`. Their names changed (`plan.*`, `role.*`,
+  `bc plan step` and `bc plan handoff` are gone: the core runs the end of a plan.
+- Memory keeps its own database. The engram engine and its download are gone. `bc memory enable --no-llm` is now
+  `bcode config general set memory-model-search off`.
+- Prompts are edited in Settings or with `bcode config prompts`, and their names changed (`plan.*`, `role.*`,
   `workflow.*`, `memory.*`, `hooks.*`). The `prompts.yml` file is gone.
-- Backends are managed with `bcode backends add|rm|ls|show|presets`. Each backend is global. The `backends.yml`
-  files are not edited by hand, and there are no per-project ones.
-- An agent that stays silent for `agent-idle-minutes` is stopped as stalled. Its backend's `fallback` takes
-  the work over by itself. With no fallback left, the agent waits as stalled for you, and
-  `bcode agents switch` or `bcode agents stop` decides. The default is 10 minutes (it was 15).
-- Claude's skills and hooks come from the core. `bcode install-skills`, `bcode install-hooks` and
-  `bcode suggested` are gone, and nothing is written into your repositories.
-- `bcode core status` and `bcode core stop` replace `bcode status` and `bcode stop`. `bcode core` runs the core
-  in a terminal, and `bcode --version` prints the version.
+- Backends are managed with `bcode backends add|rm|ls|show|presets`. Each backend is global. `backends.yml` is
+  not edited by hand, and there are no per-project ones.
+- An agent silent for `agent-idle-minutes` is stopped as stalled. Its backend's `fallback` takes the work over
+  by itself. With no fallback left, the agent waits as stalled, for you, until `bcode agents switch` or
+  `bcode agents stop`. The default is 10 minutes (0.25.1 used 15).
+- Claude's skills and hooks come from the core, as a plugin. Nothing is written into your repositories.
+  `bc install-skills` and `bc install-hooks` are gone.
+- `bc daemon` is `bcode core`, and `bc status` and `bc stop` are `bcode core status` and `bcode core stop`.
+  There is no `bc restart`: the app offers a restart after an update. `bc version` is `bcode --version`.
+- `bc config --list` is `bcode project ls`.
 - The compaction threshold of a plan stage is `compact_above`, a percentage (it was `compact`). The project
-  setting is `compact-above`.
-- The commit guard (messages and branches that name better-code or an AI) is on by default. Turn it off for one
+  setting is `compact-above`, 50 by default.
+- The commit guard is on by default (messages and branches that name better-code or an AI). Turn it off for one
   project with `bcode config set guard off`.
 
 ### Removed
 
-- Telegram, the web dashboard, `bcode setup`, `bcode events` and `bcode install-hooks`.
-- `bcode install-skills` and `bcode suggested`, and `bcode backends test`.
+- Telegram, the web dashboard (`bc dashboard`), `bc setup`, `bc events`, `bc suggested`, `bc install-skills`,
+  `bc install-hooks`, and `bc backends test`.
 - The environment variables `BC_ALLOW_NATIVE_AGENTS`, `BC_ALLOW_ASK_USER_QUESTION` and `BC_ALLOW_BIG_READS`.
-  The guards that cannot be turned off are fixed. The read guard turns off with `bcode config set read-guard off`.
+- The per-project `backends.yml` and the `prompts.yml` file.
+
+### Always on
+
+These are not settings. They are on in every session:
+
+- Claude's `AskUserQuestion` is refused. Questions go through `bcode ask`, where you answer them.
+- A `plan.yml` file cannot be written into better-code's data folder. In a plan stage, nothing can be written outside
+  the stage's folders.
+
+These two can be turned off per project:
+
+- The read guard refuses to read a file with more than 350 lines whole (`bcode config set read-guard off`).
+- The commit guard refuses messages and branches that name better-code or an AI (`bcode config set guard off`).
+
+bcode does not block Claude's own subagents (the `Agent` tool). The skill tells Claude to use `bcode delegate`
+instead, but nothing enforces it.
 
 ### Added
 
