@@ -69,14 +69,15 @@ jobs:
           subject-path: |
             target/package/*.dmg
             target/package/*.tar.gz
+      # One flat folder, so that the files come out of the artifact without their folders.
+      - name: Collect the release files
+        run: |
+          mkdir -p target/release
+          cp target/package/*.dmg target/package/*.tar.gz target/package/SHA256SUMS target/release-notes.md target/release/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
-          path: |
-            target/package/*.dmg
-            target/package/*.tar.gz
-            target/package/SHA256SUMS
-            target/release-notes.md
+          path: target/release/*
           retention-days: 7
           if-no-files-found: error
 
@@ -108,11 +109,11 @@ jobs:
               prerelease=()
               case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
               gh release create "$TAG" --draft --verify-tag --title "better-code $TAG" \
-                --notes-file ../target/release-notes.md ${prerelease[@]+"${prerelease[@]}"} "${files[@]}"
+                --notes-file release-notes.md ${prerelease[@]+"${prerelease[@]}"} "${files[@]}"
               ;;
             true)
               gh release upload "$TAG" --clobber "${files[@]}"
-              gh release edit "$TAG" --title "better-code $TAG" --notes-file ../target/release-notes.md
+              gh release edit "$TAG" --title "better-code $TAG" --notes-file release-notes.md
               ;;
             *)
               echo "the release $TAG is already published: it is not touched" >&2
