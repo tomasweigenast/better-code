@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::{Store, projects, removed};
 
 /// In `project_settings`. Also written in the query that loads the projects.
-const CONFIG: &str = "config";
+pub(crate) const CONFIG: &str = "config";
 
 impl Store {
     pub fn set_config(&self, project: ProjectId, config: &ProjectConfig) -> Result<()> {

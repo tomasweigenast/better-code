@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, bail};
 use bc_proto::{Agent, Entry, Millis, Usage};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
 use crate::plans::read_plan_ref;
@@ -77,23 +77,7 @@ impl Store {
     /// Saves what changes while it works. Without an `answer`, keeps the one
     /// that it has.
     pub fn save_agent(&self, a: &Agent, answer: Option<&str>) -> Result<()> {
-        self.conn
-            .lock()
-            .prepare_cached(
-                "UPDATE agents SET backend = ?2, model = ?3, effort = ?4, status = ?5, ended_at = ?6,
-                     answer = coalesce(?7, answer)
-                 WHERE id = ?1",
-            )?
-            .execute(params![
-                a.id,
-                a.backend,
-                a.model,
-                a.effort,
-                serde_json::to_string(&a.status)?,
-                a.ended_at,
-                answer
-            ])?;
-        Ok(())
+        save_agent_in(&self.conn.lock(), a, answer)
     }
 
     /// With its transcript. False if it is not there.
@@ -138,8 +122,18 @@ impl Store {
 
     /// Forgets the agents that ended, and the questions that were closed,
     /// before a moment. Those of a plan stay as long as it does.
+    /// Of the agents of a plan that is over, only the transcripts go: the plan
+    /// still lists them.
     pub fn forget_agents(&self, before: Millis) -> Result<()> {
         self.write(|db| {
+            let over = "SELECT id FROM plans WHERE json_extract(state, '$.plan.status') = 'done'";
+            db.execute(
+                &format!(
+                    "DELETE FROM transcript_entries WHERE agent IN
+                         (SELECT id FROM agents WHERE ended_at < ?1 AND plan IN ({over}))"
+                ),
+                [before],
+            )?;
             db.execute("DELETE FROM agents WHERE ended_at < ?1 AND plan IS NULL", [before])?;
             db.execute("DELETE FROM questions WHERE closed_at < ?1", [before])?;
             Ok(())
@@ -180,6 +174,25 @@ impl Store {
         let prompts = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(prompts.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+/// Saves what changes while an agent works, in `db`.
+pub(crate) fn save_agent_in(db: &Connection, a: &Agent, answer: Option<&str>) -> Result<()> {
+    db.prepare_cached(
+        "UPDATE agents SET backend = ?2, model = ?3, effort = ?4, status = ?5, ended_at = ?6,
+             answer = coalesce(?7, answer)
+         WHERE id = ?1",
+    )?
+    .execute(params![
+        a.id,
+        a.backend,
+        a.model,
+        a.effort,
+        serde_json::to_string(&a.status)?,
+        a.ended_at,
+        answer
+    ])?;
+    Ok(())
 }
 
 pub(crate) fn read_agent(r: &Row) -> Result<Agent> {

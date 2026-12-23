@@ -4,6 +4,7 @@
 //! Error messages reach the user as they are.
 
 mod agents;
+mod config;
 mod db;
 mod memory;
 mod plans;
@@ -11,6 +12,7 @@ mod projects;
 mod questions;
 #[cfg(test)]
 mod tests;
+mod usage;
 mod workflow;
 
 use std::path::Path;
@@ -23,10 +25,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use config::ConfigImport;
 pub use memory::{MemoryJob, TextSearch};
 pub use plans::StoredPlan;
 pub use projects::FolderSpec;
 pub use questions::Outcome;
+pub use usage::{NewUsage, Source};
 
 pub struct Store {
     conn: Mutex<Connection>,
