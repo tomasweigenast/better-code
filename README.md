@@ -63,7 +63,7 @@ repository. This example uses a folder called `api`.
    bcode project new demo ~/work/api
    ```
 
-2. **Start a session.** In the project, click **New session**. Claude Code opens in
+2. **Start a session.** In the project, click **New Claude session** (or **+** next to the project). Claude Code opens in
    a terminal of the app. Your session keeps running when you close the app. In a terminal:
 
    ```sh
