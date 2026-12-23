@@ -27,7 +27,11 @@ pub struct OtherVersion(pub String);
 impl fmt::Display for OtherVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let this = env!("CARGO_PKG_VERSION");
-        write!(f, "the running core is version {} and this is {this}: restart it with `bc core stop`", self.0)
+        write!(
+            f,
+            "the running core is version {} and this is {this}: restart it with `bcode core stop`",
+            self.0
+        )
     }
 }
 
@@ -255,20 +259,20 @@ pub fn stop_core() -> Result<()> {
     Ok(())
 }
 
-/// The `bc` program that goes with this one: in the same directory. Another
-/// `bc` in the PATH could be of another version, or of another program.
+/// The `bcode` program that goes with this one: in the same directory. Another
+/// `bcode` in the PATH could be of another version, or of another program.
 ///
-/// The executable is resolved first: when this runs through the `bc` link of
+/// The executable is resolved first: when this runs through the `bcode` link of
 /// the command, the directory of the link is not the one of the app.
 pub fn bc_program() -> Result<PathBuf> {
     let this = std::env::current_exe()?;
     let this = std::fs::canonicalize(&this).unwrap_or(this);
-    let program = this.with_file_name(if cfg!(windows) { "bc.exe" } else { "bc" });
+    let program = this.with_file_name(if cfg!(windows) { "bcode.exe" } else { "bcode" });
     anyhow::ensure!(program.is_file(), "{} is missing: install better-code again", program.display());
     Ok(program)
 }
 
-/// Starts `bc core` detached from this process. Harmless if one is running:
+/// Starts `bcode core` detached from this process. Harmless if one is running:
 /// the second one notices and exits.
 fn start_core() -> Result<()> {
     let program = bc_program()?;

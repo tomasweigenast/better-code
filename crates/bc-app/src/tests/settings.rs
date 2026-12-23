@@ -42,14 +42,14 @@ async fn saving_a_prompt_sends_the_text_and_the_default_comes_back_with_restore(
     ui.show_settings(Page::Prompts);
     ui.click("prompt-hooks.deny_ask");
     ui.click("prompt-yours-hooks.deny_ask");
-    ui.input(" Use bc ask.");
+    ui.input(" Use bcode ask.");
     ui.click("prompt-save");
     ui.settle();
     let asked = ui.link.asked();
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(asked[0]["op"], json!("set_prompt"));
     assert_eq!(asked[0]["key"], json!("hooks.deny_ask"));
-    assert!(asked[0]["text"].as_str().is_some_and(|t| t.ends_with("Use bc ask.")), "{asked:?}");
+    assert!(asked[0]["text"].as_str().is_some_and(|t| t.ends_with("Use bcode ask.")), "{asked:?}");
 }
 
 #[gpui_kit::test]

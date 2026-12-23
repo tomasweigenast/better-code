@@ -740,7 +740,7 @@ impl ConfigStore {
                 prompt(
                     "hooks.deny_ask",
                     &[],
-                    "Questions go through bc ask, not AskUserQuestion.",
+                    "Questions go through bcode ask, not AskUserQuestion.",
                     "Reason shown to Claude when AskUserQuestion is blocked in a session.",
                 ),
             ],

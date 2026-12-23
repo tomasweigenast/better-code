@@ -54,7 +54,7 @@ fn unapple(command: &str) -> String {
 fn program(root: &Path) -> PathBuf {
     let bin = root.join("better-code.app/Contents/MacOS");
     fs::create_dir_all(&bin).unwrap();
-    let bc = bin.join("bc");
+    let bc = bin.join("bcode");
     fs::write(&bc, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&bc, fs::Permissions::from_mode(0o755)).unwrap();
     bc

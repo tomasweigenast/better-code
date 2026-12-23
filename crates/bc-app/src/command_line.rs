@@ -1,4 +1,4 @@
-//! The `bc` command, from the app menu and from Settings > General: what it is
+//! The `bcode` command, from the app menu and from Settings > General: what it is
 //! now, and the change to it. Reading the PATH of the login shell, planning and
 //! running the change all happen in the background.
 
@@ -24,7 +24,7 @@ use crate::settings_panel::row;
 pub struct Installer {
     pub place: Place,
     pub elevate: Arc<dyn Elevate>,
-    /// The `bc` that goes with this app, or why there is none.
+    /// The `bcode` that goes with this app, or why there is none.
     pub program: Result<PathBuf, String>,
     /// The login shell whose PATH a terminal has.
     pub shell: String,
@@ -35,7 +35,7 @@ pub struct Installer {
 }
 
 impl Installer {
-    /// The app's own: `/usr/local/bin/bc`, the administrator prompt, the login shell.
+    /// The app's own: `/usr/local/bin/bcode`, the administrator prompt, the login shell.
     pub fn system() -> Self {
         Self {
             place: Place::system(),
@@ -62,7 +62,7 @@ impl Installer {
             }
         }
         let place = Place::at("/demo/bin/bcode");
-        let program = PathBuf::from("/demo/better-code.app/Contents/MacOS/bc");
+        let program = PathBuf::from("/demo/better-code.app/Contents/MacOS/bcode");
         let other = PathBuf::from("/demo/npm/lib/bcode");
         let (status, shadow) = match std::env::var("BC_DEMO_COMMAND").as_deref() {
             Ok("other") => (Status::Other { target: Some(other.clone()) }, Shadow::Other(other)),
@@ -491,7 +491,7 @@ mod tests {
 
     fn read(status: Status, shadow: Option<Shadow>) -> Read {
         Read {
-            program: Ok("/a/better-code.app/Contents/MacOS/bc".into()),
+            program: Ok("/a/better-code.app/Contents/MacOS/bcode".into()),
             status: Ok(status),
             shadow,
             kept: false,
@@ -504,7 +504,7 @@ mod tests {
         let (text, names) = status_text(&read(Status::Missing, None), &place);
         assert!(text.starts_with("Not installed"));
         assert!(names.is_empty());
-        let mine = Status::Ours { target: "/a/better-code.app/Contents/MacOS/bc".into(), this_copy: true };
+        let mine = Status::Ours { target: "/a/better-code.app/Contents/MacOS/bcode".into(), this_copy: true };
         assert!(status_text(&read(mine, None), &place).0.contains("this copy"));
         let other = Status::Other { target: Some("/npm/bcode".into()) };
         let (text, names) = status_text(&read(other, None), &place);
@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn warns_only_when_something_is_wrong() {
         let place = Place::at("/x/bin/bcode");
-        let mine = Status::Ours { target: "/a/better-code.app/Contents/MacOS/bc".into(), this_copy: true };
+        let mine = Status::Ours { target: "/a/better-code.app/Contents/MacOS/bcode".into(), this_copy: true };
         assert!(
             shadow_warning(&read(mine.clone(), Some(Shadow::Ours("/x/bin/bcode".into()))), &place).is_none()
         );

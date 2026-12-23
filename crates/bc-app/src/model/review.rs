@@ -325,13 +325,13 @@ mod tests {
         let mut api = approval().repos.remove(0);
         api.traces = vec![
             trace(TracePlace::Message, "Claude"),
-            trace(TracePlace::Branch, "bc/"),
+            trace(TracePlace::Branch, "bcode/"),
             trace(TracePlace::File("a".into()), "AI wrote this"),
             trace(TracePlace::File("hidden".into()), "x"),
         ];
         assert_eq!(message_traces(&api, "by Claude").collect::<Vec<_>>(), ["Claude"]);
         assert_eq!(message_traces(&api, "by me").count(), 0, "the user removed it");
-        assert_eq!(branch_traces(&api).collect::<Vec<_>>(), ["bc/"]);
+        assert_eq!(branch_traces(&api).collect::<Vec<_>>(), ["bcode/"]);
         assert_eq!(file_traces(&api, "a").collect::<Vec<_>>(), ["AI wrote this"]);
         assert_eq!(file_traces(&api, "b").count(), 0);
         assert_eq!(other_traces(&api).count(), 1);

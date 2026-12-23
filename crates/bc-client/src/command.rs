@@ -1,4 +1,4 @@
-//! The `bc` command of the app: a link in a directory of the PATH to the `bc`
+//! The `bcode` command of the app: a link in a directory of the PATH to the `bcode`
 //! inside the app. Planning is pure and works on any paths; the steps of a
 //! plan run directly, or through one administrator prompt when the directory
 //! is not writable. The same steps are also rendered as a shell script, so the
@@ -25,7 +25,7 @@ pub const COMMAND_NAME: &str = "bcode";
 
 /// The file name of the program inside the app. It is the only place that
 /// names it: rename it here.
-pub const PROGRAM_NAME: &str = "bc";
+pub const PROGRAM_NAME: &str = "bcode";
 
 /// Name of the file that keeps what was at the link: next to it.
 pub const BACKUP_NAME: &str = "bcode.before-better-code";
@@ -51,7 +51,7 @@ impl Place {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Missing,
-    /// A link to the `bc` of a better-code app. `this_copy` if it is the one
+    /// A link to the `bcode` of a better-code app. `this_copy` if it is the one
     /// that runs this.
     Ours {
         target: PathBuf,
@@ -78,7 +78,7 @@ pub fn is_ours(target: &Path) -> bool {
         })
 }
 
-/// What is at the link, compared with the `bc` that runs this.
+/// What is at the link, compared with the `bcode` that runs this.
 pub fn status(place: &Place, program: &Path) -> Result<Status> {
     let meta = match fs::symlink_metadata(&place.link) {
         Ok(meta) => meta,
@@ -146,7 +146,7 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub steps: Vec<Step>,
-    /// Somebody else's `bc` that is replaced: the user is asked first.
+    /// Somebody else's `bcode` that is replaced: the user is asked first.
     pub replaces: Option<Status>,
     /// Whether the one kept is put back at the link on uninstall.
     pub restores: bool,
@@ -310,7 +310,7 @@ fn run_direct(step: &Step) -> Result<()> {
     Ok(())
 }
 
-/// The first `bc` of a PATH that is an executable file.
+/// The first `bcode` of a PATH that is an executable file.
 pub fn find_in_path(path: &str, name: &str) -> Option<PathBuf> {
     std::env::split_paths(path).map(|dir| dir.join(name)).find(|candidate| {
         fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -381,11 +381,11 @@ pub fn first_bc(path: &str, place: &Place, program: &Path) -> Shadow {
 mod tests {
     use super::*;
 
-    /// A fake app with a program that runs; returns the path of that `bc`.
+    /// A fake app with a program that runs; returns the path of that `bcode`.
     fn app(root: &Path, name: &str) -> PathBuf {
         let bin = root.join(name).join("Contents/MacOS");
         fs::create_dir_all(&bin).unwrap();
-        let bc = bin.join("bc");
+        let bc = bin.join("bcode");
         fs::write(&bc, "#!/bin/sh\necho ours\n").unwrap();
         fs::set_permissions(&bc, fs::Permissions::from_mode(0o755)).unwrap();
         bc
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn a_link_to_the_npm_version_is_kept_and_put_back() {
         let (dir, _, place) = tree();
-        let npm = dir.path().join("node_modules/bin/bc");
+        let npm = dir.path().join("node_modules/bin/bcode");
         fs::create_dir_all(npm.parent().unwrap()).unwrap();
         fs::write(&npm, "npm").unwrap();
         symlink(&npm, &place.link).unwrap();
@@ -478,12 +478,12 @@ mod tests {
     #[test]
     fn a_regular_file_is_kept_too() {
         let (dir, _, place) = tree();
-        fs::write(&place.link, "other bc").unwrap();
+        fs::write(&place.link, "other bcode").unwrap();
         let program = app(&dir.path().join("apps"), "better-code.app");
         let plan = install_plan(&place, &program).unwrap();
         assert_eq!(plan.replaces, Some(Status::Other { target: None }));
         assert!(apply(&plan, &Local).unwrap());
-        assert_eq!(fs::read_to_string(&place.backup).unwrap(), "other bc");
+        assert_eq!(fs::read_to_string(&place.backup).unwrap(), "other bcode");
     }
 
     #[test]
@@ -587,13 +587,13 @@ mod tests {
     #[test]
     fn refuses_mounted_images_translocation_and_loose_binaries() {
         let (dir, _, place) = tree();
-        let loose = dir.path().join("bc");
+        let loose = dir.path().join("bcode");
         fs::write(&loose, "x").unwrap();
         assert!(install_plan(&place, &loose).unwrap_err().to_string().contains("inside better-code.app"));
-        let volume = Path::new("/Volumes/better-code/better-code.app/Contents/MacOS/bc");
+        let volume = Path::new("/Volumes/better-code/better-code.app/Contents/MacOS/bcode");
         assert!(install_plan(&place, volume).unwrap_err().to_string().contains("mounted disk image"));
         let moved =
-            Path::new("/private/var/folders/x/AppTranslocation/ABC/d/better-code.app/Contents/MacOS/bc");
+            Path::new("/private/var/folders/x/AppTranslocation/ABC/d/better-code.app/Contents/MacOS/bcode");
         assert!(install_plan(&place, moved).unwrap_err().to_string().contains("temporary location"));
     }
 

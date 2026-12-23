@@ -19,7 +19,7 @@ fn serve(home: &std::path::Path) -> thread::JoinHandle<anyhow::Result<()>> {
         claude: vec!["false".into()],
         claude_dir: home.into(),
         shell: "/bin/sh".into(),
-        bc: home.join("bc"),
+        bc: home.join("bcode"),
         // A login shell writes its history there.
         env: Some(vec![("HOME".into(), home.display().to_string())]),
         silent_start: WAIT,
@@ -57,7 +57,7 @@ fn terminals_and_state_follow_the_core() {
     let dir = tempfile::Builder::new().prefix("bc").tempdir_in("/tmp").unwrap();
     // SAFETY: no other thread exists yet.
     unsafe { std::env::set_var("BC_HOME", dir.path()) };
-    // It cannot be started here: there is no `bc` next to the test.
+    // It cannot be started here: there is no `bcode` next to the test.
     assert!(call(&Request::Snapshot).unwrap_err().to_string().contains("is missing"));
 
     let core = serve(dir.path());

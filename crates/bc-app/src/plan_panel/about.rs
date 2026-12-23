@@ -267,7 +267,7 @@ impl Render for AboutView {
             )))
             .child(section("When every stage is done", cx).gap_3().children(steps))
             .when(!locked, |column| column.child(agents));
-        let id = format!("bc plan show {}", plan.id);
+        let id = format!("bcode plan show {}", plan.id);
         view.child(detail_header(icon.into_any_element(), "About this plan", id, cx))
             .child(div().flex_1().min_h_0().child(scrolls("about-body", column)))
     }

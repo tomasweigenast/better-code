@@ -216,7 +216,7 @@ impl PromptsForm {
             )
             .children(prompt.problem.clone().map(|problem| {
                 div().text_sm().text_color(cx.theme().warning).child(format!(
-                    "bc does not use your text: {problem}. The default is used until it is fixed."
+                    "better-code does not use your text: {problem}. The default is used until it is fixed."
                 ))
             }))
             .children(error.map(|error| {
