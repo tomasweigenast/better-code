@@ -160,6 +160,8 @@ bc config export bc.yml                 # all of it in a file, for another compu
 bc config import bc.yml
 ```
 
+The file has the environment of your backends as you wrote it, also a key if there is one.
+
 A prompt that would not work is not saved, and bc says why. The activity log is kept for 90 days
 and what agents did for 30, unless you change it.
 
