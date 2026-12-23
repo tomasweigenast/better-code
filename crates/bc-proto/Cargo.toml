@@ -2,6 +2,7 @@
 name = "bc-proto"
 description = "Messages between the better-code core and its clients"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

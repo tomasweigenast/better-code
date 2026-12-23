@@ -2,6 +2,7 @@
 name = "bc-client"
 description = "Client of the better-code core"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

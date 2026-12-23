@@ -2,6 +2,7 @@
 name = "bc-agents"
 description = "Runs headless agents with Claude Code and other command line tools"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

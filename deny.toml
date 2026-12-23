@@ -42,10 +42,9 @@ confidence-threshold = 0.93
 [bans]
 # Duplicate versions come from the gpui stack and are not ours to fix: a warning, not a failure.
 multiple-versions = "warn"
-# Wildcard requirements are allowed because the workspace crates are path dependencies
-# without a version. Their crates.io publication is not wanted: the lead adds publish = false
-# to them and this goes back to "deny" (the check then covers the rest of the graph too).
-wildcards = "allow"
+# The crates of the workspace depend on each other by path, and are not published.
+wildcards = "deny"
+allow-wildcard-paths = true
 highlight = "all"
 skip = []
 skip-tree = []

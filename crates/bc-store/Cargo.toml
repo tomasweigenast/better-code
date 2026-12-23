@@ -2,6 +2,7 @@
 name = "bc-store"
 description = "The better-code database"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

@@ -2,6 +2,7 @@
 name = "bc-core"
 description = "The background process that owns sessions and data"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

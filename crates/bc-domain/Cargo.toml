@@ -2,6 +2,7 @@
 name = "bc-domain"
 description = "The rules of better-code, without input or output"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
