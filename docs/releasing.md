@@ -82,7 +82,7 @@ You need a paid Apple Developer Program membership, and the Account Holder or an
 1. On your Mac, open **Keychain Access**. Menu: Keychain Access, Certificate Assistant, Request a Certificate From a Certificate Authority. Enter your email and name, choose "Saved to disk", and save `CertificateSigningRequest.certSigningRequest`. Keep it only until step 3.
 2. Go to developer.apple.com, Account, Certificates, Identifiers & Profiles, Certificates, `+`. Choose **Developer ID Application** (not "Developer ID Installer", not "Apple Development"). Upload the request and download the `.cer`. Double-click it to add it to your login keychain.
 3. In Keychain Access, category **My Certificates**, find "Developer ID Application: <your name> (<team>)". Expand it to see its private key. Select the certificate (with the key), right-click, **Export**, format Personal Information Exchange (.p12), and choose a password. Store the password in your password manager.
-4. Check it: `security find-identity -v -p codesign` must list the `Developer ID Application` identity.
+4. Check it: `security find-identity -v -p codesigning` must list the `Developer ID Application` identity.
 
 The certificate is valid for five years. Put the expiry date in your calendar.
 

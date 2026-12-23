@@ -11,7 +11,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # "ci-" first: when release.yml calls this one, github.workflow is "release", and
+  # sharing its group would make them wait for each other.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:

@@ -50,7 +50,7 @@ create() {
 
   security list-keychains -d user -s "$keychain" ${existing[@]+"${existing[@]}"}
   local identity
-  identity=$(security find-identity -v -p codesign "$keychain" \
+  identity=$(security find-identity -v -p codesigning "$keychain" \
     | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)
   [ -n "$identity" ] || die "no valid Developer ID Application identity in the certificate"
 

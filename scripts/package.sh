@@ -101,7 +101,7 @@ for arch in $ARCHS; do
   grep -qx "$t" <<<"$INSTALLED_TARGETS" || die "missing Rust target $t: run rustup target add $t"
 done
 
-[ -f "$ICON" ] || die "missing icon $ICON (the lead makes assets/icon; BC_ICON=path for a test build)"
+[ -f "$ICON" ] || die "missing icon $ICON (BC_ICON=path uses another one)"
 
 echo "==> building better-code $VERSION for $ARCHS (MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET)"
 for arch in $ARCHS; do
