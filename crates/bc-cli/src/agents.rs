@@ -82,11 +82,11 @@ pub fn run(command: args::Agents) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn choice(args: args::Choice) -> AgentChoice {
+pub fn choice(args: args::Choice) -> AgentChoice {
     AgentChoice { backend: args.backend, model: args.model, effort: args.effort }
 }
 
-fn runner(agent: &Agent) -> String {
+pub fn runner(agent: &Agent) -> String {
     match &agent.model {
         Some(model) => format!("{}/{model}", agent.backend),
         None => agent.backend.clone(),
@@ -330,16 +330,22 @@ fn progress(entry: &Entry) -> Option<String> {
 }
 
 fn log(wanted: &str, to_the_end: bool) -> Result<()> {
+    let (client, Agent { id, .. }) = find_agent(wanted)?;
+    transcript(client, &id, to_the_end).map(drop)
+}
+
+/// Prints what an agent did, or everything until its work is over. Tells
+/// whether there is still somebody reading.
+pub fn transcript(client: Client, id: &str, to_the_end: bool) -> Result<bool> {
     /// How long an agent that works can take to say what it did until now.
     const PAST: Duration = Duration::from_millis(500);
     let started = now();
-    let (client, Agent { id, .. }) = find_agent(wanted)?;
     // Followed for as long as it takes.
-    let (_tx, events) = follow(client, &id, Instant::now() + Duration::from_secs(365 * 86400));
+    let (_tx, events) = follow(client, id, Instant::now() + Duration::from_secs(365 * 86400));
     let mut working = false;
     loop {
         let event = if working && !to_the_end {
-            let Ok(event) = events.recv_timeout(PAST) else { return Ok(()) };
+            let Ok(event) = events.recv_timeout(PAST) else { return Ok(true) };
             event
         } else {
             events.recv().context("the agent can't be followed")?
@@ -348,12 +354,14 @@ fn log(wanted: &str, to_the_end: bool) -> Result<()> {
             Event::Agent(agent) => working = agent.active(),
             Event::Update(AgentUpdate::Entries(entries)) => {
                 let text: String = entries.iter().map(plain).collect();
-                let reading = print_more(&visible(&text))?;
-                if !reading || (!to_the_end && working && entries.last().is_some_and(|e| e.at > started)) {
-                    return Ok(());
+                if !print_more(&visible(&text))? {
+                    return Ok(false);
+                }
+                if !to_the_end && working && entries.last().is_some_and(|e| e.at > started) {
+                    return Ok(true);
                 }
             }
-            Event::Update(AgentUpdate::End { .. }) | Event::Signal => return Ok(()),
+            Event::Update(AgentUpdate::End { .. }) | Event::Signal => return Ok(true),
             Event::Lost => say("lost the connection to the core; waiting for it to be back"),
             Event::Failed(e) => return Err(e),
         }

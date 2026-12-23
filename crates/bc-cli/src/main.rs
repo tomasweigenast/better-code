@@ -13,6 +13,7 @@ mod hook;
 mod input;
 mod notes;
 mod output;
+mod plan;
 mod projects;
 mod queue;
 mod sessions;
@@ -59,6 +60,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Backends(command) => backends::run(command)?,
         Command::Queue(args) => queue::run(args)?,
         Command::Workflow(args) => workflow::run(args)?,
+        Command::Plan(args) => plan::run(args)?,
         Command::Diff { files, part } => diff::run(files, part)?,
         Command::Ready { summary } => workflow::ready(&summary)?,
         Command::Propose { repo, message } => workflow::propose(repo, &message)?,

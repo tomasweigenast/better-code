@@ -10,5 +10,6 @@ mod config;
 mod fake;
 mod hook;
 mod notes;
+mod plan;
 mod queue;
 mod workflow;

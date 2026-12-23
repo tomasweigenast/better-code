@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Flow, Folder, Frame, Hello, HookOutput, Live,
-    Note, NoteKind, Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, Stage,
-    Task, UnixListener, UnixStream, now, receive, send,
+    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Cleaned, Flow, Folder, Frame, Hello, HookOutput,
+    Kept, Live, Note, NoteKind, Plan, PlanCheck, PlanRef, PlanSpec, PlanStage, PlanStatus, Project, Question,
+    Reply, Request, Session, SessionKind, SessionStatus, Snapshot, Stage, StageSpec, StageStatus, Task,
+    UnixListener, UnixStream, now, receive, send,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -211,8 +212,76 @@ fn default_answer(request: &Request) -> Reply {
             Reply::Project(Project { config: config.clone(), ..snapshot().projects.remove(0) })
         }
         Request::Diff { root, .. } => Reply::Text(format!("diff of {}\r\n", root.display())),
+        Request::PlanFile { file, .. } => Reply::Text(format!("the text of {file}\r\n")),
+        Request::PlanFiles { .. } => Reply::Names(vec!["api.md".into(), "plan.yml".into()]),
+        Request::PlanDir { plan, .. } => Reply::Text(format!("/none/plans/{plan}")),
+        Request::CheckPlan { .. } => {
+            let spec = plan("m9", PlanStatus::Draft).spec;
+            let waves = vec![vec!["api".into()], vec!["web".into()]];
+            let order = vec!["api".into(), "web".into()];
+            Reply::PlanCheck(PlanCheck { spec, waves, order, notices: vec![] }.into())
+        }
+        Request::SubmitPlan { .. } => Reply::Plan(plan("m9-2", PlanStatus::Draft).into()),
+        Request::CleanPlan { force, .. } | Request::RemovePlan { force, .. } => {
+            let work = vec![Kept {
+                repo: "api".into(),
+                branch: "wip/m9-api".into(),
+                commit: Some("1a2b3c4d5e6f".into()),
+                worktree: None,
+            }];
+            let (kept, lost) = if *force { (vec![], work) } else { (work, vec![]) };
+            Reply::Cleaned(Cleaned { kept, lost })
+        }
+        Request::PlanAgents { .. } => Reply::Agents(vec![]),
         _ => Reply::Ok,
     }
+}
+
+/// The stage "api" runs, and then "web".
+pub fn plan(id: &str, status: PlanStatus) -> Plan {
+    let api = StageSpec { id: "api".into(), title: "The endpoint".into(), ..Default::default() };
+    let web = StageSpec {
+        id: "web".into(),
+        folders: vec!["web".into()],
+        depends_on: vec!["api".into()],
+        ..Default::default()
+    };
+    let stage = |id: &str, status| PlanStage {
+        id: id.into(),
+        status,
+        branch: format!("wip/m9-{id}"),
+        ..Default::default()
+    };
+    Plan {
+        id: id.into(),
+        project: 1,
+        spec: PlanSpec {
+            name: id.into(),
+            title: "Public API".into(),
+            description: String::new(),
+            base: None,
+            max_parallel: 3,
+            defaults: Default::default(),
+            check_agents: Default::default(),
+            conflict_agent: Default::default(),
+            stages: vec![api, web],
+            merge: Default::default(),
+            finish: vec![],
+        },
+        status,
+        stages: vec![stage("api", StageStatus::Running), stage("web", StageStatus::Pending)],
+        repos: vec![],
+        finish: vec![],
+        created_at: now() - 3 * 60_000 - 500,
+        started_at: Some(now() - 3 * 60_000 - 500),
+        ended_at: None,
+    }
+}
+
+/// The one of a stage of the plan "m9", which an agent does.
+pub fn stage_flow(id: &str, stage: Stage) -> Flow {
+    let work = PlanRef::stage("m9", id);
+    Flow { session: None, agent: Some("a1b2".into()), plan: Some(work.clone()), ..flow(&work.flow(), stage) }
 }
 
 fn task(id: i64, session: Option<&str>) -> Task {

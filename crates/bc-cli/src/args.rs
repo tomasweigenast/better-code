@@ -121,6 +121,13 @@ pub enum Command {
     /// Follow tasks from their start to their commits, and decide about them
     #[command(visible_alias = "wf")]
     Workflow(Workflow),
+    /// Split some work in stages that run by themselves and end up together
+    ///
+    /// Each stage works on a branch of its own, away from the user's, and
+    /// several can run at the same time. When all are done, their work is put
+    /// together in every repository, or in none. Give a plan by its id or the
+    /// start of it.
+    Plan(Plan),
     /// See what changed in the project: the files, or the changes of some of them
     ///
     /// Made for agents. It shows as many files as they can read at once, and
@@ -455,7 +462,7 @@ pub struct Workflow {
 }
 
 /// Without a session, it is the only one of the project that waits for that.
-/// The stage of a plan is given as <plan>/<stage>.
+/// The stage of a plan is given as <plan>/<stage>; see also `bc plan`.
 #[derive(Subcommand)]
 pub enum WorkflowCommand {
     /// Give a session some work; by default, the next task of the queue
@@ -531,6 +538,153 @@ pub struct ApproveOptions {
     /// Don't ask for confirmation
     #[arg(short, long)]
     pub yes: bool,
+}
+
+#[derive(clap::Args)]
+pub struct Plan {
+    #[command(subcommand)]
+    pub command: PlanCommand,
+    /// Project (name or id); by default, the one of the session or the directory
+    #[arg(short, long, global = true)]
+    pub project: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum PlanCommand {
+    /// Save the plan.yml of a plan, given in the standard input, and check it
+    ///
+    /// It is saved even if something in it is wrong. bc keeps it, outside of
+    /// the repositories.
+    New {
+        name: String,
+        /// Read it from a file instead
+        #[arg(short, long)]
+        file: Option<PathBuf>,
+    },
+    /// Save a file that a plan mentions, given in the standard input
+    Put {
+        name: String,
+        /// What the plan calls it, without directories
+        file: String,
+    },
+    /// Print a saved file of a plan; by default, its plan.yml
+    Show {
+        name: String,
+        file: Option<String>,
+        /// List the files instead
+        #[arg(short, long, conflicts_with = "file")]
+        list: bool,
+    },
+    /// Print the directory with the saved files of a plan
+    Path { name: String },
+    /// Check a plan and show how it would run
+    Validate {
+        /// The name of a saved plan, or the path of a plan.yml
+        #[arg(value_name = "NAME|FILE")]
+        plan: String,
+    },
+    /// Hand a plan over, to be started; it replaces one with its name that has not started
+    Submit {
+        /// The name of a saved plan, or the path of a plan.yml
+        #[arg(value_name = "NAME|FILE")]
+        plan: String,
+        /// Start it right away
+        #[arg(long)]
+        start: bool,
+    },
+    /// Start a plan, or go on with one that was cancelled
+    Start { plan: String },
+    /// List the plans of the project
+    Ls {
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show how a plan goes, stage by stage
+    Status {
+        plan: String,
+        /// Print it as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print what the agents of a stage did
+    Logs {
+        plan: String,
+        /// The stage, or `end` for when the stages are put together
+        stage: String,
+        /// Go on until the stage is over, also with the agents that start later
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// Commit the work of a stage, and go on
+    ///
+    /// Shows what it is going to commit and asks before.
+    Approve {
+        plan: String,
+        stage: String,
+        #[command(flatten)]
+        options: ApproveOptions,
+    },
+    /// Send the work of a stage back to whoever did it
+    Reject {
+        plan: String,
+        stage: String,
+        /// What has to be corrected, or - to read it from the standard input
+        feedback: Vec<String>,
+    },
+    /// Answer the question that a stage waits for
+    Answer {
+        plan: String,
+        /// The stage, or `end` for when the stages are put together
+        stage: String,
+        /// Numbers of options (2 or 1,3), or any text; - reads it from the standard input
+        #[arg(required = true, value_name = "ANSWER")]
+        text: Vec<String>,
+    },
+    /// Try a stage again, or what failed when the stages were put together
+    Retry { plan: String, stage: Option<String> },
+    /// Stop a plan, or only one of its stages; its files stay as they are
+    Cancel { plan: String, stage: Option<String> },
+    /// Have another agent do a stage, or go on with it
+    ///
+    /// What is not given stays as it is.
+    #[command(group = clap::ArgGroup::new("change")
+        .args(["backend", "model", "effort", "executor"])
+        .multiple(true)
+        .required(true))]
+    Switch {
+        plan: String,
+        stage: String,
+        #[command(flatten)]
+        choice: Choice,
+        #[arg(long, value_enum)]
+        executor: Option<ExecutorKind>,
+    },
+    /// Remove the worktrees and the branches of the stages
+    ///
+    /// Work that is nowhere else stays, and it says where. The branches that
+    /// got the work of the plan, or its PR, always stay.
+    Clean {
+        plan: String,
+        /// Remove also the work that is nowhere else; it prints how to get its commits back
+        #[arg(long)]
+        force: bool,
+    },
+    /// Forget a plan and its files, after cleaning it
+    Rm {
+        plan: String,
+        /// Remove also the work that is nowhere else; it prints how to get its commits back
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ExecutorKind {
+    /// Claude in a terminal
+    Session,
+    /// An agent of any backend
+    Headless,
 }
 
 #[derive(clap::Args)]
@@ -779,6 +933,14 @@ mod tests {
             &["queue", "rm"],
             &["queue", "--json", "add", "x"],
             &["workflow", "start", "--task", "t1", "--checks"],
+            &["plan"],
+            &["plan", "show", "m9", "a.md", "-l"],
+            &["plan", "switch", "m9", "api"],
+            &["plan", "switch", "m9", "api", "--executor", "nope"],
+            &["plan", "answer", "m9", "api"],
+            &["plan", "approve", "m9"],
+            &["plan", "step", "m9", "merge", "done"],
+            &["plan", "handoff", "m9"],
             &["config", "set", "nope", "1"],
             &["config", "checks", "add", "x", "--with", "a", "--before", "b"],
             &["config", "checks", "edit", "x"],
