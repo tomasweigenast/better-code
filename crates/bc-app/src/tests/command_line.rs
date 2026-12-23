@@ -65,8 +65,13 @@ fn setup(root: &Path, elevate: Arc<dyn Elevate>) -> (Installer, PathBuf) {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let place = Place::at(bin.join("bc"));
-    let setup =
-        Installer { place, elevate, program: Ok(program(&root.join("apps"))), shell: "/bin/sh".into() };
+    let setup = Installer {
+        place,
+        elevate,
+        program: Ok(program(&root.join("apps"))),
+        shell: "/bin/sh".into(),
+        path: None,
+    };
     (setup, bin)
 }
 

@@ -610,7 +610,13 @@ impl Render for Sidebar {
                     .border_color(theme.sidebar_border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(div().flex_1().child(format!("better-code {} is out.", release.version)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("better-code {} is out.", release.version)),
+                    )
                     .child(Button::new("update-open").ghost().xsmall().label("Release notes").on_click(
                         move |_, _, cx| {
                             if crate::updates::is_release_page(&url) {
@@ -628,7 +634,7 @@ impl Render for Sidebar {
             })
             .when(stale, |sidebar| {
                 // Quiet: the sessions keep running until the user restarts the core.
-                let text = format!("The core runs better-code {notice}. Restart it to use this version.");
+                let text = format!("Core runs {notice}");
                 let bar = h_flex()
                     .min_h_8()
                     .px_4()
@@ -639,7 +645,7 @@ impl Render for Sidebar {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(Icon::new(IconName::RefreshCw).xsmall())
-                    .child(div().flex_1().child(text))
+                    .child(div().flex_1().min_w_0().truncate().child(text))
                     .child(
                         Button::new("restart-notice")
                             .ghost()

@@ -149,11 +149,35 @@ impl Demo {
 
 impl Link for Demo {
     fn running(&self) -> anyhow::Result<bc_client::Running> {
-        anyhow::bail!("the demo has no core")
+        // BC_DEMO_CORE=old|other: the core of an older version, of the same or of another protocol.
+        let Some(core) = std::env::var_os("BC_DEMO_CORE") else { anyhow::bail!("the demo has no core") };
+        let other = core == "other";
+        Ok(bc_client::Running {
+            version: "0.9.0".into(),
+            protocol: if other { bc_proto::PROTOCOL - 1 } else { bc_proto::PROTOCOL },
+            state: Some(json!({
+                "sessions": [
+                    { "id": 1, "kind": "claude", "status": "running", "name": "api" },
+                    { "id": 2, "kind": "shell", "status": "running", "name": "logs" }
+                ],
+                "agents": [ { "status": "running" } ]
+            })),
+        })
     }
 
     fn watch(&self, updates: Sender<Update>) {
-        let _ = updates.try_send(Update::Snapshot(self.snapshot.lock().clone()));
+        match std::env::var("BC_DEMO_CORE").as_deref() {
+            Ok("other") => {
+                let _ = updates.try_send(Update::OtherVersion);
+            }
+            Ok(_) => {
+                let _ = updates.try_send(Update::Running { version: "0.9.0".into() });
+                let _ = updates.try_send(Update::Snapshot(self.snapshot.lock().clone()));
+            }
+            Err(_) => {
+                let _ = updates.try_send(Update::Snapshot(self.snapshot.lock().clone()));
+            }
+        }
         *self.updates.lock() = Some(updates);
     }
 

@@ -58,6 +58,20 @@ fn link() -> Arc<dyn Link> {
     Arc::new(CoreLink::default())
 }
 
+/// The command and the release check: the demo uses temporary folders and
+/// no network, the app the real ones.
+#[cfg(unix)]
+fn install_command_and_updates(cx: &mut App) {
+    #[cfg(feature = "driver")]
+    if std::env::var_os("BC_DEMO").is_some() {
+        command_line::install(command_line::Installer::demo(), cx);
+        cx.set_global(updates::Fetcher(std::sync::Arc::new(updates::demo_fetch)));
+        return;
+    }
+    command_line::install(command_line::Installer::system(), cx);
+    cx.set_global(updates::Fetcher(std::sync::Arc::new(updates::fetch)));
+}
+
 /// Everything but the window.
 fn init(link: Arc<dyn Link>, cx: &mut App) {
     // The system asks for one to show notifications.
@@ -74,9 +88,8 @@ fn init(link: Arc<dyn Link>, cx: &mut App) {
 fn main() {
     gpui_kit::application().with_assets(appearance::AppAssets).run(move |cx| {
         init(link(), cx);
-        cx.set_global(updates::Fetcher(std::sync::Arc::new(updates::fetch)));
         #[cfg(unix)]
-        command_line::install(command_line::Installer::system(), cx);
+        install_command_and_updates(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

@@ -27,6 +27,8 @@ pub struct Installer {
     pub program: Result<PathBuf, String>,
     /// The login shell whose PATH a terminal has.
     pub shell: String,
+    /// A PATH to use instead of the one of the shell (the demo's).
+    pub path: Option<String>,
 }
 
 impl Installer {
@@ -37,6 +39,28 @@ impl Installer {
             elevate: Arc::new(command::Osascript),
             program: bc_client::bc_program().map_err(|e| format!("{e:#}")),
             shell: std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into()),
+            path: None,
+        }
+    }
+}
+
+#[cfg(feature = "driver")]
+impl Installer {
+    /// The demo: nothing exists at the fake paths, nothing is ever run, and the
+    /// PATH is fixed. Never the real `bc`, never a real path of this machine.
+    pub fn demo() -> Self {
+        struct Refuse;
+        impl Elevate for Refuse {
+            fn run(&self, _: &[String]) -> command::Elevated {
+                command::Elevated::Failed("the demo changes nothing".into())
+            }
+        }
+        Self {
+            place: Place::at("/demo/bin/bc"),
+            elevate: Arc::new(Refuse),
+            program: Ok(PathBuf::from("/demo/better-code.app/Contents/MacOS/bc")),
+            shell: "/bin/sh".into(),
+            path: Some("/demo/bin:/usr/bin:/bin".into()),
         }
     }
 }
@@ -108,9 +132,11 @@ fn read(setup: &Installer) -> Read {
         Ok(program) => command::status(&setup.place, program).map_err(|e| format!("{e:#}")),
         Err(e) => Err(e.clone()),
     };
-    let shadow = program.as_ref().ok().and_then(|program| {
-        command::login_path(&setup.shell).map(|path| command::first_bc(&path, &setup.place, program))
-    });
+    let path = setup.path.clone().or_else(|| command::login_path(&setup.shell));
+    let shadow = program
+        .as_ref()
+        .ok()
+        .and_then(|program| path.map(|path| command::first_bc(&path, &setup.place, program)));
     let kept = setup.place.backup.symlink_metadata().is_ok();
     Read { program, status, shadow, kept }
 }

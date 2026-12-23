@@ -138,6 +138,16 @@ pub fn fetch() -> Result<String> {
     Ok(String::from_utf8(out.stdout)?)
 }
 
+/// The demo's answer, without a network: a newer release only when the demo
+/// asks for it with BC_DEMO_UPDATE.
+#[cfg(feature = "driver")]
+pub fn demo_fetch() -> Result<String> {
+    if std::env::var_os("BC_DEMO_UPDATE").is_none() {
+        bail!("the demo has no network");
+    }
+    Ok(r#"{"tag_name":"v1.0.0","html_url":"https://github.com/tomasweigenast/better-code/releases/tag/v1.0.0","draft":false}"#.into())
+}
+
 /// How the release is asked for. The app uses [`fetch`]; tests put their own.
 #[derive(Clone)]
 pub struct Fetcher(pub Arc<dyn Fn() -> Result<String> + Send + Sync>);

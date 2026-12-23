@@ -130,10 +130,18 @@ fn general(settings: &bc_proto::Settings, cx: &App) -> SettingPage {
 
 /// Where the data is, and what is said about it.
 fn data_group() -> SettingGroup {
-    let folder = bc_proto::home();
-    SettingGroup::new()
-        .title("Data")
-        .item(row("Folder", |_, _| div()).description(folder.display().to_string()))
+    #[cfg(feature = "driver")]
+    let folder = match std::env::var_os("BC_DEMO") {
+        Some(_) => "/Users/demo/.bc".to_owned(),
+        None => bc_proto::home().display().to_string(),
+    };
+    #[cfg(not(feature = "driver"))]
+    let folder = bc_proto::home().display().to_string();
+    let mut items = vec![row("Folder", |_, _| div()).description(folder)];
+    if let Some(notice) = bc_proto::home_notice() {
+        items.push(row("Notice", |_, _| div()).description(notice));
+    }
+    SettingGroup::new().title("Data").items(items)
 }
 
 fn project(project: &Project) -> SettingGroup {
