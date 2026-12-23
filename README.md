@@ -44,7 +44,7 @@ of Claude takes one and says that it finished with `bc ready`. Then bc:
 A risk that is still there after the last round always waits for the user, and
 nothing is ever pushed, tagged or merged. Before each commit, a guard refuses
 messages, branches and files that mention better-code or an AI. Each project
-changes all this in Settings > Projects or with `bc config`.
+changes all this in Settings > Workflow or with `bc config`.
 
 Every step is saved: after a crash, it goes on where it was.
 
