@@ -65,7 +65,7 @@ const KEEP: [(u32, &str); 4] = [(7, "7 days"), (30, "30 days"), (90, "90 days"),
 /// telemetry and what is kept.
 pub fn general(settings: &Settings) -> Vec<SettingGroup> {
     let idle = settings.agent_idle_minutes;
-    let telemetry = switch("telemetry", "Share usage", settings.telemetry, |on| json!({ "telemetry": on }))
+    let telemetry = switch("telemetry", "Track costs", settings.telemetry, |on| json!({ "telemetry": on }))
         .description(
             "Claude sessions report what they use, so the costs here are known. \
              If you have your own OpenTelemetry, it stays.",

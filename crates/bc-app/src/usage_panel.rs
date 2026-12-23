@@ -31,9 +31,10 @@ const PERIODS: [(Option<i64>, &str); 4] =
     [(Some(7), "7 days"), (Some(30), "30 days"), (Some(90), "90 days"), (None, "All")];
 
 /// The breakdowns that the table offers.
-const BREAKDOWNS: [UsageBy; 7] = [
+const BREAKDOWNS: [UsageBy; 8] = [
     UsageBy::Project,
     UsageBy::Plan,
+    UsageBy::Stage,
     UsageBy::Task,
     UsageBy::Session,
     UsageBy::Role,
@@ -235,7 +236,7 @@ impl UsagePanel {
             .tick_margin(ticks)
             .label_axis(true)
             .value_axis(true)
-            .value_tick_format(|dollars| format!("${dollars}"))
+            .value_tick_format(tick)
             .id("usage-days")
             .tooltip_title(|day: &DayBar| day.label.clone().into())
             .tooltip_value(|day: &DayBar, _| match day.usage.is_empty() {
@@ -322,6 +323,19 @@ struct DayBar {
     label: String,
     dollars: f64,
     usage: Usage,
+}
+
+/// The dollars of a line of the chart, without the noise of its division.
+fn tick(dollars: f64) -> String {
+    let near = |unit: f64| (dollars * unit - (dollars * unit).round()).abs() < 1e-3;
+    let decimals = if near(1.) {
+        0
+    } else if near(100.) {
+        2
+    } else {
+        4
+    };
+    format!("${dollars:.decimals$}")
 }
 
 /// Every day from the first one with work to the last one.
@@ -427,7 +441,7 @@ impl Render for UsagePanel {
 mod tests {
     use bc_proto::{Usage, UsageRow, Usd};
 
-    use super::{bars, day_name, day_number};
+    use super::{bars, day_name, day_number, tick};
 
     #[test]
     fn the_days_are_in_order_and_none_is_missing() {
@@ -442,6 +456,12 @@ mod tests {
         assert_eq!(days, [("Feb 27", 1.), ("Feb 28", 0.), ("Feb 29", 0.), ("Mar 1", 2.)]);
         assert!(bars[1].usage.is_empty());
         assert_eq!(super::bars(&[]), []);
+    }
+
+    #[test]
+    fn lines_of_the_chart_have_the_decimals_they_need() {
+        let lines = [0., 4., 0.199_999_988_079_071_04, 0.15, 0.0025].map(tick);
+        assert_eq!(lines, ["$0", "$4", "$0.20", "$0.15", "$0.0025"]);
     }
 
     #[test]

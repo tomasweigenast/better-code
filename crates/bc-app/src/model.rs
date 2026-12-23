@@ -138,6 +138,14 @@ pub fn changed_at(session: &Session) -> Millis {
     }
 }
 
+/// The same as [`ago`], to say in a sentence: "3m ago", or "now".
+pub fn when(now: Millis, then: Millis) -> String {
+    match ago(now, then) {
+        text if text == "now" => text,
+        text => format!("{text} ago"),
+    }
+}
+
 pub fn ago(now: Millis, then: Millis) -> String {
     let minutes = (now - then).max(0) / 60_000;
     match minutes {

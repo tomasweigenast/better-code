@@ -274,7 +274,7 @@ fn provenance_rows(memory: &Memory) -> Vec<(&'static str, String)> {
     }
     rows.push((
         "Changed",
-        format!("{} ago · revision {}", crate::model::ago(now(), memory.updated_at), memory.revision),
+        format!("{} · revision {}", crate::model::when(now(), memory.updated_at), memory.revision),
     ));
     rows
 }
@@ -283,7 +283,7 @@ fn proposal_provenance(proposal: &Proposal, cx: &App) -> impl IntoElement + use<
     let rows = [
         ("Proposed by", model::who(&proposal.by)),
         ("Source", model::source_name(proposal.by.source).to_owned()),
-        ("Proposed", format!("{} ago", crate::model::ago(now(), proposal.at))),
+        ("Proposed", crate::model::when(now(), proposal.at)),
     ];
     definitions(rows, cx)
 }
@@ -314,10 +314,10 @@ fn revision_row(
         None => "created".into(),
     };
     let head = format!(
-        "Revision {} · {} · {} ago",
+        "Revision {} · {} · {}",
         revision.revision,
         if revision.author.is_empty() { "you" } else { revision.author.as_str() },
-        crate::model::ago(now(), revision.at)
+        crate::model::when(now(), revision.at)
     );
     v_flex()
         .gap_1()
