@@ -222,7 +222,7 @@ fn replace_texts(place: &Place, other: &Status, needs_admin: bool) -> (String, S
     if needs_admin {
         text.push_str(" If the folder needs it, macOS asks for the administrator password.");
     }
-    (format!("Replace the bcode at {link}?"), text, names)
+    ("Replace 'bcode' in Terminal?".to_owned(), text, names)
 }
 
 /// The text with its paths and names in bold, as the names of the app are.
@@ -324,13 +324,13 @@ fn run(
                     Ok((true, shadow)) => {
                         let text = match (install, restores) {
                             (true, true) => format!(
-                                "bcode is installed at {link}. The one that was there is kept at {backup}."
+                                "'bcode' is in Terminal at {link}. The one that was there is kept at {backup}."
                             ),
-                            (true, false) => format!("bcode is installed at {link}."),
+                            (true, false) => format!("'bcode' is in Terminal at {link}."),
                             (false, true) => {
-                                format!("bcode is removed. The one that was kept is back at {link}.")
+                                format!("'bcode' is out of Terminal. The one that was kept is back at {link}.")
                             }
-                            (false, false) => "bcode is removed.".into(),
+                            (false, false) => "'bcode' is out of Terminal.".into(),
                         };
                         let warn = match shadow {
                             Some(Shadow::Other(path)) => {
@@ -451,15 +451,26 @@ pub fn settings_group(cx: &App) -> SettingGroup {
         }
         row
     };
-    let state_row = row("bcode in the terminal", move |window, cx| {
+    // The state is shown only when it matters: installed, another one, or unavailable.
+    let show_status =
+        read.as_ref().is_some_and(|r| !(matches!(r.status, Ok(Status::Missing)) && r.program.is_ok()));
+    let state_row = row("Use bcode in your terminal", move |window, cx| {
         let muted = cx.theme().muted_foreground;
-        v_flex().items_end().gap_2().child(buttons(window, cx)).child(
-            div().max_w(px(420.)).text_sm().text_color(muted).child(emphasized(
+        let mut column = v_flex().items_end().gap_2().child(buttons(window, cx)).child(
+            div()
+                .max_w(px(420.))
+                .text_sm()
+                .text_color(muted)
+                .child("Optional. Sessions in the app already have it."),
+        );
+        if show_status {
+            column = column.child(div().max_w(px(420.)).text_sm().text_color(muted).child(emphasized(
                 status.clone(),
                 &status_names,
                 cx,
-            )),
-        )
+            )));
+        }
+        column
     });
     let mut items = vec![state_row];
     if let Some((text, names)) = warning {
