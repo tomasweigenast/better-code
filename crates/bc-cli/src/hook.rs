@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bc_client::Client;
 use bc_proto::{Reply, Request};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::output::print;
 
@@ -26,14 +26,29 @@ const MAX_PAYLOAD: u64 = 16 << 20;
 const RESULT_FIELDS: [&str; 7] =
     ["hook_event_name", "session_id", "transcript_path", "cwd", "tool_name", "tool_use_id", "tool_input"];
 
+/// The answer to Claude's own question tool: its questions are only seen in
+/// the terminal, where the user may not be.
+const DENY_QUESTION: &str = "In this session the user may not be looking at the terminal. \
+Ask the same thing with `bc ask`, from Bash with a timeout of 600000 ms: \
+bc ask \"<question>\" -o \"<option>\" -o \"<option>\" --recommended <n>. \
+It waits for the answer and prints it. If it exits with code 3, its output says how to go on waiting. \
+See the skill better-code:bc.";
+
+/// What to do with an event.
+enum Next {
+    /// The answer is known without the core.
+    Say(Value),
+    Tell(Client, Box<Request>),
+}
+
 pub fn run(event: String) {
     let output = if event == "PermissionRequest" {
         // The core answers when the user does, here or in the terminal, and
         // meanwhile Claude shows its dialog: no limit once it is asked.
-        within(FAST, || prepare(event)).flatten().and_then(|(client, request)| ask(client, request))
+        within(FAST, || prepare(event)).flatten().and_then(follow)
     } else {
         let limit = if matches!(event.as_str(), "PreToolUse" | "PostToolUse") { FAST } else { SLOW };
-        within(limit, || prepare(event).and_then(|(client, request)| ask(client, request))).flatten()
+        within(limit, || prepare(event).and_then(follow)).flatten()
     };
     if let Some(output) = output {
         let _ = print(&format!("{output}\n"));
@@ -47,15 +62,37 @@ fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 
     rx.recv_timeout(limit).ok()
 }
 
-fn prepare(event: String) -> Option<(Client, Request)> {
+fn prepare(event: String) -> Option<Next> {
     // Read even if it is not needed: Claude would get an error writing it.
     let payload = read_payload();
     let session = session()?;
     let mut payload = serde_json::from_slice(&payload).ok()?;
+    if let Some(answer) = deny(&event, &payload) {
+        return Some(Next::Say(answer));
+    }
     if event == "PostToolUse" {
         payload = Value::Object(small_fields(payload)?);
     }
-    Some((Client::connect().ok()?, Request::Hook { session, run: run_id(), event, payload }))
+    let request = Request::Hook { session, run: run_id(), event, payload };
+    Some(Next::Tell(Client::connect().ok()?, request.into()))
+}
+
+fn deny(event: &str, payload: &Value) -> Option<Value> {
+    let question = event == "PreToolUse" && payload["tool_name"] == "AskUserQuestion";
+    question.then(|| {
+        json!({"hookSpecificOutput": {
+            "hookEventName": event,
+            "permissionDecision": "deny",
+            "permissionDecisionReason": DENY_QUESTION,
+        }})
+    })
+}
+
+fn follow(next: Next) -> Option<Value> {
+    match next {
+        Next::Say(answer) => Some(answer),
+        Next::Tell(client, request) => ask(client, *request),
+    }
 }
 
 fn ask(mut client: Client, request: Request) -> Option<Value> {
@@ -110,6 +147,15 @@ mod tests {
             json!({"tool_name": "Bash", "tool_use_id": "t1", "cwd": "/a", "tool_input": {"command": "x"}});
         assert_eq!(Value::Object(fields), expected);
         assert_eq!(small_fields(json!([1])), None);
+    }
+
+    #[test]
+    fn claude_asks_with_bc() {
+        let tool = |name: &str| json!({"tool_name": name});
+        let answer = deny("PreToolUse", &tool("AskUserQuestion")).unwrap();
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(deny("PreToolUse", &tool("Bash")), None);
+        assert_eq!(deny("Stop", &json!({})), None);
     }
 
     #[test]
