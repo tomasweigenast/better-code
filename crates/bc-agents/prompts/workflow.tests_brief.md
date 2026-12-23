@@ -1,0 +1,31 @@
+{% if tests_by == "implementer" %}Revisá y ejecutá{% else %}Escribí y ejecutá{% endif %} los tests de los cambios sin commitear del repositorio.
+{% if tests_by == "check" %}
+Sos el dueño de los tests de este cambio: el implementador no escribió tests. Los tests o casos que pida el prompt
+original son tu tarea.
+{% elif tests_by == "implementer" %}
+El implementador ya escribió tests. Corrélos, auditá la cobertura contra el prompt y agregá solo lo que falte; no
+dupliques los que existen.
+{% else %}
+Si ya hay tests del cambio, no los dupliques: completá los huecos.
+{% endif %}
+Terminá con `bc result ok|fail`: fail si algún test falla.
+{% if repos %}
+
+El proyecto tiene varios repositorios, mirá los cambios de todos:
+{{ repos }}
+{% endif %}
+{% if before %}
+
+Estos archivos ya tenían cambios de antes del pedido, no son parte de él:
+{{ before }}
+{% endif %}
+{% if prompt %}
+
+Prompt original:
+{{ prompt }}
+{% endif %}
+{% if summary %}
+
+Resumen del agente al terminar:
+{{ summary }}
+{% endif %}

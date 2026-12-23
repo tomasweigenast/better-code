@@ -1,0 +1,600 @@
+//! What happens with a change from its task to its commits. It is told what
+//! happened, and says what to do next.
+
+use anyhow::{Result, bail, ensure};
+use bc_proto::{
+    AgentStatus, Before, Check, CheckState, Flow, Note, NoteKind, ProjectConfig, ProjectId, RepoChanges,
+    RepoCommit, SessionId, Stage, Step,
+};
+use serde::{Deserialize, Serialize};
+
+const UNRESOLVED: &str = "The checks still find problems after the last round of corrections.";
+const SKIPPED: &str = "The checks were skipped.";
+const UNSEEN: &str = "These changes were already there: nobody has seen them yet.";
+const MIXED: &str = "Some files had other changes from before the task.";
+const TRACES: &str = "Something in these changes tells that better-code or an AI was there.";
+const ENDED: &str = "The session ended before it finished.";
+const LATE: &str = "It changed since you saw it: look at it again.";
+
+/// Something that the session has to be told.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Message {
+    Task(String),
+    /// What these checks found.
+    Fix {
+        checks: Vec<String>,
+        findings: String,
+    },
+    /// Empty if the user did not say why.
+    Reject(String),
+    /// Its turn was cut.
+    Continue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Send(Message),
+    /// Runs these checks, and tells what came out of each one.
+    Check(Vec<Step>),
+    /// The first checks begin: there is time to compact the session.
+    Compact,
+    /// What works for the flow is not needed any more.
+    StopAgents,
+    /// Finds out what changed and, with `messages`, how to call it.
+    Draft {
+        messages: bool,
+    },
+    Commit(Vec<RepoCommit>),
+    Clear,
+    /// The session takes the next task, or is done if there is none.
+    Next,
+    Done,
+}
+
+/// What came out of a check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub state: CheckState,
+    pub summary: Option<String>,
+    pub findings: Vec<Note>,
+}
+
+/// What a follow-up of the user interrupted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Interrupted {
+    Checks,
+    Approval,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    flow: Flow,
+    /// The checks as they were when they started.
+    steps: Vec<Vec<Step>>,
+    group: usize,
+    /// What the user said after the session had finished.
+    follow_ups: Vec<String>,
+    /// The session finished, and its turn is about to end.
+    ready: bool,
+    /// What the session was not told yet, as far as we know.
+    unsent: Option<Message>,
+    /// What the session does, in case it stops in the middle.
+    turn: Stage,
+    interrupted: Option<Interrupted>,
+    /// Why this cannot be approved without the user.
+    doubts: Option<String>,
+}
+
+impl Machine {
+    fn new(session: SessionId, project: ProjectId, task: Option<String>) -> Self {
+        let flow = Flow {
+            session,
+            project,
+            task,
+            stage: Stage::Working,
+            revision: 1,
+            since: 0,
+            summary: None,
+            round: 0,
+            max_rounds: 0,
+            checks: vec![],
+            reason: None,
+            repos: vec![],
+        };
+        Self {
+            flow,
+            steps: vec![],
+            group: 0,
+            follow_ups: vec![],
+            ready: false,
+            unsent: None,
+            turn: Stage::Working,
+            interrupted: None,
+            doubts: None,
+        }
+    }
+
+    /// The session gets a task.
+    pub fn start(session: SessionId, project: ProjectId, task: String) -> (Self, Vec<Action>) {
+        let mut machine = Self::new(session, project, Some(task.clone()));
+        let actions = machine.send(Stage::Working, Message::Task(task));
+        (machine, actions)
+    }
+
+    /// The checks of what is already done. The user has to see it: it is not
+    /// known what is new.
+    pub fn check(
+        session: SessionId,
+        project: ProjectId,
+        summary: Option<String>,
+        config: &ProjectConfig,
+    ) -> (Self, Vec<Action>) {
+        let mut machine = Self::new(session, project, None);
+        machine.flow.summary = summary;
+        let actions = machine.run_checks(config);
+        (machine, actions)
+    }
+
+    pub fn flow(&self) -> &Flow {
+        &self.flow
+    }
+
+    /// For what does not change where it is.
+    pub fn flow_mut(&mut self) -> &mut Flow {
+        &mut self.flow
+    }
+
+    /// What the session was asked, with what the user added later.
+    pub fn request(&self) -> String {
+        let task = self.flow.task.iter().map(String::as_str);
+        task.chain(self.follow_ups.iter().map(String::as_str)).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// What the session has to be told, if it was not.
+    pub fn unsent(&self) -> Option<&Message> {
+        self.unsent.as_ref()
+    }
+
+    fn enter(&mut self, stage: Stage) {
+        self.flow.stage = stage;
+        self.flow.revision += 1;
+        self.flow.reason = None;
+    }
+
+    /// The stages in which the session has something to do.
+    fn is_turn(stage: Stage) -> bool {
+        matches!(stage, Stage::Working | Stage::Fixing | Stage::Continuing)
+    }
+
+    fn send(&mut self, stage: Stage, message: Message) -> Vec<Action> {
+        self.enter(stage);
+        self.turn = stage;
+        self.ready = false;
+        self.unsent = Some(message.clone());
+        vec![Action::Send(message)]
+    }
+
+    /// The session received a prompt: ours if there is one on its way, or else
+    /// one of the user.
+    pub fn prompted(&mut self, prompt: &str) -> Vec<Action> {
+        let prompt = prompt.trim();
+        if prompt.is_empty() || is_command(prompt) {
+            return vec![];
+        }
+        if Self::is_turn(self.flow.stage) && self.unsent.take().is_some() {
+            return vec![];
+        }
+        self.ready = false;
+        match self.flow.stage {
+            Stage::Working | Stage::Fixing => vec![],
+            Stage::Continuing => {
+                self.follow_ups.push(prompt.to_owned());
+                vec![]
+            }
+            Stage::Stopped => {
+                if self.turn == Stage::Continuing {
+                    self.follow_ups.push(prompt.to_owned());
+                }
+                // Its problem was solved, if it ended.
+                self.unsent = None;
+                self.enter(self.turn);
+                vec![]
+            }
+            Stage::Checking | Stage::Drafting => {
+                self.follow_up(prompt, Interrupted::Checks);
+                vec![Action::StopAgents]
+            }
+            Stage::Approval => {
+                self.follow_up(prompt, Interrupted::Approval);
+                vec![]
+            }
+            // It is already approved.
+            Stage::Committing | Stage::Clearing => vec![],
+        }
+    }
+
+    fn follow_up(&mut self, prompt: &str, interrupted: Interrupted) {
+        self.interrupted = Some(interrupted);
+        self.follow_ups.push(prompt.to_owned());
+        self.turn = Stage::Continuing;
+        self.enter(Stage::Continuing);
+    }
+
+    /// The session said that it finished.
+    pub fn ready(&mut self, summary: &str) -> Result<()> {
+        match self.flow.stage {
+            Stage::Working | Stage::Fixing | Stage::Continuing | Stage::Stopped => {
+                self.flow.summary = Some(summary.trim().to_owned()).filter(|s| !s.is_empty());
+                self.ready = true;
+                // Whoever finished was told what to do.
+                self.unsent = None;
+                Ok(())
+            }
+            Stage::Checking | Stage::Drafting => bail!("the checks are already running"),
+            Stage::Approval => bail!("the work already waits for the user's approval"),
+            Stage::Committing | Stage::Clearing => bail!("the work was already approved"),
+        }
+    }
+
+    /// The turn of the session ended. `changed` is whether the files are not
+    /// the ones of the last approval.
+    pub fn turn_ended(&mut self, changed: bool, config: &ProjectConfig) -> Vec<Action> {
+        let stage = self.flow.stage;
+        if self.ready && (Self::is_turn(stage) || stage == Stage::Stopped) {
+            return self.finished(config);
+        }
+        // The end of a turn from before our message says nothing.
+        if !Self::is_turn(stage) || self.unsent.is_some() {
+            return vec![];
+        }
+        match self.interrupted {
+            Some(Interrupted::Checks) => return self.finished(config),
+            // It was only a question.
+            Some(Interrupted::Approval) if !changed => {
+                self.interrupted = None;
+                self.enter(Stage::Approval);
+                self.flow.reason = self.doubts.clone();
+            }
+            _ => self.enter(Stage::Stopped),
+        }
+        vec![]
+    }
+
+    fn finished(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        if self.turn == Stage::Continuing {
+            // It is other work: it gets all the rounds.
+            self.flow.round = 0;
+        }
+        self.run_checks(config)
+    }
+
+    /// The process of the session is gone, or what it had to be told cannot be
+    /// sent.
+    pub fn session_ended(&mut self) {
+        if Self::is_turn(self.flow.stage) {
+            self.enter(Stage::Stopped);
+            self.flow.reason = Some(ENDED.into());
+        }
+    }
+
+    pub fn decide_checks(&mut self, revision: u64, run: bool, config: &ProjectConfig) -> Result<Vec<Action>> {
+        ensure!(self.flow.stage == Stage::Stopped && self.flow.revision == revision, LATE);
+        if run {
+            return Ok(self.finished(config));
+        }
+        self.stop_checks();
+        Ok(self.draft(Some(SKIPPED.into()), config))
+    }
+
+    fn stop_checks(&mut self) {
+        (self.ready, self.interrupted, self.unsent) = (false, None, None);
+        self.flow.checks.clear();
+        self.steps.clear();
+        self.group = 0;
+    }
+
+    /// From the first one.
+    fn run_checks(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        self.stop_checks();
+        self.steps = config.checks.clone();
+        self.doubts = None;
+        self.flow.max_rounds = config.max_rounds;
+        for (group, steps) in self.steps.iter().enumerate() {
+            self.flow.checks.extend(steps.iter().map(|step| Check {
+                name: step.name.clone(),
+                group,
+                agent: None,
+                state: CheckState::Pending,
+                summary: None,
+                findings: vec![],
+            }));
+        }
+        let mut actions = self.run_group(config);
+        if self.flow.stage == Stage::Checking {
+            actions.push(Action::Compact);
+        }
+        actions
+    }
+
+    /// Runs the ones of the group that did not answer.
+    fn run_group(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        let Some(steps) = self.steps.get(self.group) else {
+            let doubts = self.doubts.take();
+            return self.draft(doubts, config);
+        };
+        let mut steps = steps.clone();
+        self.enter(Stage::Checking);
+        steps.retain(|step| {
+            let check = self.flow.checks.iter_mut().find(|check| check.name == step.name);
+            check.is_some_and(|check| match check.state {
+                CheckState::Pending | CheckState::Running => {
+                    (check.state, check.agent) = (CheckState::Running, None);
+                    true
+                }
+                _ => false,
+            })
+        });
+        vec![Action::Check(steps)]
+    }
+
+    /// What came out of a check. Does nothing if it is not one that runs. The
+    /// group is judged when all of it answered.
+    pub fn checked(&mut self, name: &str, outcome: Outcome, config: &ProjectConfig) -> Vec<Action> {
+        if self.flow.stage != Stage::Checking {
+            return vec![];
+        }
+        let running = |check: &&mut Check| check.name == name && check.state == CheckState::Running;
+        let Some(check) = self.flow.checks.iter_mut().find(running) else { return vec![] };
+        check.state = outcome.state;
+        check.summary = outcome.summary;
+        check.findings = outcome.findings;
+
+        let group: Vec<_> = self.flow.checks.iter().filter(|check| check.group == self.group).collect();
+        if group.iter().any(|check| check.state == CheckState::Running) {
+            return vec![];
+        }
+        let errors: Vec<_> = group
+            .iter()
+            .filter(|check| check.state == CheckState::Error)
+            .map(|check| format!("{}: {}", check.name, check.summary.as_deref().unwrap_or("it failed")))
+            .collect();
+        if !errors.is_empty() {
+            return self.draft(Some(format!("A check could not run. {}", errors.join("; "))), config);
+        }
+        let failed: Vec<_> = group.into_iter().filter(|check| check.state == CheckState::Failed).collect();
+        if !failed.is_empty() {
+            if self.flow.round < self.flow.max_rounds {
+                let checks = failed.iter().map(|check| check.name.clone()).collect();
+                let findings = failed.into_iter().map(report).collect::<Vec<_>>().join("\n\n");
+                self.flow.round += 1;
+                return self.send(Stage::Fixing, Message::Fix { checks, findings });
+            }
+            self.doubts = Some(UNRESOLVED.into());
+        }
+        self.group += 1;
+        self.run_group(config)
+    }
+
+    /// The agent that runs a check.
+    pub fn set_agent(&mut self, name: &str, agent: &str) {
+        let running = |check: &&mut Check| check.name == name && check.state == CheckState::Running;
+        if let Some(check) = self.flow.checks.iter_mut().find(running) {
+            check.agent = Some(agent.to_owned());
+        }
+    }
+
+    fn draft(&mut self, doubts: Option<String>, config: &ProjectConfig) -> Vec<Action> {
+        self.doubts = doubts;
+        self.flow.repos.clear();
+        self.enter(Stage::Drafting);
+        vec![Action::Draft { messages: config.commit }]
+    }
+
+    /// What would be committed is known. Goes on by itself only if there is
+    /// nothing to look at. `problem` is why it is not known well.
+    pub fn drafted(
+        &mut self,
+        repos: Vec<RepoChanges>,
+        problem: Option<String>,
+        config: &ProjectConfig,
+    ) -> Vec<Action> {
+        if self.flow.stage != Stage::Drafting {
+            return vec![];
+        }
+        if self.doubts.is_none() {
+            let any = |test: fn(&RepoChanges) -> bool| repos.iter().any(test);
+            self.doubts = if problem.is_some() {
+                problem
+            } else if any(|repo| !repo.traces.is_empty()) {
+                Some(TRACES.into())
+            } else if !config.auto_approve {
+                None
+            } else if self.flow.task.is_none() {
+                Some(UNSEEN.into())
+            } else if any(|repo| repo.files.iter().any(|file| file.before == Before::Partly)) {
+                Some(MIXED.into())
+            } else {
+                None
+            };
+        }
+        self.flow.repos = repos;
+        self.enter(Stage::Approval);
+        if self.doubts.is_none() && config.auto_approve {
+            let commits = self.proposed();
+            return self.approved(commits, config);
+        }
+        self.flow.reason = self.doubts.clone();
+        vec![]
+    }
+
+    /// What is committed if the user does not choose: everything that is not
+    /// from before the task.
+    pub fn proposed(&self) -> Vec<RepoCommit> {
+        let repos = self.flow.repos.iter().filter(|repo| repo.commit.is_none());
+        let commits = repos.filter_map(|repo| {
+            let (old, new): (Vec<_>, Vec<_>) = repo.files.iter().partition(|f| f.before == Before::Yes);
+            (!new.is_empty() || repo.more_files > 0).then(|| RepoCommit {
+                root: repo.root.clone(),
+                message: repo.message.clone(),
+                leave_out: old.iter().map(|file| file.path.clone()).collect(),
+            })
+        });
+        commits.collect()
+    }
+
+    /// Whether the user can decide about what they saw.
+    pub fn check_approval(&self, revision: u64) -> Result<()> {
+        match self.flow.stage {
+            Stage::Approval => ensure!(self.flow.revision == revision, LATE),
+            Stage::Committing | Stage::Clearing => bail!("it was already approved"),
+            _ => bail!("there is nothing to approve yet"),
+        }
+        Ok(())
+    }
+
+    pub fn approve(
+        &mut self,
+        revision: u64,
+        commits: Vec<RepoCommit>,
+        config: &ProjectConfig,
+    ) -> Result<Vec<Action>> {
+        self.check_approval(revision)?;
+        Ok(self.approved(commits, config))
+    }
+
+    fn approved(&mut self, commits: Vec<RepoCommit>, config: &ProjectConfig) -> Vec<Action> {
+        self.doubts = None;
+        if config.commit && !commits.is_empty() {
+            self.enter(Stage::Committing);
+            return vec![Action::Commit(commits)];
+        }
+        self.clear(config)
+    }
+
+    pub fn reject(&mut self, revision: u64, feedback: &str) -> Result<Vec<Action>> {
+        self.check_approval(revision)?;
+        self.flow.round = 0;
+        self.doubts = None;
+        Ok(self.send(Stage::Fixing, Message::Reject(feedback.trim().to_owned())))
+    }
+
+    /// Everything was committed.
+    pub fn committed(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        if self.flow.stage != Stage::Committing { vec![] } else { self.clear(config) }
+    }
+
+    /// The user decides again, about what is left.
+    pub fn back_to_approval(&mut self, repos: Vec<RepoChanges>, reason: String) {
+        if matches!(self.flow.stage, Stage::Committing | Stage::Approval) {
+            self.enter(Stage::Approval);
+            self.flow.repos = repos;
+            self.flow.reason = Some(reason.clone());
+            self.doubts = Some(reason);
+        }
+    }
+
+    fn clear(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        if config.clear {
+            self.enter(Stage::Clearing);
+            return vec![Action::Clear];
+        }
+        Self::next(config)
+    }
+
+    /// The session has a new conversation.
+    pub fn cleared(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        if self.flow.stage != Stage::Clearing { vec![] } else { Self::next(config) }
+    }
+
+    fn next(config: &ProjectConfig) -> Vec<Action> {
+        vec![if config.next { Action::Next } else { Action::Done }]
+    }
+
+    /// Goes on after the core stopped, wherever it was. The session was
+    /// resumed, in a turn that nobody finished.
+    pub fn resume(&mut self, commits: Vec<RepoCommit>, config: &ProjectConfig) -> Vec<Action> {
+        match self.flow.stage {
+            Stage::Working | Stage::Fixing | Stage::Continuing => match self.unsent.clone() {
+                Some(message) => vec![Action::Send(message)],
+                None if self.ready => self.finished(config),
+                None => {
+                    self.unsent = Some(Message::Continue);
+                    vec![Action::Send(Message::Continue)]
+                }
+            },
+            Stage::Stopped | Stage::Approval => vec![],
+            Stage::Checking => self.run_group(config),
+            Stage::Drafting => vec![Action::Draft { messages: config.commit }],
+            Stage::Committing => vec![Action::Commit(commits)],
+            Stage::Clearing => vec![Action::Clear],
+        }
+    }
+}
+
+/// `/compact` and the like: they are not work.
+fn is_command(prompt: &str) -> bool {
+    let command = prompt.split_whitespace().next().unwrap_or_default();
+    matches!(command, "/compact" | "/clear")
+}
+
+/// What a check found, for the session: the worst first.
+fn report(check: &Check) -> String {
+    let mut lines = vec![format!("## {}", check.name)];
+    if let Some(summary) = &check.summary {
+        lines.push(summary.clone());
+    }
+    let mut findings: Vec<_> = check.findings.iter().collect();
+    findings.sort_by_key(|note| note.kind != NoteKind::Risk);
+    for note in findings {
+        let kind = match note.kind {
+            NoteKind::Risk => "RISK",
+            NoteKind::Nit => "NIT",
+            _ => "INFO",
+        };
+        lines.push(format!("- {kind} {}", note.title));
+        lines.extend(note.body.lines().map(|line| format!("  {line}").trim_end().to_owned()));
+    }
+    lines.join("\n")
+}
+
+/// The outcome of a check, by how its agent ended and the notes that it left.
+/// None if it has to run again.
+pub fn judge(status: &AgentStatus, notes: Vec<Note>) -> Option<Outcome> {
+    let error = |summary: &str| {
+        Some(Outcome { state: CheckState::Error, summary: Some(summary.to_owned()), findings: vec![] })
+    };
+    match status {
+        AgentStatus::Done => {}
+        AgentStatus::Interrupted => return None,
+        AgentStatus::Running | AgentStatus::Stalled { .. } => return error("it has not finished"),
+        AgentStatus::Failed { error: reason } => return error(reason),
+        AgentStatus::Stopped => return error("it was stopped"),
+    }
+    let is_verdict = |note: &Note| matches!(note.kind, NoteKind::ResultOk | NoteKind::ResultFail);
+    let (verdicts, findings): (Vec<_>, Vec<_>) = notes.into_iter().partition(is_verdict);
+    let verdict = verdicts.into_iter().next_back();
+    let risky = findings.iter().any(|note| note.kind == NoteKind::Risk);
+    let state = match &verdict {
+        // Whatever it says of all of it.
+        _ if risky => CheckState::Failed,
+        Some(note) if note.kind == NoteKind::ResultOk => CheckState::Passed,
+        Some(_) => CheckState::Failed,
+        None => CheckState::Error,
+    };
+    let summary = verdict.map(|note| note.title).or_else(|| {
+        // Silence is not an approval.
+        (state == CheckState::Error).then(|| "it ended without saying `bc result`".to_owned())
+    });
+    Some(Outcome { state, summary, findings })
+}
+
+/// Whether to compact a session that uses this percentage of its context.
+pub fn wants_compaction(above: Option<u8>, used: Option<f32>) -> bool {
+    above.is_some_and(|above| above == 0 || used.is_some_and(|used| used > f32::from(above)))
+}
+
+#[cfg(test)]
+#[path = "machine_tests.rs"]
+mod tests;

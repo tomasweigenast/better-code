@@ -12,6 +12,7 @@ repository = "https://github.com/tomasweigenast/better-code"
 bc-agents = { path = "crates/bc-agents" }
 bc-client = { path = "crates/bc-client" }
 bc-core = { path = "crates/bc-core" }
+bc-domain = { path = "crates/bc-domain" }
 bc-proto = { path = "crates/bc-proto" }
 bc-store = { path = "crates/bc-store" }
 bc-term = { path = "crates/bc-term" }

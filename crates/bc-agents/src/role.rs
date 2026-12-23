@@ -70,14 +70,7 @@ impl Role {
                     READ,
                 ],
             ))),
-            internal(haiku(role(
-                "commit",
-                "low",
-                &[
-                    &["Bash(git add:*)", "Bash(git commit:*)", "Bash(git restore:*)", "Bash(git checkout:*)"],
-                    READ,
-                ],
-            ))),
+            internal(haiku(role("commit", "low", &[&["Bash(bc propose:*)"], READ]))),
             internal(haiku(role("memory", "low", &[&["Bash(bc memory propose:*)"]]))),
             internal(role(
                 "memory-scan",
@@ -126,6 +119,8 @@ mod tests {
         }
         assert!(Role::find("tests").unwrap().runs_commands());
         assert!(!Role::find("review").unwrap().runs_commands());
+        let commit = Role::find("commit").unwrap();
+        assert!(!commit.allowed.iter().any(|tool| tool.contains("git add") || tool.contains("git commit")));
         assert_eq!(Role::find("nope"), None);
     }
 }

@@ -1,0 +1,9 @@
+//! The rules of better-code. Nothing here reads, writes, or waits: whoever
+//! calls does, with what these functions say.
+
+pub mod config;
+pub mod guard;
+mod machine;
+pub mod read_guard;
+
+pub use machine::{Action, Machine, Message, Outcome, judge, wants_compaction};

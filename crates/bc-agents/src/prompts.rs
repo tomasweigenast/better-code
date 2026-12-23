@@ -48,7 +48,7 @@ const PROMPTS: &[Prompt] = prompts! {
     "role.analyze" ()
         "System prompt of the analyze agent (project-wide question on a read-only snapshot).",
     "role.commit" ()
-        "System prompt of the agent that commits approved changes.",
+        "System prompt of the agent that writes the commit messages.",
     "role.explore" ()
         "System prompt of the explore agent.",
     "role.implement" ()
@@ -69,6 +69,26 @@ const PROMPTS: &[Prompt] = prompts! {
         "System prompt of a custom workflow step that may edit files.",
     "role.tests" ()
         "System prompt of the tests agent.",
+    "workflow.commit_brief" ("repos", "before", "prompt", "summary")
+        "Brief of the agent that writes the commit messages, once the checks are over.",
+    "workflow.compact" ("checks")
+        "Instructions for /compact when a session is compacted while its checks run. Keep it on one line.",
+    "workflow.continue" ()
+        "Sent to a session whose turn was cut because better-code stopped.",
+    "workflow.custom_brief" ("name", "instructions", "repos", "before", "prompt", "summary")
+        "Brief of a check that the user defined.",
+    "workflow.fix" ("checks", "findings")
+        "Sent to the session when a check finds a risk or failing tests.",
+    "workflow.ready" ()
+        "Added to everything that asks a session for work: how it says that it finished.",
+    "workflow.reject" ("feedback")
+        "Sent to the session when you reject its work with a comment.",
+    "workflow.reject_empty" ()
+        "Sent to the session when you reject its work without a comment.",
+    "workflow.review_brief" ("repos", "before", "prompt", "summary")
+        "Brief of the review check.",
+    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary")
+        "Brief of the tests check.",
 };
 
 /// The prompts with the user's changes.
@@ -244,5 +264,41 @@ mod tests {
     fn who_commits_does_not_talk_about_us() {
         let text = Prompts::default().render("role.commit", &[]).unwrap();
         assert!(text.contains("nunca menciones better-code, bc, planes, etapas, agentes ni IA"));
+    }
+
+    /// TestTestsBrief of the Go version.
+    #[test]
+    fn the_brief_of_the_tests_says_who_writes_them() {
+        for (who, text) in [
+            ("check", "Sos el dueño de los tests"),
+            ("implementer", "El implementador ya escribió tests"),
+            ("", "no los dupliques: completá los huecos"),
+        ] {
+            let brief = Prompts::default().render("workflow.tests_brief", &[("tests_by", who)]).unwrap();
+            assert!(brief.contains(text), "{brief}");
+            assert!(!brief.contains("original:") && !brief.contains("\n\n\n"), "{brief}");
+        }
+    }
+
+    #[test]
+    fn briefs_carry_what_was_asked() {
+        let variables = [("prompt", "do X"), ("summary", "did X"), ("before", "- a.rs"), ("repos", "- api")];
+        let brief = Prompts::default().render("workflow.review_brief", &variables).unwrap();
+        assert!(
+            brief.starts_with("Revisá los cambios sin commitear del repositorio.\n\nEl proyecto"),
+            "{brief}"
+        );
+        assert!(
+            brief.ends_with("Prompt original:\ndo X\n\nResumen del agente al terminar:\ndid X"),
+            "{brief}"
+        );
+        let compact = Prompts::default().render("workflow.compact", &[("checks", "review")]).unwrap();
+        assert!(!compact.contains('\n'), "it is typed after /compact");
+    }
+
+    #[test]
+    fn a_session_is_told_how_to_say_that_it_finished() {
+        let ready = Prompts::default().render("workflow.ready", &[]).unwrap();
+        assert!(ready.contains("`bc ready \"") && !ready.contains("BC_READY"));
     }
 }

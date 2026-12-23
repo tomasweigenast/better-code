@@ -824,6 +824,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bc-domain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bc-proto",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bc-proto"
 version = "0.1.0"
 dependencies = [

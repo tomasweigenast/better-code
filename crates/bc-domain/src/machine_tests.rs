@@ -1,0 +1,479 @@
+//! The cases of workflow_test.go and steps_test.go of the Go version, one by
+//! one, and the ones that are new here. The ones about the engine, with
+//! sessions and agents, are in bc-core.
+
+use bc_proto::{ChangedFile, FileChange, StepKind, Trace, TracePlace};
+
+use super::*;
+
+fn config() -> ProjectConfig {
+    ProjectConfig::default()
+}
+
+fn only(kind: StepKind) -> ProjectConfig {
+    ProjectConfig { checks: vec![vec![Step::new(kind)]], ..config() }
+}
+
+fn begin(task: &str) -> Machine {
+    let (mut machine, actions) = Machine::start("s1".into(), 1, task.into());
+    assert_eq!(actions, [Action::Send(Message::Task(task.into()))]);
+    assert_eq!(machine.prompted(task), []);
+    machine
+}
+
+/// The session says that it finished, and ends its turn.
+fn finish(machine: &mut Machine, summary: &str, config: &ProjectConfig) -> Vec<Action> {
+    machine.ready(summary).unwrap();
+    machine.turn_ended(true, config)
+}
+
+fn note(kind: NoteKind, title: &str) -> Note {
+    Note {
+        id: 1,
+        project: 1,
+        session: None,
+        agent: None,
+        author: "review".into(),
+        kind,
+        title: title.into(),
+        body: String::new(),
+        at: 0,
+    }
+}
+
+fn ok() -> Outcome {
+    judge(&AgentStatus::Done, vec![note(NoteKind::ResultOk, "fine")]).unwrap()
+}
+
+fn found(kind: NoteKind, title: &str) -> Outcome {
+    let verdict = if kind == NoteKind::Risk { NoteKind::ResultFail } else { NoteKind::ResultOk };
+    judge(&AgentStatus::Done, vec![note(kind, title), note(verdict, "looked at it")]).unwrap()
+}
+
+fn repo(files: &[(&str, Before)]) -> RepoChanges {
+    let file = |&(path, before): &(&str, Before)| ChangedFile {
+        path: path.into(),
+        change: FileChange::Modified,
+        lines: None,
+        before,
+    };
+    RepoChanges {
+        root: "/w/api".into(),
+        name: "api".into(),
+        branch: Some("main".into()),
+        message: "fix: it".into(),
+        files: files.iter().map(file).collect(),
+        more_files: 0,
+        made: vec![],
+        traces: vec![],
+        commit: None,
+    }
+}
+
+fn changes() -> Vec<RepoChanges> {
+    vec![repo(&[("a.rs", Before::No)])]
+}
+
+fn stage(machine: &Machine) -> Stage {
+    machine.flow().stage
+}
+
+fn revision(machine: &Machine) -> u64 {
+    machine.flow().revision
+}
+
+fn reason(machine: &Machine) -> &str {
+    machine.flow().reason.as_deref().unwrap_or_default()
+}
+
+/// The steps that an action runs.
+fn runs(actions: &[Action]) -> Vec<&str> {
+    let steps = actions.iter().filter_map(|a| if let Action::Check(steps) = a { Some(steps) } else { None });
+    steps.flatten().map(|step| step.name.as_str()).collect()
+}
+
+const DRAFT: Action = Action::Draft { messages: true };
+
+/// TestParseFindings: they are notes now, and nothing reads a text.
+#[test]
+fn findings_are_the_notes_of_an_agent() {
+    let judge = |status, notes| judge(&status, notes).unwrap();
+    let notes = vec![
+        note(NoteKind::Risk, "a.go:3 bug"),
+        note(NoteKind::Nit, "x"),
+        note(NoteKind::Info, "RISK is only a word here"),
+        note(NoteKind::ResultOk, "all fine"),
+    ];
+    let outcome = judge(AgentStatus::Done, notes);
+    assert_eq!((outcome.state, outcome.findings.len()), (CheckState::Failed, 3), "a risk is never fine");
+    assert_eq!(outcome.summary.as_deref(), Some("all fine"));
+
+    assert_eq!(ok().state, CheckState::Passed);
+    let failed = judge(AgentStatus::Done, vec![note(NoteKind::ResultFail, "2 tests fail")]);
+    assert_eq!((failed.state, failed.summary.as_deref()), (CheckState::Failed, Some("2 tests fail")));
+    let changed_its_mind = vec![note(NoteKind::ResultFail, "no"), note(NoteKind::ResultOk, "yes")];
+    assert_eq!(judge(AgentStatus::Done, changed_its_mind).state, CheckState::Passed);
+
+    let silent = judge(AgentStatus::Done, vec![note(NoteKind::Nit, "x")]);
+    assert_eq!(silent.state, CheckState::Error, "saying nothing is not an approval");
+    let broken = judge(AgentStatus::Failed { error: "boom".into() }, vec![]);
+    assert_eq!((broken.state, broken.summary.as_deref()), (CheckState::Error, Some("boom")));
+    assert_eq!(judge(AgentStatus::Stopped, vec![]).state, CheckState::Error);
+    assert_eq!(super::judge(&AgentStatus::Interrupted, vec![]), None);
+}
+
+/// TestMachineAskFlow
+#[test]
+fn asks_before_it_commits() {
+    let config = config();
+    let mut m = begin("do X");
+    let actions = finish(&mut m, "done", &config);
+    assert_eq!((stage(&m), runs(&actions)), (Stage::Checking, vec!["review"]));
+    assert_eq!(actions.last(), Some(&Action::Compact));
+    let actions = m.checked("review", ok(), &config);
+    assert_eq!((stage(&m), runs(&actions)), (Stage::Checking, vec!["tests"]));
+    assert_eq!(actions.len(), 1, "it is compacted once");
+    assert_eq!(m.checked("tests", ok(), &config), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, &config), []);
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, ""));
+    let commits = m.proposed();
+    let actions = m.approve(revision(&m), commits.clone(), &config).unwrap();
+    assert_eq!((stage(&m), actions), (Stage::Committing, vec![Action::Commit(commits)]));
+    assert_eq!((m.committed(&config), stage(&m)), (vec![Action::Clear], Stage::Clearing));
+    assert_eq!(m.cleared(&config), [Action::Next]);
+}
+
+/// TestMachineAutoApprovesOnlyWithoutRisk
+#[test]
+fn approves_by_itself_only_without_risks() {
+    let config = ProjectConfig { auto_approve: true, max_rounds: 1, ..only(StepKind::Review) };
+    let mut m = begin("p");
+    finish(&mut m, "ok", &config);
+    assert_eq!(m.checked("review", found(NoteKind::Nit, "a.go:1 ugly"), &config), [DRAFT]);
+    let actions = m.drafted(changes(), None, &config);
+    assert!(matches!(actions[..], [Action::Commit(_)]), "{actions:?}");
+    assert_eq!(stage(&m), Stage::Committing);
+
+    let mut m = begin("p");
+    finish(&mut m, "ok", &config);
+    let actions = m.checked("review", found(NoteKind::Risk, "a.go:1 bug"), &config);
+    let [Action::Send(Message::Fix { checks, findings })] = &actions[..] else { panic!("{actions:?}") };
+    assert_eq!(checks, &["review"]);
+    assert_eq!(findings, "## review\nlooked at it\n- RISK a.go:1 bug");
+    assert_eq!((stage(&m), m.flow().round), (Stage::Fixing, 1));
+    m.prompted("the correction");
+    finish(&mut m, "fixed", &config);
+    assert_eq!(m.checked("review", found(NoteKind::Risk, "a.go:1 still"), &config), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, &config), [], "a risk that survives is never approved");
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNRESOLVED));
+    let actions = m.reject(revision(&m), " do it differently ").unwrap();
+    assert_eq!(actions, [Action::Send(Message::Reject("do it differently".into()))]);
+    assert_eq!((stage(&m), m.flow().round), (Stage::Fixing, 0));
+}
+
+/// TestMachineIgnoresOutOfState
+#[test]
+fn ignores_what_is_out_of_place() {
+    let config = config();
+    let mut m = begin("p");
+    let before = m.clone();
+    assert!(m.approve(revision(&m), vec![], &config).is_err());
+    assert!(m.reject(revision(&m), "").is_err());
+    assert!(m.decide_checks(revision(&m), true, &config).is_err());
+    assert_eq!((m.cleared(&config), m.committed(&config)), (vec![], vec![]));
+    assert_eq!(m.checked("review", ok(), &config), []);
+    assert_eq!(m.drafted(changes(), None, &config), []);
+    assert_eq!(m, before);
+
+    finish(&mut m, "x", &config);
+    assert_eq!(m.checked("tests", ok(), &config), [], "not its turn yet");
+    assert!(m.ready("again").is_err());
+    assert_eq!(m.turn_ended(true, &config), []);
+    assert_eq!(stage(&m), Stage::Checking);
+    let broken = judge(&AgentStatus::Failed { error: "boom".into() }, vec![]).unwrap();
+    assert_eq!(m.checked("review", broken, &config), [DRAFT], "the tests are not worth running");
+    assert_eq!(m.checked("review", ok(), &config), [], "it already answered");
+    m.drafted(changes(), None, &ProjectConfig { auto_approve: true, ..config });
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, "A check could not run. review: boom"));
+}
+
+/// TestMachineParallelGroup
+#[test]
+fn a_group_is_judged_when_all_of_it_answered() {
+    let perf = Step { name: "perf".into(), prompt: "check perf".into(), ..Step::new(StepKind::Custom) };
+    let config = ProjectConfig {
+        checks: vec![vec![Step::new(StepKind::Review), perf], vec![Step::new(StepKind::Tests)]],
+        auto_approve: true,
+        commit: false,
+        clear: false,
+        next: false,
+        ..config()
+    };
+    let mut m = begin("do it");
+    let actions = finish(&mut m, "done", &config);
+    assert_eq!(runs(&actions), ["review", "perf"]);
+    assert_eq!(m.checked("perf", found(NoteKind::Risk, "slow loop"), &config), [], "review still works");
+    let actions = m.checked("review", found(NoteKind::Info, "fine"), &config);
+    let [Action::Send(Message::Fix { checks, findings })] = &actions[..] else { panic!("{actions:?}") };
+    assert_eq!((stage(&m), checks.as_slice()), (Stage::Fixing, ["perf".to_owned()].as_slice()));
+    assert!(findings.contains("slow loop") && !findings.contains("fine"), "{findings}");
+    // After the correction it starts from the first group.
+    m.prompted("fix");
+    assert_eq!(runs(&finish(&mut m, "fixed", &config)), ["review", "perf"]);
+    m.checked("review", ok(), &config);
+    assert_eq!(runs(&m.checked("perf", ok(), &config)), ["tests"]);
+    assert_eq!(m.checked("tests", ok(), &config), [Action::Draft { messages: false }]);
+    assert_eq!(m.drafted(changes(), None, &config), [Action::Done]);
+}
+
+/// The machine's part of TestEngineEndToEnd: a turn can end in the middle of
+/// the work.
+#[test]
+fn waits_for_the_session_to_say_that_it_finished() {
+    let config = config();
+    let mut m = begin("p");
+    assert_eq!(m.turn_ended(true, &config), []);
+    assert_eq!((stage(&m), reason(&m)), (Stage::Stopped, ""));
+    assert!(m.approve(revision(&m), vec![], &config).is_err(), "it is not finished");
+    let stopped = revision(&m);
+    m.turn_ended(true, &config);
+    assert_eq!(revision(&m), stopped, "it already ended");
+    m.prompted("go on");
+    assert_eq!((stage(&m), m.request().as_str()), (Stage::Working, "p"));
+    assert!(m.decide_checks(stopped, true, &config).is_err(), "it was about the other turn");
+    assert_eq!(runs(&finish(&mut m, "done", &config)), ["review"]);
+
+    // The user can also say it for the session.
+    let mut m = begin("p");
+    m.turn_ended(true, &config);
+    assert_eq!(runs(&m.decide_checks(revision(&m), true, &config).unwrap()), ["review"]);
+}
+
+/// TestFollowUpAfterBlockingChecks
+#[test]
+fn follow_ups_need_new_checks_and_a_new_approval() {
+    let config = ProjectConfig {
+        auto_approve: true,
+        max_rounds: 0,
+        clear: false,
+        next: false,
+        ..only(StepKind::Review)
+    };
+    let risk = || found(NoteKind::Risk, "unresolved");
+    let mut m = begin("original task");
+    finish(&mut m, "first result", &config);
+    m.checked("review", risk(), &config);
+    m.drafted(changes(), None, &config);
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNRESOLVED));
+    let old = revision(&m);
+    for nothing in ["", "  ", "/compact", "/compact keep it", "/clear"] {
+        m.prompted(nothing);
+        assert_eq!((stage(&m), revision(&m)), (Stage::Approval, old), "{nothing:?}");
+    }
+    m.prompted("first follow-up");
+    assert_eq!((stage(&m), reason(&m)), (Stage::Continuing, ""));
+    assert!(m.approve(old, vec![], &config).is_err(), "it was withdrawn");
+
+    assert_eq!(m.turn_ended(true, &config), [], "it waits for the user");
+    assert_eq!(stage(&m), Stage::Stopped);
+    let first = revision(&m);
+    m.prompted("second follow-up");
+    assert!(m.decide_checks(first, true, &config).is_err(), "it was about the other turn");
+    m.turn_ended(true, &config);
+    let second = revision(&m);
+    assert_ne!(first, second);
+    assert_eq!(runs(&m.decide_checks(second, true, &config).unwrap()), ["review"]);
+    assert_eq!(m.request(), "original task\n\nfirst follow-up\n\nsecond follow-up");
+    assert_eq!(m.flow().round, 0, "all the rounds again");
+    assert!(m.decide_checks(second, true, &config).is_err(), "it was already decided");
+    m.checked("review", risk(), &config);
+    m.drafted(changes(), None, &config);
+    assert_eq!(reason(&m), UNRESOLVED);
+
+    // Everything is there after a restart.
+    m.prompted("another follow-up");
+    m.turn_ended(true, &config);
+    let saved = serde_json::to_string(&m).unwrap();
+    let mut m: Machine = serde_json::from_str(&saved).unwrap();
+    assert_eq!((m.resume(vec![], &config), stage(&m)), (vec![], Stage::Stopped));
+    assert_eq!(m.decide_checks(revision(&m), false, &config).unwrap(), [DRAFT]);
+    m.drafted(changes(), None, &config);
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, SKIPPED), "even when it approves by itself");
+    let mut m: Machine = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+    assert_eq!((m.resume(vec![], &config), reason(&m)), (vec![], SKIPPED));
+    let actions = m.approve(revision(&m), m.proposed(), &config).unwrap();
+    assert!(matches!(actions[..], [Action::Commit(_)]));
+    assert_eq!(m.committed(&config), [Action::Done]);
+}
+
+#[test]
+fn a_question_about_the_result_does_not_change_the_approval() {
+    let config = only(StepKind::Review);
+    let mut m = begin("p");
+    finish(&mut m, "done", &config);
+    m.checked("review", ok(), &config);
+    m.drafted(changes(), Some("api: git failed".into()), &config);
+    m.prompted("why did you do that?");
+    assert_eq!(m.turn_ended(false, &config), []);
+    assert_eq!((stage(&m), reason(&m), m.flow().repos.len()), (Stage::Approval, "api: git failed", 1));
+    m.prompted("change it");
+    m.turn_ended(true, &config);
+    assert_eq!(stage(&m), Stage::Stopped);
+    // If the session says that it finished there is nothing to ask.
+    m.prompted("and this");
+    assert_eq!(runs(&finish(&mut m, "changed", &config)), ["review"]);
+    assert_eq!(m.flow().summary.as_deref(), Some("changed"));
+}
+
+#[test]
+fn a_message_during_the_checks_starts_them_again() {
+    let config = config();
+    let mut m = begin("p");
+    finish(&mut m, "done", &config);
+    m.checked("review", ok(), &config);
+    assert_eq!(m.prompted("one more thing"), [Action::StopAgents]);
+    assert_eq!(stage(&m), Stage::Continuing);
+    assert_eq!(m.checked("tests", ok(), &config), [], "it was stopped");
+    let actions = m.turn_ended(true, &config);
+    assert_eq!((runs(&actions), m.flow().summary.as_deref()), (vec!["review"], Some("done")));
+    assert_eq!(m.request(), "p\n\none more thing");
+}
+
+#[test]
+fn the_end_of_an_earlier_turn_says_nothing() {
+    let config = config();
+    let (mut m, _) = Machine::start("s1".into(), 1, "p".into());
+    m.turn_ended(true, &config);
+    assert_eq!((stage(&m), m.unsent()), (Stage::Working, Some(&Message::Task("p".into()))));
+    m.prompted("p");
+    assert_eq!(m.unsent(), None);
+    // What it said before the user went on does not count.
+    m.ready("done").unwrap();
+    m.prompted("wait, also this");
+    m.turn_ended(true, &config);
+    assert_eq!(stage(&m), Stage::Stopped);
+}
+
+#[test]
+fn asks_about_what_nobody_has_seen() {
+    let config = ProjectConfig { auto_approve: true, checks: vec![], ..config() };
+    let drafted = |repos, problem: Option<&str>| {
+        let mut m = begin("p");
+        assert_eq!(finish(&mut m, "done", &config), [DRAFT], "without checks");
+        m.drafted(repos, problem.map(str::to_owned), &config);
+        m
+    };
+    assert_eq!(stage(&drafted(changes(), None)), Stage::Committing);
+    assert_eq!(reason(&drafted(changes(), Some("git failed"))), "git failed");
+    assert_eq!(reason(&drafted(vec![repo(&[("a", Before::Partly)])], None)), MIXED);
+    let trace = Trace { place: TracePlace::Branch, text: "bc/x".into() };
+    let traced = RepoChanges { traces: vec![trace], ..repo(&[("a", Before::No)]) };
+    assert_eq!(reason(&drafted(vec![traced], None)), TRACES);
+    // What is as it was stays out.
+    let m = drafted(vec![repo(&[("old", Before::Yes), ("new", Before::No)])], None);
+    assert_eq!(stage(&m), Stage::Committing);
+    assert_eq!(m.proposed()[0].leave_out, ["old"]);
+    assert_eq!(stage(&drafted(vec![repo(&[("old", Before::Yes)])], None)), Stage::Clearing);
+
+    let (mut m, actions) = Machine::check("s1".into(), 1, None, &config);
+    assert_eq!(actions, [DRAFT]);
+    m.drafted(changes(), None, &config);
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNSEEN));
+}
+
+#[test]
+fn a_commit_that_fails_goes_back_to_the_user() {
+    let config = config();
+    let mut m = begin("p");
+    m.turn_ended(true, &config);
+    m.decide_checks(revision(&m), false, &config).unwrap();
+    m.drafted(changes(), None, &config);
+    let shown = revision(&m);
+    m.approve(shown, m.proposed(), &config).unwrap();
+    assert!(m.approve(shown, vec![], &config).is_err(), "only once");
+    let done = RepoChanges { commit: Some("abc".into()), ..repo(&[]) };
+    m.back_to_approval(vec![done, repo(&[("b", Before::No)])], "web: a hook failed".into());
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, "web: a hook failed"));
+    assert_eq!(m.proposed().len(), 1, "what was committed is not committed again");
+    assert!(m.approve(shown, vec![], &config).is_err());
+    m.approve(revision(&m), m.proposed(), &config).unwrap();
+}
+
+#[test]
+fn nothing_to_commit_is_not_a_commit() {
+    let config = config();
+    let mut m = begin("p");
+    m.turn_ended(true, &config);
+    m.decide_checks(revision(&m), false, &config).unwrap();
+    m.drafted(vec![], None, &config);
+    assert_eq!(m.approve(revision(&m), vec![], &config).unwrap(), [Action::Clear]);
+
+    let config = ProjectConfig { clear: false, ..config };
+    let mut m = begin("p");
+    m.turn_ended(true, &config);
+    m.decide_checks(revision(&m), false, &config).unwrap();
+    m.drafted(vec![], None, &config);
+    assert_eq!(m.approve(revision(&m), vec![], &config).unwrap(), [Action::Next]);
+}
+
+#[test]
+fn the_end_of_the_session_is_told_only_if_it_had_something_to_do() {
+    let config = config();
+    let mut m = begin("p");
+    m.session_ended();
+    assert_eq!((stage(&m), reason(&m)), (Stage::Stopped, ENDED));
+    // It was resumed.
+    m.prompted("go on");
+    assert_eq!((stage(&m), reason(&m)), (Stage::Working, ""));
+    finish(&mut m, "x", &config);
+    m.session_ended();
+    assert_eq!(stage(&m), Stage::Checking);
+}
+
+#[test]
+fn goes_on_after_a_restart() {
+    let config = config();
+    let (mut m, _) = Machine::start("s1".into(), 1, "p".into());
+    let task = Action::Send(Message::Task("p".into()));
+    assert_eq!(m.resume(vec![], &config), [task], "it was not received");
+    m.prompted("p");
+    assert_eq!(m.resume(vec![], &config), [Action::Send(Message::Continue)]);
+    m.prompted("continue");
+    m.ready("done").unwrap();
+    assert_eq!(runs(&m.clone().resume(vec![], &config)), ["review"], "it was about to end its turn");
+    m.turn_ended(true, &config);
+
+    // Only what did not answer runs again.
+    let two = ProjectConfig {
+        checks: vec![vec![Step::new(StepKind::Review), Step::new(StepKind::Tests)]],
+        ..config.clone()
+    };
+    let mut m = begin("p");
+    finish(&mut m, "done", &two);
+    m.set_agent("review", "a1");
+    m.set_agent("tests", "a2");
+    m.checked("review", ok(), &two);
+    // Even if the settings changed.
+    let actions = m.resume(vec![], &config);
+    assert_eq!(runs(&actions), ["tests"]);
+    assert_eq!(m.flow().checks[1].agent, None);
+    assert_eq!(m.checked("tests", ok(), &two), [DRAFT]);
+    assert_eq!(m.resume(vec![], &config), [DRAFT]);
+    m.drafted(changes(), None, &config);
+    assert_eq!(m.resume(vec![], &config), []);
+    let commits = m.proposed();
+    m.approve(revision(&m), commits.clone(), &config).unwrap();
+    assert_eq!(m.resume(commits.clone(), &config), [Action::Commit(commits)]);
+    m.committed(&config);
+    assert_eq!(m.resume(vec![], &config), [Action::Clear]);
+}
+
+/// The decision of TestEngineCompactsWhileChecksRun.
+#[test]
+fn compacts_what_uses_much_of_its_context() {
+    assert!(!wants_compaction(Some(50), Some(30.)), "under the threshold");
+    assert!(wants_compaction(Some(50), Some(80.)), "over the threshold");
+    assert!(wants_compaction(Some(0), Some(0.)) && wants_compaction(Some(0), None), "always");
+    assert!(!wants_compaction(None, Some(99.)), "off");
+    assert!(!wants_compaction(Some(50), None), "unknown");
+}
