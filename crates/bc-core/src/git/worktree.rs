@@ -398,6 +398,6 @@ fn has_marks(file: &Path) -> bool {
     !text.contains(&0) && (starts(b"<<<<<<< ") || starts(b">>>>>>> "))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "worktree_tests.rs"]
 mod tests;

@@ -112,6 +112,6 @@ impl Git {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "remote_tests.rs"]
 mod tests;

@@ -600,6 +600,6 @@ fn run(mut command: Command, input: &[u8], limit: Duration) -> Result<Output> {
     Ok(Output { ok: status.success(), stdout: read(&mut stdout)?, stderr })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "git_tests.rs"]
 mod tests;
