@@ -8,6 +8,11 @@ better-code runs Claude Code for you. It keeps your sessions alive in the
 background, lets several of them work on one project, and splits big work into
 stages. It runs on macOS. The command line is `bcode`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img src="docs/images/overview-light.png" alt="The better-code window: projects and their sessions in the sidebar, with the demo data">
+</picture>
+
 You still use Claude Code. better-code adds a window to watch and drive your
 sessions, a queue of tasks, agents that do small jobs for a session, plans that
 span several repositories, and a memory of decisions for each project.
@@ -98,8 +103,8 @@ The `bcode` command drives better-code from a terminal, such as Terminal or iTer
 Use it to follow a plan, to answer a question an agent asked, or to attach a terminal to
 a session. The app does all of this too, and the app and its sessions work without the command.
 
-Install it from the app: choose **Install bcode command** from the menu, or in
-**Settings**. The app shows which `bcode` is already on your PATH, if there is one,
+Install it from the app: choose **Install 'bcode' in Terminal…** from the menu, or use the row
+**Use bcode in your terminal** in **Settings**, with its **Install** button. The app shows which `bcode` is already on your PATH, if there is one,
 and asks before it changes anything.
 
 What it creates: a link named `bcode` in `/usr/local/bin` that points to the command
@@ -114,7 +119,8 @@ bcode --version
 which -a bcode       # the first line should be /usr/local/bin/bcode
 ```
 
-To undo it, use **Uninstall** in the same place in the app. If the app is already
+To undo it, choose **Uninstall 'bcode' from Terminal…** from the menu, or use **Uninstall** in the same
+row in **Settings**. If the app is already
 deleted, remove the link with `rm /usr/local/bin/bcode`. Remove it only if it points
 to better-code (`ls -l /usr/local/bin/bcode`).
 
@@ -174,6 +180,12 @@ Everything is in one folder, `~/.bc`. It holds the database (projects, sessions,
 tasks, plans, memories and the activity log), the worktrees of plans, the plugin
 that gives Claude its skills, and the settings you changed.
 
+When a core starts without `BC_HOME` and `~/.bc` does not exist yet, it moves the data of the
+previous build, `~/.better-code-next`, to `~/.bc`. That happens once. It is skipped, and the app says
+why, if a core is still running in the old folder, if plans keep worktrees in it, or if the move
+fails (the reason goes to `move-failed.txt` in the old folder). `~/.better-code`, the data of the Go
+version, is never read or changed.
+
 To use another folder, set `BC_HOME`. It always wins:
 
 ```sh
@@ -208,11 +220,11 @@ See [docs/data-and-network.md](docs/data-and-network.md).
   given to their own services. This depends on the program.
 - **Memory** search and scans can ask a model. By default that is Claude (`haiku`).
   It sees only what is searched, after better-code removes secrets.
-- **GitHub.** better-code runs `gh` only when a plan asks for a pull request. better-code also
-  checks once a day, with one request to the GitHub API, whether a newer version
-  exists. It sends nothing about you. Turn it off with
-  `bcode config general set check-updates off`, or in **Settings**. better-code never
-  downloads or installs an update by itself.
+- **GitHub.** better-code runs `gh` only when a plan asks for a pull request. The app also checks
+  once a day, with one request to the GitHub API, whether a newer release exists, and shows a note
+  with a link (**is out**, with **Notes** and **Dismiss**). Only the app does this; the core does not.
+  Turn it off with `bcode config general set check-updates off`, or in **Settings → Updates**
+  (**Check for updates**). Nothing is downloaded or installed.
 - **Nothing else.** better-code has no telemetry of its own. Cost numbers come from Claude
   Code, which sends them to a listener on `127.0.0.1`. Turn that off with
   `bcode config general set telemetry off`.

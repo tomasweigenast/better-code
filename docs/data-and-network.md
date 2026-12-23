@@ -7,7 +7,7 @@
 | The database, the activity log, the plans' files, the worktrees of plans, the plugin of skills, the settings you changed | `~/.bc` |
 | Another folder | the path in `BC_HOME`, when that variable is set. It always wins. |
 
-`BC_HOME` is read on every start. For a test, use a temporary folder:
+`BC_HOME` is read on every start. An empty `BC_HOME` counts as not set, so it is the same as leaving it out. For a test, use a temporary folder:
 
 ```sh
 BC_HOME=$(mktemp -d /tmp/bc-test.XXXX) bcode project ls
@@ -46,7 +46,7 @@ memories. It does not write there.
 | A backend (opencode, codex, gemini, or your own command) | What it is given: the brief, the files, the answer. | When an agent uses that backend. Each backend sends to its own service. |
 | Memory model (Claude `haiku` by default) | A search, or a short list of memories. Secrets are removed first. | For a search that finds little, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
 | `gh` (GitHub CLI) | The branch and the text of a pull request. | Only when a plan asks for a pull request (`pr` in its `finish`). Its branch is pushed first, when the plan asks for `push` or `pr`. |
-| GitHub API | One request a day to read the latest release, so better-code can say that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in Settings. Nothing is downloaded or installed. |
+| GitHub API | One request a day, from the app only, to read the latest release, so it can show that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in **Settings → Updates**. Nothing is downloaded or installed. |
 
 Things that stay on your machine:
 

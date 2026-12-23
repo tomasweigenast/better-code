@@ -22,7 +22,7 @@ Commands that act on a project use the project of the current folder, or `-p <pr
 
 | Command | What it does |
 |---|---|
-| `bcode ask "text" [-o option]... [--single\|--multi] [--recommended n] [--timeout 9m] [--wait q]` | Ask the user and print the answer. Without an answer in time, exit code 3. |
+| `bcode ask "text" [-o option]... [--single\|--multi] [--recommended n] [--risk R...\|none] [--timeout 9m] [--wait q]` | Ask the user and print the answer. Without an answer in time, exit code 3. `--risk` names the open risks (ids like `R1`) that the question is about; `none` says it is about something else. It is needed while risks are open. |
 | `bcode answer <question> <answer>` | Answer with an option number (`2`, `1,3`) or with text. |
 | `bcode questions [--json]` | List the open questions. |
 | `bcode dismiss <question>` | Close a question without an answer. |
@@ -132,3 +132,4 @@ Commands that act on a project use the project of the current folder, or `-p <pr
 | `bcode core stop [--force]` | Stop the core. Refused while sessions or agents run, unless `--force`. |
 | `bcode core` | Run the core in this terminal. |
 | `bcode --version` | Print the version. |
+| `better-code --version`, `better-code --help` | The app itself, from a terminal: print the version or its options and end. Any other option is an error. |

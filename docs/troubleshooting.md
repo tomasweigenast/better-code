@@ -26,6 +26,8 @@ Claude sessions start again after a restart; shells and agents are listed as int
 database keeps your tasks, plans and memories. You can also restart from
 the terminal: `bcode core stop`, then open the app or run any `bcode` command again.
 
+The sidebar says **Core runs <version>** when the running core is older than the app. **Restart…** asks, and a dialog titled **Restart the core?** lists what the restart ends.
+
 `bcode core stop` refuses while sessions or agents run. `--force` stops the core anyway: the processes of
 its sessions end too, and Claude sessions start again when the core does.
 
