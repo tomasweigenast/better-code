@@ -12,8 +12,6 @@ stages:
   - {id: page, prompt: do the page, folders: [web], depends_on: [endpoint, filter], commit: {message: 'feat: page'}}
 ";
 
-/// TestStatePersistence, TestEngineHeadlessRetryUsesUnconfirmedWork and
-/// TestEngineRetryAfterRestartRechecksConfirmedWork.
 #[test]
 fn a_plan_goes_on_wherever_the_core_stopped() {
     let mut w = Work::new();

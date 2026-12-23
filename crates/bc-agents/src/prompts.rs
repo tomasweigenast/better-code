@@ -101,7 +101,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Instructions for /compact when a session is compacted while its checks run. Keep it on one line.",
     "workflow.continue" ()
         "Sent to a session whose turn was cut because better-code stopped.",
-    "workflow.custom_brief" ("name", "instructions", "repos", "before", "prompt", "summary")
+    "workflow.custom_brief" ("name", "instructions", "repos", "before", "prompt", "summary", "settled")
         "Brief of a check that the user defined.",
     "workflow.fix" ("checks", "findings")
         "Sent to the session when a check finds a risk or failing tests.",
@@ -113,7 +113,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Sent to the session when you reject its work without a comment.",
     "workflow.review_brief" ("repos", "before", "prompt", "summary", "settled")
         "Brief of the review check.",
-    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary")
+    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary", "settled")
         "Brief of the tests check.",
 };
 
@@ -292,7 +292,6 @@ mod tests {
         assert!(text.contains("nunca menciones better-code, bc, planes, etapas, agentes ni IA"));
     }
 
-    /// TestTestsBrief.
     #[test]
     fn the_brief_of_the_tests_says_who_writes_them() {
         for (who, text) in [

@@ -166,14 +166,13 @@ mod tests {
         }
     }
 
-    /// The cases of TestPositionsAcceptNumbersAndNumericStrings.
     #[test]
     fn numbers_and_numeric_strings_are_positions() {
         let picks = parse_picks(r#"{"ids": [2, "3", " 4 ", "x", null, 2.5]}"#, 5, 0).unwrap();
         assert_eq!(picks, [1, 2, 3]);
     }
 
-    /// Cases of TestLLMStepPicksValidIDsOnly: out of range and repeats are dropped.
+    /// Out of range and repeated ids are dropped.
     #[test]
     fn invalid_and_repeated_positions_are_dropped() {
         let answer = r#"Creo que {"ids": [1, 999, 2, 1, 0, -3]} son los relevantes"#;
@@ -209,7 +208,6 @@ mod tests {
         assert!(parse_keywords("sin json").is_err());
     }
 
-    /// Cases of TestLLMFullVersusIndexBudget.
     #[test]
     fn the_view_depends_on_the_size() {
         let small = vec![memory(1, "a", "corto")];

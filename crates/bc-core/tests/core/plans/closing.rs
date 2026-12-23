@@ -67,7 +67,12 @@ merge: {instructions: keep the order}
     }
     assert_eq!(solver.cwd, w.tree("together", "api"));
     let choices = Choices { options: vec!["both".into(), "one".into()], recommended: 0, many: false };
-    let ask = Request::Ask { origin: Work::by(&solver), text: "Which?".into(), choices: Some(choices) };
+    let ask = Request::Ask {
+        origin: Work::by(&solver),
+        text: "Which?".into(),
+        choices: Some(choices),
+        risks: None,
+    };
     let question = w.c.question(ask);
     assert_eq!((question.project, question.agent.as_ref()), (w.project.id, Some(&solver.id)));
     w.c.ok(Request::Answer { question: question.id, answer: Answer::option(0) });
@@ -287,7 +292,7 @@ fn without_changes_nothing_happens() {
     w.no_traces();
 }
 
-/// TestEngineNoCommit, and what `clean` must not lose.
+/// What `clean` must not lose.
 #[test]
 fn clean_keeps_what_is_nowhere_else() {
     let mut w = done("[commit]");

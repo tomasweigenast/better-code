@@ -38,6 +38,9 @@ bc ask "What do we call the command?"
 - Ask when the decision is theirs: designs with real trade-offs, unclear requirements,
   deleting or overwriting what may not be yours, a command that you are not allowed to run.
 - Don't ask what you can find out, nor for permission to do what they already asked for.
+- While a fix has open risks (the findings say `RISK <id>`), say which one the question is about with
+  `--risk <id>`, or `--risk none` if it is about something else. A risk is settled only when the user picks
+  the option that accepts it, which bc adds itself: don't offer "leave it" yourself.
 
 ## Read without filling the context
 

@@ -4,7 +4,7 @@
 use anyhow::{Result, bail, ensure};
 use bc_proto::{
     AgentStatus, Before, Check, CheckState, Flow, FlowId, Note, NoteKind, PlanRef, ProjectConfig, ProjectId,
-    RepoChanges, RepoCommit, SessionId, Stage, Step,
+    QuestionId, RepoChanges, RepoCommit, SessionId, Stage, Step,
 };
 use serde::{Deserialize, Serialize};
 
@@ -112,8 +112,8 @@ fn parts(title: &str) -> Parts {
     for word in title.split_whitespace() {
         if is_id(word) {
             ids.push(word.to_lowercase());
-        } else if place.is_none() && word.contains(':') {
-            place = Some(word.split(':').next().unwrap_or_default().to_lowercase());
+        } else if let Some(path) = place.is_none().then(|| path_of(word)).flatten() {
+            place = Some(path);
         } else {
             words.push(word);
         }
@@ -122,6 +122,30 @@ fn parts(title: &str) -> Parts {
     let text =
         text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     Parts { place: place.unwrap_or_default(), text, ids }
+}
+
+/// The file of a word such as `api/billing.py:12`, with or without the quotes
+/// and the line. Other words with a colon are not files.
+fn path_of(word: &str) -> Option<String> {
+    let word = word.trim_matches(|c| "`'\"*()[]".contains(c));
+    let (path, line) = word.split_once(':').unwrap_or((word, ""));
+    let path = path.trim_matches(|c| "`'\"*".contains(c)).trim_end_matches(|c| ",.;!?".contains(c));
+    let line = line.trim_matches(|c| "`'\"*:,.;!?".contains(c));
+    let shaped = !path.is_empty()
+        && (path.contains('/') || path.contains('.'))
+        && path.chars().all(|c| c.is_alphanumeric() || "/._-".contains(c));
+    (shaped && (line.is_empty() || line.chars().all(|c| c.is_ascii_digit()))).then(|| path.to_lowercase())
+}
+
+/// The last part of a file: `api/billing.py` is `billing.py`.
+fn file_name(place: &str) -> &str {
+    place.rsplit('/').next().unwrap_or(place)
+}
+
+/// The id of the risk that a note says.
+fn risk_id(note: &Note) -> String {
+    let found = parts(&note.title);
+    id_of(&found.place, &found.text)
 }
 
 /// The id of a risk: the same words in the same file always get the same one.
@@ -153,6 +177,18 @@ pub struct Machine {
     /// The risks that the user answered, in this flow and those before it.
     #[serde(default)]
     settled: Vec<Settled>,
+    /// The questions that were asked about risks, and the answer that settles them.
+    #[serde(default)]
+    asked: Vec<Asked>,
+}
+
+/// A question about risks. Only the answer to `option` settles them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    pub question: QuestionId,
+    /// The option that accepts the risks: the last one.
+    pub option: usize,
+    pub risks: Vec<Settled>,
 }
 
 impl Machine {
@@ -185,6 +221,7 @@ impl Machine {
             interrupted: None,
             doubts: None,
             settled: vec![],
+            asked: vec![],
         }
     }
 
@@ -499,11 +536,17 @@ impl Machine {
 
     /// What came out of a check. Does nothing if it is not one that runs. The
     /// group is judged when all of it answered.
-    pub fn checked(&mut self, name: &str, outcome: Outcome, config: &ProjectConfig) -> Vec<Action> {
+    pub fn checked(
+        &mut self,
+        name: &str,
+        tests: bool,
+        outcome: Outcome,
+        config: &ProjectConfig,
+    ) -> Vec<Action> {
         if self.flow.stage != Stage::Checking {
             return vec![];
         }
-        let outcome = self.absorb(outcome);
+        let outcome = self.absorb(outcome, tests);
         let running = |check: &&mut Check| check.name == name && check.state == CheckState::Running;
         let Some(check) = self.flow.checks.iter_mut().find(running) else { return vec![] };
         check.state = outcome.state;
@@ -721,12 +764,16 @@ fn is_command(prompt: &str) -> bool {
 }
 
 impl Machine {
-    /// Whether a note is a risk that the user answered already.
+    /// Whether a note is a risk that the user answered already. With an id,
+    /// the file may be written by its name only, or not at all; with the words,
+    /// the same file exactly.
     fn is_settled(&self, note: &Note) -> bool {
         let found = parts(&note.title);
         self.settled.iter().any(|settled| {
-            settled.place == found.place
-                && (settled.text == found.text || found.ids.contains(&settled.id.to_lowercase()))
+            let by_id = found.ids.contains(&settled.id.to_lowercase())
+                && (found.place.is_empty() || file_name(&found.place) == file_name(&settled.place));
+            let by_words = settled.text == found.text && settled.place == found.place;
+            by_id || by_words
         })
     }
 
@@ -760,8 +807,10 @@ impl Machine {
     }
 
     /// A check that found only the risks that were answered is not a failure.
-    fn absorb(&self, mut outcome: Outcome) -> Outcome {
-        if outcome.state != CheckState::Failed {
+    /// A tests check is not absorbed: its failure is a failing run, not a
+    /// judgment that the user can accept.
+    fn absorb(&self, mut outcome: Outcome, tests: bool) -> Outcome {
+        if outcome.state != CheckState::Failed || tests {
             return outcome;
         }
         let risks: Vec<_> = outcome.findings.iter().filter(|note| note.kind == NoteKind::Risk).collect();
@@ -770,6 +819,74 @@ impl Machine {
             outcome.summary = Some("The risks it found were already answered by the user.".into());
         }
         outcome
+    }
+
+    /// The risks of the failed checks that the user did not answer yet.
+    pub fn open_risks(&self) -> Vec<Settled> {
+        if self.flow.stage != Stage::Fixing {
+            return vec![];
+        }
+        self.flow
+            .checks
+            .iter()
+            .filter(|check| check.state == CheckState::Failed)
+            .flat_map(|check| check.findings.iter())
+            .filter(|note| note.kind == NoteKind::Risk && !self.is_settled(note))
+            .map(|note| {
+                let found = parts(&note.title);
+                Settled {
+                    id: risk_id(note),
+                    place: found.place,
+                    text: found.text,
+                    title: note.title.clone(),
+                    answer: String::new(),
+                }
+            })
+            .collect()
+    }
+
+    /// Records that a question asks the user to accept these open risks.
+    /// Their ids are checked by the caller. Returns the risks it recorded.
+    pub fn ask_risks(&mut self, question: QuestionId, option: usize, ids: &[String]) -> Result<Vec<String>> {
+        let open = self.open_risks();
+        let mut risks = vec![];
+        for id in ids {
+            let Some(risk) = open.iter().find(|risk| risk.id.eq_ignore_ascii_case(id)) else {
+                bail!("{id} is not an open risk of this work")
+            };
+            risks.push(risk.clone());
+        }
+        let titles = risks.iter().map(|risk| risk.title.clone()).collect();
+        self.asked.retain(|asked| asked.question != question);
+        self.asked.push(Asked { question, option, risks });
+        Ok(titles)
+    }
+
+    /// The option that accepts the risks of a question, if it is one of them.
+    pub fn asked_option(&self, question: QuestionId) -> Option<usize> {
+        self.asked.iter().find(|asked| asked.question == question).map(|asked| asked.option)
+    }
+
+    /// A question that the user answered: if it accepted the risks, they are
+    /// settled with that answer. Returns whether the flow changed.
+    pub fn answered(&mut self, question: QuestionId, selected: &[usize], answer: &str) -> bool {
+        let Some(at) = self.asked.iter().position(|asked| asked.question == question) else { return false };
+        let asked = self.asked.remove(at);
+        if !selected.contains(&asked.option) {
+            return false;
+        }
+        for mut risk in asked.risks {
+            if self.is_settled_id(&risk.id) {
+                continue;
+            }
+            risk.answer = answer.trim().to_owned();
+            self.settled.push(risk);
+        }
+        true
+    }
+
+    fn is_settled_id(&self, id: &str) -> bool {
+        self.settled.iter().any(|settled| settled.id.eq_ignore_ascii_case(id))
     }
 
     /// What the reviewers are told: the risks that the user answered, to refer
@@ -801,7 +918,10 @@ impl Machine {
                 NoteKind::Nit => "NIT",
                 _ => "INFO",
             };
-            lines.push(format!("- {kind} {}", note.title));
+            match note.kind {
+                NoteKind::Risk => lines.push(format!("- {kind} {} {}", risk_id(note), note.title)),
+                _ => lines.push(format!("- {kind} {}", note.title)),
+            }
             lines.extend(note.body.lines().map(|line| format!("  {line}").trim_end().to_owned()));
         }
         lines.join("\n")

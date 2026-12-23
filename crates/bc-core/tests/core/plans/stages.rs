@@ -74,8 +74,6 @@ impl Work {
 
 const ONE: &str = "stages: [{id: endpoint, prompt: do the endpoint, commit: {message: 'feat: endpoint'}}]\n";
 
-/// TestEngineSessionStage and TestEngineSessionStagePlannedCommit of the Go
-/// version.
 #[test]
 fn a_session_does_a_stage() {
     let mut w = Work::new();
@@ -124,7 +122,6 @@ stages:
     assert!(w.diff("both", "api", None).contains("+better"));
 }
 
-/// TestEngineSessionRetryResumesClaude.
 #[test]
 fn a_session_that_ended_comes_back_with_its_conversation() {
     let mut w = Work::new();
@@ -150,7 +147,6 @@ fn a_session_that_ended_comes_back_with_its_conversation() {
     assert_eq!(w.log("api", "wip/orders-endpoint"), ["feat: endpoint", "first"]);
 }
 
-/// TestEngineHeadlessPlan.
 #[test]
 fn an_agent_corrects_what_the_checks_find() {
     let mut w = Work::new();
@@ -195,8 +191,6 @@ fn an_agent_that_forgets_to_say_it_is_asked_once() {
     w.is_done();
 }
 
-/// TestEngineApprovalFailureRetry and TestEngineRetryResumesCommit of the Go
-/// version.
 #[test]
 fn a_commit_that_fails_is_tried_again() {
     let mut w = Work::new();
@@ -299,7 +293,6 @@ stages:
     assert_eq!(w.log("api", "wip/orders-endpoint"), ["feat: endpoint", "first"]);
 }
 
-/// The handovers of TestEngineSwitch....
 #[test]
 fn another_agent_goes_on_with_a_stage() {
     let mut w = Work::new();

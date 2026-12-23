@@ -229,6 +229,10 @@ pub struct Ask {
     /// The option you recommend: its number, from 1, or its text
     #[arg(long, value_name = "OPTION")]
     pub recommended: Option<String>,
+    /// An open risk of the work that the question is about, by its id (R...);
+    /// `none` if it is about something else. Needed while risks are open.
+    #[arg(long = "risk", value_name = "ID|none")]
+    pub risks: Vec<String>,
     /// Stop waiting after this long, e.g. 90s or 1h30m
     #[arg(long, value_parser = duration, default_value = "9m")]
     pub timeout: Duration,

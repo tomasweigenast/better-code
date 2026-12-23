@@ -94,7 +94,7 @@ fn runs(actions: &[Action]) -> Vec<&str> {
 
 const DRAFT: Action = Action::Draft { messages: true };
 
-/// TestParseFindings: they are notes now, and nothing reads a text.
+/// they are notes now, and nothing reads a text.
 #[test]
 fn findings_are_the_notes_of_an_agent() {
     let judge = |status, notes| judge(&status, notes).unwrap();
@@ -122,7 +122,6 @@ fn findings_are_the_notes_of_an_agent() {
     assert_eq!(super::judge(&AgentStatus::Interrupted, vec![]), None);
 }
 
-/// TestMachineAskFlow
 #[test]
 fn asks_before_it_commits() {
     let config = config();
@@ -130,10 +129,10 @@ fn asks_before_it_commits() {
     let actions = finish(&mut m, "done", &config);
     assert_eq!((stage(&m), runs(&actions)), (Stage::Checking, vec!["review"]));
     assert_eq!(actions.last(), Some(&Action::Compact));
-    let actions = m.checked("review", ok(), &config);
+    let actions = m.checked("review", false, ok(), &config);
     assert_eq!((stage(&m), runs(&actions)), (Stage::Checking, vec!["tests"]));
     assert_eq!(actions.len(), 1, "it is compacted once");
-    assert_eq!(m.checked("tests", ok(), &config), [DRAFT]);
+    assert_eq!(m.checked("tests", true, ok(), &config), [DRAFT]);
     assert_eq!(m.drafted(changes(), None, &config), []);
     assert_eq!((stage(&m), reason(&m)), (Stage::Approval, ""));
     let commits = m.proposed();
@@ -143,27 +142,28 @@ fn asks_before_it_commits() {
     assert_eq!(m.cleared(&config), [Action::Next]);
 }
 
-/// TestMachineAutoApprovesOnlyWithoutRisk
+/// Automatic approval happens only when no risk is left.
 #[test]
 fn approves_by_itself_only_without_risks() {
     let config = ProjectConfig { auto_approve: true, max_rounds: 1, ..only(StepKind::Review) };
     let mut m = begin("p");
     finish(&mut m, "ok", &config);
-    assert_eq!(m.checked("review", found(NoteKind::Nit, "a.go:1 ugly"), &config), [DRAFT]);
+    assert_eq!(m.checked("review", false, found(NoteKind::Nit, "a.go:1 ugly"), &config), [DRAFT]);
     let actions = m.drafted(changes(), None, &config);
     assert!(matches!(actions[..], [Action::Commit(_)]), "{actions:?}");
     assert_eq!(stage(&m), Stage::Committing);
 
     let mut m = begin("p");
     finish(&mut m, "ok", &config);
-    let actions = m.checked("review", found(NoteKind::Risk, "a.go:1 bug"), &config);
+    let actions = m.checked("review", false, found(NoteKind::Risk, "a.go:1 bug"), &config);
     let [Action::Send(Message::Fix { checks, findings })] = &actions[..] else { panic!("{actions:?}") };
     assert_eq!(checks, &["review"]);
-    assert_eq!(findings, "## review\nlooked at it\n- RISK a.go:1 bug");
+    assert!(findings.starts_with("## review\nlooked at it\n- RISK R"), "{findings}");
+    assert!(findings.ends_with(" a.go:1 bug"), "{findings}");
     assert_eq!((stage(&m), m.flow().round), (Stage::Fixing, 1));
     m.prompted("the correction");
     finish(&mut m, "fixed", &config);
-    assert_eq!(m.checked("review", found(NoteKind::Risk, "a.go:1 still"), &config), [DRAFT]);
+    assert_eq!(m.checked("review", false, found(NoteKind::Risk, "a.go:1 still"), &config), [DRAFT]);
     assert_eq!(m.drafted(changes(), None, &config), [], "a risk that survives is never approved");
     assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNRESOLVED));
     let actions = m.reject(revision(&m), " do it differently ").unwrap();
@@ -171,7 +171,6 @@ fn approves_by_itself_only_without_risks() {
     assert_eq!((stage(&m), m.flow().round), (Stage::Fixing, 0));
 }
 
-/// TestMachineIgnoresOutOfState
 #[test]
 fn ignores_what_is_out_of_place() {
     let config = config();
@@ -181,23 +180,22 @@ fn ignores_what_is_out_of_place() {
     assert!(m.reject(revision(&m), "").is_err());
     assert!(m.decide_checks(revision(&m), true, &config).is_err());
     assert_eq!((m.cleared(&config), m.committed(&config)), (vec![], vec![]));
-    assert_eq!(m.checked("review", ok(), &config), []);
+    assert_eq!(m.checked("review", false, ok(), &config), []);
     assert_eq!(m.drafted(changes(), None, &config), []);
     assert_eq!(m, before);
 
     finish(&mut m, "x", &config);
-    assert_eq!(m.checked("tests", ok(), &config), [], "not its turn yet");
+    assert_eq!(m.checked("tests", true, ok(), &config), [], "not its turn yet");
     assert!(m.ready("again").is_err());
     assert_eq!(m.turn_ended(true, &config), []);
     assert_eq!(stage(&m), Stage::Checking);
     let broken = judge(&AgentStatus::Failed { error: "boom".into() }, vec![]).unwrap();
-    assert_eq!(m.checked("review", broken, &config), [DRAFT], "the tests are not worth running");
-    assert_eq!(m.checked("review", ok(), &config), [], "it already answered");
+    assert_eq!(m.checked("review", false, broken, &config), [DRAFT], "the tests are not worth running");
+    assert_eq!(m.checked("review", false, ok(), &config), [], "it already answered");
     m.drafted(changes(), None, &ProjectConfig { auto_approve: true, ..config });
     assert_eq!((stage(&m), reason(&m)), (Stage::Approval, "A check could not run. review: boom"));
 }
 
-/// TestMachineParallelGroup
 #[test]
 fn a_group_is_judged_when_all_of_it_answered() {
     let perf = Step { name: "perf".into(), prompt: "check perf".into(), ..Step::new(StepKind::Custom) };
@@ -212,21 +210,25 @@ fn a_group_is_judged_when_all_of_it_answered() {
     let mut m = begin("do it");
     let actions = finish(&mut m, "done", &config);
     assert_eq!(runs(&actions), ["review", "perf"]);
-    assert_eq!(m.checked("perf", found(NoteKind::Risk, "slow loop"), &config), [], "review still works");
-    let actions = m.checked("review", found(NoteKind::Info, "fine"), &config);
+    assert_eq!(
+        m.checked("perf", false, found(NoteKind::Risk, "slow loop"), &config),
+        [],
+        "review still works"
+    );
+    let actions = m.checked("review", false, found(NoteKind::Info, "fine"), &config);
     let [Action::Send(Message::Fix { checks, findings })] = &actions[..] else { panic!("{actions:?}") };
     assert_eq!((stage(&m), checks.as_slice()), (Stage::Fixing, ["perf".to_owned()].as_slice()));
     assert!(findings.contains("slow loop") && !findings.contains("fine"), "{findings}");
     // After the correction it starts from the first group.
     m.prompted("fix");
     assert_eq!(runs(&finish(&mut m, "fixed", &config)), ["review", "perf"]);
-    m.checked("review", ok(), &config);
-    assert_eq!(runs(&m.checked("perf", ok(), &config)), ["tests"]);
-    assert_eq!(m.checked("tests", ok(), &config), [Action::Draft { messages: false }]);
+    m.checked("review", false, ok(), &config);
+    assert_eq!(runs(&m.checked("perf", false, ok(), &config)), ["tests"]);
+    assert_eq!(m.checked("tests", true, ok(), &config), [Action::Draft { messages: false }]);
     assert_eq!(m.drafted(changes(), None, &config), [Action::Done]);
 }
 
-/// The machine's part of TestEngineEndToEnd: a turn can end in the middle of
+/// The machine's part : a turn can end in the middle
 /// the work.
 #[test]
 fn waits_for_the_session_to_say_that_it_finished() {
@@ -249,7 +251,6 @@ fn waits_for_the_session_to_say_that_it_finished() {
     assert_eq!(runs(&m.decide_checks(revision(&m), true, &config).unwrap()), ["review"]);
 }
 
-/// TestFollowUpAfterBlockingChecks
 #[test]
 fn follow_ups_need_new_checks_and_a_new_approval() {
     let config = ProjectConfig {
@@ -262,7 +263,7 @@ fn follow_ups_need_new_checks_and_a_new_approval() {
     let risk = || found(NoteKind::Risk, "unresolved");
     let mut m = begin("original task");
     finish(&mut m, "first result", &config);
-    m.checked("review", risk(), &config);
+    m.checked("review", false, risk(), &config);
     m.drafted(changes(), None, &config);
     assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNRESOLVED));
     let old = revision(&m);
@@ -286,7 +287,7 @@ fn follow_ups_need_new_checks_and_a_new_approval() {
     assert_eq!(m.request(), "original task\n\nfirst follow-up\n\nsecond follow-up");
     assert_eq!(m.flow().round, 0, "all the rounds again");
     assert!(m.decide_checks(second, true, &config).is_err(), "it was already decided");
-    m.checked("review", risk(), &config);
+    m.checked("review", false, risk(), &config);
     m.drafted(changes(), None, &config);
     assert_eq!(reason(&m), UNRESOLVED);
 
@@ -311,7 +312,7 @@ fn a_question_about_the_result_does_not_change_the_approval() {
     let config = only(StepKind::Review);
     let mut m = begin("p");
     finish(&mut m, "done", &config);
-    m.checked("review", ok(), &config);
+    m.checked("review", false, ok(), &config);
     m.drafted(changes(), Some("api: git failed".into()), &config);
     m.prompted("why did you do that?");
     assert!(m.is_question());
@@ -331,10 +332,10 @@ fn a_message_during_the_checks_starts_them_again() {
     let config = config();
     let mut m = begin("p");
     finish(&mut m, "done", &config);
-    m.checked("review", ok(), &config);
+    m.checked("review", false, ok(), &config);
     assert_eq!(m.prompted("one more thing"), [Action::StopAgents]);
     assert_eq!(stage(&m), Stage::Continuing);
-    assert_eq!(m.checked("tests", ok(), &config), [], "it was stopped");
+    assert_eq!(m.checked("tests", true, ok(), &config), [], "it was stopped");
     let actions = m.turn_ended(true, &config);
     assert_eq!((runs(&actions), m.flow().summary.as_deref()), (vec!["review"], Some("done")));
     assert_eq!(m.request(), "p\n\none more thing");
@@ -433,7 +434,7 @@ fn the_end_of_the_session_is_told_only_if_it_had_something_to_do() {
     m.session_ended();
     assert_eq!(stage(&m), Stage::Checking);
     // What it was not told waits for it.
-    let actions = m.checked("review", found(NoteKind::Risk, "bug"), &config);
+    let actions = m.checked("review", false, found(NoteKind::Risk, "bug"), &config);
     m.session_ended();
     assert_eq!((stage(&m), m.session_resumed()), (Stage::Stopped, actions));
     assert_eq!(stage(&m), Stage::Fixing);
@@ -461,12 +462,12 @@ fn goes_on_after_a_restart() {
     finish(&mut m, "done", &two);
     m.set_agent("review", "a1");
     m.set_agent("tests", "a2");
-    m.checked("review", ok(), &two);
+    m.checked("review", false, ok(), &two);
     // Even if the settings changed.
     let actions = m.resume(vec![], &config);
     assert_eq!(runs(&actions), ["tests"]);
     assert_eq!(m.flow().checks[1].agent, None);
-    assert_eq!(m.checked("tests", ok(), &two), [DRAFT]);
+    assert_eq!(m.checked("tests", true, ok(), &two), [DRAFT]);
     assert_eq!(m.resume(vec![], &config), [DRAFT]);
     m.drafted(changes(), None, &config);
     assert_eq!(m.resume(vec![], &config), []);
@@ -477,7 +478,6 @@ fn goes_on_after_a_restart() {
     assert_eq!(m.resume(vec![], &config), [Action::Clear]);
 }
 
-/// The decision of TestEngineCompactsWhileChecksRun.
 #[test]
 fn compacts_what_uses_much_of_its_context() {
     assert!(!wants_compaction(Some(50), Some(30.)), "under the threshold");
@@ -494,7 +494,7 @@ fn what_a_review_did_not_open_is_up_to_the_user() {
     let mut m = begin("do X");
     finish(&mut m, "did X", &config);
     let outcome = Outcome { unread: vec!["a.rs".into(), "b.rs".into()], ..ok() };
-    m.checked("review", outcome, &config);
+    m.checked("review", false, outcome, &config);
     m.drafted(vec![repo(&[("a.rs", Before::No)])], None, &config);
     let flow = m.flow();
     assert_eq!((flow.stage, flow.checks[0].unread.len()), (Stage::Approval, 2));
@@ -505,7 +505,7 @@ fn what_a_review_did_not_open_is_up_to_the_user() {
     m.reject(m.flow().revision, "again").unwrap();
     m.prompted("again");
     finish(&mut m, "did X", &config);
-    m.checked("review", ok(), &config);
+    m.checked("review", false, ok(), &config);
     let actions = m.drafted(vec![repo(&[("a.rs", Before::No)])], None, &config);
     assert!(matches!(actions[..], [Action::Commit(_)]), "{actions:?}");
 }
@@ -516,7 +516,7 @@ fn what_a_check_could_not_do_only_stops_what_goes_on_by_itself() {
         let config = ProjectConfig { auto_approve, ..only(StepKind::Review) };
         let mut m = begin("do X");
         finish(&mut m, "did X", &config);
-        m.checked("review", Outcome { denied: vec!["Bash: make".into()], ..ok() }, &config);
+        m.checked("review", false, Outcome { denied: vec!["Bash: make".into()], ..ok() }, &config);
         m.drafted(vec![repo(&[("a.rs", Before::No)])], None, &config);
         assert_eq!((m.flow().stage, m.flow().reason.as_deref()), (Stage::Approval, reason));
         assert_eq!(m.flow().checks[0].denied, ["Bash: make"]);
@@ -531,7 +531,7 @@ fn a_stage_goes_on_by_itself_until_it_is_done() {
     assert_eq!((m.flow().id.as_str(), &m.flow().session), ("m9/api", &None));
     m.prompted("do X");
     finish(&mut m, "did X", &config);
-    m.checked("tests", ok(), &config);
+    m.checked("tests", true, ok(), &config);
     let actions = m.drafted(changes(), None, &config);
     assert!(matches!(actions[..], [Action::Commit(_)]), "{actions:?}");
     assert_eq!(m.committed(&config), [Action::Done]);
@@ -543,19 +543,18 @@ fn a_checkpoint_only_checks() {
     let (mut m, actions) =
         Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config, vec![]);
     assert!(matches!(&actions[..], [Action::Check(steps), Action::Compact] if steps.len() == 1));
-    m.checked("tests", ok(), &config);
+    m.checked("tests", true, ok(), &config);
     // Nobody has anything to commit.
     assert_eq!(m.drafted(vec![], None, &config), [Action::Done]);
 
     // Nobody corrects it either.
     let config = ProjectConfig { max_rounds: 0, ..config.clone() };
     let (mut m, _) = Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config, vec![]);
-    m.checked("tests", found(NoteKind::Risk, "broken"), &config);
+    m.checked("tests", true, found(NoteKind::Risk, "broken"), &config);
     assert_eq!(m.drafted(vec![], None, &config), []);
     assert_eq!((stage(&m), m.flow().reason.as_deref()), (Stage::Approval, Some(UNRESOLVED)));
 }
 
-/// TestHeadlessRetryUsesUnconfirmedWork and TestRetryAfterRestartRechecksConfirmedWork
 ///, without what is about the engine.
 #[test]
 fn stopped_work_goes_on_where_it_was() {
@@ -574,7 +573,7 @@ fn stopped_work_goes_on_where_it_was() {
     assert!(matches!(m.go_on(None, &config)[0], Action::Check(_)));
 
     // It was not told yet.
-    m.checked("tests", found(NoteKind::Risk, "broken"), &config);
+    m.checked("tests", true, found(NoteKind::Risk, "broken"), &config);
     let fix = m.unsent().cloned().unwrap();
     m.pause("").unwrap();
     assert_eq!(m.go_on(None, &config), [Action::Send(fix)]);
@@ -609,10 +608,10 @@ fn risks(titles: &[&str]) -> Outcome {
 fn waiting_with(bug: &str, config: &ProjectConfig) -> Machine {
     let mut m = begin("p");
     finish(&mut m, "did X", config);
-    m.checked("review", risks(&[bug]), config);
+    m.checked("review", false, risks(&[bug]), config);
     m.prompted("the correction");
     finish(&mut m, "fixed", config);
-    assert_eq!(m.checked("review", risks(&[bug]), config), [DRAFT]);
+    assert_eq!(m.checked("review", false, risks(&[bug]), config), [DRAFT]);
     assert_eq!(m.drafted(changes(), None, config), []);
     assert_eq!((stage(&m), m.flow().round), (Stage::Approval, 1));
     m
@@ -642,11 +641,11 @@ fn a_risk_the_user_approved_is_not_asked_again_even_when_reworded() {
     let id = m.settled()[0].id.clone();
     let mut end = plan_end(m.settled().to_vec(), &config);
     let reworded = format!("{id} a.go:1 lock held while it sends");
-    assert_eq!(end.checked("review", risks(&[&reworded]), &config), [DRAFT]);
+    assert_eq!(end.checked("review", false, risks(&[&reworded]), &config), [DRAFT]);
     assert_eq!((stage(&end), end.flow().round), (Stage::Drafting, 0), "no round is spent");
     // Without the id, the same words, case and punctuation still count.
     let mut end = plan_end(m.settled().to_vec(), &config);
-    assert_eq!(end.checked("review", risks(&["A.go:1: The lock is held!"]), &config), [DRAFT]);
+    assert_eq!(end.checked("review", false, risks(&["A.go:1: The lock is held!"]), &config), [DRAFT]);
     assert_eq!(end.flow().round, 0);
 }
 
@@ -660,7 +659,7 @@ fn the_id_of_a_settled_risk_is_enough_in_the_same_file_only() {
     let mut end = plan_end(m.settled().to_vec(), &config);
     let elsewhere = format!("{id} b.go:1 something else");
     assert!(matches!(
-        end.checked("review", risks(&[&elsewhere]), &config)[..],
+        end.checked("review", false, risks(&[&elsewhere]), &config)[..],
         [Action::Send(Message::Fix { .. })]
     ));
 }
@@ -673,7 +672,7 @@ fn a_new_risk_next_to_a_settled_one_still_stops_and_is_the_only_one_sent() {
     m.approve(revision, vec![], &config).unwrap();
     let mut end = plan_end(m.settled().to_vec(), &config);
     let both = risks(&["a.go:1 the lock is held", "a.go:2 a new mistake"]);
-    let actions = end.checked("review", both, &config);
+    let actions = end.checked("review", false, both, &config);
     let [Action::Send(Message::Fix { findings, .. })] = &actions[..] else { panic!("{actions:?}") };
     assert!(findings.contains("a new mistake") && !findings.contains("the lock is held"), "{findings}");
     assert_eq!((stage(&end), end.flow().round), (Stage::Fixing, 1), "a new risk spends a round");
@@ -694,7 +693,7 @@ fn an_agent_or_a_message_cannot_settle_a_risk() {
     // A new note that names the id of nothing settled does not hide a risk.
     let id = id_of("a.go", "the lock is held");
     let mut end = plan_end(vec![], &config);
-    let actions = end.checked("review", risks(&[&format!("{id} a.go:1 another bug")]), &config);
+    let actions = end.checked("review", false, risks(&[&format!("{id} a.go:1 another bug")]), &config);
     assert!(matches!(actions[..], [Action::Send(Message::Fix { .. })]), "{actions:?}");
 }
 
@@ -708,7 +707,7 @@ fn settled_risks_survive_a_restart_and_old_flows_still_load() {
     let m: Machine = serde_json::from_str(&saved).unwrap();
     assert_eq!(m.settled().len(), 1);
     let mut end = plan_end(m.settled().to_vec(), &config);
-    assert_eq!(end.checked("review", risks(&["a.go:1 the lock is held"]), &config), [DRAFT]);
+    assert_eq!(end.checked("review", false, risks(&["a.go:1 the lock is held"]), &config), [DRAFT]);
     assert_eq!(end.flow().round, 0);
 
     // A flow saved before there were settled risks.

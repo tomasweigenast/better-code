@@ -35,7 +35,7 @@ pub use wire::*;
 pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// The folder of the data, in the home directory of the user.
 pub const HOME_DIR: &str = ".bc";
@@ -343,6 +343,10 @@ pub enum Request {
         text: String,
         #[serde(default)]
         choices: Option<Choices>,
+        /// The open risks of the work that the question is about, by id; none
+        /// of them if empty. None if the agent did not say.
+        #[serde(default)]
+        risks: Option<Vec<String>>,
     },
     /// Waits for an answer up to `millis`. → [`Reply::Answer`]
     WaitAnswer {

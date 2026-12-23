@@ -24,13 +24,26 @@ pub fn ask(args: args::Ask) -> Result<ExitCode> {
     };
     let text = text.trim().to_owned();
     check_question(&text, choices.as_ref()).map_err(anyhow::Error::msg)?;
+    let risks = risks(&args.risks)?;
     let origin = origin(args.project)?;
     let mut client = Client::connect_or_start()?;
-    let Reply::Question(question) = client.request(&Request::Ask { origin, text, choices })? else {
+    let Reply::Question(question) = client.request(&Request::Ask { origin, text, choices, risks })? else {
         bail!("unexpected reply")
     };
     say(&format!("question q{} asked; waiting for the user", question.id));
     wait(client, question.id, args.timeout)
+}
+
+/// The risks that a question is about: None if `--risk` was not given, none
+/// of them for `none`.
+fn risks(given: &[String]) -> Result<Option<Vec<String>>> {
+    let (none, ids): (Vec<_>, Vec<_>) = given.iter().partition(|id| id.trim().eq_ignore_ascii_case("none"));
+    match (none.is_empty(), ids.is_empty()) {
+        (true, true) => Ok(None),
+        (false, true) if given.len() == 1 => Ok(Some(vec![])),
+        (false, _) => bail!("--risk none can't be used with a risk id"),
+        (true, false) => Ok(Some(ids.into_iter().map(|id| id.trim().to_owned()).collect())),
+    }
 }
 
 /// The options of a question, if it has them or was meant to.

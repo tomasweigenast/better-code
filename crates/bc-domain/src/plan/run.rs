@@ -258,7 +258,6 @@ mod tests {
         running(plan, stage);
     }
 
-    /// TestScheduler.
     #[test]
     fn stages_run_when_their_turn_comes() {
         let mut plan = started(
@@ -295,7 +294,7 @@ mod tests {
         assert_eq!(ready(plan), [""; 0]);
     }
 
-    /// TestSnapshotIsACopy: a plan that is submitted waits.
+    /// a plan that is submitted waits.
     #[test]
     fn a_new_plan_waits_for_the_user() {
         let plan = draft(CHAIN);
@@ -304,7 +303,7 @@ mod tests {
         assert!(plan.stages.iter().all(|stage| stage.status == StageStatus::Pending && stage.attempt == 0));
     }
 
-    /// TestFinishState: which steps there are.
+    /// which steps there are.
     #[test]
     fn the_end_starts_after_the_last_stage() {
         use FinishKind::*;
@@ -353,7 +352,6 @@ mod tests {
         assert_eq!((stage.error.as_deref(), stage.started_at, stage.ended_at), (None, Some(11), None));
     }
 
-    /// The scheduling of TestEngineApprovalFailureRetry.
     #[test]
     fn a_failure_blocks_everything_after_it() {
         let mut plan = started(CHAIN);
@@ -383,7 +381,6 @@ mod tests {
         assert_eq!(ready(&plan), ["a"], "it still needs them");
     }
 
-    /// The scheduling of TestEngineCancelAndSwitchStage.
     #[test]
     fn a_stage_can_be_stopped_alone() {
         let mut plan = started(CHAIN);

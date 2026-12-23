@@ -20,7 +20,7 @@ fn from_session(id: &str) -> Origin {
 fn ask(origin: Origin, text: &str, options: &[&str]) -> Request {
     let options: Vec<_> = options.iter().map(|o| o.to_string()).collect();
     let choices = (!options.is_empty()).then_some(Choices { options, recommended: 0, many: false });
-    Request::Ask { origin, text: text.into(), choices }
+    Request::Ask { origin, text: text.into(), choices, risks: None }
 }
 
 fn wait(question: QuestionId, millis: u64) -> Request {

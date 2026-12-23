@@ -38,7 +38,7 @@ fn asks_and_prints_only_the_answer() {
     let requests = core.requests();
     assert_eq!(
         requests[0],
-        json!({"op": "ask", "origin": origin, "text": "Which database?", "choices": choices})
+        json!({"op": "ask", "origin": origin, "text": "Which database?", "choices": choices, "risks": null})
     );
     assert_eq!((&requests[1]["op"], &requests[1]["question"]), (&json!("wait_answer"), &json!(12)));
     let millis = requests[1]["millis"].as_u64().unwrap();

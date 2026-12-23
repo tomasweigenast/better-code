@@ -41,7 +41,6 @@ stages:
     assert_eq!(w.c.snapshot().plans, []);
 }
 
-/// TestEngineResubmitReplacesUnstarted.
 #[test]
 fn a_plan_that_has_not_started_is_replaced() {
     let mut w = Work::new();
@@ -74,7 +73,6 @@ fn a_plan_does_not_take_the_branches_of_others() {
     assert!(error.contains("feat/x"), "{error}");
 }
 
-/// TestSourceDirSurvivesResubmitAndDelete.
 #[test]
 fn the_files_of_a_plan_are_ours() {
     let mut w = Work::new();
@@ -94,7 +92,6 @@ fn the_files_of_a_plan_are_ours() {
     assert!(matches!(w.file("orders", "plan.yml"), Reply::Error(_)));
 }
 
-/// TestEngineEditAndDelete.
 #[test]
 fn a_stage_can_change_until_it_runs() {
     let mut w = Work::new();

@@ -311,7 +311,7 @@ fn drafted(config: ProjectConfig) -> (Work, Flow) {
     (w, flow)
 }
 
-/// The engine's part of TestEngineEndToEnd, and all that is new here.
+/// The engine's part , and all that is new here.
 #[test]
 fn two_tasks_get_to_their_commits_in_two_repositories() {
     let mut w = Work::new();
@@ -350,7 +350,7 @@ fn two_tasks_get_to_their_commits_in_two_repositories() {
     w.fails("tests", "new.txt:1 is empty");
     let flow = w.at(Stage::Fixing);
     assert_eq!((flow.round, flow.max_rounds), (1, 2));
-    w.typed("- RISK new.txt:1 is empty");
+    w.typed("- RISK R159ed1 new.txt:1 is empty");
     w.receives("it is wrong");
     w.write("api/src/new.txt", "better\n");
     w.finishes("fixed it");
@@ -438,9 +438,9 @@ fn a_restart_at_any_moment_loses_and_repeats_nothing() {
     assert_eq!(w.flow().checks[0].state, CheckState::Passed);
     w.fails("tests", "bug");
     w.at(Stage::Fixing);
-    w.typed("RISK bug");
+    w.typed("RISK R7b0da2 bug");
     w.restart();
-    w.receives("RISK bug");
+    w.receives("RISK R7b0da2 bug");
     assert_eq!(w.flow().round, 1);
     // It stopped without saying anything.
     w.hook("Stop", json!({}));
@@ -503,7 +503,7 @@ fn a_risk_that_survives_the_corrections_is_never_committed_alone() {
     let mut w = changed(ProjectConfig { checks, max_rounds: 1, auto_approve: true, ..Default::default() });
     w.finishes("did X");
     w.fails("review", "bug");
-    w.receives("RISK bug");
+    w.receives("RISK R7b0da2 bug");
     w.finishes("fixed");
     w.fails("review", "the bug is still there");
     w.proposes(&[("api", "feat: api"), ("web", "feat: web")]);
@@ -650,7 +650,6 @@ fn a_commit_that_git_refuses_goes_back_to_the_user() {
     assert_eq!((w.log("api").len(), w.log("web").len()), (2, 2));
 }
 
-/// The engine's part of TestFollowUpAfterBlockingChecks.
 #[test]
 fn talking_to_the_session_withdraws_the_approval() {
     let (mut w, flow) = drafted(ProjectConfig { clear: false, next: false, ..Default::default() });
@@ -720,7 +719,7 @@ fn a_session_that_ends_can_go_on_later() {
     // It is told what it was not.
     w.c.session(Request::Resume { session, size: Size::default() });
     w.hook("SessionStart", json!({"source": "resume"}));
-    w.receives("RISK bug");
+    w.receives("RISK R7b0da2 bug");
     assert_eq!(w.flow().stage, Stage::Fixing);
 }
 
@@ -836,7 +835,6 @@ fn takes_only_the_tasks_that_are_for_it() {
     assert_eq!(w.start(FlowStart::Next).task.as_deref(), Some("for the other one"));
 }
 
-/// TestEngineCompactsWhileChecksRun
 #[test]
 fn compacts_the_session_while_the_checks_run() {
     for (used, above, compacts) in
@@ -857,9 +855,9 @@ fn compacts_the_session_while_the_checks_run() {
             w.at(Stage::Fixing);
             thread::sleep(Duration::from_millis(50));
             let input = std::fs::read(w.core.path("input")).unwrap();
-            assert!(!String::from_utf8_lossy(&input).contains("RISK bug"));
+            assert!(!String::from_utf8_lossy(&input).contains("RISK R7b0da2 bug"));
             w.hook("SessionStart", json!({"source": "compact"}));
-            w.receives("RISK bug");
+            w.receives("RISK R7b0da2 bug");
         } else {
             thread::sleep(Duration::from_millis(100));
             let input = std::fs::read(w.core.path("input")).unwrap();

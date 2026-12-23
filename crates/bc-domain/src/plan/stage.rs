@@ -161,7 +161,7 @@ merge: { order: [M9.1, M9.3] }
         run.checks.iter().flatten().map(|step| step.name.as_str()).collect()
     }
 
-    /// TestLoadAndResolve, without its table.
+    /// without its table.
     #[test]
     fn stages_follow_the_defaults() {
         let files = BTreeMap::from([("m91.md".to_owned(), "the base".to_owned())]);
@@ -190,7 +190,6 @@ merge: { order: [M9.1, M9.3] }
         assert_eq!(resolve(&spec, "nope", &ProjectConfig::default(), &places()), None);
     }
 
-    /// TestStepsResolve.
     #[test]
     fn checks_come_from_the_stage_the_defaults_or_the_project() {
         let mut spec = spec(
@@ -212,7 +211,7 @@ merge: { order: [M9.1, M9.3] }
         assert_eq!((names(&a), a.checks[0][0].choice.model.as_deref()), (vec!["review"], Some("opus")));
     }
 
-    /// TestAcpPolicyStepOverridesPlan: without the policy,
+    /// without the policy,
     /// what is left is that a check with an agent of its own keeps it whole.
     #[test]
     fn a_check_with_an_agent_keeps_it() {
@@ -230,7 +229,7 @@ merge: { order: [M9.1, M9.3] }
         assert_eq!(choice("c"), own);
     }
 
-    /// TestResolveCompact. There, "after the steps" is 0 here.
+    /// There, "after the steps" is 0 here.
     #[test]
     fn when_a_session_is_compacted() {
         let mut spec = spec(
@@ -244,7 +243,7 @@ merge: { order: [M9.1, M9.3] }
         assert!(super::super::check(&spec).is_err());
     }
 
-    /// TestTestsBy. The prompts belong to `bc-agents`.
+    /// The prompts belong to `bc-agents`.
     #[test]
     fn who_writes_the_tests() {
         let mut spec = spec(

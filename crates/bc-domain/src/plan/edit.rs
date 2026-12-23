@@ -155,7 +155,7 @@ mod tests {
         plan.stage_mut(stage).unwrap().status = status;
     }
 
-    /// The edits of a stage of TestEngineEditAndDelete. A
+    /// The edits of a stage . A
     /// setting of the plan cannot be given to a stage here, and neither can an
     /// executor that does not exist.
     #[test]
@@ -219,7 +219,7 @@ mod tests {
         fails(edit_stage(&mut plan, cycle, &places()), "dependency cycle");
     }
 
-    /// The edits of the plan of TestEngineEditAndDelete.
+    /// The edits of the plan .
     #[test]
     fn the_settings_reach_the_stages_and_the_end() {
         let mut plan = draft(TWO);
@@ -247,7 +247,6 @@ mod tests {
         fails(edit_settings(&mut plan, settings, &places), "already done");
     }
 
-    /// TestEngineRaiseMaxParallelStartsWaiting.
     #[test]
     fn more_stages_can_run_at_once_in_a_running_plan() {
         let mut plan = started(
@@ -260,9 +259,8 @@ mod tests {
         assert_eq!(ready(&plan), ["B", "C"]);
     }
 
-    /// TestCheckAgentEdit. Here the choice comes whole, so
+    /// Here the choice comes whole, so
     /// there is no "keep the effort", nor backends that have to be the same
-    /// (TestCheckAgentEditRequiresCommonBackend).
     #[test]
     fn another_agent_for_the_checks() {
         let explicit = "checks: [[{name: security, kind: review, backend: claude, model: opus, effort: high}, {name: tests, model: haiku}]]";
@@ -288,7 +286,7 @@ mod tests {
         assert_eq!(plan, before);
     }
 
-    /// TestClearAllACPOverridesKeepsInheritedBackend, without
+    /// without
     /// the policy: a check that stops naming somebody follows the plan again.
     #[test]
     fn a_check_can_go_back_to_the_agent_of_the_plan() {
@@ -302,8 +300,6 @@ mod tests {
         }
     }
 
-    /// The new agent of TestEngineCancelAndSwitchStage and of
-    /// TestEngineSwitchRunningSessionStage.
     #[test]
     fn another_agent_for_a_stage() {
         let mut plan = started("name: s\nstages:\n- {id: A, prompt: p, model: sonnet, effort: low}\n");

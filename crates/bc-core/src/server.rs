@@ -171,7 +171,9 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.status_line(&session, run, &payload);
             Reply::Ok
         }
-        Request::Ask { origin, text, choices } => Reply::Question(core.ask(&origin, &text, choices)?),
+        Request::Ask { origin, text, choices, risks } => {
+            Reply::Question(core.ask(&origin, &text, choices, risks)?)
+        }
         Request::Answer { question, answer } => {
             core.answer(question, &answer)?;
             Reply::Ok

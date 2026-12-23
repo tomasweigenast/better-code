@@ -567,7 +567,7 @@ impl Core {
             // The risks that the user answered are kept for the rest of the plan.
             let settled = new.machine.settled().to_vec();
             if let Err(e) = self.change_plan(state, &plan, |plan| {
-                plan.settled = settled;
+                merge_settled(&mut plan.settled, &settled);
                 Ok(())
             }) {
                 log!("the answered risks of plan {plan}: {e:#}");
@@ -868,7 +868,9 @@ impl Core {
                 Ok(agent) => agent.id,
                 Err(e) => {
                     let outcome = Outcome::error(format!("{e:#}"));
-                    self.step_at(id, at, |flow, config| flow.machine.checked(&step.name, outcome, config));
+                    self.step_at(id, at, |flow, config| {
+                        flow.machine.checked(&step.name, step.kind == StepKind::Tests, outcome, config)
+                    });
                     continue;
                 }
             };
@@ -889,7 +891,9 @@ impl Core {
                     let trail = std::mem::take(&mut *trail.lock());
                     outcome.unread = trail.unread(to_read);
                     outcome.denied = trail.denied;
-                    core.step_at(id, at, |flow, config| flow.machine.checked(&step.name, outcome, config));
+                    core.step_at(id, at, |flow, config| {
+                        flow.machine.checked(&step.name, step.kind == StepKind::Tests, outcome, config)
+                    });
                 }
             });
         }
@@ -957,7 +961,6 @@ impl Core {
     ) -> Result<Agent> {
         let known = |name: &str| match name {
             "tests_by" => step.kind == StepKind::Tests,
-            "settled" => step.kind == StepKind::Review,
             _ => true,
         };
         let mut variables: Vec<_> = context
@@ -1332,4 +1335,40 @@ fn next_task(state: &State, project: ProjectId, session: &str) -> Option<(i64, S
 pub(crate) fn working_agents(flow: &FlowState) -> Vec<String> {
     let checks = flow.flow().checks.iter().filter(|check| check.state == CheckState::Running);
     checks.filter_map(|check| check.agent.clone()).chain(flow.writer.clone()).collect()
+}
+
+/// Adds the risks that are not in the plan yet: stages that run at the same
+/// time each add their own, and none loses the others.
+fn merge_settled(plan: &mut Vec<bc_domain::Settled>, risks: &[bc_domain::Settled]) {
+    for risk in risks {
+        if !plan.iter().any(|known| known.id == risk.id) {
+            plan.push(risk.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod settled_tests {
+    use bc_domain::Settled;
+
+    use super::merge_settled;
+
+    fn risk(id: &str) -> Settled {
+        Settled {
+            id: id.into(),
+            place: "a.rs".into(),
+            text: "bug".into(),
+            title: "a.rs bug".into(),
+            answer: "ok".into(),
+        }
+    }
+
+    #[test]
+    fn parallel_stages_keep_each_others_risks() {
+        let mut plan = vec![risk("R000001")];
+        merge_settled(&mut plan, &[risk("R000002")]);
+        merge_settled(&mut plan, &[risk("R000001"), risk("R000003")]);
+        let ids: Vec<_> = plan.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["R000001", "R000002", "R000003"]);
+    }
 }

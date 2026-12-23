@@ -109,7 +109,6 @@ mod tests {
         MemoryDraft { title: title.into(), content: content.into(), ..Default::default() }
     }
 
-    /// The cases of TestNormalizeTopic.
     #[test]
     fn topics_are_normalized_as_before() {
         for (input, want) in
@@ -124,7 +123,6 @@ mod tests {
         assert_eq!(normalize_topic(&"a".repeat(300)).chars().count(), MAX_TOPIC);
     }
 
-    /// The cases of TestDraftValidation.
     #[test]
     fn refuses_what_the_store_cannot_keep() {
         assert!(clean_draft(draft("   ", "c")).unwrap_err().to_string().contains("title is required"));
@@ -143,7 +141,6 @@ mod tests {
         assert_eq!((clean.title.as_str(), clean.content.as_str()), ("Usar SQLite con WAL", "texto"));
     }
 
-    /// Cases of TestRedactionBeforeStore and TestTopicKeyUpserts.
     #[test]
     fn nothing_dirty_gets_through() {
         let dirty = clean_draft(MemoryDraft {

@@ -218,7 +218,7 @@ fn the_user_replaces_an_agent_that_works() {
     c.wait_agent(&agent.id, |a| a.doing.is_some());
     // It asked something that nobody will want to know.
     let origin = Origin { agent: Some(agent.id.clone()), ..Origin::default() };
-    let q = c.question(Request::Ask { origin, text: "Why?".into(), choices: None });
+    let q = c.question(Request::Ask { origin, text: "Why?".into(), choices: None, risks: None });
     assert_eq!(q.agent.as_ref(), Some(&agent.id));
     c.ok(switch(&agent, "other"));
     let other = core.read("other");
@@ -454,7 +454,8 @@ fn waiting_for_the_user_is_not_hanging() {
     let mut c = core.connect();
     let agent = c.agent(Request::StartAgent(start(&core, "x", None)));
     let origin = Origin { agent: Some(agent.id.clone()), ..Origin::default() };
-    let q = c.question(Request::Ask { origin: origin.clone(), text: "Why?".into(), choices: None });
+    let q =
+        c.question(Request::Ask { origin: origin.clone(), text: "Why?".into(), choices: None, risks: None });
     core.read("runs");
     // The time that has to pass is what this is about.
     thread::sleep(Duration::from_millis(1700));
@@ -468,7 +469,8 @@ fn waiting_for_the_user_is_not_hanging() {
     c.ok(Request::Answer { question: q.id, answer: Answer::text("Because") });
     core.touch("go");
     c.wait_agent(&agent.id, done);
-    let error = c.error(Request::Ask { origin: origin.clone(), text: "Why?".into(), choices: None });
+    let error =
+        c.error(Request::Ask { origin: origin.clone(), text: "Why?".into(), choices: None, risks: None });
     assert!(error.contains("has ended"), "{error}");
     let mut request = start(&core, "x", None);
     request.origin = origin;
