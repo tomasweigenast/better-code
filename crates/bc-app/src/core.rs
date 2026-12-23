@@ -100,6 +100,8 @@ pub struct Core {
     pub epoch: usize,
     /// What can run agents. Asked with every connection.
     pub backends: Vec<BackendInfo>,
+    /// The version of the core that runs, as it announced itself.
+    pub core_version: Option<String>,
     /// The revisions of flows on which the user decided, until they change or
     /// the core refuses it.
     decided: HashSet<(SessionId, u64)>,
@@ -134,6 +136,7 @@ impl Core {
             connection: Connection::Connecting,
             epoch: 0,
             backends: vec![],
+            core_version: None,
             decided: HashSet::new(),
             drafts: HashMap::new(),
             saving: HashMap::new(),
@@ -168,6 +171,7 @@ impl Core {
 
     fn apply(&mut self, update: Update) {
         match update {
+            Update::Running { version } => self.core_version = Some(version),
             Update::Snapshot(snapshot) => {
                 self.snapshot = snapshot;
                 self.connection = Connection::Connected;

@@ -44,6 +44,7 @@ fn follow(
 ) {
     while !done(state.as_ref()) {
         match updates.recv_timeout(WAIT).expect("an update") {
+            Update::Running { .. } => {}
             Update::Snapshot(s) => *state = Some(s),
             Update::Event(e) => state.as_mut().unwrap().apply(e),
             Update::Disconnected(_) | Update::OtherVersion => *state = None,

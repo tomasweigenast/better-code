@@ -1,6 +1,9 @@
 //! How the app and the CLI talk to the core.
 
+#[cfg(unix)]
+pub mod command;
 mod remote;
+mod restart;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -15,6 +18,7 @@ use bc_proto::{
 };
 
 pub use remote::RemoteTerminal;
+pub use restart::{Impact, Running, impact, running};
 
 /// The running core speaks another protocol. It has its version.
 #[derive(Debug)]
@@ -112,6 +116,10 @@ impl Client {
         }
     }
 
+    fn stream_mut(&mut self) -> &mut UnixStream {
+        &mut self.stream
+    }
+
     pub fn core(&self) -> &Hello {
         &self.core
     }
@@ -132,6 +140,10 @@ impl Client {
     /// Receives the state and then its changes, on the calling thread, until
     /// the connection ends or `on_update` returns false.
     pub fn subscribe(mut self, mut on_update: impl FnMut(Update) -> bool) -> Result<()> {
+        let running = Update::Running { version: self.core.version.clone() };
+        if !on_update(running) {
+            return Ok(());
+        }
         let Reply::Snapshot(snapshot) = self.request(&Request::Subscribe)? else { bail!("unexpected reply") };
         let mut seq = snapshot.seq;
         if !on_update(Update::Snapshot(snapshot)) {
@@ -182,6 +194,11 @@ impl Client {
 }
 
 pub enum Update {
+    /// The running core, before its state: its version and protocol. It is
+    /// the same protocol, or the window would not have connected.
+    Running {
+        version: String,
+    },
     /// The whole state: at first and after every reconnection.
     Snapshot(Snapshot),
     Event(Event),
@@ -240,8 +257,13 @@ pub fn stop_core() -> Result<()> {
 
 /// The `bc` program that goes with this one: in the same directory. Another
 /// `bc` in the PATH could be of another version, or the calculator.
+///
+/// The executable is resolved first: when this runs through the `bc` link of
+/// the command, the directory of the link is not the one of the app.
 pub fn bc_program() -> Result<PathBuf> {
-    let program = std::env::current_exe()?.with_file_name(if cfg!(windows) { "bc.exe" } else { "bc" });
+    let this = std::env::current_exe()?;
+    let this = std::fs::canonicalize(&this).unwrap_or(this);
+    let program = this.with_file_name(if cfg!(windows) { "bc.exe" } else { "bc" });
     anyhow::ensure!(program.is_file(), "{} is missing: install better-code again", program.display());
     Ok(program)
 }
