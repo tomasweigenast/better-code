@@ -1,5 +1,5 @@
-//! A risk that the user answered does not pass a tests check at the end of the
-//! plan: the failure stands. A new risk stops it too.
+//! A risk that the user accepted does not stop the plan again, in a review nor
+//! in a tests check. A failing test and a new risk do.
 
 use super::*;
 
@@ -10,11 +10,16 @@ impl Work {
     /// A check ends with these risks, and a verdict that says so.
     #[track_caller]
     fn found(&mut self, stage: &str, role: &str, risks: &[&str]) {
+        self.says(stage, role, risks, NoteKind::ResultFail, "they are there");
+    }
+
+    #[track_caller]
+    fn says(&mut self, stage: &str, role: &str, risks: &[&str], verdict: NoteKind, summary: &str) {
         let agent = self.worker(stage, role);
         for risk in risks {
             self.note(&agent, NoteKind::Risk, risk);
         }
-        self.note(&agent, NoteKind::ResultFail, "they are there");
+        self.note(&agent, verdict, summary);
         self.ends(&agent);
     }
 }
@@ -44,10 +49,21 @@ fn a_new_risk_at_the_end_stops_it_next_to_the_approved_one() {
     assert!(flow.reason.as_deref().unwrap_or_default().contains("still find problems"));
 }
 
-/// A tests check never passes on a settled risk: its failure is not a
-/// judgment that the user accepts.
+/// The tests pass and their agent notes again what the user accepted.
 #[test]
-fn a_tests_check_does_not_pass_on_a_settled_risk() {
+fn passing_tests_that_repeat_an_accepted_risk_do_not_stop_the_plan() {
+    let mut w = Work::new();
+    w.config(|config| config.max_rounds = 0);
+    approved_risk(&mut w);
+    w.restart();
+
+    w.says("end", "tests", &["API/new.txt:1: The lock is held!"], NoteKind::ResultOk, "12 pass");
+    w.is_done();
+}
+
+/// A verdict of fail is a failing test, not a judgment that the user accepted.
+#[test]
+fn failing_tests_stop_the_plan_next_to_an_accepted_risk() {
     let mut w = Work::new();
     w.config(|config| config.max_rounds = 0);
     approved_risk(&mut w);

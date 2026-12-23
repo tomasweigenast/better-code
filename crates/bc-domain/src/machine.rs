@@ -57,6 +57,8 @@ pub enum Action {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub state: CheckState,
+    /// Its own verdict was ok, whatever it found.
+    pub approved: bool,
     pub summary: Option<String>,
     pub findings: Vec<Note>,
     pub unread: Vec<String>,
@@ -807,16 +809,19 @@ impl Machine {
     }
 
     /// A check that found only the risks that were answered is not a failure.
-    /// A tests check is not absorbed: its failure is a failing run, not a
-    /// judgment that the user can accept.
+    /// If a tests check says fail, a test failed: that is not a judgment that
+    /// the user accepted. It passes only if its own verdict was ok.
     fn absorb(&self, mut outcome: Outcome, tests: bool) -> Outcome {
-        if outcome.state != CheckState::Failed || tests {
+        if outcome.state != CheckState::Failed || (tests && !outcome.approved) {
             return outcome;
         }
         let risks: Vec<_> = outcome.findings.iter().filter(|note| note.kind == NoteKind::Risk).collect();
         if !risks.is_empty() && risks.iter().all(|note| self.is_settled(note)) {
             outcome.state = CheckState::Passed;
-            outcome.summary = Some("The risks it found were already answered by the user.".into());
+            // A verdict of ok says more, such as how many tests pass.
+            if !outcome.approved {
+                outcome.summary = Some("The risks it found were already answered by the user.".into());
+            }
         }
         outcome
     }
@@ -942,11 +947,12 @@ pub fn judge(status: &AgentStatus, notes: Vec<Note>) -> Option<Outcome> {
     let is_verdict = |note: &Note| matches!(note.kind, NoteKind::ResultOk | NoteKind::ResultFail);
     let (verdicts, findings): (Vec<_>, Vec<_>) = notes.into_iter().partition(is_verdict);
     let verdict = verdicts.into_iter().next_back();
+    let approved = verdict.as_ref().is_some_and(|note| note.kind == NoteKind::ResultOk);
     let risky = findings.iter().any(|note| note.kind == NoteKind::Risk);
     let state = match &verdict {
         // Whatever it says of all of it.
         _ if risky => CheckState::Failed,
-        Some(note) if note.kind == NoteKind::ResultOk => CheckState::Passed,
+        Some(_) if approved => CheckState::Passed,
         Some(_) => CheckState::Failed,
         None => CheckState::Error,
     };
@@ -954,7 +960,7 @@ pub fn judge(status: &AgentStatus, notes: Vec<Note>) -> Option<Outcome> {
         // Silence is not an approval.
         (state == CheckState::Error).then(|| "it ended without saying `bc result`".to_owned())
     });
-    Some(Outcome { state, summary, findings, ..Outcome::default() })
+    Some(Outcome { state, approved, summary, findings, ..Outcome::default() })
 }
 
 /// Whether to compact a session that uses this percentage of its context.
