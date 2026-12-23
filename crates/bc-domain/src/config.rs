@@ -11,11 +11,21 @@ pub fn check(mut config: ProjectConfig) -> Result<ProjectConfig> {
     ensure!(above <= 100, "compact_above is a percentage: from 0 to 100");
     ensure!(config.read_guard != Some(0), "read_guard needs at least one line; null turns it off");
     clean_choice(&mut config.writer);
+    clean_checks(&mut config.checks);
+    check_checks(&config.checks)?;
+    Ok(config)
+}
+
+pub(crate) fn clean_checks(checks: &mut [Vec<Step>]) {
+    checks.iter_mut().flatten().for_each(clean);
+}
+
+/// Whether these checks can run. They have to be clean.
+pub(crate) fn check_checks(checks: &[Vec<Step>]) -> Result<()> {
     let mut names: Vec<String> = vec![];
-    for group in &mut config.checks {
+    for group in checks {
         ensure!(!group.is_empty(), "a group of checks is empty");
         for step in group {
-            clean(step);
             let name = &step.name;
             ensure!(
                 is_name(name),
@@ -31,7 +41,7 @@ pub fn check(mut config: ProjectConfig) -> Result<ProjectConfig> {
             );
         }
     }
-    Ok(config)
+    Ok(())
 }
 
 fn clean(step: &mut Step) {
@@ -48,11 +58,16 @@ fn clean(step: &mut Step) {
     clean_choice(&mut step.choice);
 }
 
-fn clean_choice(choice: &mut AgentChoice) {
+pub(crate) fn clean_choice(choice: &mut AgentChoice) {
     let AgentChoice { backend, model, effort } = choice;
     for text in [backend, model, effort] {
-        *text = text.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+        clean_text(text);
     }
+}
+
+/// An empty text is the same as none.
+pub(crate) fn clean_text(text: &mut Option<String>) {
+    *text = text.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
 }
 
 fn is_name(name: &str) -> bool {
