@@ -2,14 +2,15 @@
 
 pub mod checks;
 pub mod flow;
+pub mod plan;
 pub mod review;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use bc_proto::{
-    Activity, Agent, AgentStatus, Flow, Millis, Project, ProjectId, Question, Session, SessionId,
-    SessionKind, SessionStatus, Snapshot, Stage, StallReason,
+    Activity, Agent, AgentStatus, Flow, Millis, Plan, PlanRef, Project, ProjectId, Question, Session,
+    SessionId, SessionKind, SessionStatus, Snapshot, Stage, StallReason,
 };
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 
@@ -145,18 +146,27 @@ pub fn ago(now: Millis, then: Millis) -> String {
     }
 }
 
-/// The sessions of a project: running ones first, each group oldest first.
+/// Whether some work is part of a plan that is there: it is shown under it.
+fn is_of_plan(snapshot: &Snapshot, plan: Option<&PlanRef>) -> bool {
+    plan.is_some_and(|of| snapshot.plan(&of.plan).is_some())
+}
+
+/// The sessions of a project that are not of its plans: running ones first,
+/// each group oldest first.
 pub fn project_sessions(snapshot: &Snapshot, project: i64) -> Vec<&Session> {
-    let mut sessions: Vec<_> = snapshot.sessions.iter().filter(|s| s.project == project).collect();
+    let of = |s: &&Session| s.project == project && !is_of_plan(snapshot, s.plan.as_ref());
+    let mut sessions: Vec<_> = snapshot.sessions.iter().filter(of).collect();
     sessions.sort_by_key(|s| !s.running());
     sessions
 }
 
-/// The agents of a session, or the ones of a project that no session in it
-/// started. The ones that work go first, each group oldest first.
+/// The agents of a session, or the ones of a project that neither a session in
+/// it nor a plan started. The ones that work go first, each group oldest first.
 pub fn agents<'a>(snapshot: &'a Snapshot, project: ProjectId, session: Option<&str>) -> Vec<&'a Agent> {
     let owner = |a: &Agent| a.session.clone().filter(|id| snapshot.session(id).is_some());
-    let of = |a: &&Agent| a.project == project && owner(a).as_deref() == session;
+    let of = |a: &&Agent| {
+        a.project == project && !is_of_plan(snapshot, a.plan.as_ref()) && owner(a).as_deref() == session
+    };
     let mut agents: Vec<_> = snapshot.agents.iter().filter(of).collect();
     agents.sort_by_key(|a| !a.active());
     agents
@@ -218,8 +228,10 @@ pub enum Wait {
     Session(Session),
     Question(Question),
     Agent(Agent),
-    /// The work of a session on a task.
+    /// The work of a session on a task, or a stage of a plan.
     Flow(Box<Flow>),
+    /// To start, or to try again.
+    Plan(Box<Plan>),
 }
 
 /// Who waits, and since when: a second wait is not the first one.
@@ -232,6 +244,7 @@ impl Wait {
             Wait::Question(q) => (format!("question-{}", q.id), q.asked_at),
             Wait::Agent(a) => (format!("agent-{}", a.id), a.started_at),
             Wait::Flow(f) => (flow_key(&f.id), f.since),
+            Wait::Plan(p) => (plan_key(&p.id), plan::waits_since(p).unwrap_or(p.created_at)),
         }
     }
 
@@ -241,6 +254,7 @@ impl Wait {
             Wait::Question(q) => q.project,
             Wait::Agent(a) => a.project,
             Wait::Flow(f) => f.project,
+            Wait::Plan(p) => p.project,
         }
     }
 
@@ -250,8 +264,29 @@ impl Wait {
             Wait::Session(s) => Some(&s.id),
             Wait::Question(q) => q.session.as_ref(),
             Wait::Agent(a) => a.session.as_ref(),
-            Wait::Flow(f) => Some(&f.id),
+            Wait::Flow(f) => f.session.as_ref(),
+            Wait::Plan(_) => None,
         }
+    }
+
+    /// The work of a plan that it is about.
+    pub fn plan(&self, snapshot: &Snapshot) -> Option<PlanRef> {
+        let of_session = |id: &SessionId| snapshot.session(id)?.plan.clone();
+        let of = match self {
+            Wait::Session(s) => s.plan.clone(),
+            Wait::Question(q) => match &q.agent {
+                Some(agent) => snapshot.agent(agent).and_then(|agent| agent.plan.clone()),
+                None => q.session.as_ref().and_then(of_session),
+            },
+            Wait::Agent(a) => a.plan.clone(),
+            Wait::Flow(f) => f.plan.clone(),
+            Wait::Plan(p) => {
+                let mut broken = plan::broken(p);
+                let stage = broken.next().filter(|_| broken.next().is_none()).map(|stage| stage.id.clone());
+                Some(PlanRef { plan: p.id.clone(), stage })
+            }
+        };
+        of.filter(|of| snapshot.plan(&of.plan).is_some())
     }
 
     /// Who waits, in a few words.
@@ -259,7 +294,11 @@ impl Wait {
         match self {
             Wait::Session(s) => label(s),
             Wait::Agent(a) => format!("{}: {}", a.role, a.title),
-            Wait::Flow(f) => flow::title(f),
+            Wait::Flow(f) => match f.plan.as_ref().filter(|of| snapshot.plan(&of.plan).is_some()) {
+                Some(of) => plan::work_title(snapshot, of),
+                None => flow::title(f),
+            },
+            Wait::Plan(p) => p.label().to_owned(),
             Wait::Question(q) => match q.agent.as_ref().and_then(|id| snapshot.agent(id)) {
                 Some(agent) => format!("{}: {}", agent.role, agent.title),
                 None => {
@@ -281,6 +320,18 @@ impl Wait {
             Wait::Question(q) => q.text.trim().to_owned(),
             Wait::Agent(a) => agent_problem(a).unwrap_or_default(),
             Wait::Flow(f) => f.reason.clone().unwrap_or_else(|| flow::stage_sentence(f)),
+            Wait::Plan(p) => plan::wait_message(p),
+        }
+    }
+}
+
+/// Whose work a flow is: the name of its plan or of its session.
+pub fn flow_whose(snapshot: &Snapshot, flow: &Flow) -> String {
+    match &flow.plan {
+        Some(of) => snapshot.plan(&of.plan).map_or(of.plan.clone(), |plan| plan.label().to_owned()),
+        None => {
+            let session = flow.session.as_ref().and_then(|id| snapshot.session(id));
+            session.map_or_else(String::new, label)
         }
     }
 }
@@ -290,9 +341,14 @@ pub fn flow_key(session: &str) -> String {
     format!("flow-{session}")
 }
 
+/// What the wait of a plan is called.
+pub fn plan_key(plan: &str) -> String {
+    format!("plan-{plan}")
+}
+
 /// Whether a session waits by itself, and not as a part of its flow.
 fn waits(snapshot: &Snapshot, session: &Session) -> bool {
-    let flow = snapshot.flow(&session.id);
+    let flow = snapshot.session_flow(&session.id);
     session.needs_user() && flow::shown_stage(session, flow).is_none()
 }
 
@@ -303,7 +359,9 @@ pub fn inbox(snapshot: &Snapshot) -> Vec<Wait> {
     let questions = snapshot.questions.iter().cloned().map(Wait::Question);
     let agents = snapshot.agents.iter().filter(|a| a.needs_user()).cloned().map(Wait::Agent);
     let flows = snapshot.flows.iter().filter(|f| f.needs_user()).cloned().map(|f| Wait::Flow(f.into()));
-    let mut waits: Vec<_> = sessions.chain(questions).chain(agents).chain(flows).collect();
+    let plans = snapshot.plans.iter().filter(|p| plan::waits_since(p).is_some()).cloned();
+    let plans = plans.map(|p| Wait::Plan(p.into()));
+    let mut waits: Vec<_> = sessions.chain(questions).chain(agents).chain(flows).chain(plans).collect();
     waits.sort_by_key(|wait| {
         let turn = matches!(wait, Wait::Session(s) if state(s) != State::Permission);
         (turn, wait.key().1)
@@ -344,6 +402,7 @@ pub enum Subject<'a> {
     Agent(&'a str),
     Tasks(ProjectId),
     Review(&'a str),
+    Plan(&'a str),
 }
 
 fn subject(info: &serde_json::Value) -> Option<Subject<'_>> {
@@ -353,6 +412,7 @@ fn subject(info: &serde_json::Value) -> Option<Subject<'_>> {
         .map(Subject::Session)
         .or_else(|| id("agent").map(Subject::Agent))
         .or_else(|| id("review").map(Subject::Review))
+        .or_else(|| id("plan").map(Subject::Plan))
         .or_else(tasks)
 }
 

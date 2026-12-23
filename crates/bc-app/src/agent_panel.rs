@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bc_proto::{Agent, AgentId, AgentStatus, AgentUpdate, Request, now};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -15,6 +15,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::Core;
+use crate::flow_view::go_to_owner;
 use crate::menus::{agent_menu, end_agent_item, hand_over_menu};
 use crate::model;
 use crate::motion;
@@ -31,6 +32,9 @@ const OVERDRAW: Pixels = px(400.);
 
 pub struct AgentPanel {
     agent: AgentId,
+    /// As it was, if it is part of another panel, which has its own header and
+    /// may also show agents that are no longer in the state.
+    inside: Option<Agent>,
     core: Entity<Core>,
     focus: FocusHandle,
     transcript: Transcript,
@@ -48,24 +52,33 @@ pub struct AgentPanel {
 
 impl AgentPanel {
     pub fn new(agent: AgentId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::with(agent, None, cx);
+        let focus = this.focus.clone();
+        this._subscriptions.push(cx.on_focus_in(&focus, window, |_, window, cx| {
+            let panel = cx.entity_id().into();
+            Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
+        }));
+        this
+    }
+
+    /// Only what it did, to be shown inside of another panel.
+    pub fn inside(agent: Agent, cx: &mut Context<Self>) -> Self {
+        Self::with(agent.id.clone(), Some(agent), cx)
+    }
+
+    fn with(agent: AgentId, inside: Option<Agent>, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
-        let focus = cx.focus_handle();
-        let subscriptions = vec![
-            cx.observe(&core, |this, _, cx| {
-                this.watch(cx);
-                cx.notify();
-            }),
-            cx.on_focus_in(&focus, window, |_, window, cx| {
-                let panel = cx.entity_id().into();
-                Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
-            }),
-        ];
+        let subscriptions = vec![cx.observe(&core, |this, _, cx| {
+            this.watch(cx);
+            cx.notify();
+        })];
         let list = ListState::new(0, ListAlignment::Top, OVERDRAW);
         list.set_follow_mode(FollowMode::Tail);
         let mut this = Self {
             agent,
+            inside,
             core,
-            focus,
+            focus: cx.focus_handle(),
             transcript: Transcript::default(),
             open: HashSet::new(),
             answer: None,
@@ -86,9 +99,13 @@ impl AgentPanel {
         self.core.read(cx).snapshot.agent(&self.agent)
     }
 
+    fn shown(&self, cx: &App) -> Option<Agent> {
+        self.agent(cx).or(self.inside.as_ref()).cloned()
+    }
+
     fn watch(&mut self, cx: &mut Context<Self>) {
         let core = self.core.read(cx);
-        let known = core.snapshot.agent(&self.agent).is_some();
+        let known = self.inside.is_some() || core.snapshot.agent(&self.agent).is_some();
         if self.complete || self.watching.is_some() || !core.is_connected() || !known {
             return;
         }
@@ -187,14 +204,7 @@ impl AgentPanel {
                             .child(format!("{} · {facts}", model::agent_state(agent))),
                     ),
             )
-            .when_some(agent.session.clone(), |row, session| {
-                row.child(Button::new("agent-session").small().ghost().label("Go to session").on_click(
-                    move |_, window, cx| {
-                        let id = session.clone();
-                        Workspace::defer(window, cx, move |w, window, cx| w.open(&id, None, window, cx));
-                    },
-                ))
-            })
+            .children(go_to_owner("agent-owner", agent.session.as_ref(), agent.plan.as_ref(), cx))
             .when(agent.active(), |row| {
                 let (switch, stop) = (id.clone(), id.clone());
                 row.child(
@@ -428,7 +438,7 @@ impl Focusable for AgentPanel {
 
 impl Render for AgentPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let agent = self.agent(cx).cloned();
+        let agent = self.shown(cx);
         let view = v_flex().size_full().track_focus(&self.focus).bg(cx.theme().background);
         let Some(agent) = agent else { return view };
         let nothing = self.transcript.items().is_empty().then(|| {
@@ -444,7 +454,7 @@ impl Render for AgentPanel {
         });
         let items =
             list(self.list.clone(), cx.processor(|this, ix, _, cx| this.render_item(ix, cx))).size_full();
-        view.child(self.render_header(&agent, cx))
+        view.children(self.inside.is_none().then(|| self.render_header(&agent, cx)))
             .children(self.render_problem(&agent, cx))
             .child(
                 div()

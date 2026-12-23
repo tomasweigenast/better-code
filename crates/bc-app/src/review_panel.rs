@@ -1,16 +1,11 @@
 //! A tab to approve the changes of a session, or to send them back.
 
-mod diff;
-
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use bc_proto::{
-    Before, ChangedFile, Check, FileChange, Flow, Note, NoteKind, Origin, RepoChanges, Request, SessionId,
-    Stage,
-};
+use bc_proto::{Before, ChangedFile, Flow, FlowId, Origin, RepoChanges, Request, Stage};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -24,16 +19,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::json;
 
+use crate::checks_view::ChecksView;
 use crate::core::{Core, show_error};
-use crate::flow_view::{button, check_agent, go_to, go_to_agent};
+use crate::diff_pane::DiffPane;
+use crate::flow_view::{boxed, button, change_look, go_to_owner, lines_changed, section};
 use crate::menus::flow_menu;
 use crate::model::review::{self, Draft};
-use crate::model::{self, flow};
+use crate::model::{self, flow, plan};
 use crate::motion;
 use crate::prose::prose;
-use crate::state_icon::{check_icon, stage_icon};
+use crate::state_icon::stage_icon;
 use crate::workspace::Workspace;
-use diff::DiffPane;
 
 pub const PANEL_NAME: &str = "review";
 /// With less, a diff covers the rest instead of being beside it.
@@ -56,7 +52,7 @@ struct Anchor {
 }
 
 pub struct ReviewPanel {
-    session: SessionId,
+    id: FlowId,
     core: Entity<Core>,
     focus: FocusHandle,
     /// The commit message of each repository.
@@ -66,8 +62,7 @@ pub struct ReviewPanel {
     rejecting: bool,
     /// Why the last decision was not possible.
     error: Option<SharedString>,
-    /// The findings that show everything they have, by the id of their note.
-    open: HashSet<i64>,
+    checks: Entity<ChecksView>,
     /// The files that the review did not open.
     unread: HashSet<(PathBuf, String)>,
     diff: Option<Entity<DiffPane>>,
@@ -77,7 +72,7 @@ pub struct ReviewPanel {
 }
 
 impl ReviewPanel {
-    pub fn new(session: SessionId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: FlowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
         let focus = cx.focus_handle();
         let feedback = cx.new(|cx| {
@@ -101,15 +96,16 @@ impl ReviewPanel {
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
         ];
+        let checks = cx.new(|cx| ChecksView::new(id.clone(), cx));
         let mut this = Self {
-            session,
+            id,
             core,
             focus,
             messages: HashMap::new(),
             feedback,
             rejecting: false,
             error: None,
-            open: HashSet::new(),
+            checks,
             unread: HashSet::new(),
             diff: None,
             scroll: ScrollHandle::new(),
@@ -125,12 +121,12 @@ impl ReviewPanel {
         this
     }
 
-    pub fn session_id(&self) -> &SessionId {
-        &self.session
+    pub fn flow_id(&self) -> &FlowId {
+        &self.id
     }
 
     fn flow(&self, cx: &App) -> Option<Flow> {
-        self.core.read(cx).snapshot.flow(&self.session).filter(|flow| shows(flow)).cloned()
+        self.core.read(cx).snapshot.flow(&self.id).filter(|flow| shows(flow)).cloned()
     }
 
     fn draft(&self, cx: &mut App) -> Option<Draft> {
@@ -248,7 +244,12 @@ impl ReviewPanel {
         let same = self.diff.as_ref().is_some_and(|diff| diff.read(cx).is_of(root, path));
         self.diff = (!same).then(|| {
             let panel = cx.entity().downgrade();
-            cx.new(|cx| DiffPane::new(&flow, root.into(), path.into(), cx).closed_by(panel))
+            cx.new(|cx| {
+                DiffPane::new(&flow, root.into(), path.into(), cx).on_close(move |window, cx| {
+                    // Fails when the tab was closed.
+                    let _ = panel.update(cx, |panel, cx| panel.close_diff(window, cx));
+                })
+            })
         });
         cx.notify();
     }
@@ -264,10 +265,16 @@ impl ReviewPanel {
 
     fn render_header(&self, flow: &Flow, cx: &App) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let session = self.core.read(cx).snapshot.session(&flow.id).map(model::label);
-        let mut facts: Vec<_> = session.into_iter().collect();
-        facts.push(flow::changes(&flow.repos));
-        facts.push(flow::checks_result(&flow.checks));
+        let snapshot = &self.core.read(cx).snapshot;
+        let title = match &flow.plan {
+            Some(of) => plan::work_title(snapshot, of),
+            None => flow::title(flow),
+        };
+        let mut facts = vec![
+            model::flow_whose(snapshot, flow),
+            flow::changes(&flow.repos),
+            flow::checks_result(&flow.checks),
+        ];
         facts.extend(flow::round(flow));
         let id = flow.id.clone();
         h_flex()
@@ -282,12 +289,10 @@ impl ReviewPanel {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(flow::title(flow)),
-                    )
+                    .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(div().truncate().text_xs().text_color(muted).child(facts.join(" · "))),
             )
-            .child(button("review-open", &id, "Go to session").ghost().on_click(go_to(id.clone())))
+            .children(go_to_owner("review-open", flow.session.as_ref(), flow.plan.as_ref(), cx))
             .child(
                 Button::new("review-menu")
                     .ghost()
@@ -296,98 +301,6 @@ impl ReviewPanel {
                     .tooltip("More")
                     .dropdown_menu(move |menu, _, cx| flow_menu(menu, &id, cx)),
             )
-    }
-
-    fn render_checks(&self, flow: &Flow, cx: &mut Context<Self>) -> Option<Div> {
-        let checks: Vec<_> = flow.checks.iter().map(|check| self.render_check(check, cx)).collect();
-        (!checks.is_empty()).then(|| section("Checks", cx).child(boxed(cx).children(checks)))
-    }
-
-    fn render_check(&self, check: &Check, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let summary = check.summary.as_deref().filter(|text| !text.trim().is_empty()).map(|text| {
-            let name = SharedString::from(format!("check-summary-{}", check.name));
-            div().pl_6().text_sm().text_color(muted).child(prose(name, text.to_owned()))
-        });
-        let findings: Vec<_> =
-            flow::sorted_findings(check).into_iter().map(|note| self.render_finding(note, cx)).collect();
-        v_flex()
-            .px_3()
-            .py_2()
-            .gap_1()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .min_h_6()
-                    .text_sm()
-                    .child(check_icon(check, cx))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(check.name.clone()))
-                    .child(div().flex_1().text_color(muted).child(flow::check_state(check.state)))
-                    .children(check_agent(check, cx).map(|agent| {
-                        button("transcript", &check.name, "See what it did")
-                            .xsmall()
-                            .ghost()
-                            .on_click(go_to_agent(agent))
-                    })),
-            )
-            .children(summary)
-            .children((!findings.is_empty()).then(|| v_flex().pt_1().gap_0p5().children(findings)))
-            .children(not_done("unread", "Did not look at", check, &check.unread, cx))
-            .children(not_done("denied", "Was not allowed to do", check, &check.denied, cx))
-            .into_any_element()
-    }
-
-    /// A finding, which opens if it has more to say than its title.
-    fn render_finding(&self, note: &Note, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (icon, color, kind) = match note.kind {
-            NoteKind::Risk => (IconName::TriangleAlert, theme.danger, "Risk"),
-            NoteKind::ResultFail => (IconName::CircleX, theme.danger, "Failed"),
-            NoteKind::ResultOk => (IconName::CircleCheck, theme.success, "Passed"),
-            NoteKind::Handoff => (IconName::MessageCircle, theme.info, "To know"),
-            NoteKind::Info => (IconName::Info, theme.muted_foreground, "Note"),
-            NoteKind::Nit => (IconName::MessageCircle, theme.muted_foreground, "Detail"),
-        };
-        let (id, more) = (note.id, !note.body.trim().is_empty());
-        let open = more && self.open.contains(&id);
-        let title = model::plain(&note.title);
-        let line = h_flex()
-            .id(("finding", id as u64))
-            .test_support()
-            .items_start()
-            .gap_2()
-            .px_1()
-            .py_0p5()
-            .ml_5()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(transparent_black())
-            .text_sm()
-            .child(Icon::new(icon).small().flex_shrink_0().text_color(color).mt(rems(0.2)))
-            .child(div().flex_shrink_0().text_color(color).child(kind))
-            .child(div().flex_1().min_w_0().child(title.clone()))
-            .when(more, |line| {
-                let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
-                line.role(Role::Button)
-                    .aria_label(format!("{kind}: {title}"))
-                    .aria_expanded(open)
-                    .tab_index(0)
-                    .focus_visible(|s| s.border_color(theme.ring))
-                    .hover(|s| s.bg(theme.list_hover))
-                    .child(Icon::new(chevron).xsmall().text_color(theme.muted_foreground).mt(rems(0.25)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.open.remove(&id) {
-                            this.open.insert(id);
-                        }
-                        cx.notify();
-                    }))
-            });
-        let body = open.then(|| {
-            let text =
-                div().ml_12().pb_2().text_sm().child(prose(("finding-body", id as u64), note.body.clone()));
-            motion::fade_in(("finding-open", id as u64), text, cx)
-        });
-        v_flex().child(line).children(body).into_any_element()
     }
 
     fn render_repo(
@@ -577,11 +490,7 @@ impl ReviewPanel {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let (letter, change, color) = match file.change {
-            FileChange::Added => ("A", "Added", theme.success),
-            FileChange::Modified => ("M", "Modified", theme.info),
-            FileChange::Deleted => ("D", "Deleted", theme.danger),
-        };
+        let (letter, change, color) = change_look(file.change, cx);
         let (root, path) = (repo.root.clone(), file.path.clone());
         let shown = self.diff.as_ref().is_some_and(|diff| diff.read(cx).is_of(&root, &path));
         let (folder, name) = match path.rsplit_once('/') {
@@ -606,14 +515,7 @@ impl ReviewPanel {
         let unread = self.unread.contains(&(repo.root.clone(), path.clone()));
         let unread =
             unread.then(|| div().flex_shrink_0().text_xs().text_color(theme.warning).child("Not reviewed"));
-        let lines = file.lines.map(flow::lines).map(|(added, removed)| {
-            h_flex()
-                .flex_shrink_0()
-                .gap_1()
-                .text_xs()
-                .children(added.map(|n| div().text_color(theme.success).child(n)))
-                .children(removed.map(|n| div().text_color(theme.danger).child(n)))
-        });
+        let lines = lines_changed(file, cx);
         let row = h_flex()
             .id(SharedString::from(format!("file-{id}")))
             .test_support()
@@ -701,7 +603,7 @@ impl ReviewPanel {
         };
         let task = text("Task", "task-text", flow.task.as_ref());
         let summary = text("What it did", "summary-text", flow.summary.as_ref());
-        let checks = self.render_checks(flow, cx);
+        let checks = (!flow.checks.is_empty()).then(|| section("Checks", cx).child(self.checks.clone()));
         let repos: Vec<_> =
             flow.repos.iter().map(|repo| self.render_repo(repo, draft, commits, locked, cx)).collect();
         let changes = section("Changes", cx);
@@ -823,40 +725,6 @@ impl ReviewPanel {
     }
 }
 
-/// A part of the approval, under its name.
-fn section(title: &'static str, cx: &App) -> Div {
-    let muted = cx.theme().muted_foreground;
-    v_flex().gap_2().child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(muted).child(title))
-}
-
-/// What makes a check worth less than it seems.
-fn not_done(
-    id: &'static str,
-    title: &'static str,
-    check: &Check,
-    what: &[String],
-    cx: &App,
-) -> Option<impl IntoElement + use<>> {
-    let text = format!("{title}: {}", flow::some(what, 5));
-    (!what.is_empty()).then(|| {
-        h_flex()
-            .id(SharedString::from(format!("{id}-{}", check.name)))
-            .test_support()
-            .aria_label(text.clone())
-            .items_start()
-            .gap_2()
-            .pl_6()
-            .text_sm()
-            .child(Icon::new(IconName::EyeOff).small().text_color(cx.theme().warning).mt(rems(0.2)))
-            .child(div().flex_1().min_w_0().child(text))
-    })
-}
-
-fn boxed(cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).overflow_hidden()
-}
-
 /// Something that would tell others how the change was made.
 fn trace(place: &str, text: &str, cx: &App) -> Div {
     let warning = cx.theme().warning;
@@ -874,10 +742,7 @@ impl BasePanel for ReviewPanel {
     }
 
     fn dump(&self, _: &App) -> PanelState {
-        PanelState {
-            info: PanelInfo::panel(json!({ "review": self.session })),
-            ..PanelState::new(PANEL_NAME)
-        }
+        PanelState { info: PanelInfo::panel(json!({ "review": self.id })), ..PanelState::new(PANEL_NAME) }
     }
 }
 
@@ -898,7 +763,7 @@ impl Panel for ReviewPanel {
     }
 
     fn dropdown_menu(&mut self, menu: PopupMenu, _: &mut Window, cx: &mut Context<Self>) -> PopupMenu {
-        flow_menu(menu, &self.session, cx)
+        flow_menu(menu, &self.id, cx)
     }
 
     fn inner_padding(&self, _: &App) -> bool {

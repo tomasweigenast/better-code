@@ -1,6 +1,7 @@
 //! The window as a person uses it, over a core that only remembers what it
 //! was asked.
 
+mod plans;
 mod workflow;
 
 use std::sync::Arc;
@@ -10,8 +11,9 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use bc_client::Update;
 use bc_proto::{
-    Activity, Agent, AgentStatus, AgentUpdate, BackendInfo, Change, Choices, Entry, Event, Permission,
-    Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, StallReason, What,
+    Activity, Agent, AgentStatus, AgentUpdate, BackendInfo, Change, Choices, Cleaned, Entry, Event,
+    Permission, Project, Question, Reply, RepoChanges, Request, Session, SessionKind, SessionStatus,
+    Snapshot, StallReason, What,
 };
 use bc_term::{Emulator, GridSize, Palette};
 use gpui_kit::component::WindowExt;
@@ -29,6 +31,7 @@ use crate::appearance::{self, Choice};
 use crate::core::{Connection, Core, Link};
 use crate::menus::UseDarkAppearance;
 use crate::model::tests::{agent, project, question, session};
+use crate::plan_panel::PlanPanel;
 use crate::review_panel::ReviewPanel;
 use crate::screen::{Screen, ScreenEvent};
 use crate::session_panel::SessionPanel;
@@ -54,6 +57,10 @@ struct Fake {
     error: Mutex<Option<String>>,
     /// The changes of every file.
     diff: Mutex<String>,
+    /// What there is of every stage of a plan.
+    agents: Mutex<Vec<Agent>>,
+    changes: Mutex<Vec<RepoChanges>>,
+    cleaned: Mutex<Cleaned>,
 }
 
 impl Link for Fake {
@@ -100,7 +107,18 @@ impl Link for Fake {
             Request::SetConfig { project: id, config, .. } => {
                 Reply::Project(Project { config: config.clone(), ..project(*id, "one", &["solo"]) })
             }
-            Request::Diff { .. } => Reply::Text(self.diff.lock().clone()),
+            Request::Diff { .. } | Request::StageDiff { .. } => Reply::Text(self.diff.lock().clone()),
+            Request::PlanAgents { .. } => Reply::Agents(self.agents.lock().clone()),
+            Request::StageChanges { .. } => {
+                Reply::Changes { many: true, repos: self.changes.lock().clone(), problem: None }
+            }
+            Request::CleanPlan { force, .. } => {
+                let mut cleaned = self.cleaned.lock().clone();
+                if *force {
+                    cleaned.lost = std::mem::take(&mut cleaned.kept);
+                }
+                Reply::Cleaned(cleaned)
+            }
             _ => Reply::Ok,
         })
     }
@@ -260,6 +278,16 @@ impl<'a> Ui<'a> {
         self.act(|window, cx| window.press(key, cx));
     }
 
+    fn input(&mut self, text: &str) {
+        self.act(|window, cx| window.input(text, cx));
+    }
+
+    /// Chooses the item of an open menu that is so many steps down.
+    fn choose(&mut self, steps: usize) {
+        (0..steps).for_each(|_| self.press("down"));
+        self.press("enter");
+    }
+
     fn sees(&mut self, id: &'static str) -> bool {
         self.act(|window, _| window.try_find(element(window, id)).is_some())
     }
@@ -292,11 +320,12 @@ impl<'a> Ui<'a> {
                         .map(|p| format!("tasks-{}", p.read(cx).project_id()))
                 };
                 let review = || {
-                    workspace
-                        .panel::<ReviewPanel>(id, cx)
-                        .map(|p| format!("review-{}", p.read(cx).session_id()))
+                    workspace.panel::<ReviewPanel>(id, cx).map(|p| format!("review-{}", p.read(cx).flow_id()))
                 };
-                let name = name.or_else(agent).or_else(tasks).or_else(review).unwrap_or("inbox".into());
+                let plan =
+                    || workspace.panel::<PlanPanel>(id, cx).map(|p| format!("plan-{}", p.read(cx).plan_id()));
+                let name = name.or_else(agent).or_else(tasks).or_else(review).or_else(plan);
+                let name = name.unwrap_or("inbox".into());
                 if current == Some(id) { format!("[{name}]") } else { name }
             });
             names.collect::<Vec<_>>().join(" ")
@@ -1055,6 +1084,6 @@ async fn an_agent_goes_to_its_session(cx: &mut TestAppContext) {
     ui.click("agent-x");
     ui.click("agent-stop");
     assert_eq!(ui.link.asked(), [json!({ "op": "stop_agent", "agent": "x" })]);
-    ui.click("agent-session");
+    ui.click("agent-owner");
     assert_eq!(ui.tabs(), "x [a]");
 }

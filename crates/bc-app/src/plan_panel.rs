@@ -1,0 +1,424 @@
+//! A tab with a plan: what goes after what, and beside it what the user chose
+//! of it.
+
+mod about;
+mod end;
+mod graph;
+mod stage;
+mod stage_form;
+
+use std::collections::HashMap;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use bc_proto::{Flow, Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, now};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use serde_json::json;
+
+use crate::core::Core;
+use crate::flow_view::{review_button, stopped_buttons};
+use crate::menus::plan_menu;
+use crate::model::plan::{self, graph::Node};
+use crate::state_icon::plan_icon;
+use crate::workspace::Workspace;
+
+use about::AboutView;
+use end::EndView;
+use stage::StageView;
+
+pub const PANEL_NAME: &str = "plan";
+/// With less, what the user chose covers the graph instead of being beside it.
+const BESIDE: f32 = 48.;
+
+/// What is shown beside the graph.
+#[derive(Clone)]
+enum Detail {
+    /// The plan itself, and how it runs.
+    About(Entity<AboutView>),
+    Stage(StageId, Entity<StageView>),
+    End(Entity<EndView>),
+}
+
+pub struct PlanPanel {
+    plan: PlanId,
+    core: Entity<Core>,
+    focus: FocusHandle,
+    detail: Option<Detail>,
+    /// The stages that are being edited, which wait for the user to go back.
+    edited: HashMap<StageId, Entity<StageView>>,
+    /// Of the stages, by their id. The end has an empty one, like its flow.
+    nodes: HashMap<StageId, FocusHandle>,
+    scroll: ScrollHandle,
+    /// Whether what was chosen still has to be brought into the view.
+    reveal: Rc<Cell<bool>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl PlanPanel {
+    pub fn new(plan: PlanId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let core = Core::global(cx);
+        let focus = cx.focus_handle();
+        let subscriptions = vec![
+            cx.observe(&core, |this, _, cx| this.follow(cx)),
+            cx.on_focus_in(&focus, window, |_, window, cx| {
+                let panel = cx.entity_id().into();
+                Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
+            }),
+        ];
+        let mut this = Self {
+            plan,
+            core,
+            focus,
+            detail: None,
+            edited: HashMap::new(),
+            nodes: HashMap::new(),
+            scroll: ScrollHandle::new(),
+            reveal: Rc::default(),
+            _subscriptions: subscriptions,
+        };
+        this.follow(cx);
+        this
+    }
+
+    pub fn plan_id(&self) -> &PlanId {
+        &self.plan
+    }
+
+    fn plan<'a>(&self, cx: &'a App) -> Option<&'a Plan> {
+        self.core.read(cx).snapshot.plan(&self.plan)
+    }
+
+    /// The flow of the end, when it stopped because it needs the user.
+    fn end_flow(&self, cx: &App) -> Option<Flow> {
+        let end = PlanRef { plan: self.plan.clone(), stage: None };
+        self.core.read(cx).snapshot.flow(&end.flow()).filter(|flow| flow.needs_user()).cloned()
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let stages: Vec<_> =
+            self.plan(cx).into_iter().flat_map(|plan| &plan.stages).map(|stage| stage.id.clone()).collect();
+        self.nodes.retain(|id, _| id.is_empty() || stages.contains(id));
+        for id in stages.into_iter().chain([StageId::new()]) {
+            self.nodes.entry(id).or_insert_with(|| cx.focus_handle());
+        }
+        cx.notify();
+    }
+
+    /// The node that is shown beside the graph.
+    fn shown(&self) -> Option<Node> {
+        match self.detail.as_ref()? {
+            Detail::Stage(id, _) => Some(Node::Stage(id.clone())),
+            Detail::End(_) => Some(Node::End),
+            Detail::About(_) => None,
+        }
+    }
+
+    pub fn show_stage(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(&Node::Stage(id.to_owned()), window, cx);
+    }
+
+    fn show(&mut self, node: &Node, _: &mut Window, cx: &mut Context<Self>) {
+        if self.shown().as_ref() == Some(node) {
+            return;
+        }
+        let detail = match node {
+            Node::End => {
+                let plan = self.plan.clone();
+                Detail::End(cx.new(|cx| EndView::new(plan, cx)))
+            }
+            Node::Stage(id) => {
+                if self.plan(cx).is_none_or(|plan| plan.stage(id).is_none()) {
+                    return;
+                }
+                let work = PlanRef::stage(&self.plan, id);
+                let view = self.edited.remove(id).unwrap_or_else(|| cx.new(|cx| StageView::new(work, cx)));
+                Detail::Stage(id.clone(), view)
+            }
+        };
+        self.set_detail(Some(detail), cx);
+        self.reveal.set(true);
+    }
+
+    fn set_detail(&mut self, detail: Option<Detail>, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.detail, detail);
+        if let Some(Detail::Stage(id, view)) = before
+            && view.read(cx).is_editing()
+        {
+            self.edited.insert(id, view);
+        }
+        cx.notify();
+    }
+
+    fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Back to where the user was in the graph.
+        let node = match self.shown() {
+            Some(Node::Stage(id)) => self.nodes.get(&id),
+            Some(Node::End) => self.nodes.get(""),
+            None => None,
+        };
+        window.focus(node.unwrap_or(&self.focus), cx);
+        self.set_detail(None, cx);
+    }
+
+    /// Closes what is on top: the changes of a file, or the detail.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Detail::Stage(_, view)) = &self.detail
+            && view.update(cx, |view, cx| view.close_diff(window, cx))
+        {
+            return;
+        }
+        self.close_detail(window, cx);
+    }
+
+    fn toggle_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.detail, Some(Detail::About(_))) {
+            return self.close_detail(window, cx);
+        }
+        let plan = self.plan.clone();
+        let about = cx.new(|cx| AboutView::new(plan, cx));
+        self.set_detail(Some(Detail::About(about)), cx);
+    }
+
+    /// The one thing that the plan needs from the user, if there is one.
+    fn render_action(&self, plan: &Plan, cx: &App) -> Vec<Button> {
+        let origin = Origin::default();
+        let send = |id: &'static str, label: &'static str, request: Request| {
+            Button::new(id)
+                .small()
+                .primary()
+                .label(label)
+                .on_click(move |_, window, cx| Core::send(request.clone(), window, cx))
+        };
+        if let Some(flow) = self.end_flow(cx) {
+            return match flow.stage {
+                bc_proto::Stage::Approval => vec![review_button(&flow, "end")],
+                _ => stopped_buttons(&flow, "end", cx).into(),
+            };
+        }
+        let id = plan.id.clone();
+        match plan.status {
+            PlanStatus::Draft => vec![send("start-plan", "Start", Request::StartPlan { origin, plan: id })],
+            PlanStatus::Stopped => {
+                vec![send("start-plan", "Continue", Request::StartPlan { origin, plan: id })]
+            }
+            PlanStatus::Closing if plan.failed_step().is_some() => {
+                vec![send("retry-end", "Try again", Request::RetryPlan { origin, plan: id, stage: None })]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn render_header(&self, plan: &Plan, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        let snapshot = &self.core.read(cx).snapshot;
+        let mut facts = vec![plan::describe(snapshot, plan)];
+        facts.extend(plan.started_at.map(|start| plan::took(plan.ended_at.unwrap_or_else(now) - start)));
+        let icon = plan_icon(plan, snapshot, cx).into_any_element();
+        let actions = self.render_action(plan, cx);
+        let id = plan.id.clone();
+        h_flex()
+            .flex_shrink_0()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(icon)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(plan.label().to_owned()),
+                    )
+                    .child(div().truncate().text_xs().text_color(muted).child(facts.join(" · "))),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .children(actions)
+                    .child(
+                        Button::new("plan-about")
+                            .ghost()
+                            .small()
+                            .icon(IconName::SlidersHorizontal)
+                            .selected(matches!(self.detail, Some(Detail::About(_))))
+                            .tooltip("About this plan")
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_about(window, cx))),
+                    )
+                    .child(
+                        Button::new("plan-menu")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Ellipsis)
+                            .tooltip("More")
+                            .dropdown_menu(move |menu, _, cx| plan_menu(menu, &id, cx)),
+                    ),
+            )
+    }
+
+    /// What the user chose, with the button that goes back to the graph.
+    fn render_detail(&self, detail: &Detail, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view: AnyView = match detail {
+            Detail::About(view) => view.clone().into(),
+            Detail::Stage(_, view) => view.clone().into(),
+            Detail::End(view) => view.clone().into(),
+        };
+        div().id("plan-detail").test_support().relative().size_full().child(view).child(
+            div().absolute().top_2().right_2().child(
+                Button::new("close-detail")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .tooltip("Back to the graph")
+                    .on_click(cx.listener(|this, _, window, cx| this.close_detail(window, cx))),
+            ),
+        )
+    }
+}
+
+/// The room at the right of the first line of a detail, for its close button.
+const CLOSE_ROOM: f32 = 2.5;
+
+/// The first line of what is shown beside the graph.
+fn detail_header(
+    icon: AnyElement,
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .flex_shrink_0()
+        .items_start()
+        .gap_2()
+        .pl_4()
+        .pr(rems(CLOSE_ROOM))
+        .pt_3()
+        .pb_2()
+        .child(div().flex_shrink_0().mt(rems(0.2)).child(icon))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+                .child(div().text_xs().text_color(muted).child(about.into())),
+        )
+}
+
+/// Something that the user should know, in the color of how bad it is.
+fn alert(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    color: Hsla,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let text = text.into();
+    h_flex()
+        .id(id)
+        .test_support()
+        .aria_label(text.clone())
+        .items_start()
+        .gap_2()
+        .p_3()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(color.opacity(0.4))
+        .bg(color.opacity(0.08))
+        .text_sm()
+        .child(Icon::new(icon).small().text_color(color).mt(rems(0.2)))
+        .child(div().flex_1().min_w_0().child(text))
+        .into_any_element()
+}
+
+impl BasePanel for PlanPanel {
+    fn panel_name(&self) -> &'static str {
+        PANEL_NAME
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        PanelState { info: PanelInfo::panel(json!({ "plan": self.plan })), ..PanelState::new(PANEL_NAME) }
+    }
+}
+
+impl Panel for PlanPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = self.plan.clone();
+        let plan = self.plan(cx);
+        let snapshot = &self.core.read(cx).snapshot;
+        h_flex()
+            .id(SharedString::from(format!("tab-plan-{id}")))
+            .gap_2()
+            .max_w_56()
+            .text_sm()
+            .children(plan.map(|plan| plan_icon(plan, snapshot, cx)))
+            .child(div().min_w_0().truncate().children(plan.map(|plan| plan.label().to_owned())))
+            .context_menu(move |menu, _, cx| plan_menu(menu, &id, cx))
+    }
+
+    fn dropdown_menu(&mut self, menu: PopupMenu, _: &mut Window, cx: &mut Context<Self>) -> PopupMenu {
+        plan_menu(menu, &self.plan, cx)
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl EventEmitter<PanelEvent> for PlanPanel {}
+
+impl Focusable for PlanPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for PlanPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = v_flex().size_full().track_focus(&self.focus).bg(cx.theme().background).on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && this.detail.is_some() {
+                    cx.stop_propagation();
+                    this.go_back(window, cx);
+                }
+            }),
+        );
+        let Some(plan) = self.plan(cx).cloned() else { return view };
+        let view = view.child(self.render_header(&plan, cx));
+        let Some(detail) = self.detail.clone() else {
+            return view.child(div().flex_1().min_h_0().child(self.render_graph(&plan, window, cx)));
+        };
+        let panel = cx.entity().downgrade();
+        let beside = container_query(move |size, window, cx| {
+            let rem = window.rem_size();
+            let wide = size.width >= rems(BESIDE).to_pixels(rem);
+            // Fails when the tab is closing.
+            let parts = panel.update(cx, |this, cx| {
+                let graph = wide.then(|| this.render_graph(&plan, window, cx));
+                (graph, this.render_detail(&detail, cx).into_any_element())
+            });
+            let Ok((graph, detail)) = parts else { return div().into_any_element() };
+            let Some(graph) = graph else { return detail };
+            let least = |width: f32| rems(width).to_pixels(rem)..Pixels::MAX;
+            h_resizable("plan-detail-split")
+                .child(resizable_panel().size(rems(22.).to_pixels(rem)).size_range(least(16.)).child(graph))
+                .child(resizable_panel().size_range(least(24.)).child(detail))
+                .into_any_element()
+        });
+        view.child(div().flex_1().min_h_0().child(beside))
+    }
+}

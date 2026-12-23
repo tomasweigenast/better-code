@@ -763,6 +763,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "bc-client",
+ "bc-domain",
  "bc-proto",
  "bc-term",
  "gpui-kit",

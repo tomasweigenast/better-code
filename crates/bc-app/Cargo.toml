@@ -18,6 +18,7 @@ driver = ["gpui-kit/driver"]
 anyhow.workspace = true
 async-channel.workspace = true
 bc-client.workspace = true
+bc-domain.workspace = true
 bc-proto.workspace = true
 bc-term.workspace = true
 gpui-kit.workspace = true

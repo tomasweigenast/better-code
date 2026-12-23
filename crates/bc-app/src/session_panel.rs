@@ -174,7 +174,7 @@ impl SessionPanel {
                 );
             return Some(motion::fade_in("asked", bar, cx).into_any_element());
         }
-        let flow = self.core.read(cx).snapshot.flow(&session.id);
+        let flow = self.core.read(cx).snapshot.session_flow(&session.id);
         let flow = flow.filter(|f| f.needs_user() && session.running() && self.core.read(cx).is_connected());
         if let Some(flow) = flow {
             let actions = match flow.stage {
@@ -238,10 +238,10 @@ impl Panel for SessionPanel {
         let core = self.core.read(cx);
         let stage = session
             .as_ref()
-            .zip(core.snapshot.flow(&self.session))
+            .zip(core.snapshot.session_flow(&self.session))
             .and_then(|(session, flow)| model::flow::shown_stage(session, Some(flow)))
             .map(model::flow::stage);
-        let icon = session.as_ref().map(|s| state_icon(s, core.snapshot.flow(&s.id), cx));
+        let icon = session.as_ref().map(|s| state_icon(s, core.snapshot.session_flow(&s.id), cx));
         h_flex()
             .id(SharedString::from(format!("tab-{}", self.session)))
             .gap_2()

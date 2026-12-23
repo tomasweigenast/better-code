@@ -185,9 +185,16 @@ fn care(id: ProjectId, config: &ProjectConfig) -> Vec<SettingItem> {
     ]
 }
 
-/// The checks of a project, in the order in which they run.
+/// Where the checks are, which are saved as they change.
+enum Of {
+    Project(ProjectId),
+    /// Only here, until whoever has the form takes them.
+    Draft(Checks),
+}
+
+/// Some checks, in the order in which they run.
 pub struct ChecksForm {
-    project: ProjectId,
+    of: Of,
     editing: Option<StepForm>,
     _subscription: Subscription,
 }
@@ -235,13 +242,41 @@ const KINDS: [(StepKind, &str); 3] =
 
 impl ChecksForm {
     pub fn new(project: ProjectId, cx: &mut Context<Self>) -> Self {
-        let _subscription = cx.observe(&Core::global(cx), |_, _, cx| cx.notify());
-        Self { project, editing: None, _subscription }
+        Self::of(Of::Project(project), cx)
     }
 
-    fn checks(&self, cx: &App) -> Checks {
-        let core = Core::global(cx);
-        core.read(cx).config(self.project).map(|config| config.checks.clone()).unwrap_or_default()
+    /// Of something that is not saved until the user says it.
+    pub fn draft(checks: Checks, cx: &mut Context<Self>) -> Self {
+        Self::of(Of::Draft(checks), cx)
+    }
+
+    fn of(of: Of, cx: &mut Context<Self>) -> Self {
+        let _subscription = cx.observe(&Core::global(cx), |_, _, cx| cx.notify());
+        Self { of, editing: None, _subscription }
+    }
+
+    pub fn checks(&self, cx: &App) -> Checks {
+        match &self.of {
+            Of::Draft(checks) => checks.clone(),
+            Of::Project(project) => {
+                let core = Core::global(cx);
+                core.read(cx).config(*project).map(|config| config.checks.clone()).unwrap_or_default()
+            }
+        }
+    }
+
+    /// Whether a check is half written.
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    /// Changes them right away, not through the form of one.
+    fn arrange(&mut self, change: impl FnOnce(&mut Checks), window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.of {
+            Of::Draft(checks) => change(checks),
+            Of::Project(project) => set(*project, window, cx, |config| change(&mut config.checks)),
+        }
+        cx.notify();
     }
 
     fn edit(&mut self, of: Option<String>, step: Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,8 +320,24 @@ impl ChecksForm {
             return;
         };
         let (of, step) = (form.of.clone(), form.step(cx));
+        let project = match &mut self.of {
+            Of::Project(project) => *project,
+            Of::Draft(checks) => {
+                let others = checks::find(checks, &step.name).is_some();
+                if others && of.as_ref() != Some(&step.name) {
+                    let error = format!("There is already a check called “{}”", step.name);
+                    if let Some(form) = &mut self.editing {
+                        form.error = Some(error.into());
+                    }
+                } else {
+                    checks::set(checks, of.as_deref(), step);
+                    self.editing = None;
+                }
+                return cx.notify();
+            }
+        };
         let reply =
-            Core::configure(self.project, |config| checks::set(&mut config.checks, of.as_deref(), step), cx);
+            Core::configure(project, |config| checks::set(&mut config.checks, of.as_deref(), step), cx);
         if let Some(form) = &mut self.editing {
             (form.saving, form.error) = (true, None);
         }
@@ -307,17 +358,19 @@ impl ChecksForm {
 
     fn step_menu(menu: PopupMenu, step: &Step, form: WeakEntity<Self>, cx: &App) -> PopupMenu {
         let Some(this) = form.upgrade() else { return menu };
-        let (project, all) = (this.read(cx).project, this.read(cx).checks(cx));
+        let all = this.read(cx).checks(cx);
         let Some((group, _)) = checks::find(&all, &step.name) else { return menu };
         let alone = all[group].len() == 1;
         let last = group + 1 == all.len();
         let run = |label: &'static str, change: fn(&mut Checks, &str)| {
-            let name = step.name.clone();
-            PopupMenuItem::new(label)
-                .on_click(move |_, window, cx| set(project, window, cx, |c| change(&mut c.checks, &name)))
+            let (name, form) = (step.name.clone(), form.clone());
+            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                // Fails when the settings were closed.
+                let _ = form.update(cx, |form, cx| form.arrange(|all| change(all, &name), window, cx));
+            })
         };
         let edit = PopupMenuItem::new("Edit").on_click({
-            let step = step.clone();
+            let (step, form) = (step.clone(), form.clone());
             move |_, window, cx| {
                 // Fails when the settings were closed.
                 let _ =
@@ -467,11 +520,17 @@ impl ChecksForm {
 }
 
 /// Gets the whole choice, with what changed.
-type OnChoice = Rc<dyn Fn(AgentChoice, &mut Window, &mut App)>;
+pub type OnChoice = Rc<dyn Fn(AgentChoice, &mut Window, &mut App)>;
 
 /// Who does something: which agent, with which model and how much it thinks.
 /// `usual` is whether what it does uses the defaults of the agent, to name them.
-fn choosers(id: &'static str, choice: &AgentChoice, usual: bool, on_change: OnChoice, cx: &App) -> Vec<Div> {
+pub fn choosers(
+    id: &'static str,
+    choice: &AgentChoice,
+    usual: bool,
+    on_change: OnChoice,
+    cx: &App,
+) -> Vec<Div> {
     let core = Core::global(cx);
     let backends = core.read(cx).backends.clone();
     let muted = cx.theme().muted_foreground;
@@ -564,7 +623,10 @@ impl Render for ChecksForm {
             list = list.child(framed().children(together).children(steps));
         }
         if checks.is_empty() {
-            let none = "Nothing is checked: what a session finishes goes straight to you.";
+            let none = match self.of {
+                Of::Project(_) => "Nothing is checked: what a session finishes goes straight to you.",
+                Of::Draft(_) => "Nothing is checked.",
+            };
             list = list.child(framed().child(div().p_3().text_sm().text_color(muted).child(none)));
         }
         let new = self.editing.as_ref().filter(|form| form.of.is_none());
@@ -572,24 +634,27 @@ impl Render for ChecksForm {
         let new = new.map(|form| motion::fade_in("new-step", form, cx));
         let adding = new.is_some();
         let form = cx.entity().downgrade();
-        let add = Button::new(("add-check", self.project as u64))
-            .small()
-            .icon(IconName::Plus)
-            .label("Add a check")
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
-                KINDS.iter().fold(menu, |menu, (kind, label)| {
-                    let (form, kind) = (form.clone(), *kind);
-                    let item = PopupMenuItem::new(*label).icon(kind_icon(kind));
-                    menu.item(item.on_click(move |_, window, cx| {
-                        // Fails when the settings were closed.
-                        let _ = form.update(cx, |form, cx| {
-                            let name = checks::free_name(&form.checks(cx), kind);
-                            form.edit(None, Step { name, ..Step::new(kind) }, window, cx);
-                        });
-                    }))
-                })
-            });
+        let add = Button::new(match self.of {
+            Of::Project(project) => ElementId::from(("add-check", project as u64)),
+            Of::Draft(_) => "add-check".into(),
+        })
+        .small()
+        .icon(IconName::Plus)
+        .label("Add a check")
+        .dropdown_caret(true)
+        .dropdown_menu(move |menu, _, _| {
+            KINDS.iter().fold(menu, |menu, (kind, label)| {
+                let (form, kind) = (form.clone(), *kind);
+                let item = PopupMenuItem::new(*label).icon(kind_icon(kind));
+                menu.item(item.on_click(move |_, window, cx| {
+                    // Fails when the settings were closed.
+                    let _ = form.update(cx, |form, cx| {
+                        let name = checks::free_name(&form.checks(cx), kind);
+                        form.edit(None, Step { name, ..Step::new(kind) }, window, cx);
+                    });
+                }))
+            })
+        });
         v_flex().gap_3().child(list).children(new).when(!adding, |view| view.child(h_flex().child(add)))
     }
 }

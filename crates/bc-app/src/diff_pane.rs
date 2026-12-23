@@ -1,8 +1,9 @@
 //! What changed in a file.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use bc_proto::{Flow, Reply, Request, SessionId};
+use bc_proto::{Flow, FlowId, PlanRef, Reply, Request};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffParseOptions, DiffState};
@@ -11,7 +12,6 @@ use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::ReviewPanel;
 use crate::core::Core;
 use crate::motion;
 
@@ -23,14 +23,24 @@ enum Content {
     Nothing(SharedString),
 }
 
+/// Whose changes they are.
+#[derive(Clone)]
+enum Source {
+    Flow(FlowId),
+    /// A stage of a plan, in the repository with this name.
+    Stage(PlanRef, String),
+}
+
+type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct DiffPane {
-    session: SessionId,
+    source: Source,
     root: PathBuf,
     path: String,
     /// The approval that it was read for.
     revision: u64,
     content: Content,
-    panel: WeakEntity<ReviewPanel>,
+    on_close: OnClose,
     _reading: Task<()>,
 }
 
@@ -41,22 +51,38 @@ fn parse(patch: &str) -> Option<Vec<DiffFile>> {
 }
 
 impl DiffPane {
+    /// What waits for approval.
     pub fn new(flow: &Flow, root: PathBuf, path: String, cx: &mut Context<Self>) -> Self {
+        Self::open(Source::Flow(flow.id.clone()), root, path, flow.revision, cx)
+    }
+
+    /// What a stage did in a repository since it started. `root` is where.
+    pub fn of_stage(
+        stage: PlanRef,
+        repo: String,
+        root: PathBuf,
+        path: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::open(Source::Stage(stage, repo), root, path, 0, cx)
+    }
+
+    fn open(source: Source, root: PathBuf, path: String, revision: u64, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
-            session: flow.id.clone(),
+            source,
             root,
             path,
-            revision: flow.revision,
+            revision,
             content: Content::Reading,
-            panel: WeakEntity::new_invalid(),
+            on_close: Rc::new(|_, _| {}),
             _reading: Task::ready(()),
         };
         this.read(cx);
         this
     }
 
-    pub fn closed_by(mut self, panel: WeakEntity<ReviewPanel>) -> Self {
-        self.panel = panel;
+    pub fn on_close(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Rc::new(close);
         self
     }
 
@@ -80,8 +106,14 @@ impl DiffPane {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let (session, root) = (self.session.clone(), self.root.clone());
-        let reply = Core::request(Request::Diff { flow: session, root, path: Some(self.path.clone()) }, cx);
+        let path = Some(self.path.clone());
+        let request = match self.source.clone() {
+            Source::Flow(flow) => Request::Diff { flow, root: self.root.clone(), path },
+            Source::Stage(of, repo) => {
+                Request::StageDiff { plan: of.plan, stage: of.stage.unwrap_or_default(), repo, path }
+            }
+        };
+        let reply = Core::request(request, cx);
         self._reading = cx.spawn(async move |this, cx| {
             let reply = reply.await;
             let parsed = cx
@@ -137,7 +169,7 @@ impl Render for DiffPane {
                 .into_any_element(),
             Content::Nothing(text) => self.render_note(text.clone(), cx).into_any_element(),
         };
-        let panel = self.panel.clone();
+        let close = self.on_close.clone();
         v_flex()
             .id("diff-pane")
             .test_support()
@@ -162,10 +194,7 @@ impl Render for DiffPane {
                             .small()
                             .icon(IconName::Close)
                             .tooltip("Close the diff")
-                            .on_click(move |_, window, cx| {
-                                // Fails when the tab was closed.
-                                let _ = panel.update(cx, |panel, cx| panel.close_diff(window, cx));
-                            }),
+                            .on_click(move |_, window, cx| close(window, cx)),
                     ),
             )
             .child(div().flex_1().min_h_0().child(content))

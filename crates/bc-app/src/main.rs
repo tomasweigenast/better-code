@@ -2,10 +2,12 @@
 
 mod agent_panel;
 mod appearance;
+mod checks_view;
 mod core;
 #[cfg(feature = "driver")]
 mod demo;
 mod dialogs;
+mod diff_pane;
 mod empty;
 mod flow_view;
 mod inbox;
@@ -13,6 +15,7 @@ mod menus;
 mod model;
 mod motion;
 mod palette;
+mod plan_panel;
 mod project_dialog;
 mod prose;
 mod question_form;

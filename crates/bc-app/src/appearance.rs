@@ -164,12 +164,15 @@ icon_assets!(
     [
         CircleDashed,
         CirclePause,
+        CirclePlay,
         CircleQuestionMark,
         FlaskConical,
         FoldVertical,
         FolderPlus,
         GitBranch,
         GitCommitHorizontal,
+        GitMerge,
+        GitPullRequest,
         GripVertical,
         Keyboard,
         ListTodo,
@@ -180,6 +183,7 @@ icon_assets!(
         RefreshCw,
         SearchCheck,
         ShieldAlert,
+        SlidersHorizontal,
         SquarePlus,
         Unplug,
         Workflow

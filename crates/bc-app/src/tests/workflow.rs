@@ -18,16 +18,6 @@ impl Ui<'_> {
         self.settle();
     }
 
-    fn input(&mut self, text: &str) {
-        self.act(|window, cx| window.input(text, cx));
-    }
-
-    /// Chooses the item of an open menu that is so many steps down.
-    fn choose(&mut self, steps: usize) {
-        (0..steps).for_each(|_| self.press("down"));
-        self.press("enter");
-    }
-
     fn show_workflow(&mut self) {
         let workspace = self.workspace.clone();
         self.act(|window, cx| workspace.update(cx, |w, cx| w.show_workflow(1, window, cx)));

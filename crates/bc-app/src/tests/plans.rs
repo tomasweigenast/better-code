@@ -1,0 +1,355 @@
+//! Plans: what waits, the graph, a stage and the end.
+
+use bc_proto::{
+    Before, CheckState, FinishKind, Kept, Plan, PlanRef, PlanStatus, Stage, StageStatus, StepState,
+};
+
+use super::*;
+use crate::model::flow::tests::{check, file, repo};
+use crate::model::plan::tests::{plan, running, stage_flow};
+
+impl Ui<'_> {
+    fn plan(&mut self, plan: Plan) {
+        self.link.change(Change::Plan(Box::new(plan)));
+        self.settle();
+    }
+
+    /// What was asked, without what the views read by themselves.
+    fn did(&mut self) -> Vec<Value> {
+        let reads = ["plan_agents", "stage_changes", "stage_diff"];
+        let mut asked = self.link.asked();
+        asked.retain(|request| !reads.contains(&request["op"].as_str().unwrap_or_default()));
+        asked
+    }
+}
+
+/// With `a` done and the others as they are.
+async fn seeing(cx: &mut TestAppContext, plan: Plan) -> Ui<'_> {
+    let mut ui = Ui::with(cx, vec![]).await;
+    ui.plan(plan);
+    ui.click("plan-m");
+    assert_eq!(ui.tabs(), "[plan-m]");
+    ui
+}
+
+fn asks(op: &str, stage: Value) -> Value {
+    json!({ "op": op, "origin": bc_proto::Origin::default(), "plan": "m", "stage": stage })
+}
+
+fn start() -> Value {
+    json!({ "op": "start_plan", "origin": bc_proto::Origin::default(), "plan": "m" })
+}
+
+#[gpui_kit::test]
+async fn a_plan_that_was_sent_waits_for_its_start(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![]).await;
+    ui.click("inbox");
+    ui.plan(plan("m", PlanStatus::Draft));
+    assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
+    *ui.link.error.lock() = Some("Not now".into());
+    ui.click("go-on-plan-m");
+    assert_eq!(ui.did(), [start()]);
+    assert!(!ui.disabled("go-on-plan-m"), "it can be tried again");
+    *ui.link.error.lock() = None;
+    ui.click("go-on-plan-m");
+    assert_eq!(ui.did(), [start()]);
+    assert!(ui.disabled("go-on-plan-m"), "once is enough");
+
+    ui.click("open-plan-m");
+    assert_eq!(ui.tabs(), "inbox [plan-m]");
+    // The error is over the button for a while.
+    ui.wait(10_000);
+    ui.click("start-plan");
+    assert_eq!(ui.did(), [start()]);
+    ui.plan(running("m", [StageStatus::Running, StageStatus::Pending, StageStatus::Pending]));
+    assert!(!ui.sees("start-plan"));
+    assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 0 waiting"));
+    ui.plan(plan("m", PlanStatus::Stopped));
+    ui.click("start-plan");
+    assert_eq!(ui.did(), [start()]);
+}
+
+#[gpui_kit::test]
+async fn the_graph_goes_with_the_mouse_and_with_the_keys(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Done, Running, Pending])).await;
+    assert_eq!(ui.label("stage-a").as_deref(), Some("Stage a, Done"));
+    assert_eq!(ui.label("stage-c").as_deref(), Some("Stage c, After Stage b"));
+    assert!(!ui.sees("plan-detail"));
+    ui.click("stage-a");
+    assert!(ui.sees("plan-detail"));
+    ui.press("down");
+    assert!(ui.act(|window, _| window.find("stage-b").focused() == Some(true)), "b is under a");
+    ui.press("down");
+    ui.press("down");
+    assert!(ui.sees("end-repo-api"), "the end is the last one");
+    ui.click("close-detail");
+    assert!(!ui.sees("plan-detail"));
+    assert!(
+        ui.act(|window, _| window.find("plan-end").focused() == Some(true)),
+        "it goes back to where it was"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_stage_that_failed_is_tried_again(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut failed = running("m", [Done, Failed, Blocked]);
+    failed.stages[1].error = Some("The tests fail".into());
+    let mut ui = seeing(cx, failed).await;
+    assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
+    ui.click("inbox");
+    // It goes to the only one that failed.
+    ui.click("open-plan-m");
+    assert_eq!(ui.label("stage-error").as_deref(), Some("The tests fail"));
+    ui.click("retry-stage");
+    assert_eq!(ui.did(), [asks("retry_plan", json!("b"))]);
+    ui.click("inbox");
+    ui.click("go-on-plan-m");
+    assert_eq!(ui.did(), [asks("retry_plan", json!("b"))]);
+    // Of several, the user chooses.
+    let mut both = running("m", [Failed, Failed, Blocked]);
+    both.stages[0].ended_at = Some(20);
+    ui.plan(both);
+    assert!(!ui.sees("go-on-plan-m") && ui.sees("open-plan-m"));
+}
+
+#[gpui_kit::test]
+async fn a_stage_is_stopped_or_handed_over(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    ui.click("stage-a");
+    ui.click("switch-stage");
+    ui.choose(3);
+    let to =
+        json!({ "executor": "headless", "agent": { "backend": "codex", "model": null, "effort": null } });
+    let mut switch = asks("switch_stage", json!("a"));
+    switch["to"] = to;
+    assert_eq!(ui.did(), [switch]);
+
+    ui.click("stage-menu");
+    ui.choose(2);
+    assert!(ui.did().is_empty(), "it asks first");
+    ui.click("ok");
+    assert_eq!(ui.did(), [asks("cancel_plan", json!("a"))]);
+    ui.click("plan-menu");
+    ui.choose(1);
+    ui.click("ok");
+    assert_eq!(ui.did(), [asks("cancel_plan", json!(null))]);
+}
+
+#[gpui_kit::test]
+async fn a_stage_waits_for_approval_like_a_session(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    let mut flow = stage_flow("m", "a", Stage::Approval);
+    flow.checks = vec![check("review", CheckState::Passed)];
+    flow.repos = vec![repo("api", vec![file("a", Before::No)])];
+    ui.link.change(Change::Flow(Box::new(flow)));
+    ui.settle();
+    assert_eq!(ui.label("stage-a").as_deref(), Some("Stage a, To approve"));
+    ui.click("inbox");
+    assert!(ui.sees("wait-flow-m/a"));
+    ui.click("open-flow-m/a");
+    assert!(ui.sees("plan-detail"), "it goes to the stage");
+    ui.click("review-stage");
+    assert!(ui.tabs().contains("[review-m/a]"));
+    ui.click("approve");
+    let asked = ui.did();
+    assert_eq!((&asked[0]["op"], &asked[0]["flow"]), (&json!("approve"), &json!("m/a")));
+    ui.click("review-open");
+    assert!(ui.tabs().contains("[plan-m]"));
+}
+
+#[gpui_kit::test]
+async fn who_worked_on_a_stage_can_be_read(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = Ui::with(cx, vec![]).await;
+    let of = Some(PlanRef::stage("m", "a"));
+    let past = Agent { plan: of.clone(), ..agent("x", None, AgentStatus::Done) };
+    let last = Agent { plan: of.clone(), role: "implement".into(), ..agent("y", None, AgentStatus::Done) };
+    *ui.link.agents.lock() = vec![past, last];
+    ui.plan(running("m", [Done, Pending, Pending]));
+    ui.click("plan-m");
+    ui.click("stage-a");
+    ui.act(|window, cx| window.click(ElementId::Integer(2), cx));
+    assert!(ui.sees("agent-row-x") && ui.sees("agent-row-y"));
+    let watched = |ui: &Ui| ui.link.watched.lock().iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    assert_eq!(watched(&ui), ["y"], "the last one");
+    ui.click("agent-row-x");
+    assert_eq!(watched(&ui), ["y", "x"]);
+    // What changes elsewhere does not take it away.
+    ui.plan(running("m", [Done, Running, Pending]));
+    assert_eq!(watched(&ui), ["y", "x"]);
+}
+
+#[gpui_kit::test]
+async fn what_a_stage_changed_can_be_read(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut done = running("m", [Done, Pending, Pending]);
+    done.stages[0].repos = vec![bc_proto::StageRepo {
+        root: "/work/web".into(),
+        name: "web".into(),
+        worktree: "/tmp/web".into(),
+        declared: true,
+        start: None,
+        since: None,
+        tip: None,
+        commits: vec![],
+    }];
+    let mut ui = seeing(cx, done).await;
+    *ui.link.changes.lock() = vec![repo("web", vec![file("cart.ts", Before::No)])];
+    ui.click("stage-a");
+    ui.link.asked();
+    ui.act(|window, cx| window.click(ElementId::Integer(3), cx));
+    let changes = json!({ "op": "stage_changes", "plan": "m", "stage": "a" });
+    assert_eq!(ui.link.asked(), [changes]);
+    ui.click("changed-web-cart.ts");
+    let diff = json!({ "op": "stage_diff", "plan": "m", "stage": "a", "repo": "web", "path": "cart.ts" });
+    assert_eq!(ui.link.asked(), [diff]);
+    ui.click("close-diff");
+    assert!(ui.sees("changed-web-cart.ts") && ui.sees("plan-detail"));
+    ui.click("changed-web-cart.ts");
+    ui.press("escape");
+    assert!(ui.sees("changed-web-cart.ts") && ui.sees("plan-detail"), "only the file closes");
+    ui.press("escape");
+    assert!(!ui.sees("plan-detail"));
+}
+
+#[gpui_kit::test]
+async fn a_stage_that_does_not_run_is_edited(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = Ui::with(cx, vec![]).await;
+    let mut two = running("m", [Done, Pending, Pending]);
+    two.project = 2;
+    ui.plan(two);
+    ui.click("plan-m");
+    ui.click("stage-a");
+    assert!(!ui.sees("edit-stage"), "it is done");
+    ui.click("stage-b");
+    ui.click("edit-stage");
+    assert!(ui.sees("after-a") && !ui.sees("after-c"), "c waits for b");
+    ui.press("cmd-a");
+    ui.input("Another name");
+    ui.click("folder-web");
+    ui.click("executor-headless");
+    let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.)));
+    ui.act(|window, cx| window.scroll("folder-web", down, cx));
+    ui.click("done-ask");
+    ui.click("own-checks");
+
+    // What was written waits for the user to come back.
+    ui.click("stage-c");
+    ui.click("stage-b");
+    assert_eq!(ui.value("stage-title").as_deref(), Some("Another name"));
+
+    *ui.link.error.lock() = Some("Not like that".into());
+    ui.click("save-stage");
+    assert_eq!(ui.label("stage-form-error").as_deref(), Some("Not like that"));
+    *ui.link.error.lock() = None;
+    ui.did();
+    ui.click("save-stage");
+    let asked = ui.did();
+    let stage = &asked[0]["stage"];
+    assert_eq!((&asked[0]["op"], &stage["id"]), (&json!("edit_stage"), &json!("b")));
+    assert_eq!((&stage["title"], &stage["prompt"]), (&json!("Another name"), &json!("Do b")));
+    assert_eq!(stage["folders"], json!(["api", "web"]), "the primary one was the usual one");
+    assert_eq!(
+        (&stage["options"]["executor"], &stage["options"]["on_done"]),
+        (&json!("headless"), &json!("ask"))
+    );
+    assert_eq!(stage["options"]["checks"].as_array().map(Vec::len), Some(2));
+    assert!(!ui.sees("save-stage"));
+    ui.press("escape");
+    assert!(!ui.sees("plan-detail"), "the keys still arrive");
+}
+
+#[gpui_kit::test]
+async fn how_a_plan_runs_changes_at_once(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    ui.click("plan-about");
+    ui.click("finish-pr");
+    let settings = |ui: &mut Ui| ui.did().pop().unwrap()["settings"].clone();
+    assert_eq!(
+        settings(&mut ui)["finish"],
+        json!(["commit", "merge", "tests", "integrate", "push", "pr", "clean"])
+    );
+    ui.click("max-parallel");
+    ui.choose(1);
+    assert_eq!(settings(&mut ui)["max_parallel"], 1);
+    ui.press("escape");
+    ui.plan(plan("m", PlanStatus::Closing));
+    ui.click("plan-about");
+    if !ui.sees("finish-pr") {
+        ui.click("plan-about");
+    }
+    assert!(ui.disabled("finish-pr"), "the end already runs");
+}
+
+#[gpui_kit::test]
+async fn the_end_is_seen_in_each_repository(cx: &mut TestAppContext) {
+    let mut closing = plan("m", PlanStatus::Closing);
+    closing.finish[0].state = StepState::Done;
+    closing.finish[2].state = StepState::Failed;
+    closing.finish[2].detail = Some("Nothing moved".into());
+    closing.repos[0].result = Some("abc".into());
+    closing.repos[1].problem = Some("web has changes".into());
+    let mut ui = seeing(cx, closing.clone()).await;
+    ui.click("plan-end");
+    assert_eq!(closing.finish[2].kind, FinishKind::Integrate);
+    assert_eq!(ui.label("step-detail-Move the branches").as_deref(), Some("Nothing moved"));
+    assert_eq!(ui.label("end-repo-api").as_deref(), Some("api: Merged; main has not moved"));
+    assert_eq!(ui.label("end-problem-web").as_deref(), Some("web has changes"));
+    ui.click("retry-end");
+    assert_eq!(ui.did(), [asks("retry_plan", json!(null))]);
+
+    closing.status = PlanStatus::Done;
+    closing.repos.iter_mut().for_each(|repo| (repo.integrated, repo.problem) = (true, None));
+    ui.plan(closing);
+    assert_eq!(ui.label("end-repo-web").as_deref(), Some("web: main has the work"));
+}
+
+#[gpui_kit::test]
+async fn what_is_nowhere_else_is_only_deleted_on_purpose(cx: &mut TestAppContext) {
+    let mut ui = seeing(cx, plan("m", PlanStatus::Done)).await;
+    let kept =
+        Kept { repo: "api".into(), branch: "wip/m-a".into(), commit: Some("abc".into()), worktree: None };
+    ui.link.cleaned.lock().kept = vec![kept];
+    let clean = |force: bool| json!({ "op": "clean_plan", "origin": bc_proto::Origin::default(), "plan": "m", "force": force });
+    ui.click("plan-menu");
+    ui.choose(1);
+    ui.click("ok");
+    assert_eq!(ui.did(), [clean(false)]);
+    assert!(ui.sees("cleaned"), "it says what stayed");
+    ui.click("ok");
+    assert_eq!(ui.did(), [clean(true)]);
+    assert!(ui.sees("cleaned"), "it says what is gone");
+    ui.click("ok");
+    assert!(!ui.sees("cleaned") && ui.did().is_empty());
+}
+
+#[gpui_kit::test]
+async fn the_work_of_a_plan_is_under_it(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut inside = session("s", 1, Activity::Working);
+    inside.plan = Some(PlanRef::stage("m", "a"));
+    let mut over = Session { status: SessionStatus::Ended { code: 0 }, ..inside.clone() };
+    over.id = "old".into();
+    let mut ui = Ui::with(cx, vec![inside, over]).await;
+    assert!(ui.sees("session-old"), "nobody has its plan");
+    ui.plan(running("m", [Running, Pending, Pending]));
+    assert!(ui.sees("session-s") && !ui.sees("session-old"));
+    let ended = |id: &str, at: i64| Plan { ended_at: Some(at), ..plan(id, PlanStatus::Done) };
+    ui.plan(ended("first", 1));
+    assert!(ui.sees("plan-first"));
+    ui.plan(ended("second", 2));
+    assert!(ui.sees("plan-second") && !ui.sees("plan-first"), "only the last one");
+    ui.click("past-plans-1");
+    ui.choose(1);
+    assert_eq!(ui.tabs(), "[plan-first]");
+
+    ui.link.change(Change::PlanRemoved("first".into()));
+    ui.settle();
+    assert_eq!(ui.tabs(), "");
+}

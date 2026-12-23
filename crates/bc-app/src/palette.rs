@@ -1,8 +1,9 @@
 //! The command palette, and the choice of a folder, which works the same.
 
+use std::cmp::Reverse;
 use std::rc::Rc;
 
-use bc_proto::{Project, SessionKind};
+use bc_proto::{PlanRef, PlanStatus, Project, SessionKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::kbd::Kbd;
@@ -17,7 +18,7 @@ use crate::menus::{
     UseSystemAppearance,
 };
 use crate::model;
-use crate::state_icon::{kind_icon, still_agent_icon, still_state_icon};
+use crate::state_icon::{kind_icon, still_agent_icon, still_plan_icon, still_state_icon};
 use crate::workspace::Workspace;
 
 type Run = Box<dyn Fn(&mut Window, &mut App)>;
@@ -72,7 +73,8 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
     let core = Core::global(cx);
     let snapshot = &core.read(cx).snapshot;
     let all = snapshot.projects.iter().flat_map(|p| model::project_sessions(snapshot, p.id));
-    let mut sessions: Vec<_> = all.collect();
+    let of_plans = snapshot.sessions.iter().filter(|s| s.running() && s.plan.is_some());
+    let mut sessions: Vec<_> = all.filter(|s| !s.running() || s.plan.is_none()).chain(of_plans).collect();
     sessions.sort_by_key(|s| !s.needs_user());
     let agents = snapshot
         .agents
@@ -96,7 +98,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         .into_iter()
         .map(|session| {
             let project = snapshot.project(session.project);
-            let flow = snapshot.flow(&session.id);
+            let flow = snapshot.session_flow(&session.id);
             let detail = model::detail(session, project, flow);
             let id = session.id.clone();
             Entry {
@@ -107,6 +109,24 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
                 run: Box::new(move |window, cx| {
                     let id = id.clone();
                     Workspace::defer(window, cx, move |w, window, cx| w.open(&id, None, window, cx));
+                }),
+            }
+        })
+        .collect();
+    let mut plans: Vec<_> = snapshot.plans.iter().collect();
+    plans.sort_by_key(|plan| (plan.status == PlanStatus::Done, Reverse(plan.created_at)));
+    let plans = plans
+        .into_iter()
+        .map(|plan| {
+            let work = PlanRef { plan: plan.id.clone(), stage: None };
+            Entry {
+                icon: still_plan_icon(plan, snapshot, cx),
+                label: plan.label().to_owned().into(),
+                detail: model::plan::describe(snapshot, plan).into(),
+                key: None,
+                run: Box::new(move |window, cx| {
+                    let work = work.clone();
+                    Workspace::defer(window, cx, move |w, window, cx| w.open_plan(&work, window, cx));
                 }),
             }
         })
@@ -146,8 +166,14 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         Entry::action(IconName::Moon, "Appearance: dark", UseDarkAppearance, window),
         Entry::action(IconName::CircleX, "Quit and stop everything…", QuitAndStop, window),
     ];
-    let groups = vec![("Sessions", sessions), ("Agents", agents), ("Tasks", tasks), ("Commands", actions)];
-    open("Search sessions and commands", groups, window, cx);
+    let groups = vec![
+        ("Sessions", sessions),
+        ("Plans", plans),
+        ("Agents", agents),
+        ("Tasks", tasks),
+        ("Commands", actions),
+    ];
+    open("Search sessions, plans and commands", groups, window, cx);
 }
 
 /// Asks in which folder of a project a session starts. The primary one is

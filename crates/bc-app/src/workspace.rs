@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use bc_proto::{
-    Agent, AgentId, FlowStart, FolderId, Place, ProjectId, Reply, Request, Session, SessionId, SessionKind,
-    Stage, StartSession,
+    Agent, AgentId, Flow, FlowId, FlowStart, FolderId, Place, Plan, PlanRef, ProjectId, Reply, Request,
+    Session, SessionId, SessionKind, Stage, StartSession,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -30,6 +30,7 @@ use crate::menus::{CommandPalette, ToggleSidebar, new_menu};
 use crate::model::{self, WaitKey};
 use crate::motion;
 use crate::palette;
+use crate::plan_panel::{self, PlanPanel};
 use crate::project_dialog;
 use crate::review_panel::{self, ReviewPanel};
 use crate::session_panel::{self, SessionPanel};
@@ -89,6 +90,10 @@ pub fn register_panels(cx: &mut App) {
     register_panel(cx, review_panel::PANEL_NAME, move |context, window, cx| {
         let id = id(context.info(), "review");
         panel_handle(cx.new(|cx| ReviewPanel::new(id, window, cx)))
+    });
+    register_panel(cx, plan_panel::PANEL_NAME, move |context, window, cx| {
+        let id = id(context.info(), "plan");
+        panel_handle(cx.new(|cx| PlanPanel::new(id, window, cx)))
     });
     register_panel(cx, tasks_panel::PANEL_NAME, |context, window, cx| {
         let project = match context.info() {
@@ -199,10 +204,14 @@ impl Workspace {
                 let snapshot = &w.core.read(cx).snapshot;
                 let review = snapshot.flows.iter().find(|f| model::flow_key(&f.id) == tag);
                 let review = review.filter(|f| f.stage == Stage::Approval).map(|f| f.id.clone());
+                let plan = snapshot.plans.iter().find(|p| model::plan_key(&p.id) == tag);
+                let plan = plan.map(|p| PlanRef { plan: p.id.clone(), stage: None });
                 if snapshot.session(&tag).is_some() {
                     w.open(&tag, None, window, cx);
-                } else if let Some(session) = review {
-                    w.open_review(&session, window, cx);
+                } else if let Some(flow) = review {
+                    w.open_review(&flow, window, cx);
+                } else if let Some(work) = plan {
+                    w.open_plan(&work, window, cx);
                 } else if model::inbox(snapshot).iter().any(|wait| wait.key().0 == tag) {
                     w.show_inbox(window, cx);
                 }
@@ -250,10 +259,15 @@ impl Workspace {
         self.core.read(cx).snapshot.session(panel.read(cx).session_id())
     }
 
-    /// The session whose changes are being reviewed.
-    fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Session> {
+    /// The work whose changes are being reviewed.
+    fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Flow> {
         let panel = self.panel::<ReviewPanel>(self.current(cx)?, cx)?;
-        self.core.read(cx).snapshot.session(panel.read(cx).session_id())
+        self.core.read(cx).snapshot.flow(panel.read(cx).flow_id())
+    }
+
+    fn current_plan<'a>(&self, cx: &'a App) -> Option<&'a Plan> {
+        let panel = self.panel::<PlanPanel>(self.current(cx)?, cx)?;
+        self.core.read(cx).snapshot.plan(panel.read(cx).plan_id())
     }
 
     fn current_agent<'a>(&self, cx: &'a App) -> Option<&'a Agent> {
@@ -268,9 +282,18 @@ impl Workspace {
 
     fn current_changed(&mut self, cx: &mut Context<Self>) {
         let mut selected = None;
-        if let Some(session) = self.current_session(cx).or_else(|| self.current_review(cx)) {
+        if let Some(session) = self.current_session(cx) {
             self.project = Some(session.project);
             selected = Some(Selected::Session(session.id.clone()));
+        } else if let Some(flow) = self.current_review(cx) {
+            self.project = Some(flow.project);
+            selected = match (&flow.plan, &flow.session) {
+                (Some(of), _) => Some(Selected::Plan(of.plan.clone())),
+                (None, session) => session.clone().map(Selected::Session),
+            };
+        } else if let Some(plan) = self.current_plan(cx) {
+            self.project = Some(plan.project);
+            selected = Some(Selected::Plan(plan.id.clone()));
         } else if let Some(agent) = self.current_agent(cx) {
             self.project = Some(agent.project);
             selected = Some(Selected::Agent(agent.id.clone()));
@@ -360,18 +383,41 @@ impl Workspace {
     }
 
     /// Goes to the tab with the changes of a session that wait for approval.
-    pub fn open_review(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_review(&mut self, id: &FlowId, window: &mut Window, cx: &mut Context<Self>) {
         // It may have been decided meanwhile.
         if !self.core.read(cx).snapshot.flow(id).is_some_and(review_panel::shows) {
             return;
         }
-        let open = self.all::<ReviewPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id);
+        let open = self.all::<ReviewPanel>(cx).into_iter().find(|p| p.read(cx).flow_id() == id);
         match open {
             Some(panel) => self.select(panel.entity_id().into(), window, cx),
             None => {
                 let panel = cx.new(|cx| ReviewPanel::new(id.clone(), window, cx));
                 self.add(panel, None, window, cx);
             }
+        }
+    }
+
+    /// Goes to the tab of a plan, opening it if needed, and to one of its
+    /// stages if the work is of one.
+    pub fn open_plan(&mut self, work: &PlanRef, window: &mut Window, cx: &mut Context<Self>) {
+        if self.core.read(cx).snapshot.plan(&work.plan).is_none() {
+            return;
+        }
+        let open = self.all::<PlanPanel>(cx).into_iter().find(|p| *p.read(cx).plan_id() == work.plan);
+        let panel = match open {
+            Some(panel) => {
+                self.select(panel.entity_id().into(), window, cx);
+                panel
+            }
+            None => {
+                let panel = cx.new(|cx| PlanPanel::new(work.plan.clone(), window, cx));
+                self.add(panel.clone(), None, window, cx);
+                panel
+            }
+        };
+        if let Some(stage) = &work.stage {
+            panel.update(cx, |panel, cx| panel.show_stage(stage, window, cx));
         }
     }
 
@@ -441,6 +487,8 @@ impl Workspace {
             self.area.update(cx, |area, cx| area.remove_panel(tasks, window, cx));
         } else if let Some(review) = self.panel::<ReviewPanel>(panel, cx) {
             self.area.update(cx, |area, cx| area.remove_panel(review, window, cx));
+        } else if let Some(plan) = self.panel::<PlanPanel>(panel, cx) {
+            self.area.update(cx, |area, cx| area.remove_panel(plan, window, cx));
         }
         if was_current {
             match neighbour.or_else(|| self.current(cx)) {
@@ -587,8 +635,13 @@ impl Workspace {
                 self.close(panel.entity_id().into(), window, cx);
             }
         }
+        for panel in self.all::<PlanPanel>(cx) {
+            if self.core.read(cx).snapshot.plan(panel.read(cx).plan_id()).is_none() {
+                self.close(panel.entity_id().into(), window, cx);
+            }
+        }
         for panel in self.all::<ReviewPanel>(cx) {
-            let flow = self.core.read(cx).snapshot.flow(panel.read(cx).session_id());
+            let flow = self.core.read(cx).snapshot.flow(panel.read(cx).flow_id());
             if !flow.is_some_and(review_panel::shows) {
                 self.close(panel.entity_id().into(), window, cx);
             }
@@ -598,8 +651,12 @@ impl Workspace {
     /// The waits that the current tab shows by itself.
     fn seen(&self, cx: &App) -> Vec<String> {
         let review = self.current_review(cx).map(|s| model::flow_key(&s.id));
-        let session = self.current_session(cx).map(|s| [s.id.clone(), model::flow_key(&s.id)]);
-        session.into_iter().flatten().chain(review).collect()
+        let session = self.current_session(cx).map(|s| {
+            let flow = self.core.read(cx).snapshot.session_flow(&s.id).map(|f| model::flow_key(&f.id));
+            std::iter::once(s.id.clone()).chain(flow)
+        });
+        let plan = self.current_plan(cx).map(|p| model::plan_key(&p.id));
+        session.into_iter().flatten().chain(review).chain(plan).collect()
     }
 
     fn notify_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -693,13 +750,16 @@ impl Workspace {
 
     fn title(&self, cx: &App) -> String {
         let snapshot = &self.core.read(cx).snapshot;
-        let session = self.current_session(cx).or_else(|| self.current_review(cx));
-        let tasks = self.current(cx).and_then(|id| self.panel::<TasksPanel>(id, cx));
-        let (label, project) = match (session, tasks) {
-            (Some(session), _) => (model::label(session), session.project),
-            (_, Some(tasks)) => ("Tasks".into(), tasks.read(cx).project_id()),
-            _ => return "better-code".into(),
+        let tasks = || {
+            let tasks = self.current(cx).and_then(|id| self.panel::<TasksPanel>(id, cx))?;
+            Some(("Tasks".into(), tasks.read(cx).project_id()))
         };
+        let current = self.current_session(cx).map(|s| (model::label(s), s.project));
+        let current = current
+            .or_else(|| self.current_review(cx).map(|flow| (model::flow_whose(snapshot, flow), flow.project)))
+            .or_else(|| self.current_plan(cx).map(|plan| (plan.label().to_owned(), plan.project)))
+            .or_else(tasks);
+        let Some((label, project)) = current else { return "better-code".into() };
         match snapshot.project(project) {
             Some(project) => format!("{label} — {}", project.name),
             None => "better-code".into(),

@@ -47,6 +47,7 @@ impl Workspace {
             Subject::Session(id) => snapshot.session(id).is_some(),
             Subject::Agent(id) => snapshot.agent(id).is_some(),
             Subject::Tasks(id) => snapshot.project(id).is_some(),
+            Subject::Plan(id) => snapshot.plan(id).is_some(),
             Subject::Review(id) => snapshot.flow(id).is_some_and(review_panel::shows),
         });
         // Tabs opened while it was being read win.

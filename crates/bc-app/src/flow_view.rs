@@ -1,10 +1,10 @@
 //! What several places show about a flow.
 
-use bc_proto::{AgentId, Check, Flow, Origin, Request, SessionId};
+use bc_proto::{AgentId, ChangedFile, Check, FileChange, Flow, Origin, PlanRef, Request, SessionId};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -15,7 +15,12 @@ use crate::workspace::Workspace;
 
 /// A button of something that is repeated, named after it.
 pub fn button(name: &str, id: &str, label: impl Into<SharedString>) -> Button {
-    Button::new(SharedString::from(format!("{name}-{id}"))).small().label(label)
+    Button::new(named(name, id)).small().label(label)
+}
+
+/// The id of a part of something that is repeated.
+pub fn named(name: &str, id: &str) -> SharedString {
+    format!("{name}-{id}").into()
 }
 
 pub fn go_to(session: SessionId) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
@@ -29,6 +34,30 @@ pub fn go_to_agent(agent: AgentId) -> impl Fn(&ClickEvent, &mut Window, &mut App
     move |_, window, cx| {
         let id = agent.clone();
         Workspace::defer(window, cx, move |w, window, cx| w.open_agent(&id, window, cx));
+    }
+}
+
+pub fn go_to_stage(work: PlanRef) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+    move |_, window, cx| {
+        let work = work.clone();
+        Workspace::defer(window, cx, move |w, window, cx| w.open_plan(&work, window, cx));
+    }
+}
+
+/// The button that goes to what some work is part of: its plan, or else its
+/// session.
+pub fn go_to_owner(
+    id: impl Into<ElementId>,
+    session: Option<&SessionId>,
+    plan: Option<&PlanRef>,
+    cx: &App,
+) -> Option<Button> {
+    let button = Button::new(id).small().ghost();
+    let known = |plan: &&PlanRef| Core::global(cx).read(cx).snapshot.plan(&plan.plan).is_some();
+    match (plan.filter(known), session) {
+        (Some(plan), _) => Some(button.label("Go to plan").on_click(go_to_stage(plan.clone()))),
+        (None, Some(session)) => Some(button.label("Go to session").on_click(go_to(session.clone()))),
+        (None, None) => None,
     }
 }
 
@@ -99,4 +128,37 @@ pub fn checks_row(flow: &Flow, id: &str, cx: &App) -> Option<Div> {
         });
     }
     Some(row)
+}
+
+/// A part of what is shown, under its name.
+pub fn section(title: impl Into<SharedString>, cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .gap_2()
+        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(muted).child(title.into()))
+}
+
+/// What belongs together.
+pub fn boxed(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).overflow_hidden()
+}
+
+/// How a change of a file is told: its letter, its name and its color.
+pub fn change_look(change: FileChange, cx: &App) -> (&'static str, &'static str, Hsla) {
+    let theme = cx.theme();
+    match change {
+        FileChange::Added => ("A", "Added", theme.success),
+        FileChange::Modified => ("M", "Modified", theme.info),
+        FileChange::Deleted => ("D", "Deleted", theme.danger),
+    }
+}
+
+/// How many lines came and went.
+pub fn lines_changed(file: &ChangedFile, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    let (added, removed) = file.lines.map(model::flow::lines)?;
+    let row = h_flex().flex_shrink_0().gap_1().text_xs();
+    let row = row.children(added.map(|n| div().text_color(theme.success).child(n)));
+    Some(row.children(removed.map(|n| div().text_color(theme.danger).child(n))))
 }

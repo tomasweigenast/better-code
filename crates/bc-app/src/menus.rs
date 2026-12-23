@@ -1,8 +1,8 @@
 //! Commands: their shortcuts, the application menu and the context menus.
 
 use bc_proto::{
-    Agent, AgentChoice, AgentId, FlowStart, Folder, FolderId, NewFolder, ProjectId, Request, SessionId,
-    SessionKind, Stage, TaskId,
+    Agent, AgentChoice, AgentId, Executor, FlowId, FlowStart, Folder, FolderId, NewFolder, Origin, PlanId,
+    PlanRef, PlanStatus, ProjectId, Request, SessionId, SessionKind, Stage, StageKind, StageSwitch, TaskId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -275,8 +275,8 @@ fn session_work(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
     let core = Core::global(cx);
     let snapshot = &core.read(cx).snapshot;
     let Some(session) = snapshot.session(id).filter(|s| s.kind == SessionKind::Claude) else { return menu };
-    if snapshot.flow(id).is_some() {
-        return flow_menu(menu.separator(), id, cx);
+    if let Some(flow) = snapshot.session_flow(id) {
+        return flow_menu(menu.separator(), &flow.id, cx);
     }
     let free = model::flow::is_free(snapshot, session);
     let next = model::flow::next_task(snapshot, session).is_some();
@@ -288,8 +288,8 @@ fn session_work(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
         .item(start("Run checks", FlowStart::Checks))
 }
 
-/// What can be done with the work of a session on a task.
-pub fn flow_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
+/// What can be done with the work of a session on a task, or with a stage.
+pub fn flow_menu(menu: PopupMenu, id: &FlowId, cx: &App) -> PopupMenu {
     let core = Core::global(cx);
     let Some(flow) = core.read(cx).snapshot.flow(id) else { return menu };
     let (id, title) = (id.clone(), model::flow::title(flow));
@@ -300,6 +300,14 @@ pub fn flow_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
             Workspace::defer(window, cx, move |w, window, cx| w.open_review(&id, window, cx));
         }
     });
+    let approval = flow.stage == Stage::Approval;
+    if let Some(of) = flow.plan.clone() {
+        let menu = menu.when(approval, |menu| menu.item(review));
+        return match of.stage {
+            Some(stage) => menu.item(cancel_stage_item(&of.plan, &stage, cx)),
+            None => menu.item(cancel_plan_item(&of.plan, cx)),
+        };
+    }
     let stop = item("Stop following…", move |window, cx| {
         dialogs::confirm(
             format!("Stop following “{title}”?"),
@@ -310,7 +318,123 @@ pub fn flow_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
             cx,
         )
     });
-    menu.when(flow.stage == Stage::Approval, |menu| menu.item(review)).item(stop.danger())
+    menu.when(approval, |menu| menu.item(review)).item(stop.danger())
+}
+
+fn cancel_stage_item(plan: &PlanId, stage: &str, cx: &App) -> PopupMenuItem {
+    let core = Core::global(cx);
+    let title = core.read(cx).snapshot.plan(plan).map(|plan| model::plan::title(plan, stage).to_owned());
+    let (title, plan, stage) = (title.unwrap_or_default(), plan.clone(), stage.to_owned());
+    item("Stop stage…", move |window, cx| {
+        dialogs::confirm(
+            format!("Stop “{title}”?"),
+            "Its agents and its session end now, and the stages that depend on it wait. Its files stay, \
+             and you can try it again.",
+            "Stop",
+            Request::CancelPlan { origin: Origin::default(), plan: plan.clone(), stage: Some(stage.clone()) },
+            window,
+            cx,
+        )
+    })
+    .danger()
+}
+
+fn cancel_plan_item(plan: &PlanId, cx: &App) -> PopupMenuItem {
+    let core = Core::global(cx);
+    let title = core.read(cx).snapshot.plan(plan).map(|plan| plan.label().to_owned());
+    let (title, plan) = (title.unwrap_or_default(), plan.clone());
+    item("Stop plan…", move |window, cx| {
+        dialogs::confirm(
+            format!("Stop “{title}”?"),
+            "Everything that runs for it ends now. What is done and the files stay, and it can go on later.",
+            "Stop",
+            Request::CancelPlan { origin: Origin::default(), plan: plan.clone(), stage: None },
+            window,
+            cx,
+        )
+    })
+    .danger()
+}
+
+pub fn plan_menu(menu: PopupMenu, id: &PlanId, cx: &App) -> PopupMenu {
+    let core = Core::global(cx);
+    let Some(plan) = core.read(cx).snapshot.plan(id) else { return menu };
+    let (origin, id, title) = (Origin::default(), id.clone(), plan.label().to_owned());
+    let start = |label| request(label, Request::StartPlan { origin: origin.clone(), plan: id.clone() });
+    let menu = match plan.status {
+        PlanStatus::Draft => menu.item(start("Start")).separator(),
+        PlanStatus::Stopped => menu.item(start("Continue")).separator(),
+        PlanStatus::Running | PlanStatus::Closing => return menu.item(cancel_plan_item(&id, cx)),
+        PlanStatus::Done => menu,
+    };
+    let worked = plan.status != PlanStatus::Draft;
+    let clean = {
+        let (id, title) = (id.clone(), title.clone());
+        item("Clean up…", move |window, cx| dialogs::clean_plan(&id, &title, window, cx))
+    };
+    let remove = item("Remove…", move |window, cx| dialogs::remove_plan(&id, &title, window, cx));
+    menu.when(worked, |menu| menu.item(clean)).item(remove.danger())
+}
+
+/// Who can do a stage from now on.
+pub fn switch_stage_menu(
+    menu: PopupMenu,
+    work: &PlanRef,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let work = work.clone();
+    let to = move |label: &str, executor, backend: &str, model: Option<String>| {
+        let agent = AgentChoice { backend: Some(backend.into()), model, effort: None };
+        let to = StageSwitch { executor: Some(executor), agent };
+        let (origin, plan) = (Origin::default(), work.plan.clone());
+        let stage = work.stage.clone().unwrap_or_default();
+        request(label.to_owned(), Request::SwitchStage { origin, plan, stage, to })
+    };
+    let session = to("A session of Claude", Executor::Session, "claude", None);
+    let menu = menu.item(session.icon(IconName::Bot)).separator();
+    backends_menu(menu, move |label, name, model| to(label, Executor::Headless, name, model), window, cx)
+}
+
+/// The menu of a stage where it is not open.
+pub fn closed_stage_menu(
+    menu: PopupMenu,
+    work: &PlanRef,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let to = work.clone();
+    let open = item("Open", move |window, cx| {
+        let to = to.clone();
+        Workspace::defer(window, cx, move |w, window, cx| w.open_plan(&to, window, cx));
+    });
+    stage_menu(menu.item(open), work, window, cx)
+}
+
+pub fn stage_menu(
+    menu: PopupMenu,
+    work: &PlanRef,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let core = Core::global(cx);
+    let id = work.stage.clone().unwrap_or_default();
+    let Some(plan) = core.read(cx).snapshot.plan(&work.plan).cloned() else { return menu };
+    let Some((stage, spec)) = plan.stage(&id).zip(plan.spec.stage(&id)) else { return menu };
+    let retry =
+        Request::RetryPlan { origin: Origin::default(), plan: plan.id.clone(), stage: work.stage.clone() };
+    let menu = menu.when(model::plan::is_retryable(stage), |menu| menu.item(request("Try again", retry)));
+    let menu = if spec.kind == StageKind::Task && model::plan::is_switchable(&plan, stage) {
+        let work = work.clone();
+        menu.submenu("Hand over to", window, cx, move |menu, window, cx| {
+            switch_stage_menu(menu, &work, window, cx)
+        })
+    } else {
+        menu
+    };
+    menu.when(model::plan::is_stoppable(&plan, stage), |menu| {
+        menu.separator().item(cancel_stage_item(&plan.id, &id, cx))
+    })
 }
 
 /// Who can take a task: any session, or one of the project.
@@ -427,29 +551,41 @@ pub fn hand_over_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    let id = id.clone();
+    let to = move |label: &str, backend: &str, model: Option<String>| {
+        let choice = AgentChoice { backend: Some(backend.into()), model, effort: None };
+        request(label.to_owned(), Request::SwitchAgent { agent: id.clone(), choice })
+    };
+    backends_menu(menu, to, window, cx)
+}
+
+/// Every agent and model that is set up. `to` gets the label, the backend and
+/// the model.
+fn backends_menu(
+    menu: PopupMenu,
+    to: impl Fn(&str, &str, Option<String>) -> PopupMenuItem + Clone + 'static,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let backends = Core::global(cx).read(cx).backends.clone();
     if backends.is_empty() {
         return menu.label("No other agents are set up");
     }
-    let to = |id: &AgentId, label: &str, backend: &str, model: Option<String>| {
-        let choice = AgentChoice { backend: Some(backend.into()), model, effort: None };
-        request(label.to_owned(), Request::SwitchAgent { agent: id.clone(), choice })
-    };
     backends.into_iter().fold(menu, |menu, backend| {
         if backend.models.is_empty() {
-            return menu.item(to(id, &backend.name, &backend.name, None));
+            return menu.item(to(&backend.name, &backend.name, None));
         }
-        let id = id.clone();
+        let to = to.clone();
         menu.submenu(backend.name.clone(), window, cx, move |menu, _, _| {
             let default = match &backend.default_model {
                 Some(model) => format!("Default ({model})"),
                 None => "Default".into(),
             };
-            let menu = menu.item(to(&id, &default, &backend.name, None)).separator();
+            let menu = menu.item(to(&default, &backend.name, None)).separator();
             backend
                 .models
                 .iter()
-                .fold(menu, |menu, model| menu.item(to(&id, model, &backend.name, Some(model.clone()))))
+                .fold(menu, |menu, model| menu.item(to(model, &backend.name, Some(model.clone()))))
         })
     })
 }

@@ -3,7 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use bc_proto::{Agent, Flow, PermissionAnswer, QuestionId, Request, Session, Stage, now};
+use bc_proto::{
+    Agent, Flow, Origin, PermissionAnswer, Plan, PlanRef, PlanStatus, QuestionId, Request, Session, Stage,
+    now,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
@@ -17,13 +20,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::core::{Core, show_error};
-use crate::flow_view::{button, checks_row, go_to, review_button, stopped_buttons};
+use crate::flow_view::{
+    button, checks_row, go_to, go_to_owner, go_to_stage, named, review_button, stopped_buttons,
+};
 use crate::menus::{flow_menu, hand_over_menu};
 use crate::model::{self, Wait, WaitKey};
 use crate::motion::{self, Rows};
 use crate::prose::prose;
 use crate::question_form::QuestionForm;
-use crate::state_icon::{agent_icon, stage_icon, state_icon};
+use crate::state_icon::{agent_icon, plan_icon, stage_icon, state_icon};
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "inbox";
@@ -68,17 +73,12 @@ impl InboxPanel {
         }
     }
 
-    fn answer(
-        &mut self,
-        wait: WaitKey,
-        answer: PermissionAnswer,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Sends what the user decided about a wait: once, unless it fails.
+    fn answer(&mut self, wait: WaitKey, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         if !self.answered.insert(wait.clone()) {
             return;
         }
-        let reply = Core::request(Request::AnswerPermission { session: wait.0.clone(), answer }, cx);
+        let reply = Core::request(request, cx);
         cx.spawn_in(window, async move |this, cx| {
             if let Err(e) = reply.await {
                 // Fails when the panel was closed: there is no button to enable.
@@ -101,9 +101,10 @@ impl InboxPanel {
         if let Some(permission) = &session.live.permission {
             let answer = |button: Button, answer: PermissionAnswer| {
                 let wait = wait.clone();
-                button.disabled(answered).on_click(
-                    cx.listener(move |this, _, window, cx| this.answer(wait.clone(), answer, window, cx)),
-                )
+                button.disabled(answered).on_click(cx.listener(move |this, _, window, cx| {
+                    let request = Request::AnswerPermission { session: wait.0.clone(), answer };
+                    this.answer(wait.clone(), request, window, cx);
+                }))
             };
             actions = actions
                 .child(answer(button("allow", id, "Allow").primary(), PermissionAnswer::Allow))
@@ -168,7 +169,7 @@ impl InboxPanel {
     fn render_flow(&self, flow: &Flow, id: &str, leaving: bool, cx: &App) -> Div {
         let core = self.core.read(cx);
         let muted = cx.theme().muted_foreground;
-        let session = core.snapshot.session(&flow.id);
+        let session = flow.session.as_ref().and_then(|id| core.snapshot.session(id));
         let approval = flow.stage == Stage::Approval;
         let mut facts = vec![];
         if approval {
@@ -208,7 +209,7 @@ impl InboxPanel {
         }
         let menu_id = flow.id.clone();
         let actions = actions
-            .child(button("open", id, "Go to session").ghost().on_click(go_to(flow.id.clone())))
+            .children(go_to_owner(named("open", id), flow.session.as_ref(), flow.plan.as_ref(), cx))
             .child(
                 Button::new(SharedString::from(format!("flow-menu-{id}")))
                     .ghost()
@@ -228,6 +229,42 @@ impl InboxPanel {
             .child(actions)
     }
 
+    /// One that has to be started, or that can't go on by itself.
+    fn render_plan(&self, plan: &Plan, id: &str, leaving: bool, cx: &mut Context<Self>) -> Div {
+        let wait = Wait::Plan(plan.clone().into());
+        let (key, message) = (wait.key(), wait.message());
+        let work = wait.plan(&self.core.read(cx).snapshot);
+        let work = work.unwrap_or_else(|| PlanRef { plan: plan.id.clone(), stage: None });
+        let (label, request) = match plan.status {
+            PlanStatus::Draft => {
+                ("Start", Some(Request::StartPlan { origin: Origin::default(), plan: plan.id.clone() }))
+            }
+            // Of several stages, the user chooses in the plan.
+            PlanStatus::Running if work.stage.is_none() => ("", None),
+            _ => {
+                let (origin, plan, stage) = (Origin::default(), plan.id.clone(), work.stage.clone());
+                ("Try again", Some(Request::RetryPlan { origin, plan, stage }))
+            }
+        };
+        let answered = leaving || self.answered.contains(&key);
+        let send = request.map(|request| {
+            button("go-on", id, label).primary().disabled(answered).on_click(
+                cx.listener(move |this, _, window, cx| this.answer(key.clone(), request.clone(), window, cx)),
+            )
+        });
+        let open = button("open", id, "Go to plan").on_click(go_to_stage(work));
+        let open = if send.is_some() { open.ghost() } else { open };
+        let about = (plan.status == PlanStatus::Draft && !plan.spec.description.is_empty()).then(|| {
+            let name = SharedString::from(format!("about-{id}"));
+            div().text_sm().child(prose(name, plan.spec.description.clone()).max_lines(6))
+        });
+        v_flex()
+            .gap_3()
+            .children(about)
+            .child(div().text_sm().line_clamp(8).child(message))
+            .child(h_flex().gap_2().children(send).child(open))
+    }
+
     fn render_row(&self, wait: &Wait, leaving: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let (id, since) = wait.key();
@@ -239,29 +276,34 @@ impl InboxPanel {
             Wait::Session(session) => Some(session.folder),
             _ => wait.session().and_then(|id| snapshot.session(id)).map(|s| s.folder),
         };
+        let of_plan = wait.plan(snapshot).filter(|_| !matches!(wait, Wait::Plan(_)));
+        let of_plan = of_plan.and_then(|of| snapshot.plan(&of.plan)).map(|plan| plan.label().to_owned());
         let place = snapshot.project(wait.project()).map_or_else(String::new, |p| {
             match p.folders.iter().find(|f| Some(f.id) == folder).filter(|_| p.folders.len() > 1) {
                 Some(folder) => format!("{} · {}", p.name, folder.alias),
                 None => p.name.clone(),
             }
         });
+        let place = of_plan.map_or(place.clone(), |plan| format!("{place} · {plan}"));
         let icon = match wait {
-            Wait::Session(session) => state_icon(session, snapshot.flow(&session.id), cx),
+            Wait::Session(session) => state_icon(session, snapshot.session_flow(&session.id), cx),
             Wait::Agent(agent) => agent_icon(agent, cx).into_any_element(),
             Wait::Flow(flow) => stage_icon(flow.stage, cx).into_any_element(),
+            Wait::Plan(plan) => plan_icon(plan, snapshot, cx).into_any_element(),
             Wait::Question(_) => Icon::new(IconName::CircleQuestionMark)
                 .small()
                 .text_color(cx.theme().warning)
                 .into_any_element(),
         };
-        let behind = match wait {
-            Wait::Question(question) => question.session.clone(),
-            _ => None,
-        };
+        let work = wait.plan(snapshot);
+        let behind = matches!(wait, Wait::Question(_))
+            .then(|| go_to_owner(named("open", &id), wait.session(), work.as_ref(), cx))
+            .flatten();
         let body = match wait {
             Wait::Session(session) => self.render_session(session, &id, leaving, cx).into_any_element(),
             Wait::Agent(agent) => self.render_agent(agent, &id, leaving).into_any_element(),
             Wait::Flow(flow) => self.render_flow(flow, &id, leaving, cx).into_any_element(),
+            Wait::Plan(plan) => self.render_plan(plan, &id, leaving, cx).into_any_element(),
             Wait::Question(question) => {
                 let form = self.forms.get(&question.id).cloned();
                 let cover = leaving.then(|| div().absolute().inset_0().occlude());
@@ -291,10 +333,7 @@ impl InboxPanel {
                             .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(div().flex_shrink_0().text_color(muted).child(place))
                             .child(div().flex_1())
-                            .when_some(behind, |row, session| {
-                                let open = button("open", &id, "Go to session").xsmall().ghost();
-                                row.child(open.on_click(go_to(session)))
-                            })
+                            .children(behind.map(Sizable::xsmall))
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -375,7 +414,7 @@ impl Render for InboxPanel {
                     .title(EmptyTitle::new().child("Nothing waits for you"))
                     .description(
                         EmptyDescription::new()
-                            .child("Questions, permissions, changes to approve and sessions that end their turn show up here."),
+                            .child("Questions, permissions, changes to approve, plans to start and sessions that end their turn show up here."),
                     ),
             );
             motion::fade_in("empty", empty, cx).into_any_element()

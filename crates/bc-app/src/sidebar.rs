@@ -4,10 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
-use bc_proto::{Agent, AgentId, Project, ProjectId, Session, SessionId, Snapshot, now};
+use bc_proto::{
+    Agent, AgentId, Plan, PlanId, PlanRef, PlanStatus, Project, ProjectId, Session, SessionId, Snapshot, now,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
@@ -16,13 +18,15 @@ use gpui_kit::*;
 
 use crate::core::{Connection, Core};
 use crate::empty::restart_button;
+use crate::flow_view::go_to_stage;
 use crate::menus::{
-    NewProject, OpenSettings, agent_menu, new_session_menu, open_agent_item, project_menu, session_menu,
+    NewProject, OpenSettings, agent_menu, new_session_menu, open_agent_item, plan_menu, project_menu,
+    session_menu,
 };
 use crate::model;
 use crate::motion::{self, Rows};
 use crate::settings_panel::more_menu;
-use crate::state_icon::{agent_icon, state_icon};
+use crate::state_icon::{agent_icon, plan_icon, state_icon};
 use crate::workspace::Workspace;
 
 /// How often the relative times are painted again.
@@ -36,6 +40,7 @@ pub enum Selected {
     Session(SessionId),
     Agent(AgentId),
     Tasks(ProjectId),
+    Plan(PlanId),
     Inbox,
     Settings,
 }
@@ -45,8 +50,11 @@ pub enum Selected {
 enum Line {
     /// The tasks of the project, always there.
     Tasks,
+    Plan(Box<Plan>),
+    /// The ones that ended before the last one.
+    PastPlans(Vec<Plan>),
     Session(Box<Session>),
-    /// It works, under the session that started it.
+    /// It works, under the session or the plan that started it.
     Agent(Box<Agent>),
     /// The agents of a session, or of none, whose work is over.
     Finished {
@@ -59,6 +67,8 @@ impl Line {
     fn id(&self) -> SharedString {
         match self {
             Line::Tasks => "tasks".into(),
+            Line::Plan(plan) => format!("plan-{}", plan.id),
+            Line::PastPlans(_) => "past-plans".into(),
             Line::Session(session) => format!("session-{}", session.id),
             Line::Agent(agent) => format!("agent-{}", agent.id),
             Line::Finished { session: Some(session), .. } => format!("finished-{session}"),
@@ -78,7 +88,30 @@ impl Line {
         let with_agents = sessions
             .into_iter()
             .flat_map(|s| std::iter::once(Self::Session(s.clone().into())).chain(agents(Some(&s.id))));
-        std::iter::once(Self::Tasks).chain(with_agents).chain(agents(None)).collect()
+        let plans = Self::plans(snapshot, project);
+        std::iter::once(Self::Tasks).chain(plans).chain(with_agents).chain(agents(None)).collect()
+    }
+
+    /// The plans of a project, each one with what works for it.
+    fn plans(snapshot: &Snapshot, project: ProjectId) -> Vec<Self> {
+        let all = snapshot.plans.iter().filter(|plan| plan.project == project).cloned();
+        let (mut ended, open): (Vec<_>, Vec<_>) = all.partition(|plan| plan.status == PlanStatus::Done);
+        ended.sort_by_key(|plan| plan.ended_at);
+        let last = ended.pop();
+        let mut lines = vec![];
+        for plan in open.into_iter().chain(last) {
+            let of = |work: &Option<PlanRef>| work.as_ref().is_some_and(|work| work.plan == plan.id);
+            let sessions = snapshot.sessions.iter().filter(|s| s.running() && of(&s.plan)).cloned();
+            let agents = snapshot.agents.iter().filter(|a| a.active() && of(&a.plan)).cloned();
+            let sessions: Vec<_> = sessions.map(|s| Self::Session(s.into())).collect();
+            let agents: Vec<_> = agents.map(|a| Self::Agent(a.into())).collect();
+            lines.push(Self::Plan(plan.into()));
+            lines.extend(sessions.into_iter().chain(agents));
+        }
+        if !ended.is_empty() {
+            lines.push(Self::PastPlans(ended));
+        }
+        lines
     }
 }
 
@@ -277,6 +310,8 @@ impl Sidebar {
         for (line, progress, leaving) in self.lines.get(&id).iter().flat_map(|r| r.iter(now, duration)) {
             let row = match line {
                 Line::Tasks => self.render_tasks(id, window, cx),
+                Line::Plan(plan) => self.render_plan(plan, window, cx),
+                Line::PastPlans(plans) => self.render_past_plans(id, plans, cx),
                 Line::Session(session) => self.render_session(session, project, window, cx),
                 Line::Agent(agent) => self.render_agent(agent, window, cx),
                 Line::Finished { agents, .. } => self.render_finished(line.id(), agents, cx),
@@ -318,6 +353,57 @@ impl Sidebar {
             .into_any_element()
     }
 
+    fn render_plan(&self, plan: &Plan, window: &mut Window, cx: &mut App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let snapshot = &self.core.read(cx).snapshot;
+        let icon = plan_icon(plan, snapshot, cx).into_any_element();
+        let doing = model::plan::describe(snapshot, plan);
+        let progress = (plan.status != PlanStatus::Done)
+            .then(|| format!("{}/{}", model::plan::done(plan), plan.stages.len()));
+        let (id, label) = (plan.id.clone(), plan.label().to_owned());
+        let selected = self.selected == Some(Selected::Plan(id.clone()));
+        let (hint, menu_id) = (format!("{label}\n{doing}"), id.clone());
+        self.row(SharedString::from(format!("plan-{id}")), selected, window, cx)
+            .test_support()
+            .aria_label(format!("Plan {label}, {doing}"))
+            .h_7()
+            .text_sm()
+            .child(icon)
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .children(progress.map(|done| div().flex_shrink_0().text_xs().text_color(muted).child(done)))
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            .tooltip_show_delay(HINT_DELAY)
+            .on_click(go_to_stage(PlanRef { plan: id, stage: None }))
+            .context_menu(move |menu, _, cx| plan_menu(menu, &menu_id, cx))
+            .into_any_element()
+    }
+
+    /// One line for all of them, like the agents.
+    fn render_past_plans(&self, project: ProjectId, plans: &[Plan], cx: &App) -> AnyElement {
+        let label = match plans.len() {
+            1 => "1 older plan".into(),
+            n => format!("{n} older plans"),
+        };
+        let plans: Vec<_> = plans.iter().map(|plan| (plan.id.clone(), plan.label().to_owned())).collect();
+        h_flex()
+            .mx_2()
+            .child(
+                Button::new(("past-plans", project as u64))
+                    .ghost()
+                    .xsmall()
+                    .label(label)
+                    .text_color(cx.theme().muted_foreground)
+                    .dropdown_menu(move |menu, _, _| {
+                        // The last ones first.
+                        plans.iter().rev().fold(menu, |menu, (id, label)| {
+                            let go = go_to_stage(PlanRef { plan: id.clone(), stage: None });
+                            menu.item(PopupMenuItem::new(label.clone()).on_click(go))
+                        })
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn render_session(
         &self,
         session: &Session,
@@ -329,12 +415,13 @@ impl Sidebar {
         let (id, menu_id) = (session.id.clone(), session.id.clone());
         let selected = self.selected == Some(Selected::Session(session.id.clone()));
         let core = self.core.read(cx);
-        let flow = core.snapshot.flow(&session.id);
+        let flow = core.snapshot.session_flow(&session.id);
         let (label, state) = (model::label(session), model::describe(session, flow));
         let (icon, detail) = (state_icon(session, flow, cx), model::detail(session, Some(project), flow));
         let hint = format!("{label}\n{state} · {}", model::short_path(&session.cwd));
         self.row(SharedString::from(format!("session-{id}")), selected, window, cx)
             .test_support()
+            .when(session.plan.is_some(), |row| row.ml_6())
             .aria_label(format!("{label}, {state}"))
             .py(rems(0.2))
             .items_start()

@@ -99,7 +99,7 @@ pub fn is_free(snapshot: &Snapshot, session: &Session) -> bool {
     session.kind == SessionKind::Claude
         && session.running()
         && matches!(session.live.state, Activity::Idle | Activity::Waiting)
-        && snapshot.flow(&session.id).is_none()
+        && snapshot.session_flow(&session.id).is_none()
 }
 
 /// The first task of the queue that a session can take.
