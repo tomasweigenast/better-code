@@ -23,6 +23,8 @@ fn serve(home: &std::path::Path) -> thread::JoinHandle<anyhow::Result<()>> {
         env: Some(vec![]),
         silent_start: WAIT,
         idle_timeout: WAIT,
+        settle: Duration::ZERO,
+        clear_timeout: Duration::from_secs(8),
     };
     let core = thread::spawn(move || bc_core::serve(config, Duration::from_secs(3600)));
     let end = Instant::now() + WAIT;
