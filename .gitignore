@@ -1,8 +1,2 @@
 /target
 /.claude/worktrees/
-
-# Build output of the Go version (branch main), left when switching branches.
-/bc
-/dist/
-/internal/
-/web/
