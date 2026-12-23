@@ -2,7 +2,7 @@
 //! agents say in it.
 
 mod commit;
-mod report;
+pub mod report;
 
 use std::io::{self, IsTerminal};
 
@@ -11,7 +11,7 @@ use bc_client::{Client, call};
 use bc_proto::{Flow, FlowStart, Project, Reply, Request, Session, SessionKind, Snapshot, Stage};
 
 use crate::args::{self, WorkflowCommand};
-use crate::input::{origin, required, stdin, value};
+use crate::input::{origin, required, stdin, value, word};
 use crate::output::{print, print_json, print_text};
 use crate::projects::{current, snapshot};
 use crate::sessions;
@@ -43,8 +43,22 @@ pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
 
 pub fn ready(summary: &[String]) -> Result<()> {
     let summary = required(summary, "what did you do? Say it in a few lines")?;
-    call(&Request::Ready { origin: origin(None)?, summary })?;
-    print("Noted. The checks start when your turn ends: end it now, without doing anything else.\n")
+    let Reply::Ready { missing, .. } = call(&Request::Ready { origin: origin(None)?, summary })? else {
+        bail!("unexpected reply")
+    };
+    if missing.is_empty() {
+        return print(
+            "Noted. The checks start when your turn ends: end it now, without doing anything else.\n",
+        );
+    }
+    let commands: Vec<_> =
+        missing.iter().map(|repo| format!("  bc propose --repo {} \"<message>\"\n", word(repo))).collect();
+    print(&format!(
+        "Noted. Only the commit messages are missing. Propose one for each of these repositories, about what \
+         changed and why, in the style of its last commits and without mentioning agents or AI:\n{}\
+         Then end your turn, without doing anything else: the checks start.\n",
+        commands.concat()
+    ))
 }
 
 pub fn propose(repo: Option<String>, message: &[String]) -> Result<()> {

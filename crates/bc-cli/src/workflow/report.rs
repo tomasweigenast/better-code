@@ -9,6 +9,9 @@ use crate::notes::kind_name;
 use crate::output::age;
 use crate::sessions;
 
+/// Of what a check did not do.
+const LISTED: usize = 10;
+
 /// The session of a flow.
 pub fn name(snapshot: &Snapshot, flow: &Flow) -> String {
     snapshot.session(&flow.session).map_or_else(|| flow.session.clone(), sessions::title)
@@ -85,6 +88,15 @@ fn check(out: &mut String, check: &Check) {
         let kind = if note.kind == NoteKind::Info { "note" } else { kind_name(note.kind) };
         out.push_str(&format!("           - n{} {kind}: {}{more}\n", note.id, note.title));
     }
+    for (what, lines) in [("Did not look at", &check.unread), ("Was not allowed to do", &check.denied)] {
+        if !lines.is_empty() {
+            out.push_str(&format!("           {what}:\n"));
+            lines.iter().take(LISTED).for_each(|line| out.push_str(&format!("             {line}\n")));
+        }
+        if lines.len() > LISTED {
+            out.push_str(&format!("             and {} more\n", lines.len() - LISTED));
+        }
+    }
 }
 
 /// The changes in a repository, with the message of their commit. The files
@@ -122,7 +134,7 @@ pub fn repo(out: &mut String, repo: &RepoChanges, message: &str, left_out: impl 
     }
 }
 
-fn file_line(file: &ChangedFile) -> String {
+pub fn file_line(file: &ChangedFile) -> String {
     let change = match file.change {
         FileChange::Added => 'A',
         FileChange::Modified => 'M',
@@ -213,6 +225,14 @@ pub mod tests {
             state,
             summary: summary.map(Into::into),
             findings,
+            unread: vec![],
+            denied: vec![],
+        };
+        let files = (0..12).map(|n| format!("api/{n}.rs")).collect();
+        let tests = Check {
+            unread: files,
+            denied: vec!["Bash: make".into()],
+            ..check("tests", CheckState::Pending, None, vec![])
         };
         let logo = ChangedFile { lines: None, change: FileChange::Added, ..file("logo.png", Before::No) };
         let api = RepoChanges {
@@ -225,10 +245,7 @@ pub mod tests {
         let flow = Flow {
             summary: Some("It checks the token".into()),
             reason: Some("a check failed".into()),
-            checks: vec![
-                check("review", CheckState::Failed, Some("1 risk"), vec![note]),
-                check("tests", CheckState::Pending, None, vec![]),
-            ],
+            checks: vec![check("review", CheckState::Failed, Some("1 risk"), vec![note]), tests],
             ..flow(vec![api, web])
         };
         let expected = "\
@@ -241,6 +258,20 @@ Checks:
   failed   review: 1 risk
            - n12 risk: a.rs:3 unwrap [+]
   pending  tests
+           Did not look at:
+             api/0.rs
+             api/1.rs
+             api/2.rs
+             api/3.rs
+             api/4.rs
+             api/5.rs
+             api/6.rs
+             api/7.rs
+             api/8.rs
+             api/9.rs
+             and 2 more
+           Was not allowed to do:
+             Bash: make
 
 api on main: 6 files
   M +8 -2      notes.txt  (from before the task)

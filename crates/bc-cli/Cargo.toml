@@ -11,6 +11,7 @@ anyhow.workspace = true
 bc-agents.workspace = true
 bc-client.workspace = true
 bc-core.workspace = true
+bc-domain.workspace = true
 bc-proto.workspace = true
 clap.workspace = true
 serde.workspace = true

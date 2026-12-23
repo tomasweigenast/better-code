@@ -205,7 +205,8 @@ fn default_answer(request: &Request) -> Reply {
         }]),
         Request::Resolve { .. } => Reply::Resolved { project: snapshot().projects.remove(0), folder: 1 },
         Request::AddTask { .. } | Request::UpdateTask { .. } => Reply::Task(task(14, None)),
-        Request::StartFlow { .. } | Request::Ready { .. } => Reply::Flow(flow("k3f9", Stage::Working).into()),
+        Request::StartFlow { .. } => Reply::Flow(flow("k3f9", Stage::Working).into()),
+        Request::Ready { .. } => Reply::Ready { flow: flow("k3f9", Stage::Working).into(), missing: vec![] },
         Request::SetConfig { config, .. } => {
             Reply::Project(Project { config: config.clone(), ..snapshot().projects.remove(0) })
         }

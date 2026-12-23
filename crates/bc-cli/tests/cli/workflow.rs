@@ -5,8 +5,8 @@ use std::thread;
 use std::time::Duration;
 
 use bc_proto::{
-    Before, Change, ChangedFile, Event, FileChange, Flow, Hello, LineCount, Reply, RepoChanges, Request,
-    Snapshot, Stage, send,
+    Before, Change, ChangedFile, DiffPart, Event, FileChange, Flow, Hello, LineCount, Reply, RepoChanges,
+    Request, Snapshot, Stage, send,
 };
 use serde_json::{Value, json};
 
@@ -292,4 +292,87 @@ fn agents_propose_messages() {
     assert_eq!(sent[0]["origin"]["agent"], "a1b2");
     assert_eq!((&sent[1]["repo"], &sent[1]["message"]), (&Value::Null, &json!("fix: x")));
     assert_eq!(core.error(&["propose", " "]), "the commit message is empty");
+}
+
+#[test]
+fn sessions_are_told_which_messages_are_missing() {
+    let core = Core::answering(|request| match request {
+        Request::Ready { .. } => {
+            let missing = vec!["api".into(), "my web".into()];
+            Some(Reply::Ready { flow: flow("k3f9", Stage::Working).into(), missing })
+        }
+        _ => None,
+    });
+    let told = core.ok(&["ready", "done"]);
+    assert!(told.contains("  bc propose --repo api \"<message>\"\n"), "{told}");
+    assert!(told.contains("  bc propose --repo 'my web' \"<message>\"\n"), "{told}");
+}
+
+#[test]
+fn lists_what_changed() {
+    let answer = |many, repos: Vec<RepoChanges>, problem: Option<&str>| {
+        let problem = problem.map(str::to_owned);
+        Core::answering(move |request| match request {
+            Request::Changes { .. } => {
+                Some(Reply::Changes { many, repos: repos.clone(), problem: problem.clone() })
+            }
+            _ => None,
+        })
+    };
+    let mut api = repo("api");
+    api.files.push(file("Cargo.lock", Before::No));
+    api.made = vec!["wip".into()];
+    let core = answer(true, vec![api, repo("web")], Some("docs: git failed"));
+    let expected = "\
+3 files changed. See their changes with `bc diff <file>...`, several at once if they are short.
+  M +8 -2      api/a.rs
+  M +8 -2      api/Cargo.lock  (generated)
+  M +8 -2      web/a.rs
+
+From before the task, not part of it:
+  M +8 -2      api/notes.txt
+  M +8 -2      web/notes.txt
+
+Already committed in api since the task started:
+  wip
+
+Could not look at everything: docs: git failed
+";
+    assert_eq!(core.ok(&["diff"]), expected);
+    let core = answer(false, vec![repo("api")], None);
+    assert!(core.ok(&["diff"]).contains("1 file changed") && core.ok(&["diff"]).contains(" a.rs\n"));
+    assert_eq!(answer(false, vec![], None).ok(&["diff"]), "nothing changed\n");
+
+    // As long as an agent can read.
+    let mut long = repo("api");
+    long.files = (0..1000).map(|n| file(&format!("src/some/long/folder/{n}.rs"), Before::No)).collect();
+    let core = answer(false, vec![long], None);
+    let first = core.ok(&["diff"]);
+    assert!(first.len() < 25_000 && first.ends_with("\nThe list goes on: `bc diff --part 2`\n"), "{first}");
+    let last = core.ok(&["diff", "--part", "3"]);
+    assert!(last.contains("/999.rs\n") && !last.contains("goes on"), "{last}");
+    assert_eq!(core.error(&["diff", "--part", "9"]), "the list has 3 parts");
+}
+
+#[test]
+fn shows_the_changes_of_files_in_parts() {
+    let core = Core::answering(|request| match request {
+        Request::ReadChanges { files, part, .. } => {
+            let part = part.unwrap_or(1);
+            let text = format!("@@ -1 +1 @@\n+{part}\n");
+            Some(Reply::Diff(vec![DiffPart { file: files[0].clone(), text, part, parts: 2 }]))
+        }
+        _ => None,
+    });
+    let expected = "\
+# api/a.rs, part 1 of 2
+@@ -1 +1 @@
++1
+
+It goes on: `bc diff api/a.rs --part 2`
+These did not fit: `bc diff 'my b.rs' c.rs`
+";
+    assert_eq!(core.ok(&["diff", "api/a.rs", "my b.rs", "c.rs"]), expected);
+    let last = core.ok(&["diff", "a.rs", "--part", "2"]);
+    assert_eq!(last, "# a.rs, part 2 of 2\n@@ -1 +1 @@\n+2\n");
 }

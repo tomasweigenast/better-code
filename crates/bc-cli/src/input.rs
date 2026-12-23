@@ -1,5 +1,6 @@
 //! What commands get: texts, ids, times, and where they run.
 
+use std::borrow::Cow;
 use std::io::{self, BufRead, IsTerminal, Read};
 use std::path::Path;
 use std::sync::mpsc::channel;
@@ -41,6 +42,16 @@ pub fn required(words: &[String], missing: &'static str) -> Result<String> {
 /// The value of an option, which a lone `-` takes from the standard input.
 pub fn value(text: String) -> Result<String> {
     if text == "-" { stdin() } else { Ok(text) }
+}
+
+/// A word of a command, as a shell has to get it.
+pub fn word(text: &str) -> Cow<'_, str> {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@:,=%".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.into()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''")).into()
+    }
 }
 
 /// The standard input until its end.
@@ -135,6 +146,14 @@ mod tests {
             assert!(duration(text).is_err(), "{text}");
         }
         assert!(duration("5000000000000000h").is_err());
+    }
+
+    #[test]
+    fn words() {
+        assert_eq!(word("api/src/a_1.rs"), "api/src/a_1.rs");
+        assert_eq!(word("my file.rs"), "'my file.rs'");
+        assert_eq!(word("it's$(x)"), r"'it'\''s$(x)'");
+        assert_eq!(word(""), "''");
     }
 
     #[test]

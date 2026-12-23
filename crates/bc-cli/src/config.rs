@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal};
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::Client;
-use bc_proto::{AgentChoice, ProjectConfig, Reply, Request, Step, StepKind};
+use bc_proto::{AgentChoice, MessagesBy, ProjectConfig, Reply, Request, Step, StepKind};
 use clap::ValueEnum;
 
 use crate::args::{self, CheckKind, Checks, Choice, ConfigCommand, Key, Spot};
@@ -60,12 +60,21 @@ fn show(config: &ProjectConfig) -> Result<()> {
 
 fn get(config: &ProjectConfig, key: Key) -> String {
     let switch = |on| if on { "on".to_owned() } else { "off".to_owned() };
+    let named = |name: &Option<String>| name.clone().unwrap_or_else(|| "default".into());
     match key {
         Key::MaxRounds => config.max_rounds.to_string(),
         Key::AutoApprove => switch(config.auto_approve),
         Key::Commit => switch(config.commit),
         Key::Clear => switch(config.clear),
         Key::Next => switch(config.next),
+        Key::Messages => match config.messages {
+            MessagesBy::Agent => "agent".into(),
+            MessagesBy::Session => "session".into(),
+            MessagesBy::User => "user".into(),
+        },
+        Key::MessagesBackend => named(&config.writer.backend),
+        Key::MessagesModel => named(&config.writer.model),
+        Key::MessagesEffort => named(&config.writer.effort),
         Key::Guard => switch(config.guard),
         Key::ReadGuard => config.read_guard.map_or("off".into(), |lines| lines.to_string()),
         Key::CompactAbove => config.compact_above.map_or("off".into(), |percent| format!("{percent}%")),
@@ -84,6 +93,20 @@ fn set(config: &mut ProjectConfig, key: Key, text: &str) -> Result<()> {
         Key::Commit => config.commit = switch(text)?,
         Key::Clear => config.clear = switch(text)?,
         Key::Next => config.next = switch(text)?,
+        Key::Messages => {
+            config.messages = match text {
+                "agent" => MessagesBy::Agent,
+                "session" => MessagesBy::Session,
+                "user" => MessagesBy::User,
+                _ => bail!("messages is agent, session or user"),
+            }
+        }
+        // The models of one are not the ones of another.
+        Key::MessagesBackend => {
+            config.writer = AgentChoice { backend: name(text), ..AgentChoice::default() };
+        }
+        Key::MessagesModel => config.writer.model = name(text),
+        Key::MessagesEffort => config.writer.effort = name(text),
         Key::Guard => config.guard = switch(text)?,
         Key::ReadGuard => {
             let lines = || text.parse().context("read-guard is a number of lines, like 350, or off");
@@ -103,6 +126,10 @@ fn set(config: &mut ProjectConfig, key: Key, text: &str) -> Result<()> {
     Ok(())
 }
 
+fn name(text: &str) -> Option<String> {
+    Some(text.to_owned()).filter(|text| !text.is_empty() && text != "default")
+}
+
 fn switch(text: &str) -> Result<bool> {
     match text {
         "on" | "true" | "yes" => Ok(true),
@@ -119,6 +146,10 @@ fn reset(config: &mut ProjectConfig, key: Key) {
         Key::Commit => config.commit = default.commit,
         Key::Clear => config.clear = default.clear,
         Key::Next => config.next = default.next,
+        Key::Messages => config.messages = default.messages,
+        Key::MessagesBackend => config.writer = default.writer,
+        Key::MessagesModel => config.writer.model = default.writer.model,
+        Key::MessagesEffort => config.writer.effort = default.writer.effort,
         Key::Guard => config.guard = default.guard,
         Key::ReadGuard => config.read_guard = default.read_guard,
         Key::CompactAbove => config.compact_above = default.compact_above,
@@ -276,6 +307,11 @@ mod tests {
             (Key::MaxRounds, "0", "0"),
             (Key::AutoApprove, "yes", "on"),
             (Key::Commit, "off", "off"),
+            (Key::Messages, "session", "session"),
+            (Key::MessagesModel, "opus", "opus"),
+            (Key::MessagesBackend, "codex", "codex"),
+            (Key::MessagesModel, "", "default"),
+            (Key::MessagesEffort, "low", "low"),
             (Key::ReadGuard, "500", "500"),
             (Key::ReadGuard, "off", "off"),
             (Key::CompactAbove, "70%", "70%"),
@@ -295,6 +331,7 @@ mod tests {
     fn wrong_values_say_what_is_right() {
         let error = |key, text| set(&mut ProjectConfig::default(), key, text).unwrap_err().to_string();
         assert_eq!(error(Key::Clear, "maybe"), "\"maybe\" is not on or off");
+        assert_eq!(error(Key::Messages, "me"), "messages is agent, session or user");
         assert!(error(Key::MaxRounds, "-1").contains("is a number"));
         assert!(error(Key::ReadGuard, "many").contains("or off"));
         assert!(error(Key::CompactAbove, "300").contains("percentage"));

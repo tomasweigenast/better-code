@@ -8,6 +8,7 @@ mod attach;
 mod backends;
 mod config;
 mod core;
+mod diff;
 mod hook;
 mod input;
 mod notes;
@@ -58,6 +59,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Backends(command) => backends::run(command)?,
         Command::Queue(args) => queue::run(args)?,
         Command::Workflow(args) => workflow::run(args)?,
+        Command::Diff { files, part } => diff::run(files, part)?,
         Command::Ready { summary } => workflow::ready(&summary)?,
         Command::Propose { repo, message } => workflow::propose(repo, &message)?,
         Command::Config(args) => config::run(args)?,

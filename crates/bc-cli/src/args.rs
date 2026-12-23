@@ -121,6 +121,17 @@ pub enum Command {
     /// Follow tasks from their start to their commits, and decide about them
     #[command(visible_alias = "wf")]
     Workflow(Workflow),
+    /// See what changed in the project: the files, or the changes of some of them
+    ///
+    /// Made for agents. It shows as many files as they can read at once, and
+    /// the long ones in parts: it says how to see the rest.
+    Diff {
+        /// Files as `bc diff` lists them; without any, the list
+        files: Vec<String>,
+        /// Go on with a long file, or a long list
+        #[arg(long, value_name = "N")]
+        part: Option<usize>,
+    },
     /// Say that the task of this session is done; the checks start when its turn ends
     Ready {
         /// What was done, in a few lines; without it or with -, the standard input
@@ -538,7 +549,7 @@ pub enum ConfigCommand {
     /// Change a setting
     Set {
         key: Key,
-        /// on or off, a number, or JSON for the checks; - reads the standard input
+        /// on or off, a number, a name, or JSON for the checks; - reads the standard input
         value: String,
     },
     /// Put a setting, or all of them, back to its default
@@ -567,6 +578,14 @@ pub enum Key {
     Clear,
     /// Take the next task of the queue
     Next,
+    /// Who proposes the commit messages: agent, session (the one that did the work) or user
+    Messages,
+    /// The program of the agent that proposes them, or default
+    MessagesBackend,
+    /// The model of that agent, or default
+    MessagesModel,
+    /// The effort of that agent, or default
+    MessagesEffort,
     /// Refuse commits that name better-code or an AI
     Guard,
     /// Files with more lines are not read whole, or off

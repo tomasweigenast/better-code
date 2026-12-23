@@ -8,7 +8,13 @@ fn shows_the_settings() {
     let core = Core::new();
     let shown = core.ok(&["config"]);
     assert_eq!(core.ok(&["config", "show", "-p", "shop"]), shown);
-    for line in ["max-rounds     2 ", "auto-approve   off ", "read-guard     350 ", "review, then tests"] {
+    for line in [
+        "max-rounds        2 ",
+        "auto-approve      off ",
+        "messages          agent ",
+        "read-guard        350 ",
+        "review, then tests",
+    ] {
         assert!(shown.contains(line), "{shown}");
     }
     for args in [&["config", "--json"][..], &["config", "show", "--json"]] {
@@ -21,7 +27,7 @@ fn shows_the_settings() {
 fn changes_a_setting_and_sends_all_of_them() {
     let core = Core::new();
     assert!(
-        core.ok(&["config", "set", "max-rounds", "3", "--project", "shop"]).contains("max-rounds     3 ")
+        core.ok(&["config", "set", "max-rounds", "3", "--project", "shop"]).contains("max-rounds        3 ")
     );
     let request = core.requests().pop().unwrap();
     assert_eq!((&request["op"], &request["project"]), (&json!("set_config"), &json!(1)));
