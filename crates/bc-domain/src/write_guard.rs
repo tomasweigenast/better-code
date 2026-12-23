@@ -54,10 +54,7 @@ pub fn verdict(file: &Path, home: &Path, allowed: Option<&[PathBuf]>) -> Verdict
 
 fn is_plan(file: &Path) -> bool {
     let is = |part: Option<&std::ffi::OsStr>, name| part.is_some_and(|part| part.eq_ignore_ascii_case(name));
-    let mut directories = file.ancestors().skip(1);
-    is(file.file_name(), "plan.yml")
-        || is(file.file_name(), "plan.yaml")
-        || directories.any(|directory| is(directory.file_name(), ".plan"))
+    is(file.file_name(), "plan.yml") || is(file.file_name(), "plan.yaml")
 }
 
 #[cfg(test)]
@@ -74,8 +71,8 @@ mod tests {
         verdict(&file, Path::new(HOME), allowed.as_deref())
     }
 
-    /// TestWriteGuard of the Go version. The files of `.plan/` are refused now,
-    /// and a worktree is only open to who works in it.
+    /// TestWriteGuard of the Go version. A worktree is only open to who works
+    /// in it.
     #[test]
     fn plans_and_our_home_are_not_written() {
         let worktree = "/h/.better-code/projects/x/worktrees/m11/M11.2";
@@ -83,8 +80,6 @@ mod tests {
             "/h/.better-code/projects/x/plans/m1/src/plan.yml",
             "/repo/.plan/m10/plan.yml",
             "plan.yaml",
-            "/repo/.plan/m10/M10.2-report.md",
-            ".plan/QUESTIONS.md",
             "/h/.better-code/projects/x/worktrees/m11/M11.2/plan.yml",
             "/h/.better-code/projects/x/worktrees/m11",
             "/repo/../h/.better-code/config",
@@ -94,7 +89,13 @@ mod tests {
                 assert_eq!(judge(file, allowed), Verdict::Ours, "{file}");
             }
         }
-        for file in ["/repo/main.go", "/h/.better-codex/a", "/repo/plan/a.md", "/repo/.plan", "my-plan.yml"] {
+        for file in [
+            "/repo/main.go",
+            "/h/.better-codex/a",
+            "/repo/.plan/m10/M10.2-report.md",
+            ".plan/QUESTIONS.md",
+            "my-plan.yml",
+        ] {
             assert_eq!(judge(file, None), Verdict::Allowed, "{file}");
         }
         let image = format!("{worktree}/internal/css/image.go");
