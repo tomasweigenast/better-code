@@ -14,4 +14,4 @@ pub mod redact;
 pub mod settings;
 pub mod write_guard;
 
-pub use machine::{Action, Machine, Message, Outcome, judge, wants_compaction};
+pub use machine::{Action, Machine, Message, Outcome, Settled, judge, wants_compaction};

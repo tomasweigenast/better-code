@@ -22,3 +22,9 @@ Prompt original:
 Resumen del agente al terminar:
 {{ summary }}
 {% endif %}
+{% if settled %}
+
+Riesgos que el usuario ya aceptó en este trabajo. No los reportes como nuevos: si encontrás uno otra vez, dejá su
+nota con el id al principio del título (por ejemplo `R1a2b3c api/a.rs:3 ...`), con el mismo archivo:
+{{ settled }}
+{% endif %}

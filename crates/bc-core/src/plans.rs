@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
+use bc_domain::Settled;
 use bc_domain::plan::{self, Place, PlaceRepo, StageRun};
 use bc_proto::{
     Change, MessagesBy, Plan, PlanId, PlanRef, PlanStage, PlanStatus, Project, ProjectConfig, StageStatus,
@@ -47,11 +48,14 @@ pub(crate) struct PlanState {
     /// The user's branches are moving: all of them have to, or none.
     #[serde(default)]
     moving: bool,
+    /// The risks that the user answered in the stages and the end of the plan.
+    #[serde(default)]
+    pub settled: Vec<Settled>,
 }
 
 impl PlanState {
     fn new(plan: Plan) -> Self {
-        Self { plan, merges: BTreeMap::new(), moving: false }
+        Self { plan, merges: BTreeMap::new(), moving: false, settled: vec![] }
     }
 }
 
@@ -286,7 +290,7 @@ impl Core {
 
     /// Changes a plan, saves it, and starts what can begin now. If it cannot
     /// be saved, nothing happened.
-    fn change_plan<T>(
+    pub(crate) fn change_plan<T>(
         self: &Arc<Self>,
         state: &mut State,
         id: &str,

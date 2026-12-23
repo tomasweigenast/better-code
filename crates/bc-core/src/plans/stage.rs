@@ -200,10 +200,11 @@ impl Core {
             });
         }
         ensure!(is_task || !config.checks.is_empty(), "it is a checkpoint and has no checks to run");
+        let settled = state.plan(&of.plan)?.settled.clone();
         let (machine, actions) = if is_task {
-            Machine::stage(of.clone(), project.id, run.prompt.clone())
+            Machine::stage(of.clone(), project.id, run.prompt.clone(), settled)
         } else {
-            Machine::checkpoint(of.clone(), project.id, about, &config)
+            Machine::checkpoint(of.clone(), project.id, about, &config, settled)
         };
         let mut flow = FlowState::new(machine, bases);
         flow.planned = planned;

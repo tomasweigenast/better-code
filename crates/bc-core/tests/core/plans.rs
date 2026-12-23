@@ -3,6 +3,7 @@
 
 mod closing;
 mod restarts;
+mod risks;
 mod stages;
 mod submit;
 mod usage;

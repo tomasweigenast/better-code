@@ -78,6 +78,61 @@ enum Interrupted {
     Approval,
 }
 
+/// A risk that the user answered. Nothing stops the work again for it: not
+/// the checks of the same flow, nor those of the other stages of a plan. Only
+/// the user settles one, by approving it or by answering in the approval; an
+/// agent can only refer to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settled {
+    /// Written in the title of a note that is this risk again.
+    pub id: String,
+    /// The file that the note starts with, as it is written.
+    pub place: String,
+    /// The words of the title, normalized.
+    pub text: String,
+    /// The title as it was first written.
+    pub title: String,
+    /// What the user said: `approved`, or their own words.
+    pub answer: String,
+}
+
+/// The parts of a note's title that identify a risk.
+struct Parts {
+    place: String,
+    text: String,
+    ids: Vec<String>,
+}
+
+fn is_id(word: &str) -> bool {
+    word.len() == 7 && word.starts_with(['R', 'r']) && word[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn parts(title: &str) -> Parts {
+    let (mut place, mut ids, mut words) = (None, vec![], vec![]);
+    for word in title.split_whitespace() {
+        if is_id(word) {
+            ids.push(word.to_lowercase());
+        } else if place.is_none() && word.contains(':') {
+            place = Some(word.split(':').next().unwrap_or_default().to_lowercase());
+        } else {
+            words.push(word);
+        }
+    }
+    let text = words.join(" ").to_lowercase();
+    let text =
+        text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    Parts { place: place.unwrap_or_default(), text, ids }
+}
+
+/// The id of a risk: the same words in the same file always get the same one.
+fn id_of(place: &str, text: &str) -> String {
+    // FNV-1a: stable across runs, unlike the std hashers.
+    let hash = format!("{place}|{text}")
+        .bytes()
+        .fold(0xcbf2_9ce4_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    format!("R{:06x}", hash & 0x00ff_ffff)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Machine {
     flow: Flow,
@@ -95,6 +150,9 @@ pub struct Machine {
     interrupted: Option<Interrupted>,
     /// Why this cannot be approved without the user.
     doubts: Option<String>,
+    /// The risks that the user answered, in this flow and those before it.
+    #[serde(default)]
+    settled: Vec<Settled>,
 }
 
 impl Machine {
@@ -126,6 +184,7 @@ impl Machine {
             turn: Stage::Working,
             interrupted: None,
             doubts: None,
+            settled: vec![],
         }
     }
 
@@ -143,9 +202,16 @@ impl Machine {
     }
 
     /// A stage of a plan. Who does it is not up to the machine.
-    pub fn stage(stage: PlanRef, project: ProjectId, task: String) -> (Self, Vec<Action>) {
+    /// `settled` are the risks that the plan already has answered.
+    pub fn stage(
+        stage: PlanRef,
+        project: ProjectId,
+        task: String,
+        settled: Vec<Settled>,
+    ) -> (Self, Vec<Action>) {
         let mut machine = Self::new(stage.flow(), project, Some(task.clone()));
         machine.flow.plan = Some(stage);
+        machine.settled = settled;
         let actions = machine.send(Stage::Working, Message::Task(task));
         (machine, actions)
     }
@@ -156,9 +222,11 @@ impl Machine {
         project: ProjectId,
         about: String,
         config: &ProjectConfig,
+        settled: Vec<Settled>,
     ) -> (Self, Vec<Action>) {
         let mut machine = Self::new(stage.flow(), project, Some(about));
         machine.flow.plan = Some(stage);
+        machine.settled = settled;
         machine.ready = true;
         let actions = machine.finished(config);
         (machine, actions)
@@ -435,6 +503,7 @@ impl Machine {
         if self.flow.stage != Stage::Checking {
             return vec![];
         }
+        let outcome = self.absorb(outcome);
         let running = |check: &&mut Check| check.name == name && check.state == CheckState::Running;
         let Some(check) = self.flow.checks.iter_mut().find(running) else { return vec![] };
         check.state = outcome.state;
@@ -464,7 +533,8 @@ impl Machine {
         if !failed.is_empty() {
             if self.flow.round < self.flow.max_rounds {
                 let checks = failed.iter().map(|check| check.name.clone()).collect();
-                let findings = failed.into_iter().map(report).collect::<Vec<_>>().join("\n\n");
+                let findings =
+                    failed.into_iter().map(|check| self.report(check)).collect::<Vec<_>>().join("\n\n");
                 self.flow.round += 1;
                 return self.send(Stage::Fixing, Message::Fix { checks, findings });
             }
@@ -525,7 +595,13 @@ impl Machine {
             let commits = self.proposed();
             return self.approved(commits, config);
         }
-        self.flow.reason = self.doubts.clone();
+        self.flow.reason = match &self.doubts {
+            Some(doubts) if !self.settled.is_empty() => Some(format!(
+                "{doubts} You answered {} risk(s) of this work before: they are not asked again.",
+                self.settled.len()
+            )),
+            doubts => doubts.clone(),
+        };
         vec![]
     }
 
@@ -561,6 +637,7 @@ impl Machine {
         config: &ProjectConfig,
     ) -> Result<Vec<Action>> {
         self.check_approval(revision)?;
+        self.settle("approved");
         Ok(self.approved(commits, config))
     }
 
@@ -643,24 +720,92 @@ fn is_command(prompt: &str) -> bool {
     matches!(command, "/compact" | "/clear")
 }
 
-/// What a check found, for the session: the worst first.
-fn report(check: &Check) -> String {
-    let mut lines = vec![format!("## {}", check.name)];
-    if let Some(summary) = &check.summary {
-        lines.push(summary.clone());
+impl Machine {
+    /// Whether a note is a risk that the user answered already.
+    fn is_settled(&self, note: &Note) -> bool {
+        let found = parts(&note.title);
+        self.settled.iter().any(|settled| {
+            settled.place == found.place
+                && (settled.text == found.text || found.ids.contains(&settled.id.to_lowercase()))
+        })
     }
-    let mut findings: Vec<_> = check.findings.iter().collect();
-    findings.sort_by_key(|note| note.kind != NoteKind::Risk);
-    for note in findings {
-        let kind = match note.kind {
-            NoteKind::Risk => "RISK",
-            NoteKind::Nit => "NIT",
-            _ => "INFO",
-        };
-        lines.push(format!("- {kind} {}", note.title));
-        lines.extend(note.body.lines().map(|line| format!("  {line}").trim_end().to_owned()));
+
+    /// The user answered the risks that the failed checks found.
+    fn settle(&mut self, answer: &str) {
+        let answer = answer.trim();
+        let new: Vec<Settled> = self
+            .flow
+            .checks
+            .iter()
+            .filter(|check| check.state == CheckState::Failed)
+            .flat_map(|check| check.findings.iter())
+            .filter(|note| note.kind == NoteKind::Risk && !self.is_settled(note))
+            .map(|note| {
+                let found = parts(&note.title);
+                let id = id_of(&found.place, &found.text);
+                Settled {
+                    id,
+                    place: found.place,
+                    text: found.text,
+                    title: note.title.clone(),
+                    answer: answer.to_owned(),
+                }
+            })
+            .collect();
+        for settled in new {
+            if !self.settled.iter().any(|known| known.id == settled.id) {
+                self.settled.push(settled);
+            }
+        }
     }
-    lines.join("\n")
+
+    /// A check that found only the risks that were answered is not a failure.
+    fn absorb(&self, mut outcome: Outcome) -> Outcome {
+        if outcome.state != CheckState::Failed {
+            return outcome;
+        }
+        let risks: Vec<_> = outcome.findings.iter().filter(|note| note.kind == NoteKind::Risk).collect();
+        if !risks.is_empty() && risks.iter().all(|note| self.is_settled(note)) {
+            outcome.state = CheckState::Passed;
+            outcome.summary = Some("The risks it found were already answered by the user.".into());
+        }
+        outcome
+    }
+
+    /// What the reviewers are told: the risks that the user answered, to refer
+    /// to them by id.
+    pub fn settled_brief(&self) -> String {
+        let lines = self.settled.iter().map(|settled| {
+            format!("- {}: {} (the user answered: {})", settled.id, settled.title, settled.answer)
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    /// The risks that the user answered, by the plan or the flow before.
+    pub fn settled(&self) -> &[Settled] {
+        &self.settled
+    }
+
+    /// What a check found, for the session: the worst first, except for the
+    /// risks that were answered.
+    fn report(&self, check: &Check) -> String {
+        let mut lines = vec![format!("## {}", check.name)];
+        if let Some(summary) = &check.summary {
+            lines.push(summary.clone());
+        }
+        let mut findings: Vec<_> = check.findings.iter().filter(|note| !self.is_settled(note)).collect();
+        findings.sort_by_key(|note| note.kind != NoteKind::Risk);
+        for note in findings {
+            let kind = match note.kind {
+                NoteKind::Risk => "RISK",
+                NoteKind::Nit => "NIT",
+                _ => "INFO",
+            };
+            lines.push(format!("- {kind} {}", note.title));
+            lines.extend(note.body.lines().map(|line| format!("  {line}").trim_end().to_owned()));
+        }
+        lines.join("\n")
+    }
 }
 
 /// The outcome of a check, by how its agent ended and the notes that it left.

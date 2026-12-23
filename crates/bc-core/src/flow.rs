@@ -560,8 +560,21 @@ impl Core {
         let config = state.config(old)?;
         let mut new = old.clone();
         let actions = change(&mut new, &config)?;
-        if new != *old {
-            if new.flow().revision != old.flow().revision {
+        let differs = new != *old;
+        let moved = new.flow().revision != old.flow().revision;
+        let grew = new.machine.settled().len() > old.machine.settled().len();
+        if grew && let Some(plan) = new.flow().plan.as_ref().map(|plan| plan.plan.clone()) {
+            // The risks that the user answered are kept for the rest of the plan.
+            let settled = new.machine.settled().to_vec();
+            if let Err(e) = self.change_plan(state, &plan, |plan| {
+                plan.settled = settled;
+                Ok(())
+            }) {
+                log!("the answered risks of plan {plan}: {e:#}");
+            }
+        }
+        if differs {
+            if moved {
                 new.machine.flow_mut().since = now();
             }
             self.save(state, new, None)?;
@@ -930,6 +943,7 @@ impl Core {
             ("prompt", flow.machine.request()),
             ("summary", flow.flow().summary.clone().unwrap_or_default()),
             ("tests_by", self.tests_by(flow.flow()).to_owned()),
+            ("settled", flow.machine.settled_brief()),
         ];
         Ok(About { variables, to_read })
     }
@@ -941,7 +955,11 @@ impl Core {
         step: &Step,
         trail: Arc<Mutex<Trail>>,
     ) -> Result<Agent> {
-        let known = |name: &str| name != "tests_by" || step.kind == StepKind::Tests;
+        let known = |name: &str| match name {
+            "tests_by" => step.kind == StepKind::Tests,
+            "settled" => step.kind == StepKind::Review,
+            _ => true,
+        };
         let mut variables: Vec<_> = context
             .iter()
             .filter(|(name, _)| known(name))

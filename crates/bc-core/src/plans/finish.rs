@@ -261,7 +261,8 @@ impl Core {
             let project = state.snapshot.project(plan.project).context("the project was removed")?;
             state.plan_config(of, &project.config)?
         };
-        let (machine, actions) = Machine::checkpoint(of.clone(), plan.project, about, &config);
+        let settled = state.plan(&of.plan)?.settled.clone();
+        let (machine, actions) = Machine::checkpoint(of.clone(), plan.project, about, &config, settled);
         self.begin(&mut state, FlowState::new(machine, bases), None)?;
         self.perform(&state, &id, actions);
         Ok(Went::Waits)

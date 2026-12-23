@@ -111,7 +111,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Sent to the session when you reject its work with a comment.",
     "workflow.reject_empty" ()
         "Sent to the session when you reject its work without a comment.",
-    "workflow.review_brief" ("repos", "before", "prompt", "summary")
+    "workflow.review_brief" ("repos", "before", "prompt", "summary", "settled")
         "Brief of the review check.",
     "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary")
         "Brief of the tests check.",

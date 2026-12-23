@@ -526,7 +526,7 @@ fn what_a_check_could_not_do_only_stops_what_goes_on_by_itself() {
 #[test]
 fn a_stage_goes_on_by_itself_until_it_is_done() {
     let config = ProjectConfig { auto_approve: true, clear: false, next: false, ..only(StepKind::Tests) };
-    let (mut m, actions) = Machine::stage(PlanRef::stage("m9", "api"), 1, "do X".into());
+    let (mut m, actions) = Machine::stage(PlanRef::stage("m9", "api"), 1, "do X".into(), vec![]);
     assert_eq!(actions, [Action::Send(Message::Task("do X".into()))]);
     assert_eq!((m.flow().id.as_str(), &m.flow().session), ("m9/api", &None));
     m.prompted("do X");
@@ -540,7 +540,8 @@ fn a_stage_goes_on_by_itself_until_it_is_done() {
 #[test]
 fn a_checkpoint_only_checks() {
     let config = ProjectConfig { auto_approve: true, clear: false, next: false, ..only(StepKind::Tests) };
-    let (mut m, actions) = Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config);
+    let (mut m, actions) =
+        Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config, vec![]);
     assert!(matches!(&actions[..], [Action::Check(steps), Action::Compact] if steps.len() == 1));
     m.checked("tests", ok(), &config);
     // Nobody has anything to commit.
@@ -548,7 +549,7 @@ fn a_checkpoint_only_checks() {
 
     // Nobody corrects it either.
     let config = ProjectConfig { max_rounds: 0, ..config.clone() };
-    let (mut m, _) = Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config);
+    let (mut m, _) = Machine::checkpoint(PlanRef::stage("m9", "both"), 1, "Both".into(), &config, vec![]);
     m.checked("tests", found(NoteKind::Risk, "broken"), &config);
     assert_eq!(m.drafted(vec![], None, &config), []);
     assert_eq!((stage(&m), m.flow().reason.as_deref()), (Stage::Approval, Some(UNRESOLVED)));
@@ -594,4 +595,125 @@ fn what_is_being_committed_does_not_stop() {
     m.drafted(changes(), None, &config);
     m.approve(m.flow().revision, m.proposed(), &config).unwrap();
     assert!(m.pause("").unwrap_err().to_string().contains("being committed"));
+}
+
+/// A review that found these risks, with a verdict that says so.
+fn risks(titles: &[&str]) -> Outcome {
+    let mut notes: Vec<_> = titles.iter().map(|title| note(NoteKind::Risk, title)).collect();
+    notes.push(note(NoteKind::ResultFail, "looked at it"));
+    judge(&AgentStatus::Done, notes).unwrap()
+}
+
+/// A flow whose review found `bug` after its rounds were used up: it waits
+/// for the user.
+fn waiting_with(bug: &str, config: &ProjectConfig) -> Machine {
+    let mut m = begin("p");
+    finish(&mut m, "did X", config);
+    m.checked("review", risks(&[bug]), config);
+    m.prompted("the correction");
+    finish(&mut m, "fixed", config);
+    assert_eq!(m.checked("review", risks(&[bug]), config), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, config), []);
+    assert_eq!((stage(&m), m.flow().round), (Stage::Approval, 1));
+    m
+}
+
+/// The end of a plan, after a stage whose risks the user answered.
+fn plan_end(settled: Vec<Settled>, config: &ProjectConfig) -> Machine {
+    let (end, actions) = Machine::checkpoint(PlanRef::stage("m1", "end"), 1, "all".into(), config, settled);
+    assert!(actions.contains(&Action::Check(vec![Step::new(StepKind::Review)])), "{actions:?}");
+    end
+}
+
+fn config_rounds() -> ProjectConfig {
+    ProjectConfig { auto_approve: false, max_rounds: 1, ..only(StepKind::Review) }
+}
+
+#[test]
+fn a_risk_the_user_approved_is_not_asked_again_even_when_reworded() {
+    let config = config_rounds();
+    let mut m = waiting_with("a.go:1 the lock is held", &config);
+    let revision = revision(&m);
+    m.approve(revision, vec![], &config).unwrap();
+    assert_eq!(m.settled().len(), 1);
+    assert_eq!(m.settled()[0].answer, "approved");
+
+    // The reviewer refers to it by its id, in the same file, in other words.
+    let id = m.settled()[0].id.clone();
+    let mut end = plan_end(m.settled().to_vec(), &config);
+    let reworded = format!("{id} a.go:1 lock held while it sends");
+    assert_eq!(end.checked("review", risks(&[&reworded]), &config), [DRAFT]);
+    assert_eq!((stage(&end), end.flow().round), (Stage::Drafting, 0), "no round is spent");
+    // Without the id, the same words, case and punctuation still count.
+    let mut end = plan_end(m.settled().to_vec(), &config);
+    assert_eq!(end.checked("review", risks(&["A.go:1: The lock is held!"]), &config), [DRAFT]);
+    assert_eq!(end.flow().round, 0);
+}
+
+#[test]
+fn the_id_of_a_settled_risk_is_enough_in_the_same_file_only() {
+    let config = config_rounds();
+    let mut m = waiting_with("a.go:1 the lock is held", &config);
+    let revision = revision(&m);
+    m.approve(revision, vec![], &config).unwrap();
+    let id = m.settled()[0].id.clone();
+    let mut end = plan_end(m.settled().to_vec(), &config);
+    let elsewhere = format!("{id} b.go:1 something else");
+    assert!(matches!(
+        end.checked("review", risks(&[&elsewhere]), &config)[..],
+        [Action::Send(Message::Fix { .. })]
+    ));
+}
+
+#[test]
+fn a_new_risk_next_to_a_settled_one_still_stops_and_is_the_only_one_sent() {
+    let config = config_rounds();
+    let mut m = waiting_with("a.go:1 the lock is held", &config);
+    let revision = revision(&m);
+    m.approve(revision, vec![], &config).unwrap();
+    let mut end = plan_end(m.settled().to_vec(), &config);
+    let both = risks(&["a.go:1 the lock is held", "a.go:2 a new mistake"]);
+    let actions = end.checked("review", both, &config);
+    let [Action::Send(Message::Fix { findings, .. })] = &actions[..] else { panic!("{actions:?}") };
+    assert!(findings.contains("a new mistake") && !findings.contains("the lock is held"), "{findings}");
+    assert_eq!((stage(&end), end.flow().round), (Stage::Fixing, 1), "a new risk spends a round");
+}
+
+#[test]
+fn an_agent_or_a_message_cannot_settle_a_risk() {
+    let config = config_rounds();
+    let mut m = waiting_with("a.go:1 the lock is held", &config);
+    assert!(m.settled().is_empty(), "waiting for the user is not an answer");
+    // A follow-up is more work, not an approval: the risk is checked again.
+    m.prompted("go on, that is fine");
+    assert!(m.settled().is_empty());
+    // Rejected with words: a request for a fix.
+    let mut m = waiting_with("a.go:1 the lock is held", &config);
+    m.reject(revision(&m), "fix it").unwrap();
+    assert!(m.settled().is_empty());
+    // A new note that names the id of nothing settled does not hide a risk.
+    let id = id_of("a.go", "the lock is held");
+    let mut end = plan_end(vec![], &config);
+    let actions = end.checked("review", risks(&[&format!("{id} a.go:1 another bug")]), &config);
+    assert!(matches!(actions[..], [Action::Send(Message::Fix { .. })]), "{actions:?}");
+}
+
+#[test]
+fn settled_risks_survive_a_restart_and_old_flows_still_load() {
+    let config = config_rounds();
+    let mut m = waiting_with("a.go:1 the lock is held", &config);
+    let revision = revision(&m);
+    m.approve(revision, vec![], &config).unwrap();
+    let saved = serde_json::to_string(&m).unwrap();
+    let m: Machine = serde_json::from_str(&saved).unwrap();
+    assert_eq!(m.settled().len(), 1);
+    let mut end = plan_end(m.settled().to_vec(), &config);
+    assert_eq!(end.checked("review", risks(&["a.go:1 the lock is held"]), &config), [DRAFT]);
+    assert_eq!(end.flow().round, 0);
+
+    // A flow saved before there were settled risks.
+    let mut old = serde_json::to_value(&m).unwrap();
+    old.as_object_mut().unwrap().remove("settled");
+    let old: Machine = serde_json::from_value(old).unwrap();
+    assert!(old.settled().is_empty());
 }
