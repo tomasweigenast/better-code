@@ -351,7 +351,11 @@ fn an_agent_cannot_write_out_of_its_folders() {
     }
     let bash = |command: &str| json!({"command": command});
     let commit = bash("git commit -m 'feat: x' -m 'Generated with Claude Code'");
-    assert!(w.hook(&agent, "PreToolUse", "Bash", commit).unwrap().contains("deny"));
+    let denied = w.hook(&agent, "PreToolUse", "Bash", commit).unwrap();
+    assert!(denied.contains("deny") && denied.contains("The message says "), "{denied}");
+    let branch = bash("gh pr create --head claude/orders --title x");
+    let denied = w.hook(&agent, "PreToolUse", "Bash", branch).unwrap();
+    assert!(denied.contains("deny") && denied.contains("The branch name says "), "{denied}");
     assert_eq!(w.hook(&agent, "PreToolUse", "Bash", bash("git commit -m 'feat: x'")), None);
 
     // A command can do it, but the user is told.

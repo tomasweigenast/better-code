@@ -62,10 +62,10 @@ impl Core {
         let mut messages = messages.into_iter().chain(files.iter().filter_map(read));
         let message = messages.find_map(|text| Some(guard::in_message(&text).into_iter().next()?.text));
         let (place, text) = match message {
-            Some(text) => ("El mensaje", text),
+            Some(text) => ("The message", text),
             None => {
                 let mut traces = branches.iter().flat_map(|branch| guard::in_branch(branch));
-                ("El nombre de la rama", traces.next()?.text)
+                ("The branch name", traces.next()?.text)
             }
         };
         self.prompts().render("hooks.commit_guard", &[("place", place), ("text", &text)]).ok()
