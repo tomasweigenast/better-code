@@ -8,15 +8,15 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use bc_client::command::{self, Elevate, Place, Plan, Shadow, Status};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::label::Label;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::setting::SettingGroup;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, v_flex};
+use gpui_kit::component::setting::{SettingGroup, SettingItem};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::core::show_error;
 use crate::names;
-use crate::settings_panel::row;
 
 /// Where the command goes and how it is run. Tests put it in a temporary
 /// directory; the app uses the real one.
@@ -391,7 +391,7 @@ pub fn status_text(read: &Read, place: &Place) -> (String, Vec<String>) {
 
 /// What is wrong with the command in a terminal, if anything: another `bcode`
 /// first in the PATH, or the installed link not in the PATH at all. None when
-/// all is well, and then the Settings row is not shown.
+/// all is well.
 pub fn shadow_warning(read: &Read, place: &Place) -> Option<(String, Vec<String>)> {
     let installed = matches!(read.status, Ok(Status::Ours { .. }));
     match &read.shadow {
@@ -413,7 +413,7 @@ pub fn shadow_warning(read: &Read, place: &Place) -> Option<(String, Vec<String>
 }
 
 /// The group in Settings > General: the state, and the buttons that change it.
-/// The row about another `bcode` is shown only when something is wrong.
+/// What is wrong, like another `bcode`, is said only when it happens.
 pub fn settings_group(cx: &App) -> SettingGroup {
     let (read, busy) = state(cx).unwrap_or((None, false));
     let place = setup(cx).map(|s| s.place).unwrap_or_else(Place::system);
@@ -428,7 +428,7 @@ pub fn settings_group(cx: &App) -> SettingGroup {
         _ => (false, false),
     };
     let buttons = move |_: &mut Window, _: &mut App| {
-        let mut row = gpui_kit::component::h_flex().gap_2();
+        let mut row = h_flex().flex_shrink_0().gap_2();
         if install {
             row = row.child(
                 Button::new("command-install")
@@ -454,32 +454,27 @@ pub fn settings_group(cx: &App) -> SettingGroup {
     // The state is shown only when it matters: installed, another one, or unavailable.
     let show_status =
         read.as_ref().is_some_and(|r| !(matches!(r.status, Ok(Status::Missing)) && r.program.is_ok()));
-    let state_row = row("Use bcode in your terminal", move |window, cx| {
-        let muted = cx.theme().muted_foreground;
-        let mut column = v_flex().items_end().gap_2().child(buttons(window, cx)).child(
-            div()
-                .max_w(px(420.))
-                .text_sm()
-                .text_color(muted)
-                .child("Optional. Sessions in the app already have it."),
-        );
-        if show_status {
-            column = column.child(div().max_w(px(420.)).text_sm().text_color(muted).child(emphasized(
-                status.clone(),
-                &status_names,
-                cx,
-            )));
-        }
-        column
-    });
-    let mut items = vec![state_row];
-    if let Some((text, names)) = warning {
-        items.push(row("Which bcode runs", move |_, cx| {
-            let muted = cx.theme().muted_foreground;
-            div().max_w(px(420.)).text_sm().text_color(muted).child(emphasized(text.clone(), &names, cx))
-        }));
+    let mut texts = vec![];
+    if show_status {
+        texts.push((status, status_names));
     }
-    SettingGroup::new().title("Command line").items(items)
+    texts.extend(warning);
+    // Like the other rows, but with paths in bold, which a description cannot have.
+    let item = SettingItem::render(move |_, window, cx| {
+        let muted = cx.theme().muted_foreground;
+        let texts = texts.iter().map(|(text, names)| div().child(emphasized(text.clone(), names, cx)));
+        let about = v_flex().gap_1().text_sm().text_color(muted);
+        let about = about.child("Optional. Sessions in the app already have it.").children(texts);
+        let title = Label::new("Use bcode in your terminal").text_sm();
+        h_flex()
+            .w_full()
+            .justify_between()
+            .gap_3()
+            .child(v_flex().flex_1().max_w_3_5().child(title).child(about))
+            .child(buttons(window, cx))
+    });
+    let item = item.keywords(["Use bcode in your terminal", "command line", "PATH", "install", "uninstall"]);
+    SettingGroup::new().title("Command line").items([item])
 }
 
 #[cfg(test)]
