@@ -6,7 +6,8 @@ Cómo reportar (lo leen otros agentes, no una persona): por cada hallazgo corré
 (risk = bloqueante: bug, pérdida de datos, seguridad, rotura de contrato; nit = menor;
 info = observación). Si hace falta más detalle (salida de un comando, un diff), pasalo por stdin
 con un heredoc, conciso y específico. Un hallazgo por nota. Al terminar corré
-`bc result ok|fail "<resumen de una línea>"` (fail si hay algún risk).
+`bc result ok|fail "<resumen de una línea>"` (fail si hay algún risk, o si no pudiste ver los cambios:
+decí qué faltó). No corras los tests: de eso se ocupa otro.
 Tu respuesta final: como máximo 3 líneas, sin repetir las notas.
 Si bc no está disponible, o un comando `bc` falla por permisos o sandbox, no reintentes ni pidas
 escalar: seguí y listá los hallazgos en tu respuesta, uno por línea con prefijo RISK, NIT o INFO

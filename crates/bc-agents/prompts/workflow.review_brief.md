@@ -3,6 +3,7 @@ Revisá los cambios sin commitear del repositorio.
 
 El proyecto tiene varios repositorios, revisá los cambios de todos:
 {{ repos }}
+Mirá cada uno con `git -C <ruta> status` y `git -C <ruta> diff`, un comando por vez y con la ruta completa.
 {% endif %}
 {% if before %}
 

@@ -4,7 +4,7 @@ use bc_proto::What;
 use serde_json::{Value, json};
 
 use crate::process::{Framing, LINE_MAX, Message};
-use crate::run::{Attempt, Run, RunError};
+use crate::run::{Attempt, Request, Run, RunError};
 use crate::tail::Tail;
 use crate::transcript::{cut, json, text, tool};
 
@@ -32,7 +32,7 @@ fn args(attempt: &Attempt) -> Vec<String> {
     add("--disallowedTools", "Agent,AskUserQuestion");
     add("--model", &attempt.model);
     add("--effort", &attempt.effort);
-    add("--allowedTools", &role.allowed.join(","));
+    add("--allowedTools", &allowed(request).join(","));
     // Never the mode that the user has for themselves: with "auto", an agent
     // that only reads could do anything. What is not allowed is denied.
     add("--permission-mode", if role.edits { "acceptEdits" } else { "default" });
@@ -42,6 +42,30 @@ fn args(attempt: &Attempt) -> Vec<String> {
     add("--settings", &Value::Object(settings).to_string());
     args.extend(["--verbose".into(), "--no-session-persistence".into()]);
     args
+}
+
+/// The tools of the role. What it may read with git where it works, it may also
+/// read in the other folders: `cd` before git, or `-C`, would be denied.
+fn allowed(request: &Request) -> Vec<String> {
+    let role = &request.role;
+    let mut allowed = role.allowed.clone();
+    if role.runs_commands() {
+        return allowed;
+    }
+    for dir in [&request.cwd].into_iter().chain(&request.add_dirs) {
+        let dir = dir.to_string_lossy();
+        // They mean something in a rule, or in a shell.
+        if dir.contains(|c: char| "(),*:\"'\\$`".contains(c) || c.is_control()) {
+            continue;
+        }
+        let dir = if dir.contains(' ') { format!("\"{dir}\"") } else { dir.into_owned() };
+        for command in ["diff", "status", "log", "show"] {
+            if role.allowed.contains(&format!("Bash(git {command}:*)")) {
+                allowed.push(format!("Bash(git -C {dir} {command}:*)"));
+            }
+        }
+    }
+    allowed
 }
 
 pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError> {
@@ -195,6 +219,22 @@ mod tests {
 
         request.role = Role::find("review").unwrap();
         assert_eq!(value(&args_of(&request), "--permission-mode"), Some("default"));
+    }
+
+    #[test]
+    fn reads_with_git_in_every_folder() {
+        let mut request = Request::new(Role::find("review").unwrap(), "B", "/api");
+        request.add_dirs = vec!["/my docs".into(), "/a,Bash(rm:*)".into(), "/$(id)".into()];
+        let allowed = allowed(&request);
+        let of_git: Vec<_> = allowed.iter().filter(|tool| tool.contains(" -C ")).collect();
+        assert_eq!(of_git.len(), 8, "{of_git:?}");
+        assert_eq!(of_git[0], "Bash(git -C /api diff:*)");
+        assert_eq!(of_git[5], "Bash(git -C \"/my docs\" status:*)");
+        // Only to read.
+        request.role = Role::find("merge").unwrap();
+        assert!(!super::allowed(&request).iter().any(|tool| tool.contains(" -C ") && tool.contains("add")));
+        request.role = Role::find("tests").unwrap();
+        assert_eq!(super::allowed(&request), request.role.allowed);
     }
 
     #[test]
