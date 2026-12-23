@@ -41,6 +41,12 @@ of Claude takes one and says that it finished with `bc ready`. Then bc:
    repository. What had changed before the task is marked and left out.
 4. Commits, clears the conversation and starts the next task.
 
+Agents see the changes with `bc diff`: the list of files of every repository, and
+then each file, in parts if it is long. The approval shows which files the review
+did not open and what a check was not allowed to do, and then nothing is approved
+by itself. The commit messages come from an agent of their own, from the session
+that did the work, or from you: `bc config set messages agent|session|user`.
+
 A risk that is still there after the last round always waits for the user, and
 nothing is ever pushed, tagged or merged. Before each commit, a guard refuses
 messages, branches and files that mention better-code or an AI. Each project

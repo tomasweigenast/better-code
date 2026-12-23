@@ -92,6 +92,13 @@ bc result fail "2 tests of login fail"
 - The title is one line with the place and the reason. The details go in `--body`.
 - `bc result ok|fail` is for the verdict when your job was to check something.
 
+## See what changed: `bc diff`
+
+`bc diff` lists the files with uncommitted changes in every repository of the project, and
+`bc diff <file>...` shows their changes, long ones in parts. What was there before the task is
+marked. If your job is to review, open every file that is not generated: the user is told
+which ones you did not.
+
 ## Tasks: `bc ready`
 
 better-code can give you a task, check what you did, and commit it once the user approves. Only
@@ -105,6 +112,8 @@ bc ready "The login rejects expired tokens. New test for it; the rest pass."
   end your turn without doing anything else. The checks start then.
 - Don't run it if something is missing or you wait for an answer.
 - Don't commit, push, tag or merge meanwhile: better-code commits what the user approves.
+- If `bc ready` answers that commit messages are missing, propose them before you end your
+  turn: `bc propose --repo <name> "<message>"`. Propose one again if it no longer fits.
 - What has to be corrected arrives as a message. Correct it and end with `bc ready` again.
 - `bc workflow status` shows how it goes, and `bc queue ls` the tasks that wait. Use
   `bc queue add "<task>"` only if the user asks for it.
