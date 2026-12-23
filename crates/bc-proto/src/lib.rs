@@ -26,7 +26,7 @@ pub use wire::*;
 pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// Where all better-code data lives.
 pub fn home() -> PathBuf {
@@ -357,10 +357,24 @@ pub enum Request {
         session: SessionId,
     },
     /// The session finished: what it did, in a few lines. The checks begin
-    /// when its turn ends. → [`Reply::Flow`]
+    /// when its turn ends. → [`Reply::Ready`]
     Ready {
         origin: Origin,
         summary: String,
+    },
+    /// What changed in the project of whoever asks, without the patches.
+    /// → [`Reply::Changes`]
+    Changes {
+        origin: Origin,
+    },
+    /// The patches of these files, as many as fit. Of a long one, a part. What
+    /// an agent reads is remembered. → [`Reply::Diff`]
+    ReadChanges {
+        origin: Origin,
+        files: Vec<String>,
+        /// The first one is 1. Only for a file on its own.
+        #[serde(default)]
+        part: Option<usize>,
     },
     /// A message for the commit of a repository, by its name or root. It can
     /// be missing if there is only one.
@@ -445,6 +459,21 @@ pub enum Reply {
     Notes(Vec<Note>),
     Task(Task),
     Flow(Box<Flow>),
+    Ready {
+        flow: Box<Flow>,
+        /// The repositories whose commit message the session has to propose.
+        missing: Vec<String>,
+    },
+    Changes {
+        /// Whether the project has more than one: then the name of a file
+        /// starts with the one of its repository.
+        many: bool,
+        repos: Vec<RepoChanges>,
+        /// What could not be read.
+        problem: Option<String>,
+    },
+    /// Those that are missing did not fit.
+    Diff(Vec<DiffPart>),
     Hook(HookOutput),
     Value(Option<Value>),
 }

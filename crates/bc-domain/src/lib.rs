@@ -2,6 +2,7 @@
 //! calls does, with what these functions say.
 
 pub mod config;
+pub mod diff;
 pub mod guard;
 mod machine;
 pub mod read_guard;

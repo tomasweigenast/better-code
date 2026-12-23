@@ -486,3 +486,39 @@ fn compacts_what_uses_much_of_its_context() {
     assert!(!wants_compaction(None, Some(99.)), "off");
     assert!(!wants_compaction(Some(50), None), "unknown");
 }
+
+/// Only that the review says so does not mean that it looked.
+#[test]
+fn what_a_review_did_not_open_is_up_to_the_user() {
+    let config = ProjectConfig { auto_approve: true, ..only(StepKind::Review) };
+    let mut m = begin("do X");
+    finish(&mut m, "did X", &config);
+    let outcome = Outcome { unread: vec!["a.rs".into(), "b.rs".into()], ..ok() };
+    m.checked("review", outcome, &config);
+    m.drafted(vec![repo(&[("a.rs", Before::No)])], None, &config);
+    let flow = m.flow();
+    assert_eq!((flow.stage, flow.checks[0].unread.len()), (Stage::Approval, 2));
+    let reason = "The check \"review\" did not look at 2 of the files that changed.";
+    assert_eq!(flow.reason.as_deref(), Some(reason));
+
+    // The next time it does.
+    m.reject(m.flow().revision, "again").unwrap();
+    m.prompted("again");
+    finish(&mut m, "did X", &config);
+    m.checked("review", ok(), &config);
+    let actions = m.drafted(vec![repo(&[("a.rs", Before::No)])], None, &config);
+    assert!(matches!(actions[..], [Action::Commit(_)]), "{actions:?}");
+}
+
+#[test]
+fn what_a_check_could_not_do_only_stops_what_goes_on_by_itself() {
+    for (auto_approve, reason) in [(true, Some(DENIED)), (false, None)] {
+        let config = ProjectConfig { auto_approve, ..only(StepKind::Review) };
+        let mut m = begin("do X");
+        finish(&mut m, "did X", &config);
+        m.checked("review", Outcome { denied: vec!["Bash: make".into()], ..ok() }, &config);
+        m.drafted(vec![repo(&[("a.rs", Before::No)])], None, &config);
+        assert_eq!((m.flow().stage, m.flow().reason.as_deref()), (Stage::Approval, reason));
+        assert_eq!(m.flow().checks[0].denied, ["Bash: make"]);
+    }
+}

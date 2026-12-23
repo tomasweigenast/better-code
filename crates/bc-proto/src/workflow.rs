@@ -89,6 +89,12 @@ pub struct Check {
     pub summary: Option<String>,
     /// The notes that it left, without the verdict.
     pub findings: Vec<Note>,
+    /// The changed files that it did not open, or not whole. Only of a review.
+    #[serde(default)]
+    pub unread: Vec<String>,
+    /// What it was not allowed to do.
+    #[serde(default)]
+    pub denied: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +185,17 @@ pub enum TracePlace {
     File(String),
 }
 
+/// A part of the changes of a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffPart {
+    /// As it is called among the changes of the project.
+    pub file: String,
+    pub text: String,
+    /// The first one is 1.
+    pub part: usize,
+    pub parts: usize,
+}
+
 /// What to commit in a repository.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoCommit {
@@ -215,6 +232,10 @@ pub struct ProjectConfig {
     pub commit: bool,
     pub clear: bool,
     pub next: bool,
+    /// Who proposes the messages of the commits.
+    pub messages: MessagesBy,
+    /// The agent of [`MessagesBy::Agent`].
+    pub writer: AgentChoice,
     /// Refuses commits that tell that better-code or an AI was there.
     pub guard: bool,
     /// Files with more lines are not read whole. None for no limit.
@@ -233,11 +254,26 @@ impl Default for ProjectConfig {
             commit: true,
             clear: true,
             next: true,
+            messages: MessagesBy::Agent,
+            writer: AgentChoice::default(),
             guard: true,
             read_guard: Some(350),
             compact_above: Some(50),
         }
     }
+}
+
+/// Who proposes the messages of the commits. The user has the last word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessagesBy {
+    /// One that only does that, once the checks are over.
+    #[default]
+    Agent,
+    /// The session that did the work, when it says that it finished.
+    Session,
+    /// Nobody: the user writes them.
+    User,
 }
 
 /// An agent that checks what a session did.
@@ -297,6 +333,7 @@ mod tests {
             ("run it", false, &AgentChoice::default())
         );
         assert_eq!((config.max_rounds, config.read_guard, config.commit), (1, None, true));
+        assert_eq!((config.messages, &config.writer), (MessagesBy::Agent, &AgentChoice::default()));
         assert_eq!(from_str::<ProjectConfig>(&to_value(&config).unwrap().to_string()).unwrap(), config);
         // A typo is not the same as nothing.
         for bad in [r#"{"nope": 1}"#, r#"{"checks": [[{"name": "x", "kind": "lint"}]]}"#] {

@@ -10,6 +10,7 @@ pub fn check(mut config: ProjectConfig) -> Result<ProjectConfig> {
     let above = config.compact_above.unwrap_or_default();
     ensure!(above <= 100, "compact_above is a percentage: from 0 to 100");
     ensure!(config.read_guard != Some(0), "read_guard needs at least one line; null turns it off");
+    clean_choice(&mut config.writer);
     let mut names: Vec<String> = vec![];
     for group in &mut config.checks {
         ensure!(!group.is_empty(), "a group of checks is empty");
@@ -44,7 +45,11 @@ fn clean(step: &mut Step) {
         step.prompt.clear();
         step.edits = false;
     }
-    let AgentChoice { backend, model, effort } = &mut step.choice;
+    clean_choice(&mut step.choice);
+}
+
+fn clean_choice(choice: &mut AgentChoice) {
+    let AgentChoice { backend, model, effort } = choice;
     for text in [backend, model, effort] {
         *text = text.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     }

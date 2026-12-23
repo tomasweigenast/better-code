@@ -13,6 +13,7 @@ const SKIPPED: &str = "The checks were skipped.";
 const UNSEEN: &str = "These changes were already there: nobody has seen them yet.";
 const MIXED: &str = "Some files had other changes from before the task.";
 const TRACES: &str = "Something in these changes tells that better-code or an AI was there.";
+const DENIED: &str = "Some checks were not allowed to do all that they tried: see what below.";
 const ENDED: &str = "The session ended before it finished.";
 const LATE: &str = "It changed since you saw it: look at it again.";
 
@@ -52,12 +53,21 @@ pub enum Action {
     Done,
 }
 
-/// What came out of a check.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What came out of a check. See [`Check`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub state: CheckState,
     pub summary: Option<String>,
     pub findings: Vec<Note>,
+    pub unread: Vec<String>,
+    pub denied: Vec<String>,
+}
+
+impl Outcome {
+    /// It could not check.
+    pub fn error(why: String) -> Self {
+        Self { state: CheckState::Error, summary: Some(why), ..Self::default() }
+    }
 }
 
 /// What a follow-up of the user interrupted.
@@ -322,6 +332,8 @@ impl Machine {
                 state: CheckState::Pending,
                 summary: None,
                 findings: vec![],
+                unread: vec![],
+                denied: vec![],
             }));
         }
         let mut actions = self.run_group(config);
@@ -363,6 +375,8 @@ impl Machine {
         check.state = outcome.state;
         check.summary = outcome.summary;
         check.findings = outcome.findings;
+        check.unread = outcome.unread;
+        check.denied = outcome.denied;
 
         let group: Vec<_> = self.flow.checks.iter().filter(|check| check.group == self.group).collect();
         if group.iter().any(|check| check.state == CheckState::Running) {
@@ -376,6 +390,11 @@ impl Machine {
         if !errors.is_empty() {
             return self.draft(Some(format!("A check could not run. {}", errors.join("; "))), config);
         }
+        let unread = group.iter().find(|check| !check.unread.is_empty()).map(|check| {
+            let (name, n) = (&check.name, check.unread.len());
+            let files = if n == 1 { "one of the files" } else { &format!("{n} of the files") };
+            format!("The check \"{name}\" did not look at {files} that changed.")
+        });
         let failed: Vec<_> = group.into_iter().filter(|check| check.state == CheckState::Failed).collect();
         if !failed.is_empty() {
             if self.flow.round < self.flow.max_rounds {
@@ -386,6 +405,7 @@ impl Machine {
             }
             self.doubts = Some(UNRESOLVED.into());
         }
+        self.doubts = self.doubts.take().or(unread);
         self.group += 1;
         self.run_group(config)
     }
@@ -426,6 +446,8 @@ impl Machine {
                 None
             } else if self.flow.task.is_none() {
                 Some(UNSEEN.into())
+            } else if self.flow.checks.iter().any(|check| !check.denied.is_empty()) {
+                Some(DENIED.into())
             } else if any(|repo| repo.files.iter().any(|file| file.before == Before::Partly)) {
                 Some(MIXED.into())
             } else {
@@ -579,9 +601,7 @@ fn report(check: &Check) -> String {
 /// The outcome of a check, by how its agent ended and the notes that it left.
 /// None if it has to run again.
 pub fn judge(status: &AgentStatus, notes: Vec<Note>) -> Option<Outcome> {
-    let error = |summary: &str| {
-        Some(Outcome { state: CheckState::Error, summary: Some(summary.to_owned()), findings: vec![] })
-    };
+    let error = |summary: &str| Some(Outcome::error(summary.to_owned()));
     match status {
         AgentStatus::Done => {}
         AgentStatus::Interrupted => return None,
@@ -604,7 +624,7 @@ pub fn judge(status: &AgentStatus, notes: Vec<Note>) -> Option<Outcome> {
         // Silence is not an approval.
         (state == CheckState::Error).then(|| "it ended without saying `bc result`".to_owned())
     });
-    Some(Outcome { state, summary, findings })
+    Some(Outcome { state, summary, findings, ..Outcome::default() })
 }
 
 /// Whether to compact a session that uses this percentage of its context.
