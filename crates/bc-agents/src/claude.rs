@@ -65,6 +65,14 @@ fn allowed(request: &Request) -> Vec<String> {
             }
         }
     }
+    // The hook of rtk puts it before the commands, and the rules are for the
+    // result: it does the same as without it.
+    let with_rtk = |tool: &String| {
+        let command = tool.strip_prefix("Bash(").filter(|command| !command.starts_with("bc "))?;
+        Some(format!("Bash(rtk {command}"))
+    };
+    let rewritten: Vec<_> = allowed.iter().filter_map(with_rtk).collect();
+    allowed.extend(rewritten);
     allowed
 }
 
@@ -226,7 +234,11 @@ mod tests {
         let mut request = Request::new(Role::find("review").unwrap(), "B", "/api");
         request.add_dirs = vec!["/my docs".into(), "/a,Bash(rm:*)".into(), "/$(id)".into()];
         let allowed = allowed(&request);
-        let of_git: Vec<_> = allowed.iter().filter(|tool| tool.contains(" -C ")).collect();
+        for tool in ["Bash(rtk git diff:*)", "Bash(rtk git -C /api diff:*)", "Bash(rtk ls:*)"] {
+            assert!(allowed.contains(&tool.into()), "{tool}");
+        }
+        assert!(!allowed.contains(&"Bash(rtk bc note:*)".into()));
+        let of_git: Vec<_> = allowed.iter().filter(|tool| tool.starts_with("Bash(git -C ")).collect();
         assert_eq!(of_git.len(), 8, "{of_git:?}");
         assert_eq!(of_git[0], "Bash(git -C /api diff:*)");
         assert_eq!(of_git[5], "Bash(git -C \"/my docs\" status:*)");
