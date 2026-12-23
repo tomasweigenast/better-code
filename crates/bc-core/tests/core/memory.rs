@@ -451,6 +451,8 @@ fn work_is_looked_at_with_what_was_asked_and_done() {
     let tool = json!({"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make check"}});
     let answer = [event(tool), json!({"type": "result", "result": "Listo."})];
     w.write("answer", &answer.map(|line| format!("{line}\n")).concat());
+    // What it is told of the memory is not its work.
+    w.act(MemoryAction::Add { draft: draft("Regla de ramas", "Una por etapa."), pinned: true });
     let asked = long("Los precios van en centavos, porque con float no cuadraban. password=hunter2secret9");
     let agent = w.start("explore", &asked);
     assert!(!agent.title.contains("hunter2secret9"), "{}", agent.title);
@@ -460,9 +462,10 @@ fn work_is_looked_at_with_what_was_asked_and_done() {
     for text in ["TAREA: Los precios van en centavos", "HERRAMIENTA: Bash: make check", "AGENTE: Listo."] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
-    assert!(!brief.contains("hunter2secret9"), "{brief}");
+    assert!(!brief.contains("hunter2secret9") && !brief.contains("Una por etapa."), "{brief}");
     // The agent itself was told everything.
-    assert!(w.brief(&agent).contains("hunter2secret9"));
+    let told = w.brief(&agent);
+    assert!(told.contains("hunter2secret9") && told.contains("Una por etapa."), "{told}");
 }
 
 #[test]

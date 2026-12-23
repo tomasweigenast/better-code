@@ -61,11 +61,11 @@ impl Core {
 
     /// Looks at the work of an agent. Before it is over for everybody else: if
     /// the core dies in between, it is not lost.
-    pub(crate) fn remember_agent(self: &Arc<Self>, agent: &Agent, answer: &str) {
+    pub(crate) fn remember_agent(self: &Arc<Self>, agent: &Agent, brief: &str, answer: &str) {
         if [EXTRACTOR, SCANNER, COMMIT].contains(&&*agent.role) || !self.extracts() {
             return;
         }
-        let text = match self.work_of(agent, answer) {
+        let text = match self.work_of(agent, brief, answer) {
             Ok(text) if worth_extracting(&text) => text,
             Ok(_) => return,
             Err(e) => return log!("the work of agent {}: {e:#}", agent.id),
@@ -78,9 +78,10 @@ impl Core {
     }
 
     /// What an agent was asked, said and did, without what its tools answered.
-    /// Answers are short: alone, they seldom have the why.
-    fn work_of(&self, agent: &Agent, answer: &str) -> Result<String> {
-        let (mut brief, mut work) = (None, vec![]);
+    /// Answers are short: alone, they seldom have the why. The `brief` is what
+    /// somebody wrote: the one in the transcript has also what we add.
+    fn work_of(&self, agent: &Agent, brief: &str, answer: &str) -> Result<String> {
+        let mut work = vec![];
         let mut seq = 0;
         loop {
             let entries = self.store.entries(&agent.id, seq, ENTRIES_MAX)?;
@@ -90,8 +91,6 @@ impl Core {
             seq += entries.len() as u64;
             for entry in entries {
                 match entry.what {
-                    // The ones after it are for whoever took its place.
-                    What::Brief { text, .. } => brief = brief.or(Some(text)),
                     What::Text { text } => work.push(format!("AGENTE: {}", text.trim())),
                     What::Tool { name, summary, .. } => work.push(format!("HERRAMIENTA: {name}: {summary}")),
                     _ => {}
@@ -103,7 +102,7 @@ impl Core {
         if work.last() != Some(&answer) {
             work.push(answer);
         }
-        let brief: String = brief.as_deref().unwrap_or(&agent.title).trim().chars().take(BRIEF_MAX).collect();
+        let brief: String = redact(brief.trim()).chars().take(BRIEF_MAX).collect();
         Ok(format!("TAREA: {brief}\n\n{}", transcript_tail(&work.join("\n\n"))))
     }
 

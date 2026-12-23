@@ -261,7 +261,7 @@ impl Core {
             let failed = || (AgentStatus::Failed { error: "better-code failed: see core.log".into() }, None);
             let (status, answer) = work.unwrap_or_else(|_| failed());
             if let (Some(answer), Some(agent)) = (&answer, core.agent(&id).ok().flatten()) {
-                core.remember_agent(&agent, answer);
+                core.remember_agent(&agent, &brief, answer);
             }
             core.finish_agent(&mut core.state(), &id, status.clone(), answer.as_deref());
             if let Some(job) = memory_job {
