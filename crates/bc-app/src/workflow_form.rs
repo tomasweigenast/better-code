@@ -1,6 +1,8 @@
 //! The settings of what happens with the work in a project.
 
-use bc_proto::{AgentChoice, BackendInfo, Project, ProjectConfig, ProjectId, Step, StepKind};
+use std::rc::Rc;
+
+use bc_proto::{AgentChoice, BackendInfo, MessagesBy, Project, ProjectConfig, ProjectId, Step, StepKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -21,6 +23,7 @@ use crate::settings_panel::row;
 pub fn page(project: &Project, config: &ProjectConfig, checks: Entity<ChecksForm>) -> SettingPage {
     let id = project.id;
     let (approve, limits, care) = (approval(id, config), rounds(id, config), care(id, config));
+    let messages = messages(id, config);
     let keywords = ["checks", "review", "tests", "agents"];
     let checks = SettingItem::render(move |_, _, _| checks.clone()).keywords(keywords);
     SettingPage::new(project.name.clone())
@@ -31,6 +34,7 @@ pub fn page(project: &Project, config: &ProjectConfig, checks: Entity<ChecksForm
         )
         .group(SettingGroup::new().title("Checks").item(checks).item(limits))
         .group(SettingGroup::new().title("Approval").items(approve))
+        .group(SettingGroup::new().title("Commit messages").items(messages))
         .group(SettingGroup::new().title("Care").items(care))
 }
 
@@ -120,6 +124,45 @@ fn approval(id: ProjectId, config: &ProjectConfig) -> Vec<SettingItem> {
         switch(id, "next", "Take the next task", config.next, |c, on| c.next = on)
             .description("The session goes on with the queue by itself."),
     ]
+}
+
+const AUTHORS: [(MessagesBy, &str, &str); 3] = [
+    (MessagesBy::Agent, "agent", "An agent"),
+    (MessagesBy::Session, "session", "The session"),
+    (MessagesBy::User, "user", "You"),
+];
+
+fn messages(id: ProjectId, config: &ProjectConfig) -> Vec<SettingItem> {
+    let (by, off, writer) = (config.messages, !config.commit, config.writer.clone());
+    let author = row("Who proposes them", move |_, _| {
+        let choices = AUTHORS.map(|(author, name, label)| {
+            Button::new(SharedString::from(format!("messages-{name}-{id}")))
+                .label(label)
+                .selected(author == by)
+                .disabled(off)
+                .on_click(move |_, window, cx| set(id, window, cx, |config| config.messages = author))
+        });
+        ButtonGroup::new("messages").outline().small().children(choices)
+    })
+    .description(match (off, by) {
+        (true, _) => "Nothing is committed in this project.",
+        (_, MessagesBy::Agent) => {
+            "It gets the task and the changes, cut if they are long. You can edit what it writes."
+        }
+        (_, MessagesBy::Session) => {
+            "The one that did the work, which knows why. You can edit what it writes."
+        }
+        (_, MessagesBy::User) => "Nobody proposes one: you write them when you approve.",
+    });
+    let agent = row("Agent", move |_, cx| {
+        let change = move |choice: AgentChoice, window: &mut Window, cx: &mut App| {
+            set(id, window, cx, |config| config.writer = choice);
+        };
+        h_flex().gap_3().children(choosers("messages", &writer, false, Rc::new(change), cx))
+    })
+    .description("By default, a small and fast model of Claude.");
+    let has_agent = !off && by == MessagesBy::Agent;
+    [author].into_iter().chain(has_agent.then_some(agent)).collect()
 }
 
 fn care(id: ProjectId, config: &ProjectConfig) -> Vec<SettingItem> {
@@ -353,6 +396,10 @@ impl ChecksForm {
                     let _ = form.update(cx, |form, cx| form.change(cx, |step| step.kind = kind));
                 })
         }));
+        let choose = move |choice: AgentChoice, _: &mut Window, cx: &mut App| {
+            // Fails when the settings were closed.
+            let _ = listener.update(cx, |form, cx| form.change(cx, |step| step.choice = choice));
+        };
         let custom = step.kind == StepKind::Custom;
         let prompt = custom.then(|| {
             let text = Textarea::new(&form.prompt).aria_label("Prompt").disabled(saving);
@@ -389,7 +436,13 @@ impl ChecksForm {
             .children(kind)
             .children(prompt)
             .children(edits)
-            .child(h_flex().items_start().flex_wrap().gap_3().children(choosers(&step.choice, &listener, cx)))
+            .child(h_flex().items_start().flex_wrap().gap_3().children(choosers(
+                "step",
+                &step.choice,
+                true,
+                Rc::new(choose),
+                cx,
+            )))
             .children(error)
             .child(
                 h_flex()
@@ -413,8 +466,12 @@ impl ChecksForm {
     }
 }
 
-/// Who does a step: which agent, with which model and how much it thinks.
-fn choosers(choice: &AgentChoice, form: &WeakEntity<ChecksForm>, cx: &App) -> Vec<Div> {
+/// Gets the whole choice, with what changed.
+type OnChoice = Rc<dyn Fn(AgentChoice, &mut Window, &mut App)>;
+
+/// Who does something: which agent, with which model and how much it thinks.
+/// `usual` is whether what it does uses the defaults of the agent, to name them.
+fn choosers(id: &'static str, choice: &AgentChoice, usual: bool, on_change: OnChoice, cx: &App) -> Vec<Div> {
     let core = Core::global(cx);
     let backends = core.read(cx).backends.clone();
     let muted = cx.theme().muted_foreground;
@@ -432,8 +489,8 @@ fn choosers(choice: &AgentChoice, form: &WeakEntity<ChecksForm>, cx: &App) -> Ve
         // One that is not among the usual ones is still the one it has.
         let missing = current.clone().filter(|current| !options.contains(current));
         let options: Vec<_> = options.into_iter().chain(missing).collect();
-        let form = form.clone();
-        let button = Button::new(SharedString::from(format!("step-{}", label.to_lowercase())))
+        let (on_change, choice) = (on_change.clone(), choice.clone());
+        let button = Button::new(SharedString::from(format!("{id}-{}", label.to_lowercase())))
             .small()
             .outline()
             .accessibility_label(format!("{label}: {shown}"))
@@ -441,11 +498,11 @@ fn choosers(choice: &AgentChoice, form: &WeakEntity<ChecksForm>, cx: &App) -> Ve
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
                 let option = |label: String, value: Option<String>| {
-                    let form = form.clone();
-                    PopupMenuItem::new(label).checked(value == current).on_click(move |_, _, cx| {
-                        let value = value.clone();
-                        // Fails when the settings were closed.
-                        let _ = form.update(cx, |form, cx| form.change(cx, |s| change(&mut s.choice, value)));
+                    let (on_change, choice) = (on_change.clone(), choice.clone());
+                    PopupMenuItem::new(label).checked(value == current).on_click(move |_, window, cx| {
+                        let mut choice = choice.clone();
+                        change(&mut choice, value.clone());
+                        on_change(choice, window, cx);
                     })
                 };
                 let menu = menu.item(option(default.clone(), None)).separator();
@@ -461,6 +518,7 @@ fn choosers(choice: &AgentChoice, form: &WeakEntity<ChecksForm>, cx: &App) -> Ve
     let info = chosen(&choice.backend);
     let (models, model) = info.clone().map(|i| (i.models, i.default_model)).unwrap_or_default();
     let (efforts, effort) = info.map(|i| (i.efforts, i.default_effort)).unwrap_or_default();
+    let (model, effort) = (model.filter(|_| usual), effort.filter(|_| usual));
     let mut all = vec![agent];
     if !models.is_empty() || choice.model.is_some() {
         all.push(chooser("Model", models, model, choice.model.clone(), |choice, name| choice.model = name));

@@ -68,6 +68,8 @@ pub struct ReviewPanel {
     error: Option<SharedString>,
     /// The findings that show everything they have, by the id of their note.
     open: HashSet<i64>,
+    /// The files that the review did not open.
+    unread: HashSet<(PathBuf, String)>,
     diff: Option<Entity<DiffPane>>,
     scroll: ScrollHandle,
     anchor: Option<Anchor>,
@@ -108,6 +110,7 @@ impl ReviewPanel {
             rejecting: false,
             error: None,
             open: HashSet::new(),
+            unread: HashSet::new(),
             diff: None,
             scroll: ScrollHandle::new(),
             anchor: None,
@@ -151,6 +154,7 @@ impl ReviewPanel {
     /// user wrote.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((flow, draft)) = self.flow(cx).zip(self.draft(cx)) else { return };
+        self.unread = review::unread(&flow);
         self.messages.retain(|root, _| flow.repos.iter().any(|repo| repo.root == *root));
         for repo in &flow.repos {
             let message = draft.message(&repo.root).to_owned();
@@ -328,6 +332,8 @@ impl ReviewPanel {
             )
             .children(summary)
             .children((!findings.is_empty()).then(|| v_flex().pt_1().gap_0p5().children(findings)))
+            .children(not_done("unread", "Did not look at", check, &check.unread, cx))
+            .children(not_done("denied", "Was not allowed to do", check, &check.denied, cx))
             .into_any_element()
     }
 
@@ -597,6 +603,9 @@ impl ReviewPanel {
         });
         let partly = (file.before == Before::Partly)
             .then(|| div().flex_shrink_0().text_xs().text_color(theme.warning).child("Partly from before"));
+        let unread = self.unread.contains(&(repo.root.clone(), path.clone()));
+        let unread =
+            unread.then(|| div().flex_shrink_0().text_xs().text_color(theme.warning).child("Not reviewed"));
         let lines = file.lines.map(flow::lines).map(|(added, removed)| {
             h_flex()
                 .flex_shrink_0()
@@ -609,7 +618,7 @@ impl ReviewPanel {
             .id(SharedString::from(format!("file-{id}")))
             .test_support()
             .role(Role::Button)
-            .aria_label(format!("{path}, {change}"))
+            .aria_label(format!("{path}, {change}{}", if unread.is_some() { ", not reviewed" } else { "" }))
             .aria_selected(shown)
             .tab_index(0)
             .relative()
@@ -635,6 +644,7 @@ impl ReviewPanel {
                     .children(folder.map(|folder| div().min_w_0().truncate().text_color(muted).child(folder)))
                     .child(div().flex_shrink_0().child(name)),
             )
+            .children(unread)
             .children(partly)
             .children(lines)
             .children(self.hold(&repo.root, &file.path))
@@ -817,6 +827,29 @@ impl ReviewPanel {
 fn section(title: &'static str, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     v_flex().gap_2().child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(muted).child(title))
+}
+
+/// What makes a check worth less than it seems.
+fn not_done(
+    id: &'static str,
+    title: &'static str,
+    check: &Check,
+    what: &[String],
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let text = format!("{title}: {}", flow::some(what, 5));
+    (!what.is_empty()).then(|| {
+        h_flex()
+            .id(SharedString::from(format!("{id}-{}", check.name)))
+            .test_support()
+            .aria_label(text.clone())
+            .items_start()
+            .gap_2()
+            .pl_6()
+            .text_sm()
+            .child(Icon::new(IconName::EyeOff).small().text_color(cx.theme().warning).mt(rems(0.2)))
+            .child(div().flex_1().min_w_0().child(text))
+    })
 }
 
 fn boxed(cx: &App) -> Div {

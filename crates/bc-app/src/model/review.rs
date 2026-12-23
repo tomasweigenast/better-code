@@ -1,9 +1,21 @@
 //! What the user changes in an approval before deciding.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use bc_proto::{Before, ChangedFile, Flow, RepoChanges, RepoCommit, Stage, Trace, TracePlace};
+
+/// The changed files that a review did not open, by repository and path.
+pub fn unread(flow: &Flow) -> HashSet<(PathBuf, String)> {
+    let names: HashSet<&str> = flow.checks.iter().flat_map(|c| &c.unread).map(String::as_str).collect();
+    let files = flow.repos.iter().flat_map(|repo| repo.files.iter().map(move |file| (repo, &file.path)));
+    // With a single repository in the project, its name is not there.
+    let is_unread = |repo: &RepoChanges, path: &str| {
+        names.contains(path) || names.contains(&*format!("{}/{path}", repo.name))
+    };
+    let files = files.filter(|(repo, path)| !names.is_empty() && is_unread(repo, path));
+    files.map(|(repo, path)| (repo.root.clone(), path.clone())).collect()
+}
 
 /// It outlives the revisions of the approval, and the tab that shows it.
 #[derive(Clone, Debug, Default, PartialEq)]

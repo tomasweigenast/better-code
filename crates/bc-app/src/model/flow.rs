@@ -170,6 +170,15 @@ pub fn sorted_findings(check: &Check) -> Vec<&Note> {
     findings
 }
 
+/// The first ones, and how many more there are.
+pub fn some(all: &[String], most: usize) -> String {
+    let mut text = all.iter().take(most).map(String::as_str).collect::<Vec<_>>().join(", ");
+    if all.len() > most {
+        text.push_str(&format!(" and {} more", all.len() - most));
+    }
+    text
+}
+
 pub fn risks(flow: &Flow) -> usize {
     let findings = flow.checks.iter().flat_map(|c| &c.findings);
     findings.filter(|note| note.kind == NoteKind::Risk).count()
@@ -236,7 +245,16 @@ pub mod tests {
     }
 
     pub fn check(name: &str, state: CheckState) -> Check {
-        Check { name: name.into(), group: 0, agent: None, state, summary: None, findings: vec![] }
+        Check {
+            name: name.into(),
+            group: 0,
+            agent: None,
+            state,
+            summary: None,
+            findings: vec![],
+            unread: vec![],
+            denied: vec![],
+        }
     }
 
     pub fn note(id: i64, kind: NoteKind) -> Note {
@@ -294,6 +312,12 @@ pub mod tests {
         flow.round = 1;
         assert_eq!(stage_sentence(&flow), "Fixes what the checks found");
         assert_eq!(round(&flow).as_deref(), Some("Round 1 of 2"));
+    }
+
+    #[test]
+    fn a_long_list_is_cut() {
+        let all = ["a", "b", "c"].map(str::to_owned);
+        assert_eq!((some(&all, 3), some(&all, 1)), ("a, b, c".into(), "a and 2 more".into()));
     }
 
     #[test]

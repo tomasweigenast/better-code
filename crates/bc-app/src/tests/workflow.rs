@@ -1,6 +1,6 @@
 //! The queue, the approvals and the settings of what happens in between.
 
-use bc_proto::{Before, CheckState, Flow, NoteKind, ProjectConfig, Stage, StepKind, Task};
+use bc_proto::{Before, CheckState, Flow, MessagesBy, NoteKind, ProjectConfig, Stage, StepKind, Task};
 
 use super::*;
 use crate::model::flow::tests::{check, file, flow, note, repo, task};
@@ -434,4 +434,38 @@ async fn a_check_is_added_and_what_is_wrong_is_said_there(cx: &mut TestAppContex
     let step = &config.checks[2][0];
     assert_eq!((step.kind, step.prompt.as_str(), step.edits), (StepKind::Custom, "Run the linter", true));
     assert_eq!(step.choice.backend.as_deref(), Some("codex"));
+}
+
+#[gpui_kit::test]
+async fn who_writes_the_commit_messages_is_chosen(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![]).await;
+    ui.show_workflow();
+    let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.)));
+    ui.act(|window, cx| window.scroll("commit-1", down, cx));
+    ui.click("messages-agent");
+    ui.choose(3);
+    let config = saved(&ui).remove(0);
+    assert_eq!(config.writer.backend.as_deref(), Some("codex"));
+    assert_eq!(config.checks, ProjectConfig::default().checks, "it is not the one of a check");
+    ui.click("messages-session-1");
+    assert_eq!(saved(&ui).remove(0).messages, MessagesBy::Session);
+    assert!(!ui.sees("messages-agent"), "there is no agent to choose");
+    ui.click("messages-agent-1");
+    assert!(ui.sees("messages-agent"));
+    ui.click("commit-1");
+    assert!(ui.disabled("messages-user-1") && !ui.sees("messages-agent"));
+}
+
+#[gpui_kit::test]
+async fn an_approval_says_what_the_checks_left_out(cx: &mut TestAppContext) {
+    let mut ui = reviewing(cx).await;
+    assert!(!ui.sees("unread-review") && !ui.sees("denied-review"));
+    let mut flow = Flow { revision: 8, ..approval() };
+    flow.checks[0].unread = vec!["web/b".into()];
+    flow.checks[0].denied = vec!["Bash: make".into()];
+    ui.flow(flow);
+    assert_eq!(ui.label("unread-review").as_deref(), Some("Did not look at: web/b"));
+    assert_eq!(ui.label("denied-review").as_deref(), Some("Was not allowed to do: Bash: make"));
+    assert_eq!(ui.label("file-web-b").as_deref(), Some("b, Modified, not reviewed"));
+    assert_eq!(ui.label("file-api-a").as_deref(), Some("a, Modified"));
 }

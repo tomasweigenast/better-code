@@ -307,7 +307,7 @@ fn flows() -> serde_json::Value {
         json!({ "path": path, "change": change, "lines": { "added": added, "removed": removed },
             "before": before })
     };
-    json!([
+    let mut flows = json!([
         {
             "session": "checking", "project": 1, "stage": "checking", "revision": 4, "since": ago(1),
             "task": "Paginate the list of orders\n\nThe API already takes `cursor`.", "summary": "Done.",
@@ -374,7 +374,11 @@ fn flows() -> serde_json::Value {
                 },
             ],
         },
-    ])
+    ]);
+    let review = &mut flows[2]["checks"][0];
+    review["unread"] = json!(["web/src/components/checkout/forms/login/LoginForm.tsx"]);
+    review["denied"] = json!(["Bash: cargo test login"]);
+    flows
 }
 
 fn transcript() -> serde_json::Value {
