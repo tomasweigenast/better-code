@@ -11,13 +11,16 @@ mod core;
 mod diff;
 mod hook;
 mod input;
+mod memory;
 mod notes;
 mod output;
 mod plan;
 mod projects;
 mod queue;
 mod sessions;
+mod settings;
 mod statusline;
+mod usage;
 mod workflow;
 
 use std::io::Write;
@@ -65,6 +68,8 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Ready { summary } => workflow::ready(&summary)?,
         Command::Propose { repo, message } => workflow::propose(repo, &message)?,
         Command::Config(args) => config::run(args)?,
+        Command::Memory(args) => return memory::run(args),
+        Command::Usage(args) => usage::run(args)?,
         Command::Project(command) => projects::run(command)?,
         Command::Core { command } => core::run(command)?,
         Command::Hook { event } => hook::run(event),

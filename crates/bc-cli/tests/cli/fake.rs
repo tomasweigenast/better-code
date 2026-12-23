@@ -8,10 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Cleaned, Flow, Folder, Frame, Hello, HookOutput,
-    Kept, Live, Note, NoteKind, Plan, PlanCheck, PlanRef, PlanSpec, PlanStage, PlanStatus, Project, Question,
-    Reply, Request, Session, SessionKind, SessionStatus, Snapshot, Stage, StageSpec, StageStatus, Task,
-    UnixListener, UnixStream, now, receive, send,
+    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Cleaned, Flow, Folder, Found, Frame, Hello,
+    HookOutput, Imported, Kept, Live, Memory, MemoryAction, MemoryDraft, MemoryEvent, MemoryKind,
+    MemoryRevision, MemorySource, Note, NoteKind, Plan, PlanCheck, PlanRef, PlanSpec, PlanStage, PlanStatus,
+    Project, PromptInfo, Proposal, Proposed, Provenance, Question, Reply, Request, SearchMethod, Session,
+    SessionKind, SessionStatus, Snapshot, Stage, StageSpec, StageStatus, Task, UnixListener, UnixStream,
+    UsageReport, Usd, now, receive, send,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -234,7 +236,89 @@ fn default_answer(request: &Request) -> Reply {
             Reply::Cleaned(Cleaned { kept, lost })
         }
         Request::PlanAgents { .. } => Reply::Agents(vec![]),
+        Request::Settings | Request::ChangeSettings { .. } => Reply::Settings(Default::default()),
+        Request::Prompts => Reply::Prompts(vec![prompt()]),
+        Request::ExportConfig => Reply::Text("version: 1\n".into()),
+        Request::ImportConfig { .. } => Reply::Imported(Imported { missing_projects: vec!["Other".into()] }),
+        Request::Usage { .. } => Reply::Usage(UsageReport::default()),
+        Request::Memory { action, .. } => remember(action),
         _ => Reply::Ok,
+    }
+}
+
+fn prompt() -> PromptInfo {
+    PromptInfo {
+        key: "workflow.reject".into(),
+        description: "When the user sends the work back".into(),
+        default: "No: {{ feedback }}".into(),
+        text: Some("Again: {{ feedback".into()),
+        variables: vec!["feedback".into()],
+        problem: Some("line 1: unexpected end".into()),
+    }
+}
+
+fn remember(action: &MemoryAction) -> Reply {
+    let proposal = |id| Proposal {
+        id,
+        project: 1,
+        draft: memory(1).draft,
+        by: Provenance { source: MemorySource::Scan, ..memory(1).by },
+        at: now() - 3 * 60_000 - 500,
+    };
+    match action {
+        MemoryAction::Search { .. } => Reply::Found(Found { memories: vec![memory(3)], ..Found::default() }),
+        MemoryAction::Get { memory: id } | MemoryAction::Edit { memory: id, .. } => {
+            Reply::Memory(Box::new(Memory { revision: 2, ..memory(*id) }))
+        }
+        MemoryAction::Pin { memory: id, .. } => Reply::Memory(memory(*id).into()),
+        MemoryAction::Add { .. } => Reply::Memory(memory(4).into()),
+        MemoryAction::List { .. } | MemoryAction::Approve { .. } => {
+            Reply::Memories(vec![Memory { pinned: true, ..memory(3) }, memory(4)])
+        }
+        MemoryAction::History { .. } => {
+            let old = |revision, title: &str| MemoryRevision {
+                revision,
+                draft: MemoryDraft { title: title.into(), ..memory(1).draft },
+                author: "you".into(),
+                at: now() - 2 * 3_600_000,
+            };
+            Reply::Revisions(vec![old(1, "Dates are local"), old(2, "Dates are UTC")])
+        }
+        MemoryAction::Propose { .. } => Reply::Proposed(Proposed::New(proposal(7).into())),
+        MemoryAction::Pending | MemoryAction::EditProposal { .. } => Reply::Proposals(vec![proposal(7)]),
+        MemoryAction::Context { .. } => Reply::Text(String::new()),
+        MemoryAction::Log { .. } => Reply::MemoryLog(vec![MemoryEvent {
+            at: now() - 3 * 60_000 - 500,
+            what: "recalled".into(),
+            who: "you".into(),
+            text: "dates".into(),
+            count: Some(2),
+            method: Some(SearchMethod::Model),
+            note: None,
+            cost: Usd::from_dollars(0.02),
+            millis: Some(1500),
+        }]),
+        MemoryAction::Scan { .. } => Reply::Agent(agent("a1b2").into()),
+        MemoryAction::Remove { .. } | MemoryAction::Reject { .. } => Reply::Ok,
+    }
+}
+
+pub fn memory(id: i64) -> Memory {
+    Memory {
+        id,
+        project: 1,
+        draft: MemoryDraft {
+            kind: MemoryKind::Convention,
+            title: "Dates are UTC".into(),
+            content: "Everywhere.\nSee dates.rs".into(),
+            topic: Some("api/dates".into()),
+            folder: None,
+        },
+        pinned: false,
+        by: Provenance { author: "review (codex)".into(), ..Provenance::default() },
+        created_at: 1,
+        updated_at: now() - 3 * 60_000 - 500,
+        revision: 1,
     }
 }
 

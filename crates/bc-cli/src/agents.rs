@@ -238,7 +238,7 @@ fn watch_status(id: &str, until: Instant, events: &Sender<Event>) -> Result<()> 
 
 /// Shows what an agent does from `since` on, and then its answer. The agent
 /// goes on if this ends before.
-fn wait(client: Client, id: &str, since: Millis, timeout: Duration) -> Result<ExitCode> {
+pub fn wait(client: Client, id: &str, since: Millis, timeout: Duration) -> Result<ExitCode> {
     let until = Instant::now() + timeout;
     let (tx, events) = follow(client, id, until);
     catch_signals(tx.clone())?;

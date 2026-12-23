@@ -1,11 +1,17 @@
 //! What can be typed after `bc`.
 
+mod memory;
+mod settings;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::input::{duration, note_id, question_id, task_id};
+
+pub use memory::*;
+pub use settings::*;
 
 /// Run and follow Claude Code sessions.
 ///
@@ -33,7 +39,9 @@ pub enum Command {
         json: bool,
     },
     /// Show a session in this terminal; Ctrl-] leaves it running and detaches
-    Attach { session: String },
+    Attach {
+        session: String,
+    },
     /// Type text into a session, followed by Enter
     Send {
         session: String,
@@ -51,9 +59,14 @@ pub enum Command {
         history: usize,
     },
     /// End a session's process; it can be resumed later
-    Kill { session: String },
+    Kill {
+        session: String,
+    },
     /// Name a session, or remove its name
-    Rename { session: String, name: Option<String> },
+    Rename {
+        session: String,
+        name: Option<String>,
+    },
     /// Run an ended session again and attach to it; claude continues its conversation
     Resume {
         session: String,
@@ -62,7 +75,9 @@ pub enum Command {
         detach: bool,
     },
     /// Forget a session that ended
-    Rm { session: String },
+    Rm {
+        session: String,
+    },
     /// Ask the user something and print the answer
     ///
     /// Only the answer goes to the standard output. Without one in time, it
@@ -155,6 +170,9 @@ pub enum Command {
     },
     /// See and change how a project wants its work: checks, commits, limits
     Config(Config),
+    /// See and change what bc remembers of each project
+    Memory(Memory),
+    Usage(Usage),
     /// Manage projects and their folders
     #[command(subcommand)]
     Project(Project),
@@ -165,7 +183,9 @@ pub enum Command {
     },
     /// Report a Claude Code hook (run by Claude Code)
     #[command(hide = true)]
-    Hook { event: String },
+    Hook {
+        event: String,
+    },
     /// Report and print the status line (run by Claude Code)
     #[command(hide = true)]
     Statusline,
@@ -387,6 +407,10 @@ pub enum Backends {
     },
     /// Remove a backend
     Rm { name: String },
+    /// Print the spec of a backend as JSON, as `bc backends add` takes it
+    Show { name: String },
+    /// Print the ones that are ready to add, as JSON
+    Presets,
 }
 
 #[derive(clap::Args)]
@@ -702,6 +726,32 @@ pub struct Config {
 
 #[derive(Subcommand)]
 pub enum ConfigCommand {
+    #[command(flatten)]
+    Project(ProjectSettings),
+    /// See and change the settings that are for all projects
+    General {
+        #[command(subcommand)]
+        command: Option<General>,
+    },
+    /// See and change what agents are told
+    Prompts {
+        #[command(subcommand)]
+        command: Option<Prompts>,
+    },
+    /// Write all the settings, backends and prompts as YAML
+    ///
+    /// The values of the environment of the backends are in it: look for keys
+    /// before you share it.
+    Export(Export),
+    /// Apply what `bc config export` wrote; - reads the standard input
+    ///
+    /// Each part of the file takes the place of what there is. If something in
+    /// it is wrong, nothing changes.
+    Import { file: PathBuf },
+}
+
+#[derive(Subcommand)]
+pub enum ProjectSettings {
     /// Show the settings (the default)
     Show {
         /// Print them as JSON

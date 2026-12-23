@@ -7,26 +7,35 @@ use bc_client::Client;
 use bc_proto::{AgentChoice, MessagesBy, ProjectConfig, Reply, Request, Step, StepKind};
 use clap::ValueEnum;
 
-use crate::args::{self, CheckKind, Checks, Choice, ConfigCommand, Key, Spot};
+use crate::args::{self, CheckKind, Checks, Choice, ConfigCommand, Key, ProjectSettings, Spot};
 use crate::input::{origin, value};
 use crate::output::{Cell, Style, confirm, print, print_json, print_table, print_whole_table};
 use crate::projects::{current, snapshot};
 use crate::queue::first_line;
+use crate::settings;
 
 type Groups = Vec<Vec<Step>>;
 
 pub fn run(args: args::Config) -> Result<()> {
+    let command = match args.command {
+        Some(ConfigCommand::General { command }) => return settings::general(command),
+        Some(ConfigCommand::Prompts { command }) => return settings::prompts(command),
+        Some(ConfigCommand::Export(to)) => return settings::export(to.file.as_deref()),
+        Some(ConfigCommand::Import { file }) => return settings::import(&file),
+        Some(ConfigCommand::Project(command)) => command,
+        None => ProjectSettings::Show { json: args.json },
+    };
     let mut client = Client::connect_or_start()?;
     let snapshot = snapshot(&mut client)?;
     let project = current(&mut client, &snapshot, args.project.clone())?;
     let mut config = project.config;
     let mut list = show as fn(&ProjectConfig) -> Result<()>;
-    match args.command.unwrap_or(ConfigCommand::Show { json: args.json }) {
-        ConfigCommand::Show { json: true } => return print_json(&config),
-        ConfigCommand::Show { json: false } => return show(&config),
-        ConfigCommand::Set { key, value: text } => set(&mut config, key, value(text)?.trim())?,
-        ConfigCommand::Reset { key: Some(key), .. } => reset(&mut config, key),
-        ConfigCommand::Reset { key: None, yes } => {
+    match command {
+        ProjectSettings::Show { json: true } => return print_json(&config),
+        ProjectSettings::Show { json: false } => return show(&config),
+        ProjectSettings::Set { key, value: text } => set(&mut config, key, value(text)?.trim())?,
+        ProjectSettings::Reset { key: Some(key), .. } => reset(&mut config, key),
+        ProjectSettings::Reset { key: None, yes } => {
             if !yes {
                 ensure!(io::stdin().is_terminal(), "pass --yes to reset all, or say which setting");
                 let question = format!("Reset all the settings of \"{}\", also its checks?", project.name);
@@ -36,7 +45,7 @@ pub fn run(args: args::Config) -> Result<()> {
             }
             config = ProjectConfig::default();
         }
-        ConfigCommand::Checks { command } => {
+        ProjectSettings::Checks { command } => {
             list = list_checks;
             match command.unwrap_or(Checks::Ls) {
                 Checks::Ls => return list_checks(&config),

@@ -32,6 +32,15 @@ pub fn run(command: args::Backends) -> Result<()> {
             say(&format!("backend {name} set from {from}"));
             Ok(())
         }
+        args::Backends::Show { name } => {
+            let Reply::Backends(backends) = call(&Request::Backends)? else { bail!("unexpected reply") };
+            let backend = backends.into_iter().find(|backend| backend.name == name);
+            let backend =
+                backend.with_context(|| format!("there is no backend \"{name}\"; see `bc backends ls`"))?;
+            let spec = backend.spec.with_context(|| format!("{name} is always there, and has no spec"))?;
+            print_json(&spec)
+        }
+        args::Backends::Presets => print_json(&bc_agents::presets()),
         args::Backends::Rm { name } => {
             call(&Request::SetBackend { name, spec: None })?;
             Ok(())

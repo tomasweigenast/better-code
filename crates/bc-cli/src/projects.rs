@@ -115,7 +115,7 @@ pub fn directory(path: &Path) -> Result<PathBuf> {
 }
 
 /// By name, or by id if no name is the same.
-fn find<'a>(projects: &'a [Project], wanted: &str) -> Result<&'a Project> {
+pub fn find<'a>(projects: &'a [Project], wanted: &str) -> Result<&'a Project> {
     let name = wanted.trim().to_lowercase();
     let by_name = projects.iter().find(|p| p.name.to_lowercase() == name);
     by_name.or_else(|| projects.iter().find(|p| p.id.to_string() == name)).with_context(|| {

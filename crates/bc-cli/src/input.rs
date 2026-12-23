@@ -125,6 +125,14 @@ pub fn task_id(text: &str) -> Result<i64, String> {
     id(text, 't')
 }
 
+pub fn memory_id(text: &str) -> Result<i64, String> {
+    id(text, 'm')
+}
+
+pub fn proposal_id(text: &str) -> Result<i64, String> {
+    id(text, 'p')
+}
+
 /// Ids are shown with a letter that says what they are of, which is optional.
 fn id(text: &str, letter: char) -> Result<i64, String> {
     let number = text.strip_prefix([letter, letter.to_ascii_uppercase()]).unwrap_or(text);
