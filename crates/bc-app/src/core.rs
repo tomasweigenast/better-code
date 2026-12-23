@@ -15,6 +15,7 @@ use bc_term::GridSize;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::review::Draft;
@@ -616,8 +617,12 @@ pub fn restart_notes(impact: &bc_client::Impact) -> Vec<Note> {
 /// with one left edge. The names are in bold.
 pub fn restart_view(impact: &bc_client::Impact, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    let rows = restart_notes(impact).into_iter().map(|note| match note {
-        Note::Heading(label) => div().pt_2().text_xs().text_color(muted).child(label).into_any_element(),
+    let rows = restart_notes(impact).into_iter().enumerate().map(|(i, note)| match note {
+        // Apart from the group above it, if there is one.
+        Note::Heading(label) => {
+            let heading = div().when(i > 0, |heading| heading.pt_2());
+            heading.text_xs().text_color(muted).child(label).into_any_element()
+        }
         Note::Item(name) => h_flex()
             .gap_2()
             .child(div().text_color(muted).child("•"))
