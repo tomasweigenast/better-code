@@ -89,6 +89,7 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
     }
     let status = process.end().map_err(|e| run.failed(&e.to_string(), ""))?;
     let stderr = stderr.text();
+    std::mem::take(&mut stream.denied).into_iter().for_each(|what| run.denied(what));
     let (answer, error) = stream.finish();
     if !status.success() {
         let detail = if stderr.is_empty() { &answer } else { &stderr };
@@ -107,13 +108,15 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
 /// Reads `--output-format stream-json`.
 struct Stream {
     result: Option<(String, bool)>,
+    /// What the user's rules did not let it do.
+    denied: Vec<String>,
     /// What is not JSON. Without a result, it is the answer.
     plain: Tail,
 }
 
 impl Default for Stream {
     fn default() -> Self {
-        Self { result: None, plain: Tail::new(LINE_MAX) }
+        Self { result: None, denied: vec![], plain: Tail::new(LINE_MAX) }
     }
 }
 
@@ -150,6 +153,13 @@ impl Stream {
                 let pointer =
                     if error && text(&event, "/result").is_empty() { "/subtype" } else { "/result" };
                 self.result = Some((text(&event, pointer).trim().into(), error));
+                let denials = event["permission_denials"].as_array().into_iter().flatten();
+                self.denied = denials
+                    .filter_map(|denial| match tool("", text(denial, "/tool_name"), &denial["tool_input"]) {
+                        What::Tool { name, summary, .. } => Some(format!("{name}: {summary}")),
+                        _ => None,
+                    })
+                    .collect();
                 vec![]
             }
             _ => vec![],
@@ -295,6 +305,17 @@ mod tests {
         );
         let (_, answer, error) = read(&[r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#]);
         assert_eq!((answer.as_str(), error), ("error_max_turns", true));
+    }
+
+    #[test]
+    fn denials() {
+        let mut stream = Stream::default();
+        let result = json!({"type": "result", "result": "done", "permission_denials": [
+            {"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "make   all"}}
+        ]});
+        stream.line(result.to_string().as_bytes());
+        assert_eq!(stream.denied, ["Bash: make all"]);
+        assert_eq!(stream.finish(), ("done".into(), false));
     }
 
     #[test]

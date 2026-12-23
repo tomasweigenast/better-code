@@ -9,6 +9,8 @@ Dejá cada hallazgo como nota: risk es bloqueante y se manda a corregir. Termin�
 El proyecto tiene varios repositorios, mirá los cambios de todos:
 {{ repos }}
 {% endif %}
+
+`bc diff` te da la lista de archivos que cambiaron, y `bc diff <archivo>...` los cambios de esos archivos.
 {% if before %}
 
 Estos archivos ya tenían cambios de antes del pedido, no son parte de él:

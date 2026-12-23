@@ -1,13 +1,10 @@
-Escribí el mensaje de commit para los cambios sin commitear de cada uno de estos repositorios:
+Escribí el mensaje de commit para los cambios de cada uno de estos repositorios. Uno por repositorio: proponé cada uno con
+`bc propose --repo <nombre> "<mensaje>"`.
+
 {{ repos }}
-Mirá cada uno desde su carpeta y con la ruta completa: `cd <ruta> && git status && git diff`.
 
-Un mensaje por repositorio. Proponé cada uno con `bc propose --repo <nombre> "<mensaje>"`.
-{% if before %}
-
-Estos archivos ya tenían cambios de antes y no van en el commit, ignoralos:
-{{ before }}
-{% endif %}
+Los cambios largos están recortados. Casi siempre alcanza con esto; si para entender qué cambió te falta algo, miralo con
+`bc diff <archivo>`.
 {% if prompt %}
 
 Lo que se pidió, para entender el motivo (no lo cites):

@@ -22,6 +22,7 @@ const READ: &[&str] = &[
     "Bash(git log:*)",
     "Bash(git show:*)",
     "Bash(ls:*)",
+    "Bash(bc diff:*)",
     "Bash(bc note:*)",
     "Bash(bc result:*)",
 ];

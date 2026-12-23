@@ -69,8 +69,10 @@ const PROMPTS: &[Prompt] = prompts! {
         "System prompt of a custom workflow step that may edit files.",
     "role.tests" ()
         "System prompt of the tests agent.",
-    "workflow.commit_brief" ("repos", "before", "prompt", "summary")
+    "workflow.commit_brief" ("repos", "prompt", "summary")
         "Brief of the agent that writes the commit messages, once the checks are over.",
+    "workflow.commit_repo" ("name", "root", "files", "log", "diff")
+        "What that brief says of each repository. The patches in it may be cut.",
     "workflow.compact" ("checks")
         "Instructions for /compact when a session is compacted while its checks run. Keep it on one line.",
     "workflow.continue" ()
@@ -292,6 +294,10 @@ mod tests {
             brief.ends_with("Prompt original:\ndo X\n\nResumen del agente al terminar:\ndid X"),
             "{brief}"
         );
+        assert!(brief.contains("`bc diff <archivo>"), "{brief}");
+        let variables = [("name", "api"), ("root", "/api"), ("files", "- M a.rs"), ("diff", "+x")];
+        let repo = Prompts::default().render("workflow.commit_repo", &variables).unwrap();
+        assert_eq!(repo, "## api (/api)\n\nArchivos:\n- M a.rs\n\nCambios:\n+x");
         let compact = Prompts::default().render("workflow.compact", &[("checks", "review")]).unwrap();
         assert!(!compact.contains('\n'), "it is typed after /compact");
     }

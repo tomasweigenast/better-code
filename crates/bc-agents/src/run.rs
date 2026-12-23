@@ -28,6 +28,9 @@ pub type Waited = Arc<dyn Fn() -> Option<Instant> + Send + Sync>;
 /// Variables that would make the agent pass for the one that started it.
 const NOT_INHERITED: [&str; 5] = ["BC_SESSION", "BC_SESSION_ID", "BC_DELEGATED", "BC_ROLE", "BC_AGENT"];
 
+/// Of what an agent was not allowed to do, the first ones tell enough.
+const DENIED_MAX: usize = 20;
+
 /// Some work for an agent.
 #[derive(Clone)]
 pub struct Request {
@@ -122,6 +125,8 @@ pub struct Answer {
     pub backend: String,
     /// None if the backend used its own.
     pub model: Option<String>,
+    /// What it was not allowed to do, if the backend tells.
+    pub denied: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,9 +185,9 @@ pub fn run(
         let result = attempt.run(backend, cancel, &mut recorder, &mut on_event);
         on_event(Event::Ended);
         let error = match result {
-            Ok(text) => {
+            Ok((text, denied)) => {
                 let model = Some(attempt.model).filter(|model| !model.is_empty());
-                return Ok(Answer { text, backend: backend.name.into(), model });
+                return Ok(Answer { text, backend: backend.name.into(), model, denied });
             }
             Err(error) => error,
         };
@@ -333,7 +338,7 @@ impl<'a> Attempt<'a> {
         cancel: &Cancel,
         recorder: &mut Recorder,
         on_event: &mut dyn FnMut(Event),
-    ) -> Result<String, RunError> {
+    ) -> Result<(String, Vec<String>), RunError> {
         let (timeout, idle) = match backend.kind {
             Kind::Claude(_) => (None, self.request.idle_timeout),
             Kind::Exec(spec) if !spec.idle_timeout.is_empty() => (spec.timeout()?, spec.idle_timeout()?),
@@ -348,16 +353,18 @@ impl<'a> Attempt<'a> {
             watch: Watch::new(idle, now),
             timeout: timeout.and_then(|timeout| Some((now.checked_add(timeout)?, timeout))),
             pid: None,
+            denied: vec![],
         };
-        match backend.kind {
+        let answer = match backend.kind {
             Kind::Claude(command) => claude::run(command, &mut run),
             Kind::Exec(spec) if spec.transport == Some(Transport::Acp) => acp::run(spec, &mut run),
             Kind::Exec(spec) => exec::run(spec, &mut run),
+        };
+        match answer {
+            Ok(text) => Ok((text, std::mem::take(&mut run.denied))),
+            Err(RunError::Failed(message)) => Err(RunError::Failed(format!("{}: {message}", self.backend))),
+            Err(other) => Err(other),
         }
-        .map_err(|error| match error {
-            RunError::Failed(message) => RunError::Failed(format!("{}: {message}", self.backend)),
-            other => other,
-        })
     }
 }
 
@@ -385,6 +392,7 @@ pub(crate) struct Run<'a> {
     pub watch: Watch,
     timeout: Option<(Instant, Duration)>,
     pid: Option<u32>,
+    denied: Vec<String>,
 }
 
 impl Run<'_> {
@@ -444,6 +452,13 @@ impl Run<'_> {
         self.recorder.record(&what);
         (self.on_event)(Event::Entry(Entry { at: now(), what: what.clone() }));
         self.watch.saw(&what, Instant::now());
+    }
+
+    /// Remembers what the agent was not allowed to do, once.
+    pub fn denied(&mut self, what: String) {
+        if self.denied.len() < DENIED_MAX && !self.denied.contains(&what) {
+            self.denied.push(what);
+        }
     }
 
     pub fn output(&mut self, text: &[u8]) {

@@ -291,6 +291,7 @@ impl Client<'_, '_> {
             Decision::Ask => request.approve.as_ref().filter(|_| option(params, "allow_once").is_some()),
         };
         let Some(approve) = ask else {
+            self.run.denied(call.describe());
             return self.reply(id, params, false, "not allowed beforehand");
         };
         self.asked.push((id.clone(), params.clone()));
