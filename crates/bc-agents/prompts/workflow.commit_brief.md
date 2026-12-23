@@ -1,6 +1,6 @@
 Escribí el mensaje de commit para los cambios sin commitear de cada uno de estos repositorios:
 {{ repos }}
-Mirá cada uno con `git -C <ruta> status` y `git -C <ruta> diff`, un comando por vez y con la ruta completa.
+Mirá cada uno desde su carpeta y con la ruta completa: `cd <ruta> && git status && git diff`.
 
 Un mensaje por repositorio. Proponé cada uno con `bc propose --repo <nombre> "<mensaje>"`.
 {% if before %}
