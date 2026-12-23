@@ -6,11 +6,11 @@
 use std::io::{self, Read};
 use std::sync::mpsc::channel;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bc_client::Client;
 use bc_proto::{Reply, Request};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::output::print;
 
@@ -26,32 +26,36 @@ const MAX_PAYLOAD: u64 = 16 << 20;
 const RESULT_FIELDS: [&str; 7] =
     ["hook_event_name", "session_id", "transcript_path", "cwd", "tool_name", "tool_use_id", "tool_input"];
 
-/// The answer to Claude's own question tool: its questions are only seen in
-/// the terminal, where the user may not be.
-const DENY_QUESTION: &str = "In this session the user may not be looking at the terminal. \
-Ask the same thing with `bc ask`, from Bash with a timeout of 600000 ms: \
-bc ask \"<question>\" -o \"<option>\" -o \"<option>\" --recommended <n>. \
-It waits for the answer and prints it. If it exits with code 3, its output says how to go on waiting. \
-See the skill better-code:bc.";
-
-/// What to do with an event.
-enum Next {
-    /// The answer is known without the core.
-    Say(Value),
-    Tell(Client, Box<Request>),
-}
-
 pub fn run(event: String) {
-    let output = if event == "PermissionRequest" {
-        // The core answers when the user does, here or in the terminal, and
-        // meanwhile Claude shows its dialog: no limit once it is asked.
-        within(FAST, || prepare(event)).flatten().and_then(follow)
-    } else {
-        let limit = if matches!(event.as_str(), "PreToolUse" | "PostToolUse") { FAST } else { SLOW };
-        within(limit, || prepare(event).and_then(follow)).flatten()
+    let started = Instant::now();
+    let on_tool = matches!(event.as_str(), "PreToolUse" | "PostToolUse" | "PermissionRequest");
+    let Some(request) = within(if on_tool { FAST } else { SLOW }, || prepare(event)).flatten() else {
+        return;
+    };
+    let left = |limit: Duration| limit.saturating_sub(started.elapsed());
+    let output = match limit(&request) {
+        Some(limit) => within(left(limit), || ask(Client::connect().ok()?, request)).flatten(),
+        None => {
+            within(left(FAST), || Client::connect().ok()).flatten().and_then(|client| ask(client, request))
+        }
     };
     if let Some(output) = output {
         let _ = print(&format!("{output}\n"));
+    }
+}
+
+/// How long all of it can take, if there is a limit.
+fn limit(request: &Request) -> Option<Duration> {
+    let Request::Hook { event, payload, .. } = request else { return Some(FAST) };
+    match event.as_str() {
+        // The core answers when the user does, here or in the terminal, and
+        // meanwhile Claude shows its dialog: no limit once it is asked.
+        "PermissionRequest" => None,
+        // The question would be seen only in the terminal, where the user may
+        // not be, if the answer of the core came late.
+        "PreToolUse" if payload["tool_name"] == "AskUserQuestion" => Some(SLOW),
+        "PreToolUse" | "PostToolUse" => Some(FAST),
+        _ => Some(SLOW),
     }
 }
 
@@ -62,37 +66,15 @@ fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 
     rx.recv_timeout(limit).ok()
 }
 
-fn prepare(event: String) -> Option<Next> {
+fn prepare(event: String) -> Option<Request> {
     // Read even if it is not needed: Claude would get an error writing it.
     let payload = read_payload();
     let session = session()?;
     let mut payload = serde_json::from_slice(&payload).ok()?;
-    if let Some(answer) = deny(&event, &payload) {
-        return Some(Next::Say(answer));
-    }
     if event == "PostToolUse" {
         payload = Value::Object(small_fields(payload)?);
     }
-    let request = Request::Hook { session, run: run_id(), event, payload };
-    Some(Next::Tell(Client::connect().ok()?, request.into()))
-}
-
-fn deny(event: &str, payload: &Value) -> Option<Value> {
-    let question = event == "PreToolUse" && payload["tool_name"] == "AskUserQuestion";
-    question.then(|| {
-        json!({"hookSpecificOutput": {
-            "hookEventName": event,
-            "permissionDecision": "deny",
-            "permissionDecisionReason": DENY_QUESTION,
-        }})
-    })
-}
-
-fn follow(next: Next) -> Option<Value> {
-    match next {
-        Next::Say(answer) => Some(answer),
-        Next::Tell(client, request) => ask(client, *request),
-    }
+    Some(Request::Hook { session, run: run_id(), event, payload })
 }
 
 fn ask(mut client: Client, request: Request) -> Option<Value> {
@@ -150,12 +132,16 @@ mod tests {
     }
 
     #[test]
-    fn claude_asks_with_bc() {
-        let tool = |name: &str| json!({"tool_name": name});
-        let answer = deny("PreToolUse", &tool("AskUserQuestion")).unwrap();
-        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert_eq!(deny("PreToolUse", &tool("Bash")), None);
-        assert_eq!(deny("Stop", &json!({})), None);
+    fn only_what_matters_is_waited_for() {
+        let limit = |event: &str, tool: &str| {
+            let payload = json!({"tool_name": tool});
+            limit(&Request::Hook { session: "a".into(), run: None, event: event.into(), payload })
+        };
+        assert_eq!(limit("PreToolUse", "AskUserQuestion"), Some(SLOW));
+        assert_eq!(limit("PreToolUse", "Bash"), Some(FAST));
+        assert_eq!(limit("PostToolUse", "AskUserQuestion"), Some(FAST));
+        assert_eq!(limit("Stop", ""), Some(SLOW));
+        assert_eq!(limit("PermissionRequest", "Bash"), None);
     }
 
     #[test]

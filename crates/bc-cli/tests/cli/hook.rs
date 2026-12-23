@@ -133,6 +133,27 @@ fn silent_when_the_core_refuses() {
     assert_silent(&run_with_input(in_session(core.home.path(), &["hook", "Stop"]), b"{}"));
 }
 
+#[test]
+fn the_core_answers_the_question_tool_of_claude() {
+    let answer = json!({"hookSpecificOutput": {"permissionDecision": "deny"}});
+    let reply = answer.clone();
+    let core = Core::answering(move |request| match request {
+        Request::Hook { .. } => {
+            thread::sleep(Duration::from_secs(1)); // more than for other tools
+            Some(Reply::Hook(HookOutput { stdout: Some(reply.clone()) }))
+        }
+        _ => None,
+    });
+    let payload = json!({"tool_name": "AskUserQuestion", "tool_input": {"questions": []}});
+    let command = in_session(core.home.path(), &["hook", "PreToolUse"]);
+    let output = run_with_input(command, payload.to_string().as_bytes());
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), answer);
+    assert_eq!(core.requests()[0]["payload"], payload);
+    // Without a core, there is no other place to ask.
+    let command = in_session(home().path(), &["hook", "PreToolUse"]);
+    assert_silent(&run_with_input(command, payload.to_string().as_bytes()));
+}
+
 /// How long it takes with a core that never answers.
 fn time_with_a_stuck_core(args: &[&str]) -> (Duration, Output) {
     let core = Core::answering(|_| {
