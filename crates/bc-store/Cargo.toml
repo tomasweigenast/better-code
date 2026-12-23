@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bc-domain.workspace = true
 bc-proto.workspace = true
 parking_lot.workspace = true
 rusqlite.workspace = true

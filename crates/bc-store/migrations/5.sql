@@ -93,6 +93,15 @@ CREATE TABLE memory_jobs (
 CREATE INDEX memory_jobs_project ON memory_jobs (project);
 CREATE INDEX memory_jobs_session ON memory_jobs (session);
 
+-- How far a session was read for memories: the `until` of its last job.
+ALTER TABLE sessions ADD COLUMN remembered_to TEXT;
+
+-- Counts the changes to the memory of each project: its revision.
+CREATE TABLE memory_versions (
+    project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+    changes INTEGER NOT NULL
+) STRICT;
+
 -- Each time that a session worked on a task.
 CREATE TABLE task_runs (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
