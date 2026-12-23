@@ -1,6 +1,7 @@
 //! The rules of better-code. Nothing here reads, writes, or waits: whoever
 //! calls does, with what these functions say.
 
+pub mod command_guard;
 pub mod config;
 pub mod diff;
 pub mod guard;
