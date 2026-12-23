@@ -1,0 +1,26 @@
+# Dependency updates as pull requests. Grouped, so that one review covers a batch.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    # gpui-kit is pinned to an exact version and brings its own gpui: updated on purpose,
+    # together with rust-toolchain.toml (see CLAUDE.md). Dependabot does not touch the toolchain.
+    ignore:
+      - dependency-name: "gpui*"
+    commit-message:
+      prefix: deps
