@@ -1,7 +1,7 @@
 //! How a plan is told.
 
 use bc_proto::{
-    Activity, AgentStatus, CheckState, Cleaned, FinishKind, FinishStep, Kept, Plan, PlanRef, PlanRepo,
+    Activity, AgentStatus, CheckState, Cleaned, FinishKind, FinishStep, Flow, Kept, Plan, PlanRef, PlanRepo,
     PlanStage, PlanStatus, Snapshot, Stage, StageStatus, StepState, now,
 };
 
@@ -103,7 +103,8 @@ fn waits(snapshot: &Snapshot, plan: &Plan) -> Vec<String> {
         |stage: &PlanStage| state(snapshot, plan, stage).waits.map(|waits| format!("{waits} ({})", stage.id));
     let mut out: Vec<_> = plan.stages.iter().filter_map(of_stage).collect();
     let end = PlanRef { plan: plan.id.clone(), stage: None };
-    out.extend(stuck(snapshot, &end).and_then(|state| state.waits).map(|waits| format!("{waits} ({END})")));
+    let state = stuck(snapshot, &end).or_else(|| snapshot.flow(&end.flow()).map(|_| running(snapshot, &end)));
+    out.extend(state.and_then(|state| state.waits).map(|waits| format!("{waits} ({END})")));
     out.extend(plan.failed_step().map(|step| format!("a retry ({})", finish_name(step.kind))));
     out
 }
@@ -218,18 +219,25 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
     asked(out, snapshot, &work);
     let (plan, id) = (&plan.id, &stage.id);
     match (stage.status, flow) {
-        (StageStatus::Running, Some(flow)) if flow.stage == Stage::Approval => {
-            let next = format!(
-                "`bc workflow status {plan}/{id}`, `bc plan approve {plan} {id}` or `bc plan reject {plan} {id} <feedback>`"
-            );
-            field(out, "  Next", &next);
-        }
-        (StageStatus::Running, Some(flow)) if flow.stage == Stage::Stopped => {
-            field(out, "  Next", &after_stop(flow));
-        }
+        (StageStatus::Running, Some(flow)) => decide(out, flow, plan, id),
         (StageStatus::Failed | StageStatus::Interrupted | StageStatus::Cancelled, _) => {
             field(out, "  Next", &format!("`bc plan retry {plan} {id}`"));
         }
+        _ => {}
+    }
+}
+
+/// What the user can do about work whose checks are over.
+fn decide(out: &mut String, flow: &Flow, plan: &str, stage: &str) {
+    match flow.stage {
+        Stage::Approval => {
+            let next = format!(
+                "`bc workflow status {}`, `bc plan approve {plan} {stage}` or `bc plan reject {plan} {stage} <feedback>`",
+                flow.id
+            );
+            field(out, "  Next", &next);
+        }
+        Stage::Stopped => field(out, "  Next", &after_stop(flow)),
         _ => {}
     }
 }
@@ -246,7 +254,14 @@ fn asked(out: &mut String, snapshot: &Snapshot, work: &PlanRef) {
 fn end(out: &mut String, snapshot: &Snapshot, plan: &Plan) {
     out.push_str("\nAt the end:\n");
     plan.finish.iter().for_each(|one| step(out, one));
-    asked(out, snapshot, &PlanRef { plan: plan.id.clone(), stage: None });
+    let work = PlanRef { plan: plan.id.clone(), stage: None };
+    asked(out, snapshot, &work);
+    if let Some(flow) = snapshot.flow(&work.flow()) {
+        if let Some(reason) = &flow.reason {
+            field(out, "  Why", reason);
+        }
+        decide(out, flow, &plan.id, END);
+    }
     if plan.failed_step().is_some() {
         field(out, "  Next", &format!("correct what is wrong, and `bc plan retry {}`", plan.id));
     }
@@ -358,6 +373,21 @@ pub mod tests {
             started_at: None,
             ended_at: None,
         }
+    }
+
+    #[test]
+    fn the_end_says_that_it_waits_for_approval() {
+        let mut plan = plan("m9", &["api"]);
+        plan.status = PlanStatus::Closing;
+        let work = PlanRef { plan: "m9".into(), stage: None };
+        let mut flow = crate::workflow::report::tests::flow(vec![]);
+        (flow.id, flow.plan, flow.reason) = (work.flow(), Some(work), Some("Not all is well.".into()));
+        let snapshot = Snapshot { flows: vec![flow], ..Snapshot::default() };
+        assert_eq!(waits(&snapshot, &plan), ["your approval (end)"]);
+        let mut out = String::new();
+        end(&mut out, &snapshot, &plan);
+        assert!(out.contains("Why: Not all is well."), "{out}");
+        assert!(out.contains("`bc plan approve m9 end` or `bc plan reject m9 end <feedback>`"), "{out}");
     }
 
     #[test]
