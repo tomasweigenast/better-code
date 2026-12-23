@@ -8,6 +8,8 @@ mod attach;
 mod backends;
 mod config;
 mod core;
+#[cfg(test)]
+mod docs;
 mod diff;
 mod hook;
 mod input;

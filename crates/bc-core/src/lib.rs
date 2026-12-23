@@ -33,6 +33,7 @@ use anyhow::{Context, Result};
 use bc_proto::UnixListener;
 
 pub use config::Config;
+pub use claude::{ALLOWED as ALLOWED_COMMANDS, SKILLS as DELIVERED_SKILLS};
 pub use core::Core;
 
 /// Without clients, sessions or agents at work for this long, the core ends.

@@ -1,1 +1,1 @@
-Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief "..." (roles: review, tests, explore, read, analyze). It blocks and prints the result. See the bc-delegate skill.
+Native subagents are disabled in this project. Delegate through the CLI instead: bc delegate <role> --brief "..." (roles: review, tests, explore, read, analyze, implement). It blocks and prints the result. See the better-code:bc skill.

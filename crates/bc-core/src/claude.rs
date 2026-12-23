@@ -20,29 +20,43 @@ const HOOKS: [(&str, bool); 9] = [
     ("SessionEnd", false),
 ];
 
-/// The skill that says how to use `bc`. It comes in the program, so that it is
-/// always the one of this version.
-const PLUGIN: [(&str, &str); 2] = [
-    ("bc/SKILL.md", include_str!("../../../skills/bc/SKILL.md")),
-    ("bc-plan/SKILL.md", include_str!("../../../skills/bc-plan/SKILL.md")),
-];
+/// The skills that bc gives its sessions: their directories in `skills/`.
+/// Every directory there must be one of them.
+pub const SKILLS: [&str; 3] = ["bc", "bc-plan", "bc-memory"];
 /// Only while there is a memory.
-const MEMORY: (&str, &str) = ("bc-memory/SKILL.md", include_str!("../../../skills/bc-memory/SKILL.md"));
+const MEMORY_SKILL: &str = "bc-memory";
 const MANIFEST: &str = ".claude-plugin/plugin.json";
-const FULL_MANIFEST: &str = include_str!("../../../skills/.claude-plugin/plugin.json");
+const DESCRIPTION: &str = "How to work inside a better-code session: ask the user, leave notes, delegate, plan work in stages, and remember what matters of each project";
+
+/// The text of a skill, compiled in: it is always the one of this version.
+fn skill_text(name: &str) -> &'static str {
+    match name {
+        "bc" => include_str!("../../../skills/bc/SKILL.md"),
+        "bc-plan" => include_str!("../../../skills/bc-plan/SKILL.md"),
+        "bc-memory" => include_str!("../../../skills/bc-memory/SKILL.md"),
+        other => panic!("{other} is not a skill that bc gives"),
+    }
+}
 
 fn plugin_dir(home: &Path) -> PathBuf {
     home.join("plugin")
 }
 
-/// Puts the plugin where sessions read it from.
+/// Puts the plugin where sessions read it from. Its version is the one of bc.
 pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
-    let manifest = match memory {
-        true => FULL_MANIFEST.to_owned(),
-        false => FULL_MANIFEST.replace(", \"./bc-memory\"", ""),
-    };
-    let skills = PLUGIN.into_iter().chain(memory.then_some(MEMORY));
-    for (name, text) in skills.chain([(MANIFEST, &*manifest)]) {
+    let names: Vec<&str> = SKILLS.into_iter().filter(|name| memory || *name != MEMORY_SKILL).collect();
+    let manifest = json!({
+        "name": "better-code",
+        "description": DESCRIPTION,
+        "version": env!("CARGO_PKG_VERSION"),
+        "author": {"name": "better-code"},
+        "skills": names.iter().map(|name| format!("./{name}")).collect::<Vec<_>>(),
+    });
+    let files = names
+        .iter()
+        .map(|name| (format!("{name}/SKILL.md"), skill_text(name).to_owned()))
+        .chain([(MANIFEST.to_owned(), format!("{manifest:#}\n"))]);
+    for (name, text) in files {
         let file = plugin_dir(home).join(name);
         std::fs::create_dir_all(file.parent().unwrap_or(home))?;
         std::fs::write(file, text)?;
@@ -53,7 +67,7 @@ pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
 /// What sessions run without asking: it only talks to the user, to other
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
-const ALLOWED: [&str; 34] = [
+pub const ALLOWED: [&str; 34] = [
     "bc ask",
     "bc ready",
     "bc diff",
