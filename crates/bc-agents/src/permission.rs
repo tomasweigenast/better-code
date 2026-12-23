@@ -148,7 +148,7 @@ mod tests {
 
     /// `root` is a worktree next to `outside`, with links between them.
     fn case() -> Case {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let root = dir.path().join("root");
         let outside = dir.path().join("outside");
         for path in [&root.join("pkg"), &outside] {

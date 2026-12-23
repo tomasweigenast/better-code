@@ -22,7 +22,7 @@ CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 REAL_HOME=$HOME
 
-# No trailing slash: a "//" in TMPDIR makes two permission tests fail (see the report).
+# No trailing slash: a "//" in TMPDIR would end up in the paths that tests compare.
 BASE=${TMPDIR:-/tmp}
 BASE=${BASE%/}
 WORK=$(mktemp -d "$BASE/bc-isolated.XXXXXX")
@@ -44,7 +44,10 @@ if [ -e "$REAL_HOME/.bc" ]; then
 fi
 BEFORE_TREE=$(git status --porcelain --untracked-files=all)
 
-echo "==> cargo test --workspace --locked, isolated (HOME=$FAKE_HOME)"
+# Without arguments, everything.
+[ "$#" -gt 0 ] || set -- --workspace
+
+echo "==> cargo test --locked $*, isolated (HOME=$FAKE_HOME)"
 set +e
 env -i \
   HOME="$FAKE_HOME" \
@@ -57,7 +60,7 @@ env -i \
   LANG=C \
   LC_ALL=C \
   TMPDIR="$WORK/tmp" \
-  "$CARGO" test --workspace --locked --no-fail-fast "$@"
+  "$CARGO" test --locked --no-fail-fast "$@"
 status=$?
 set -e
 

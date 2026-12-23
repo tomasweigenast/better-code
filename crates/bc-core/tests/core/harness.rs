@@ -70,7 +70,12 @@ impl Core {
             claude_dir: self.path("claude"),
             shell: "/bin/sh".into(),
             bc: self.path("bin/bc"),
-            env: Some(vec![("FROM_SHELL".into(), "sí".into()), ("PATH".into(), self.search_path())]),
+            env: Some(vec![
+                ("FROM_SHELL".into(), "sí".into()),
+                ("PATH".into(), self.search_path()),
+                // A login shell writes its history there.
+                ("HOME".into(), self.path("").display().to_string()),
+            ]),
             silent_start: Duration::from_millis(1000),
             idle_timeout: Some(self.idle_timeout),
             settle: Duration::ZERO,

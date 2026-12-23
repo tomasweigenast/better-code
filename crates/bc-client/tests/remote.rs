@@ -20,7 +20,8 @@ fn serve(home: &std::path::Path) -> thread::JoinHandle<anyhow::Result<()>> {
         claude_dir: home.into(),
         shell: "/bin/sh".into(),
         bc: home.join("bc"),
-        env: Some(vec![]),
+        // A login shell writes its history there.
+        env: Some(vec![("HOME".into(), home.display().to_string())]),
         silent_start: WAIT,
         idle_timeout: Some(WAIT),
         settle: Duration::ZERO,
@@ -123,8 +124,10 @@ fn terminals_and_state_follow_the_core() {
     let resume = Request::Resume { session: session.id.clone(), size: Size::default() };
     call(&resume).unwrap();
     let (third, events, _lost) = attach(GridSize::new(70, 10));
-    third.write("\x04"); // end of input
-    while events.recv_timeout(WAIT).expect("the exit") != Event::Exit(0) {}
+    // It is a login shell now. An end of input would exit with the status of the
+    // last line of the user's profile.
+    third.write("exit 7\r");
+    while events.recv_timeout(WAIT).expect("the exit") != Event::Exit(7) {}
     call(&Request::Shutdown { force: false }).unwrap();
     core.join().unwrap().unwrap();
 }
