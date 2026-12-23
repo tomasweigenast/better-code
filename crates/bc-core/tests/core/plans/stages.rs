@@ -369,6 +369,23 @@ fn an_agent_cannot_write_out_of_its_folders() {
 }
 
 #[test]
+fn a_link_does_not_hide_what_is_ours() {
+    use std::os::unix::fs::symlink;
+    let mut w = Work::new();
+    w.start(&format!("name: orders\nfinish: [commit]\n{ONE}"));
+    let agent = w.worker("endpoint", "implement");
+    let tree = w.tree("endpoint", "api");
+    symlink(tree.join("old.txt"), tree.join("plan.yml")).unwrap();
+    let link = w.core.path("link");
+    symlink(&tree, &link).unwrap();
+    let mut write = |path: PathBuf| w.hook(&agent, "PreToolUse", "Write", json!({"file_path": path}));
+    assert_eq!(write(tree.join("old.txt")), None);
+    let (plan, home) = (write(tree.join("plan.yml")), write(link.join("old.txt")));
+    assert!(plan.is_some_and(|out| out.contains("deny")), "a plan, although it is a link");
+    assert!(home.is_some_and(|out| out.contains("deny")), "by a link in our home");
+}
+
+#[test]
 fn the_session_of_a_stage_cannot_use_subagents() {
     let mut w = Work::new();
     w.start(&format!("name: orders\ndefaults: {{executor: session, checks: []}}\nfinish: [commit]\n{ONE}"));

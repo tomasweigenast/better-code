@@ -43,7 +43,7 @@ impl Core {
         payload: &Value,
     ) -> Option<String> {
         let (tool, input) = (payload["tool_name"].as_str()?, &payload["tool_input"]);
-        let cwd = Path::new(payload["cwd"].as_str()?);
+        let cwd = Path::new(payload["cwd"].as_str().unwrap_or_default());
         if let Some(file) = target(tool, input, cwd) {
             return self.forbids_file(folders(), &file);
         }
@@ -73,8 +73,14 @@ impl Core {
 
     fn forbids_file(&self, folders: Option<Folders>, file: &Path) -> Option<String> {
         let own: Option<Vec<_>> =
-            folders.as_ref().map(|folders| folders.own.iter().map(|(_, path)| real(path)).collect());
-        let list = match verdict(&real(file), &real(&self.config.home), own.as_deref()) {
+            folders.as_ref().map(|folders| folders.own.iter().map(|(_, path)| path.clone()).collect());
+        let real_own: Option<Vec<_>> = own.as_ref().map(|own| own.iter().map(|path| real(path)).collect());
+        // What is ours is so by its name too, although it is a link to something else.
+        let verdict = match verdict(file, &self.config.home, own.as_deref()) {
+            Verdict::Ours => Verdict::Ours,
+            _ => verdict(&real(file), &real(&self.config.home), real_own.as_deref()),
+        };
+        let list = match verdict {
             Verdict::Allowed => return None,
             Verdict::Ours => String::new(),
             Verdict::Outside => folders.map(|folders| Folders::list(&folders.own)).unwrap_or_default(),
