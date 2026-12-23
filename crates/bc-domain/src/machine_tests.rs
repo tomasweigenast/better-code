@@ -314,6 +314,7 @@ fn a_question_about_the_result_does_not_change_the_approval() {
     m.checked("review", ok(), &config);
     m.drafted(changes(), Some("api: git failed".into()), &config);
     m.prompted("why did you do that?");
+    assert!(m.is_question());
     assert_eq!(m.turn_ended(false, &config), []);
     assert_eq!((stage(&m), reason(&m), m.flow().repos.len()), (Stage::Approval, "api: git failed", 1));
     m.prompted("change it");
@@ -375,8 +376,10 @@ fn asks_about_what_nobody_has_seen() {
     assert_eq!(m.proposed()[0].leave_out, ["old"]);
     assert_eq!(stage(&drafted(vec![repo(&[("old", Before::Yes)])], None)), Stage::Clearing);
 
-    let (mut m, actions) = Machine::check("s1".into(), 1, None, &config);
-    assert_eq!(actions, [DRAFT]);
+    let mut m = Machine::adopt("s1".into(), 1, " fixed it ");
+    assert_eq!(m.flow().summary.as_deref(), Some("fixed it"));
+    assert_eq!(m.clone().resume(vec![], &config), [DRAFT]);
+    assert_eq!(m.turn_ended(true, &config), [DRAFT]);
     m.drafted(changes(), None, &config);
     assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNSEEN));
 }
@@ -425,9 +428,15 @@ fn the_end_of_the_session_is_told_only_if_it_had_something_to_do() {
     // It was resumed.
     m.prompted("go on");
     assert_eq!((stage(&m), reason(&m)), (Stage::Working, ""));
+    assert_eq!(m.session_resumed(), []);
     finish(&mut m, "x", &config);
     m.session_ended();
     assert_eq!(stage(&m), Stage::Checking);
+    // What it was not told waits for it.
+    let actions = m.checked("review", found(NoteKind::Risk, "bug"), &config);
+    m.session_ended();
+    assert_eq!((stage(&m), m.session_resumed()), (Stage::Stopped, actions));
+    assert_eq!(stage(&m), Stage::Fixing);
 }
 
 #[test]

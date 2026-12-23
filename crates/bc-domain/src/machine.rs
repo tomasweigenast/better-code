@@ -123,18 +123,13 @@ impl Machine {
         (machine, actions)
     }
 
-    /// The checks of what is already done. The user has to see it: it is not
-    /// known what is new.
-    pub fn check(
-        session: SessionId,
-        project: ProjectId,
-        summary: Option<String>,
-        config: &ProjectConfig,
-    ) -> (Self, Vec<Action>) {
+    /// The session finished something that was not a task. Its checks begin when
+    /// its turn ends. The user has to see it: it is not known what is new.
+    pub fn adopt(session: SessionId, project: ProjectId, summary: &str) -> Self {
         let mut machine = Self::new(session, project, None);
-        machine.flow.summary = summary;
-        let actions = machine.run_checks(config);
-        (machine, actions)
+        machine.flow.summary = some(summary);
+        machine.ready = true;
+        machine
     }
 
     pub fn flow(&self) -> &Flow {
@@ -226,7 +221,7 @@ impl Machine {
     pub fn ready(&mut self, summary: &str) -> Result<()> {
         match self.flow.stage {
             Stage::Working | Stage::Fixing | Stage::Continuing | Stage::Stopped => {
-                self.flow.summary = Some(summary.trim().to_owned()).filter(|s| !s.is_empty());
+                self.flow.summary = some(summary);
                 self.ready = true;
                 // Whoever finished was told what to do.
                 self.unsent = None;
@@ -270,13 +265,31 @@ impl Machine {
         self.run_checks(config)
     }
 
-    /// The process of the session is gone, or what it had to be told cannot be
-    /// sent.
+    /// The process of the session is gone.
     pub fn session_ended(&mut self) {
+        self.stopped(ENDED);
+    }
+
+    /// The session cannot go on, or was not told what to do.
+    pub fn stopped(&mut self, reason: &str) {
         if Self::is_turn(self.flow.stage) {
             self.enter(Stage::Stopped);
-            self.flow.reason = Some(ENDED.into());
+            self.flow.reason = Some(reason.to_owned());
         }
+    }
+
+    /// The session is back: it has to be told what it was not.
+    pub fn session_resumed(&mut self) -> Vec<Action> {
+        match self.unsent.clone().filter(|_| self.flow.stage == Stage::Stopped) {
+            Some(message) => self.send(self.turn, message),
+            None => vec![],
+        }
+    }
+
+    /// Whether the user talked to the session instead of deciding: if nothing
+    /// changed by the end of the turn, they still have to.
+    pub fn is_question(&self) -> bool {
+        self.flow.stage == Stage::Continuing && self.interrupted == Some(Interrupted::Approval) && !self.ready
     }
 
     pub fn decide_checks(&mut self, revision: u64, run: bool, config: &ProjectConfig) -> Result<Vec<Action>> {
@@ -531,6 +544,10 @@ impl Machine {
             Stage::Clearing => vec![Action::Clear],
         }
     }
+}
+
+fn some(text: &str) -> Option<String> {
+    Some(text.trim().to_owned()).filter(|text| !text.is_empty())
 }
 
 /// `/compact` and the like: they are not work.
