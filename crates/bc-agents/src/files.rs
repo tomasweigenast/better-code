@@ -48,28 +48,38 @@ pub fn with_files(
 
 /// A copy of the files of `dir` that git does not ignore, committed or not.
 /// It is deleted when the result is dropped.
-pub fn snapshot(dir: &Path) -> Result<TempDir> {
+pub fn snapshot(dir: &Path, env: &[(String, String)]) -> Result<TempDir> {
     let copy = tempfile::Builder::new().prefix("bc-analyze-").tempdir()?;
-    copy_files(dir, copy.path())?;
+    copy_files(dir, copy.path(), env)?;
     Ok(copy)
 }
 
-fn git(args: &[&str], dir: &Path) -> Result<Output> {
-    Command::new("git").args(args).current_dir(dir).output().context("running git")
+/// A git with the environment of the user's session, so that its PATH finds
+/// the git that the user has. Nothing of the core's own environment is kept.
+pub(crate) fn git_command(env: &[(String, String)]) -> Command {
+    let mut command = Command::new("git");
+    if !env.is_empty() {
+        command.env_clear().envs(env.iter().map(|(name, value)| (name, value)));
+    }
+    command
 }
 
-fn copy_files(dir: &Path, copy: &Path) -> Result<()> {
+fn git(args: &[&str], dir: &Path, env: &[(String, String)]) -> Result<Output> {
+    git_command(env).args(args).current_dir(dir).output().context("running git")
+}
+
+fn copy_files(dir: &Path, copy: &Path, env: &[(String, String)]) -> Result<()> {
     let list = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"];
-    let list = if git(&["rev-parse", "--is-inside-work-tree"], dir)?.status.success() {
-        git(&list, dir)?
+    let list = if git(&["rev-parse", "--is-inside-work-tree"], dir, env)?.status.success() {
+        git(&list, dir, env)?
     } else {
         // Without a repository, an empty one somewhere else applies the same
         // rules and leaves nothing in the directory.
         let empty = tempfile::tempdir()?;
-        let made = git(&["init", "-q", "--bare", "."], empty.path())?;
+        let made = git(&["init", "-q", "--bare", "."], empty.path(), env)?;
         ensure!(made.status.success(), "git init: {}", String::from_utf8_lossy(&made.stderr).trim());
         let repo = format!("--git-dir={}", empty.path().display());
-        git(&[&[repo.as_str(), "--work-tree=."], &list[..]].concat(), dir)?
+        git(&[&[repo.as_str(), "--work-tree=."], &list[..]].concat(), dir, env)?
     };
     let error = String::from_utf8_lossy(&list.stderr);
     ensure!(list.status.success(), "listing the files of {}: {}", dir.display(), error.trim());
@@ -84,7 +94,7 @@ fn copy_files(dir: &Path, copy: &Path) -> Result<()> {
         let to = copy.join(name);
         // A repository inside, which has its own rules.
         if from.join(".git").exists() && fs::symlink_metadata(&from).is_ok_and(|file| file.is_dir()) {
-            copy_files(&from, &to)?;
+            copy_files(&from, &to, env)?;
             continue;
         }
         // Not links or what was deleted.
@@ -153,11 +163,11 @@ mod tests {
         // One inside brings its files, with its own rules.
         let inside = dir.path().join("lib");
         fs::create_dir(&inside).unwrap();
-        assert!(git(&["init", "-q"], &inside).unwrap().status.success());
+        assert!(git(&["init", "-q"], &inside, &[]).unwrap().status.success());
         fs::write(inside.join("b.go"), "b").unwrap();
         fs::write(inside.join(".gitignore"), "c.go\n").unwrap();
         fs::write(inside.join("c.go"), "c").unwrap();
-        let copy = snapshot(dir.path()).unwrap();
+        let copy = snapshot(dir.path(), &[]).unwrap();
         let has = |name: &str| copy.path().join(name).exists();
         assert!(has("a.go") && has("lib/b.go") && !has("secret") && !has("lib/c.go"));
         assert!(!dir.path().join(".git").exists(), "nothing is left there");
@@ -172,7 +182,7 @@ mod tests {
         fs::write(dir.path().join(".gitignore"), "secret\n").unwrap();
         ["a.go", "secret", "sub/ñ b.txt"].iter().for_each(|name| write(name));
         symlink("a.go", dir.path().join("link")).unwrap();
-        let copy = snapshot(dir.path()).unwrap();
+        let copy = snapshot(dir.path(), &[]).unwrap();
         assert_eq!(fs::read_to_string(copy.path().join("sub/ñ b.txt")).unwrap(), "sub/ñ b.txt");
         assert!(copy.path().join("a.go").exists());
         assert!(!copy.path().join("secret").exists() && !copy.path().join("link").exists());

@@ -203,8 +203,13 @@ pub fn run(
             (RunError::Cancelled, _) => return Err(error),
             (RunError::Unavailable { .. }, Some(_)) if request.on_stall == OnStall::Fallback => {
                 let from = attempt.label();
-                let previous =
-                    Handoff { brief: &request.brief, from: &from, reason: &message, cwd: &request.cwd };
+                let previous = Handoff {
+                    brief: &request.brief,
+                    from: &from,
+                    reason: &message,
+                    cwd: &request.cwd,
+                    env: &request.env,
+                };
                 brief = handoff(prompts, &previous, &recorder)?.into();
                 recorder = Recorder::default();
             }

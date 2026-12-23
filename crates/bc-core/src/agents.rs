@@ -180,7 +180,7 @@ impl Core {
             [] => brief.clone(),
             files => with_files(&self.prompts(), &brief, &cwd, files)?,
         };
-        let copy = if name == "analyze" { Some(snapshot(&cwd)?) } else { None };
+        let copy = if name == "analyze" { Some(snapshot(&cwd, self.session_env())?) } else { None };
         let session = session.map(|s| s.id);
         let new = NewAgent::new(project, role, title, brief, cwd);
         self.launch_agent(NewAgent { session, input, copy, choice, ..new })
@@ -386,7 +386,13 @@ impl Core {
             note(format!("The user handed the work over to {}", choice.backend.as_deref().unwrap_or(CLAUDE)));
             let from = [Some(previous.backend), previous.model];
             let from = from.into_iter().flatten().collect::<Vec<_>>().join("/");
-            let previous = Handoff { brief: &brief, from: &from, reason: &reason, cwd: &job.request.cwd };
+            let previous = Handoff {
+                brief: &brief,
+                from: &from,
+                reason: &reason,
+                cwd: &job.request.cwd,
+                env: &job.request.env,
+            };
             job.request.brief = match handoff(&prompts, &previous, &recorder) {
                 Ok(brief) => brief,
                 Err(e) => return (AgentStatus::Failed { error: format!("{e:#}") }, None),
