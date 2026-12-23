@@ -7,10 +7,13 @@
 //! [`Request::Attach`] by terminal frames.
 
 mod agent;
+mod memory;
 mod plan;
 mod question;
+mod settings;
 mod state;
 mod transcript;
+mod usage;
 mod wire;
 mod workflow;
 
@@ -20,15 +23,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use agent::*;
+pub use memory::*;
 pub use plan::*;
 pub use question::*;
+pub use settings::*;
 pub use state::*;
 pub use transcript::*;
+pub use usage::*;
 pub use wire::*;
 pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// Where all better-code data lives.
 pub fn home() -> PathBuf {
@@ -315,6 +321,47 @@ pub enum Request {
         name: String,
         spec: Option<Value>,
     },
+    /// The backends that only need a name. → [`Reply::Presets`]
+    Presets,
+
+    /// → [`Reply::Settings`]
+    Settings,
+    /// Only for the user. `changes` has only what changes, in the form of
+    /// [`Settings`]. All of it, or nothing. → [`Reply::Settings`]
+    ChangeSettings {
+        origin: Origin,
+        changes: Value,
+    },
+    /// → [`Reply::Prompts`]
+    Prompts,
+    /// Only for the user. Without a text, the default is back. Refused if it
+    /// would not work.
+    SetPrompt {
+        origin: Origin,
+        key: String,
+        text: Option<String>,
+    },
+    /// The settings, backends, prompts and the workflow of each project, as
+    /// YAML. → [`Reply::Text`]
+    ExportConfig,
+    /// Only for the user. Each part that `text` has takes the place of what
+    /// there is. All of it, or nothing. → [`Reply::Imported`]
+    ImportConfig {
+        origin: Origin,
+        text: String,
+    },
+
+    /// What the project of whoever asks remembers.
+    Memory {
+        origin: Origin,
+        action: MemoryAction,
+    },
+    /// What the work cost. → [`Reply::Usage`]
+    Usage {
+        #[serde(default)]
+        filter: UsageFilter,
+        by: UsageBy,
+    },
 
     /// → [`Reply::Notes`], with the new one.
     AddNote {
@@ -580,6 +627,18 @@ pub enum Reply {
     Answer(Option<String>),
     Agent(Box<Agent>),
     Backends(Vec<BackendInfo>),
+    Presets(Vec<Preset>),
+    Settings(Settings),
+    Prompts(Vec<PromptInfo>),
+    Imported(Imported),
+    Found(Found),
+    Memory(Box<Memory>),
+    Memories(Vec<Memory>),
+    Revisions(Vec<MemoryRevision>),
+    Proposed(Proposed),
+    Proposals(Vec<Proposal>),
+    MemoryLog(Vec<MemoryEvent>),
+    Usage(UsageReport),
     Notes(Vec<Note>),
     Task(Task),
     Flow(Box<Flow>),

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, bail};
-use bc_proto::{Agent, Entry, Millis};
+use bc_proto::{Agent, Entry, Millis, Usage};
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
 
@@ -198,6 +198,7 @@ pub(crate) fn read_agent(r: &Row) -> Result<Agent> {
         effort: r.get(8)?,
         status,
         doing: None,
+        usage: Usage::default(),
         started_at: r.get(10)?,
         ended_at: r.get(11)?,
     })

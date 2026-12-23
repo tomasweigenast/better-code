@@ -15,7 +15,7 @@ mod workflow;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use bc_proto::{Live, Millis, ProjectId, Session, SessionId, SessionKind, SessionStatus, now};
+use bc_proto::{Live, Millis, ProjectId, Session, SessionId, SessionKind, SessionStatus, Usage, now};
 use parking_lot::Mutex;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Params, Row, params};
 use serde::de::DeserializeOwned;
@@ -248,6 +248,7 @@ fn read_session(r: &Row) -> Result<Session> {
         status,
         claude_id: r.get(9)?,
         plan: plans::read_plan_ref(r, 12)?,
+        usage: Usage::default(),
         started_at: r.get(10)?,
         ended_at: r.get(11)?,
         live: Live::default(),

@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bc_domain::read_guard;
 use bc_proto::{
     Activity, Agent, Change, FolderId, HookOutput, Live, Permission, PermissionAnswer, Place, PlanRef,
-    Project, Question, Session, SessionKind, SessionStatus, Size, StartSession, now,
+    Project, Question, Session, SessionKind, SessionStatus, Size, StartSession, Usage, now,
 };
 use bc_term::{Event as TermEvent, GridSize, Spawn, Terminal};
 use serde_json::{Value, json};
@@ -98,6 +98,7 @@ impl Core {
             status: SessionStatus::Running,
             claude_id: None,
             plan,
+            usage: Usage::default(),
             started_at: now(),
             ended_at: None,
             live: Live { since: now(), ..Live::default() },
@@ -244,7 +245,7 @@ impl Core {
         self.update(&mut state, id, |s| {
             s.status = SessionStatus::Ended { code };
             s.ended_at = Some(now());
-            s.live = Live { since: now(), cost_usd: s.live.cost_usd, ..Live::default() };
+            s.live = Live { since: now(), ..Live::default() };
         });
         self.flow_session_ended(&mut state, id);
         // Its agents go on: the user sees them.

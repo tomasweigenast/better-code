@@ -16,7 +16,7 @@ use bc_agents::{
 };
 use bc_proto::{
     Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, PlanRef, Project, SessionId, StallReason,
-    StartAgent, What, now,
+    StartAgent, Usage, What, now,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -197,6 +197,7 @@ impl Core {
             status: AgentStatus::Running,
             plan,
             doing: None,
+            usage: Usage::default(),
             started_at: now(),
             ended_at: None,
         };
@@ -496,7 +497,9 @@ impl Core {
     }
 
     pub(crate) fn backends(&self) -> Result<Vec<BackendInfo>> {
+        let specs = self.store.backends()?;
         let info = |info: bc_agents::Info| BackendInfo {
+            spec: specs.get(&info.name).cloned(),
             name: info.name,
             models: info.models,
             default_model: info.default_model,

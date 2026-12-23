@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use bc_proto::{
     Activity, Agent, AgentStatus, Choices, Entry, Flow, Note, NoteKind, PlanRef, Project, ProjectConfig,
-    Question, Stage, StallReason, Step, StepKind, What,
+    Question, Stage, StallReason, Step, StepKind, Usage, What,
 };
 use serde_json::json;
 
@@ -45,6 +45,7 @@ fn session(id: &str, p: &Project, folder: usize, status: SessionStatus) -> Sessi
         status,
         claude_id: Some("c-1".into()),
         plan: None,
+        usage: Usage::default(),
         started_at: 10,
         ended_at: None,
         live: Live::default(),
@@ -65,6 +66,7 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         effort: None,
         status,
         doing: None,
+        usage: Usage::default(),
         started_at: 1,
         ended_at,
     }

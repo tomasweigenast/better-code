@@ -472,6 +472,7 @@ pub mod tests {
             status: SessionStatus::Running,
             claude_id: None,
             plan: None,
+            usage: Default::default(),
             started_at: 1,
             ended_at: None,
             live: Live { state: activity, since: 1, ..Live::default() },
@@ -492,6 +493,7 @@ pub mod tests {
             status,
             plan: None,
             doing: None,
+            usage: Default::default(),
             started_at: 1,
             ended_at: None,
         }

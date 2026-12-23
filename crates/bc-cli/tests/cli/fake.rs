@@ -202,6 +202,7 @@ fn default_answer(request: &Request) -> Reply {
             models: vec!["opus".into(), "sonnet".into()],
             default_model: Some("sonnet".into()),
             efforts: vec!["low".into()],
+            spec: None,
             default_effort: None,
         }]),
         Request::Resolve { .. } => Reply::Resolved { project: snapshot().projects.remove(0), folder: 1 },
@@ -326,6 +327,7 @@ pub fn session(id: &str) -> Session {
         status: SessionStatus::Running,
         claude_id: None,
         plan: None,
+        usage: Default::default(),
         started_at: now() - 3 * 60_000 - 500,
         ended_at: None,
         live: Live::default(),
@@ -347,6 +349,7 @@ pub fn agent(id: &str) -> Agent {
         effort: None,
         status: AgentStatus::Running,
         doing: Some("Bash: cargo test".into()),
+        usage: Default::default(),
         started_at: now() - 3 * 60_000 - 500,
         ended_at: None,
     }
@@ -423,6 +426,8 @@ pub fn snapshot() -> Snapshot {
         questions: vec![question, of_agent],
         tasks: vec![task(12, None), task(13, Some("k3f9"))],
         flows: vec![],
+        memory: vec![],
+        settings: Default::default(),
         plans: vec![],
     }
 }

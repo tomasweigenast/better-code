@@ -213,6 +213,7 @@ mod tests {
             status: if running { SessionStatus::Running } else { SessionStatus::Ended { code: 0 } },
             claude_id: None,
             plan: None,
+            usage: Default::default(),
             started_at: 0,
             ended_at: None,
             live: Live::default(),

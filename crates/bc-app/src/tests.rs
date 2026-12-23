@@ -360,7 +360,14 @@ fn ended(id: &str) -> Session {
 
 fn backend(name: &str, models: &[&str]) -> BackendInfo {
     let models = models.iter().map(|m| m.to_string()).collect();
-    BackendInfo { name: name.into(), models, default_model: None, efforts: vec![], default_effort: None }
+    BackendInfo {
+        name: name.into(),
+        models,
+        default_model: None,
+        efforts: vec![],
+        default_effort: None,
+        spec: None,
+    }
 }
 
 fn stalled(id: &str) -> Agent {

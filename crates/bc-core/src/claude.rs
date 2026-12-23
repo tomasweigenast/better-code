@@ -165,7 +165,7 @@ pub fn command(config: &Config, others: &[PathBuf], session: &Session, args: &[S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bc_proto::{Folder, SessionKind, SessionStatus};
+    use bc_proto::{Folder, SessionKind, SessionStatus, Usage};
 
     fn case(dir: &Path) -> (Config, Project, Session) {
         let folder = |id, name: &str| {
@@ -199,6 +199,7 @@ mod tests {
             status: SessionStatus::Running,
             claude_id: Some("id-1".into()),
             plan: None,
+            usage: Usage::default(),
             started_at: 0,
             ended_at: None,
             live: Default::default(),

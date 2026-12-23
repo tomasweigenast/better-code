@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{Entry, Millis, PlanRef, ProjectId, SessionId};
+use crate::{Entry, Millis, PlanRef, ProjectId, SessionId, Usage};
 
 /// Short and stable, e.g. "k3f9". Never the id of a session.
 pub type AgentId = String;
@@ -34,6 +35,9 @@ pub struct Agent {
     pub status: AgentStatus,
     /// The last thing it did, e.g. "Bash: cargo test".
     pub doing: Option<String>,
+    /// Of all those that worked on it and ended.
+    #[serde(default)]
+    pub usage: Usage,
     pub started_at: Millis,
     pub ended_at: Option<Millis>,
 }
@@ -97,6 +101,9 @@ pub struct BackendInfo {
     /// Empty if it has none.
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
+    /// How it was set up. `None` for the ones that are always there.
+    #[serde(default)]
+    pub spec: Option<Value>,
 }
 
 /// What comes after the reply to [`crate::Request::WatchAgent`].

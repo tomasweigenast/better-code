@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, AgentId, Flow, FlowId, Plan, PlanId, PlanRef, ProjectConfig, Question, QuestionId, Task};
+use crate::{
+    Agent, AgentId, Flow, FlowId, Plan, PlanId, PlanRef, ProjectConfig, ProjectMemory, Question, QuestionId,
+    Settings, Task, Usage,
+};
 
 pub type ProjectId = i64;
 pub type FolderId = i64;
@@ -81,6 +84,9 @@ pub struct Session {
     /// The stage that it does, if any.
     #[serde(default)]
     pub plan: Option<PlanRef>,
+    /// Since it was started for the first time, without its agents.
+    #[serde(default)]
+    pub usage: Usage,
     pub started_at: Millis,
     pub ended_at: Option<Millis>,
     pub live: Live,
@@ -132,7 +138,6 @@ pub struct Live {
     pub message: Option<String>,
     /// Used part of the context window, 0 to 100.
     pub context: Option<f32>,
-    pub cost_usd: Option<f64>,
     pub model: Option<String>,
 }
 
@@ -164,6 +169,10 @@ pub struct Snapshot {
     /// Oldest first.
     #[serde(default)]
     pub plans: Vec<Plan>,
+    #[serde(default)]
+    pub memory: Vec<ProjectMemory>,
+    #[serde(default)]
+    pub settings: Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,6 +209,8 @@ pub enum Change {
     /// Submitted or changed.
     Plan(Box<Plan>),
     PlanRemoved(PlanId),
+    Memory(ProjectMemory),
+    Settings(Settings),
 }
 
 impl Snapshot {
@@ -237,6 +248,11 @@ impl Snapshot {
         self.plans.iter().find(|p| p.id == id)
     }
 
+    /// What a project remembers, if it has something.
+    pub fn memory(&self, project: ProjectId) -> Option<&ProjectMemory> {
+        self.memory.iter().find(|m| m.project == project)
+    }
+
     pub fn apply(&mut self, event: Event) {
         self.seq = event.seq;
         match event.change {
@@ -249,6 +265,7 @@ impl Snapshot {
                 self.tasks.retain(|t| t.project != id);
                 self.flows.retain(|f| f.project != id);
                 self.plans.retain(|p| p.project != id);
+                self.memory.retain(|m| m.project != id);
             }
             Change::Session(s) => upsert(&mut self.sessions, *s, |a, b| a.id == b.id),
             Change::SessionRemoved(id) => {
@@ -273,6 +290,8 @@ impl Snapshot {
                 self.agents.iter_mut().filter(|a| of_it(&a.plan)).for_each(|a| a.plan = None);
                 self.sessions.iter_mut().filter(|s| of_it(&s.plan)).for_each(|s| s.plan = None);
             }
+            Change::Memory(m) => upsert(&mut self.memory, m, |a, b| a.project == b.project),
+            Change::Settings(settings) => self.settings = settings,
         }
     }
 }

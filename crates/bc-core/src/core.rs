@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bc_proto::{
-    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, Snapshot, Stage,
-    UnixStream, now,
+    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, Settings,
+    Snapshot, Stage, UnixStream, now,
 };
 use bc_store::Store;
 use bc_term::{Palette, Terminal};
@@ -172,6 +172,8 @@ impl Core {
             tasks: store.tasks()?,
             flows: flows.values().map(|flow| flow.flow().clone()).collect(),
             plans: plans.values().map(|plan| plan.plan.clone()).collect(),
+            memory: vec![],
+            settings: Settings::default(),
         };
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
         let core = Arc::new(Self {

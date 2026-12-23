@@ -303,6 +303,15 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.store.set_ui(&key, &value)?;
             Reply::Ok
         }
+        Request::Presets
+        | Request::Settings
+        | Request::ChangeSettings { .. }
+        | Request::Prompts
+        | Request::SetPrompt { .. }
+        | Request::ExportConfig
+        | Request::ImportConfig { .. }
+        | Request::Memory { .. }
+        | Request::Usage { .. } => anyhow::bail!("not ready yet"),
         Request::Subscribe
         | Request::Attach { .. }
         | Request::WatchAgent { .. }

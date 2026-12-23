@@ -105,9 +105,6 @@ pub fn status_line(live: &mut Live, payload: &Value) {
     if let Some(model) = text("/model/display_name").or(text("/model/id")) {
         live.model = Some(model.to_owned());
     }
-    if let Some(cost) = number("/cost/total_cost_usd").filter(|&c| c > 0.) {
-        live.cost_usd = Some(cost);
-    }
     let used = number("/context_window/used_percentage").or_else(|| {
         let size = number("/context_window/context_window_size").filter(|&s| s > 0.)?;
         let usage = payload.pointer("/context_window/current_usage")?;
@@ -256,13 +253,10 @@ mod tests {
             json!({"input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 30});
         status_line(
             &mut live,
-            &json!({"model": {"display_name": "Opus"}, "cost": {"total_cost_usd": 0.5},
+            &json!({"model": {"display_name": "Opus"}, 
                 "context_window": {"context_window_size": 200, "current_usage": usage}}),
         );
-        assert_eq!(
-            (live.model.as_deref(), live.cost_usd, live.context),
-            (Some("Opus"), Some(0.5), Some(30.))
-        );
+        assert_eq!((live.model.as_deref(), live.context), (Some("Opus"), Some(30.)));
         status_line(&mut live, &json!({"context_window": {"used_percentage": 41.6}}));
         assert_eq!((live.model.as_deref(), live.context), (Some("Opus"), Some(42.)));
     }
