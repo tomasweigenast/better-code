@@ -45,3 +45,24 @@ Rules that hold across the crates:
 
 Tests run with fake programs (`cat`, `sh -c`, a fake `claude` script) and a temporary
 `BC_HOME`. The CLI and the core have tests that start a fake core and check what it was asked.
+
+## Protocol
+
+The app, the core and the `bcode` command talk over a socket in `BC_HOME`, with a protocol
+version (`PROTOCOL` in `crates/bc-proto`, now 7). A client and a core of another protocol version
+do not work together: the command says so, and the app offers a restart of the core.
+
+## Prompts
+
+The prompts in `crates/bc-agents/prompts` are written in English. Where a prompt is about the
+answer, it asks for the answer in the language of the request (or of the project's
+documentation, for memories). Prompts that ask for JSON say so and reply with JSON only.
+Users can see and change them with `bcode config prompts`, and `bcode config prompts reset <name>` restores one.
+
+## Accepted risks
+
+A check can report a risk (a note of kind `risk`). When a check finds only risks, the user
+has answered them, and a review's verdict is not a test failure, the check passes, and the
+answer is kept as the settled risk. The reviewers are told the settled risks by id, so they
+do not raise the same one again. A failed test is never settled by an answer: it stays a failure.
+A risk that the user did not answer yet stops the plan and waits in the Inbox.
