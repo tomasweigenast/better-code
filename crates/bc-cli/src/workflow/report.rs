@@ -12,7 +12,7 @@ use crate::sessions;
 /// Of what a check did not do.
 const LISTED: usize = 10;
 
-/// The session of a flow.
+/// The session of a flow, or the stage of a plan.
 pub fn name(snapshot: &Snapshot, flow: &Flow) -> String {
     snapshot.session(&flow.id).map_or_else(|| flow.id.clone(), sessions::title)
 }
@@ -50,7 +50,7 @@ pub fn whole(snapshot: &Snapshot, flow: &Flow) -> String {
         field(&mut out, "Why", reason);
     }
     if flow.stage == Stage::Stopped {
-        field(&mut out, "Next", "`bc workflow check`, `bc workflow skip`, or talk to the session");
+        field(&mut out, "Next", &after_stop(flow));
     }
     if !flow.checks.is_empty() {
         out.push_str("Checks:\n");
@@ -63,8 +63,15 @@ pub fn whole(snapshot: &Snapshot, flow: &Flow) -> String {
     out
 }
 
+/// What to do with one that stopped without having finished.
+pub fn after_stop(flow: &Flow) -> String {
+    // Without a session, a command does not choose the stage of a plan.
+    let id = flow.plan.as_ref().map(|_| format!(" {}", flow.id)).unwrap_or_default();
+    format!("`bc workflow check{id}`, `bc workflow skip{id}`, or talk to the session")
+}
+
 /// A text with a title. Its other lines go under the first one.
-fn field(out: &mut String, title: &str, text: &str) {
+pub fn field(out: &mut String, title: &str, text: &str) {
     let text = text.trim().replace('\n', &format!("\n{}", " ".repeat(title.len() + 2)));
     out.push_str(&format!("{title}: {text}\n"));
 }

@@ -455,6 +455,7 @@ pub struct Workflow {
 }
 
 /// Without a session, it is the only one of the project that waits for that.
+/// The stage of a plan is given as <plan>/<stage>.
 #[derive(Subcommand)]
 pub enum WorkflowCommand {
     /// Give a session some work; by default, the next task of the queue
@@ -508,6 +509,13 @@ pub enum WorkflowCommand {
 #[derive(clap::Args)]
 pub struct Approve {
     pub session: Option<String>,
+    #[command(flatten)]
+    pub options: ApproveOptions,
+}
+
+/// What is committed, if it is not just what is proposed.
+#[derive(clap::Args)]
+pub struct ApproveOptions {
     /// Use this message, in all the repositories, instead of the proposed ones; - reads the standard input
     #[arg(short, long, allow_hyphen_values = true)]
     pub message: Option<String>,

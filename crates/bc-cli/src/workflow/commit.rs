@@ -7,11 +7,13 @@ use std::thread;
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::{Client, Update};
-use bc_proto::{Before, Change, ChangedFile, Event, Flow, RepoChanges, RepoCommit, Request, Stage};
+use bc_proto::{
+    Before, Change, ChangedFile, Event, FinishKind, Flow, RepoChanges, RepoCommit, Request, Snapshot, Stage,
+};
 
 use super::{Chosen, Wanted, choose, report};
 use crate::args;
-use crate::input::{origin, value};
+use crate::input::{origin, value, word};
 use crate::output::{confirm, print_text, say};
 
 /// What the user wants to be different from what is proposed.
@@ -23,17 +25,21 @@ struct Changes {
     include_before: bool,
 }
 
-pub fn approve(args: args::Approve, project: Option<String>) -> Result<()> {
-    let args::Approve { session, message, repos, leave_out, include_before, yes } = args;
+pub fn approve(args::Approve { session, options }: args::Approve, project: Option<String>) -> Result<()> {
+    let args::ApproveOptions { message, repos, leave_out, include_before, yes } = options;
     let Chosen { mut client, snapshot, flow, name } = choose(session, project, Wanted::Approval)?;
     let message = message.map(value).transpose()?;
     let changes = Changes { message, repos, leave_out, include_before };
-    let commits = if snapshot.project(flow.project).is_none_or(|project| project.config.commit) {
+    let commits = if does_commit(&snapshot, &flow) {
         plan(&flow, &changes)?
     } else {
         ensure!(
             changes.message.is_none() && changes.repos.is_empty() && changes.leave_out.is_empty(),
-            "the project does not commit; change it with `bc config set commit on`"
+            "{}",
+            match &flow.plan {
+                Some(_) => "the plan does not commit",
+                None => "the project does not commit; change it with `bc config set commit on`",
+            }
         );
         vec![]
     };
@@ -55,6 +61,14 @@ pub fn approve(args: args::Approve, project: Option<String>) -> Result<()> {
     client.request(&request)?;
     say(&format!("approved the work of {name}"));
     finish(&events, &flow, &commits)
+}
+
+/// Whether an approval commits: a plan says it for its stages.
+fn does_commit(snapshot: &Snapshot, flow: &Flow) -> bool {
+    match &flow.plan {
+        Some(work) => snapshot.plan(&work.plan).is_none_or(|plan| plan.spec.has(FinishKind::Commit)),
+        None => snapshot.project(flow.project).is_none_or(|project| project.config.commit),
+    }
 }
 
 /// The repositories with these names, or all the ones with changes.
@@ -84,7 +98,7 @@ fn plan(flow: &Flow, changes: &Changes) -> Result<Vec<RepoCommit>> {
     repos.retain(|repo| repo.commit.is_none());
     let shown = |path: &String| repos.iter().any(|r| r.files.iter().any(|f| f.path == *path));
     if let Some(path) = changes.leave_out.iter().find(|path| !shown(path)) {
-        bail!("{path} is not one of the changed files that `bc workflow status` shows");
+        bail!("{path} is not one of the changed files that `bc workflow status {}` shows", word(&flow.id));
     }
     let mut commits = vec![];
     for repo in repos {

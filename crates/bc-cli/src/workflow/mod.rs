@@ -4,11 +4,13 @@
 mod commit;
 pub mod report;
 
+pub use commit::approve;
+
 use std::io::{self, IsTerminal};
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::{Client, call};
-use bc_proto::{Flow, FlowStart, Project, Reply, Request, Session, SessionKind, Snapshot, Stage};
+use bc_proto::{Flow, FlowStart, PlanRef, Project, Reply, Request, Session, SessionKind, Snapshot, Stage};
 
 use crate::args::{self, WorkflowCommand};
 use crate::input::{origin, required, stdin, value, word};
@@ -31,10 +33,13 @@ pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
         WorkflowCommand::Diff { session, repo } => diff(session, repo, project),
         WorkflowCommand::Check { session } => decide(session, true, project),
         WorkflowCommand::Skip { session } => decide(session, false, project),
-        WorkflowCommand::Approve(args) => commit::approve(args, project),
+        WorkflowCommand::Approve(args) => approve(args, project),
         WorkflowCommand::Reject { words } => reject(&words, project),
         WorkflowCommand::Stop { session } => {
             let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Any)?;
+            if let Some(PlanRef { plan, stage: Some(stage) }) = &flow.plan {
+                bail!("{name} is a stage of a plan; stop it with `bc plan cancel {plan} {stage}`");
+            }
             client.request(&Request::StopFlow { flow: flow.id })?;
             print(&format!("{name} has no task any more; its files stay as they are\n"))
         }
@@ -87,10 +92,12 @@ fn begin(session: Option<String>, start: FlowStart, project: Option<String>) -> 
 /// `own` is the session that asks, or the only one that there is.
 fn free_session<'a>(snapshot: &'a Snapshot, project: &Project, own: Option<&str>) -> Result<&'a Session> {
     let takes = |s: &&Session| s.project == project.id && s.kind == SessionKind::Claude && s.running();
-    let found: Vec<_> = snapshot.sessions.iter().filter(takes).collect();
+    let mut found: Vec<_> = snapshot.sessions.iter().filter(takes).collect();
     if let Some(own) = found.iter().find(|s| Some(&*s.id) == own) {
         return Ok(own);
     }
+    // The others do what their plan says.
+    found.retain(|s| s.plan.is_none());
     match found[..] {
         [] => bail!("no session of \"{}\" runs claude; start one with `bc run`", project.name),
         [session] => Ok(session),
@@ -146,8 +153,15 @@ fn decide(session: Option<String>, run: bool, project: Option<String>) -> Result
 
 fn reject(words: &[String], project: Option<String>) -> Result<()> {
     let snapshot = snapshot(&mut Client::connect_or_start()?)?;
-    let (session, feedback) =
-        split_feedback(words, |word| sessions::find(&snapshot.sessions, word).map(drop))?;
+    let (session, feedback) = split_feedback(words, |word| match stage_flow(&snapshot, word) {
+        Some(_) => Ok(()),
+        None => sessions::find(&snapshot.sessions, word).map(drop),
+    })?;
+    send_back(session, feedback, project)
+}
+
+/// Rejects what a session or the stage of a plan did.
+pub fn send_back(session: Option<String>, feedback: String, project: Option<String>) -> Result<()> {
     let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Approval)?;
     let feedback = if feedback == "-" { stdin()? } else { feedback };
     let Flow { id, revision, .. } = flow;
@@ -173,7 +187,7 @@ struct Chosen {
     client: Client,
     snapshot: Snapshot,
     flow: Flow,
-    /// Of its session.
+    /// Of its session, or the stage of a plan.
     name: String,
 }
 
@@ -215,9 +229,19 @@ impl Wanted {
             Self::Any => "has a task",
         }
     }
+
+    /// The same, of several.
+    fn several(self) -> &'static str {
+        match self {
+            Self::Stopped => "are stopped without having finished",
+            Self::Approval => "wait for approval",
+            Self::Changes => "have changes to show",
+            Self::Any => "have a task",
+        }
+    }
 }
 
-/// The flow of a session, or the only one of the project that fits.
+/// The flow of a session or of a stage, or the only one of the project that fits.
 fn choose(session: Option<String>, project: Option<String>, wanted: Wanted) -> Result<Chosen> {
     let mut client = Client::connect_or_start()?;
     let snapshot = snapshot(&mut client)?;
@@ -237,10 +261,16 @@ fn choose(session: Option<String>, project: Option<String>, wanted: Wanted) -> R
     Ok(Chosen { client, snapshot, flow, name })
 }
 
+/// The stages of plans are not chosen: `bc plan` is for them.
 fn only<'a>(snapshot: &'a Snapshot, project: &Project, wanted: Wanted) -> Result<&'a Flow> {
     let fits = |flow: &&Flow| flow.project == project.id && wanted.fits(flow);
-    let found: Vec<_> = snapshot.flows.iter().filter(fits).collect();
+    let (stages, found): (Vec<_>, Vec<_>) =
+        snapshot.flows.iter().filter(fits).partition(|f| f.plan.is_some());
     match found[..] {
+        [] if !stages.is_empty() => {
+            let names: Vec<_> = stages.iter().map(|flow| &*flow.id).collect();
+            bail!("only stages of plans {}; say which one: {}", wanted.several(), names.join(", "))
+        }
         [] => bail!("no session of \"{}\" {}; see `bc workflow status`", project.name, wanted.name()),
         [flow] => Ok(flow),
         _ => {
@@ -250,11 +280,19 @@ fn only<'a>(snapshot: &'a Snapshot, project: &Project, wanted: Wanted) -> Result
     }
 }
 
+/// By session, or by `<plan>/<stage>`.
 fn flow_of<'a>(snapshot: &'a Snapshot, session: &str) -> Result<&'a Flow> {
+    if let Some(flow) = stage_flow(snapshot, session) {
+        return Ok(flow);
+    }
     let session = sessions::find(&snapshot.sessions, session)?;
-    snapshot.flow(&session.id).with_context(|| {
+    snapshot.session_flow(&session.id).with_context(|| {
         format!("{} has no task; give it one with `bc workflow start`", sessions::title(session))
     })
+}
+
+fn stage_flow<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Flow> {
+    snapshot.flow(id).filter(|flow| flow.plan.is_some())
 }
 
 #[cfg(test)]
