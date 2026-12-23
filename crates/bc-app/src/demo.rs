@@ -6,8 +6,9 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use bc_client::Update;
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, Change, Event, Flow, FlowStart, Project, ProjectId, Reply, Request,
-    Session, SessionStatus, Snapshot, Stage, Task, now,
+    Agent, AgentStatus, AgentUpdate, Change, Cleaned, Event, Flow, FlowStart, Kept, Plan, PlanStage,
+    PlanStatus, Project, ProjectId, Reply, Request, Session, SessionStatus, Snapshot, Stage, StageStatus,
+    StepState, Task, now,
 };
 use bc_term::GridSize;
 use parking_lot::Mutex;
@@ -60,6 +61,17 @@ impl Demo {
         Ok(Reply::Flow(flow))
     }
 
+    fn change_plan(&self, id: &str, change: impl FnOnce(&mut Plan)) -> Result<Reply> {
+        let mut snapshot = self.snapshot.lock();
+        let Some(plan) = snapshot.plans.iter_mut().find(|p| p.id == id) else {
+            bail!("There is no plan {id}")
+        };
+        change(plan);
+        let plan = Box::new(plan.clone());
+        self.emit(Change::Plan(plan.clone()));
+        Ok(Reply::Plan(plan))
+    }
+
     /// Changes the queue of a project.
     fn queue<R>(&self, project: ProjectId, change: impl FnOnce(&mut Vec<Task>) -> R) -> R {
         let mut snapshot = self.snapshot.lock();
@@ -94,7 +106,7 @@ impl Demo {
         };
         let stage = if task.is_some() { "working" } else { "checking" };
         let flow = json!({
-            "session": id, "project": project, "task": task, "stage": stage, "revision": 1, "since": now(),
+            "id": id, "session": id, "project": project, "task": task, "stage": stage, "revision": 1, "since": now(),
             "summary": null, "round": 0, "max_rounds": 2, "checks": [], "reason": null, "repos": [],
         });
         self.snapshot.lock().flows.push(serde_json::from_value(flow)?);
@@ -219,6 +231,95 @@ impl Link for Demo {
                 self.emit(Change::Project(project.clone()));
                 Ok(Reply::Project(project))
             }
+            Request::StartPlan { plan, .. } => self.change_plan(plan, |plan| {
+                plan.status = PlanStatus::Running;
+                plan.started_at = Some(now());
+                for stage in plan.stages.iter_mut().filter(|stage| stage.status == StageStatus::Cancelled) {
+                    stage.status = StageStatus::Pending;
+                }
+            }),
+            Request::CancelPlan { plan, stage, .. } => self.change_plan(plan, |plan| {
+                if stage.is_none() {
+                    plan.status = PlanStatus::Stopped;
+                }
+                let of = |s: &&mut PlanStage| stage.as_ref().is_none_or(|id| *id == s.id);
+                for stage in plan.stages.iter_mut().filter(|s| s.status != StageStatus::Done).filter(of) {
+                    stage.status = StageStatus::Cancelled;
+                }
+            }),
+            Request::RetryPlan { plan, stage: Some(id), .. } => self.change_plan(plan, |plan| {
+                for stage in plan.stages.iter_mut() {
+                    match stage.status {
+                        _ if stage.id == *id => {
+                            (stage.status, stage.error) = (StageStatus::Running, None);
+                            (stage.started_at, stage.ended_at) = (Some(now()), None);
+                        }
+                        StageStatus::Blocked => stage.status = StageStatus::Pending,
+                        _ => {}
+                    }
+                }
+            }),
+            // Step by step, to see how it moves.
+            Request::RetryPlan { plan, stage: None, .. } => self.change_plan(plan, |plan| {
+                let steps = plan.finish.iter_mut().skip_while(|step| step.state == StepState::Done);
+                if let Some(step) = steps.into_iter().next() {
+                    (step.state, step.detail) = (StepState::Done, None);
+                }
+                plan.repos.iter_mut().for_each(|repo| (repo.integrated, repo.problem) = (true, None));
+            }),
+            Request::EditStage { plan, stage, .. } => {
+                if stage.title.is_empty() {
+                    bail!("The stage needs a name");
+                }
+                self.change_plan(plan, |plan| {
+                    if let Some(old) = plan.spec.stages.iter_mut().find(|old| old.id == stage.id) {
+                        *old = (**stage).clone();
+                    }
+                })
+            }
+            Request::EditPlan { plan, settings, .. } => self.change_plan(plan, |plan| {
+                let settings = (**settings).clone();
+                plan.spec.max_parallel = settings.max_parallel;
+                plan.spec.check_agents = settings.check_agents;
+                plan.spec.conflict_agent = settings.conflict_agent;
+                plan.spec.finish = settings.finish;
+            }),
+            Request::SwitchStage { plan, stage, to, .. } => self.change_plan(plan, |plan| {
+                if let Some(old) = plan.spec.stages.iter_mut().find(|old| old.id == *stage) {
+                    (old.options.executor, old.options.agent) = (to.executor, to.agent.clone());
+                }
+            }),
+            Request::PlanAgents { stage, .. } => {
+                let all = self.snapshot.lock().agents.clone();
+                let of = |agent: &Agent| agent.plan.as_ref().is_some_and(|of| of.stage == *stage);
+                let mut agents: Vec<_> = all.iter().filter(|agent| of(agent)).cloned().collect();
+                if agents.is_empty() {
+                    let mut agent = all[2].clone();
+                    (agent.id, agent.role) = ("past".into(), "implement".into());
+                    agents.push(agent);
+                }
+                Ok(Reply::Agents(agents))
+            }
+            Request::StageChanges { .. } => {
+                let repos = self.snapshot.lock().flow("approval").map(|flow| flow.repos.clone());
+                Ok(Reply::Changes { many: true, repos: repos.unwrap_or_default(), problem: None })
+            }
+            Request::StageDiff { path, .. } => Ok(Reply::Text(diff(path.as_deref().unwrap_or_default()))),
+            Request::CleanPlan { force, .. } => {
+                let branch = Kept {
+                    repo: "web".into(),
+                    branch: "wip/cart-totals-totals-web".into(),
+                    commit: Some("8c1f0d2e5b7a99".into()),
+                    worktree: None,
+                };
+                let (kept, lost) = if *force { (vec![], vec![branch]) } else { (vec![branch], vec![]) };
+                Ok(Reply::Cleaned(Cleaned { kept, lost }))
+            }
+            Request::RemovePlan { plan, .. } => {
+                self.snapshot.lock().plans.retain(|p| p.id != *plan);
+                self.emit(Change::PlanRemoved(plan.clone()));
+                Ok(Reply::Cleaned(Cleaned::default()))
+            }
             _ => bail!("Not in the demo"),
         }
     }
@@ -311,7 +412,7 @@ fn flows() -> serde_json::Value {
     };
     let mut flows = json!([
         {
-            "session": "checking", "project": 1, "stage": "checking", "revision": 4, "since": ago(1),
+            "id": "checking", "session": "checking", "project": 1, "stage": "checking", "revision": 4, "since": ago(1),
             "task": "Paginate the list of orders\n\nThe API already takes `cursor`.", "summary": "Done.",
             "round": 1, "max_rounds": 2, "reason": null, "repos": [],
             "checks": [
@@ -321,12 +422,12 @@ fn flows() -> serde_json::Value {
             ],
         },
         {
-            "session": "waiting", "project": 1, "stage": "stopped", "revision": 2, "since": ago(12),
+            "id": "waiting", "session": "waiting", "project": 1, "stage": "stopped", "revision": 2, "since": ago(12),
             "task": "Split the network plan into two applies", "summary": null, "round": 0, "max_rounds": 2,
             "reason": null, "repos": [], "checks": [],
         },
         {
-            "session": "approval", "project": 1, "stage": "approval", "revision": 9, "since": ago(3),
+            "id": "approval", "session": "approval", "project": 1, "stage": "approval", "revision": 9, "since": ago(3),
             "task": "Retry the login when the connection times out\n\n- At most **three** attempts\n\
                      - Say in `web` that it is trying again",
             "summary": "The login retries up to three times, only after a timeout. `web` shows *Trying \
@@ -377,10 +478,151 @@ fn flows() -> serde_json::Value {
             ],
         },
     ]);
+    let of_stage = |stage: &str, at: &str, session| {
+        let mut flow = flows[2].clone();
+        flow["id"] = json!(format!("cart-totals/{stage}"));
+        flow["session"] = session;
+        flow["plan"] = json!({ "plan": "cart-totals", "stage": stage });
+        (flow["stage"], flow["round"]) = (json!(at), json!(1));
+        if at != "approval" {
+            (flow["repos"], flow["reason"]) = (json!([]), json!(null));
+        }
+        if at == "working" {
+            flow["checks"] = json!([]);
+        }
+        flow
+    };
+    let stages = [
+        of_stage("docs", "approval", json!(null)),
+        of_stage("totals-web", "working", json!("stage")),
+        of_stage("endpoint", "checking", json!(null)),
+    ];
+    if let Some(all) = flows.as_array_mut() {
+        all.extend(stages);
+    }
     let review = &mut flows[2]["checks"][0];
     review["unread"] = json!(["web/src/components/checkout/forms/login/LoginForm.tsx"]);
     review["denied"] = json!(["Bash: cargo test login"]);
     flows
+}
+
+fn plans() -> serde_json::Value {
+    let ago = |minutes: i64| now() - minutes * 60_000;
+    let repo = |name: &str, target: &str| {
+        json!({ "root": format!("/work/storefront/{name}"), "name": name, "base": "1f2e3d4c", "target": target,
+            "pr_base": null, "from": null, "worktree": null, "result": null, "commits": [],
+            "integrated": false, "pushed": false, "pr": null, "problem": null })
+    };
+    let commit = |id: &str, title: &str| json!({ "id": id, "title": title });
+    let spec = |name: &str, title: &str, finish, stages| {
+        json!({ "name": name, "title": title, "max_parallel": 3, "stages": stages, "finish": finish,
+            "description": "The totals of the cart are computed in the browser, and each page rounds them \
+                in its own way. After this plan only `api` computes them and `web` shows what it returns." })
+    };
+    let stage = |id: &str, title: &str, folders: &[&str], after: &[&str], backend: &str| {
+        json!({ "id": id, "title": title, "folders": folders, "depends_on": after,
+            "prompt": format!("{title}.\n\n- Keep the public types as they are\n- Say in the summary what \
+                you **did not** do"),
+            "options": { "executor": if backend == "claude" { "session" } else { "headless" },
+                "agent": { "backend": backend } } })
+    };
+    let state = |id: &str, status: &str, start: Option<i64>, end: Option<i64>| {
+        json!({ "id": id, "status": status, "branch": format!("wip/cart-totals-{id}"), "attempt": 1,
+            "error": null, "session": null, "agent": null, "started_at": start.map(ago),
+            "ended_at": end.map(ago), "repos": start.map(|_| json!({
+                "root": "/work/storefront/api", "name": "api", "worktree": "/tmp/w", "declared": true,
+                "start": "1f2e3d4c", "since": "1f2e3d4c", "tip": null,
+                "commits": if status == "done" { json!([
+                    commit("9a8b7c6d5e", "feat(cart): add the totals of an order"),
+                    commit("1c2d3e4f5a", "test(cart): cover the rounding of each line"),
+                ]) } else { json!([]) } })).into_iter().collect::<Vec<_>>() })
+    };
+    let step = |kind: &str, state: &str, detail| json!({ "kind": kind, "state": state, "detail": detail, "agent": null });
+    let mut states = vec![
+        state("model", "done", Some(58), Some(41)),
+        state("rounding", "done", Some(58), Some(49)),
+        state("endpoint", "running", Some(38), None),
+        state("totals-web", "running", Some(38), None),
+        state("invoices", "failed", Some(38), Some(12)),
+        state("check", "pending", None, None),
+        state("old-code", "blocked", None, None),
+        state("docs", "running", Some(10), None),
+    ];
+    states[3]["session"] = json!("stage");
+    states[4]["error"] = json!("The tests still fail after 2 rounds: 3 invoices round differently");
+    states[2]["warnings"] = json!(["It changed files outside of its folders: infra/variables.tf"]);
+    let all = json!(["commit", "merge", "tests", "integrate", "push", "pr", "clean"]);
+    let mut check = stage("check", "Everything works together", &[], &["endpoint", "totals-web"], "claude");
+    check["kind"] = json!("checkpoint");
+    let mut closing = vec![repo("api", "feat/one-search"), repo("web", "feat/one-search")];
+    for (ix, repo) in closing.iter_mut().enumerate() {
+        repo["result"] = json!(format!("77aa66bb5{ix}"));
+        repo["commits"] = json!([
+            commit("77aa66bb5", "feat(search): one endpoint for every search"),
+            commit("66bb55cc4", "refactor(search): drop the old index"),
+        ]);
+    }
+    closing[1]["problem"] = json!(
+        "src/search/index.ts has changes that are not committed, and the plan \
+        changes it too. Commit them or put them away, and try again."
+    );
+    let mut past = vec![repo("api", "main"), repo("web", "main")];
+    past.iter_mut().for_each(|repo| repo["integrated"] = json!(true));
+    past[0]["pr"] = json!("https://git.example.com/acme/api/pull/41");
+    past[0]["pushed"] = json!(true);
+    json!([
+        {
+            "id": "cart-totals", "project": 1, "status": "running", "created_at": ago(60),
+            "started_at": ago(58), "ended_at": null, "stages": states,
+            "repos": [repo("api", "main"), repo("web", "main")],
+            "finish": [step("merge", "pending", json!(null)), step("tests", "pending", json!(null)),
+                step("integrate", "pending", json!(null)), step("push", "pending", json!(null)),
+                step("pr", "pending", json!(null)), step("clean", "pending", json!(null))],
+            "spec": spec("cart-totals", "Compute the totals of the cart in the server", all.clone(), json!([
+                stage("model", "Add the totals to the model of an order", &["api"], &[], "claude"),
+                stage("rounding", "Decide how a line is rounded", &["api"], &[], "codex"),
+                stage("endpoint", "Return the totals in the quote", &["api"], &["model", "rounding"], "codex"),
+                stage("totals-web", "Show the totals that api returns", &["web"], &["model"], "claude"),
+                stage("invoices", "Use the same totals in the invoices", &["api", "web"], &["rounding"],
+                    "codex"),
+                check,
+                stage("old-code", "Remove the old totals", &["api", "web"], &["check", "invoices"], "codex"),
+                stage("docs", "Describe the totals in the docs", &["api"], &[], "claude"),
+            ])),
+        },
+        {
+            "id": "one-search", "project": 1, "status": "closing", "created_at": ago(300),
+            "started_at": ago(290), "ended_at": null,
+            "stages": [state("api", "done", Some(290), Some(260)), state("web", "done", Some(260), Some(31))],
+            "repos": closing,
+            "finish": [step("merge", "done", json!("2 branches in api and 1 in web")),
+                step("tests", "done", json!("All 214 tests pass")),
+                step("integrate", "failed", json!("web has changes that would be lost, so neither api nor \
+                    web moved")),
+                step("push", "pending", json!(null)), step("pr", "pending", json!(null)),
+                step("clean", "pending", json!(null))],
+            "spec": spec("one-search", "One endpoint for every search", all, json!([
+                stage("api", "Join the two indexes", &["api"], &[], "claude"),
+                stage("web", "Use the new endpoint", &["web"], &["api"], "codex"),
+            ])),
+        },
+        {
+            "id": "login", "project": 2, "status": "draft", "created_at": ago(8), "started_at": null,
+            "ended_at": null, "stages": [state("form", "pending", None, None)],
+            "repos": [repo("better-code", "main")],
+            "finish": [step("merge", "pending", json!(null)), step("integrate", "pending", json!(null))],
+            "spec": spec("login", "Sign in with a passkey", json!(["commit", "merge", "integrate"]), json!([
+                stage("form", "Ask for the passkey", &[], &[], "claude"),
+            ])),
+        },
+        {
+            "id": "past", "project": 1, "status": "done", "created_at": ago(3000), "started_at": ago(2990),
+            "ended_at": ago(2800), "stages": [state("one", "done", Some(2990), Some(2900))], "repos": past,
+            "finish": [step("merge", "done", json!(null)), step("integrate", "done", json!(null))],
+            "spec": spec("past", "Move the images to the new bucket", json!(["commit", "merge", "integrate"]),
+                json!([stage("one", "Copy the images", &["api"], &[], "claude")])),
+        },
+    ])
 }
 
 fn transcript() -> serde_json::Value {
@@ -405,7 +647,7 @@ fn transcript() -> serde_json::Value {
 
 fn snapshot() -> serde_json::Value {
     let ago = |minutes: i64| now() - minutes * 60_000;
-    let folder = |id: i64, alias: &str, path: &str, primary: bool| json!({ "id": id, "alias": alias, "path": path, "repo": null, "primary": primary });
+    let folder = |id: i64, alias: &str, path: &str, primary: bool| json!({ "id": id, "alias": alias, "path": path, "repo": path, "primary": primary });
     let session = |id: &str, project: i64, folder: i64, title: &str, kind: &str, status, live| {
         json!({
             "id": id, "project": project, "folder": folder, "kind": kind, "name": null, "title": title,
@@ -427,6 +669,16 @@ fn snapshot() -> serde_json::Value {
             "started_at": ago(9), "ended_at": null,
         })
     };
+    let plan_agent = |id: &str, stage: &str, role: &str, backend: &str, status, doing| {
+        let mut agent = agent(id, 1, "", role, "Return the totals in the quote", backend, status, doing);
+        agent["session"] = json!(null);
+        agent["plan"] = json!({ "plan": "cart-totals", "stage": stage });
+        agent
+    };
+    let of_stage = |mut session: serde_json::Value| {
+        session["plan"] = json!({ "plan": "cart-totals", "stage": "totals-web" });
+        session
+    };
     let running = || json!("running");
     let task = |id: i64, session, text: &str| json!({ "id": id, "project": 1, "session": session, "text": text, "created_at": ago(50) });
     json!({
@@ -441,6 +693,7 @@ fn snapshot() -> serde_json::Value {
                 while it runs and whom to call if something goes wrong"),
         ],
         "flows": flows(),
+        "plans": plans(),
         "projects": [
             { "id": 1, "name": "storefront", "created_at": 0, "folders": [
                 folder(10, "api", "/work/storefront/api", true),
@@ -456,6 +709,8 @@ fn snapshot() -> serde_json::Value {
                 json!("Bash: pnpm test checkout")),
             agent("a2", 1, "working", "review", "Review the login retries", "claude",
                 json!({ "stalled": { "reason": "usage_limit", "detail": "Resets at 18:00" } }), json!(null)),
+            plan_agent("p1", "endpoint", "implement", "codex", json!("done"), json!(null)),
+            plan_agent("p2", "endpoint", "review", "claude", json!("running"), json!("Read: src/quote.rs")),
             agent("a3", 2, "idle", "docs", "Describe the new settings", "opencode", json!("done"), json!(null)),
         ],
         "questions": [
@@ -482,6 +737,8 @@ fn snapshot() -> serde_json::Value {
                     "The plan adds two subnets and replaces the load balancer. Replacing it means about \
                      a minute of downtime. Should I split it into two applies so that the new one is \
                      healthy before the old one goes away?" })),
+            of_stage(session("stage", 1, 11, "✳ Show the totals that api returns", "claude", running(),
+                json!({ "state": "working", "since": ago(1), "tool": "Edit: src/cart/Totals.tsx" }))),
             session("checking", 1, 11, "✳ Paginate the orders", "claude", running(),
                 json!({ "state": "waiting", "since": ago(1), "message": "Done." })),
             session("approval", 1, 10, "✳ Retry the login", "claude", running(),
