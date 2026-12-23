@@ -44,6 +44,9 @@ fn full(branch: &str) -> String {
     format!("refs/heads/{branch}")
 }
 
+/// With more files in the way of a branch, only some are named.
+const MOST_IN_THE_WAY: usize = 5;
+
 impl Git {
     /// The commit that a name stands for, if there is one.
     pub fn commit_id(&self, root: &Path, name: &str) -> Result<Option<String>> {
@@ -283,7 +286,37 @@ impl Git {
         let mut trial = command();
         trial.args(["read-tree", "-n", "-m", "-u", "HEAD", to]);
         let output = run(trial, b"", TIMEOUT)?;
-        Ok((!output.ok).then(|| output.stderr.trim().trim_start_matches("error: ").to_owned()))
+        if output.ok {
+            return Ok(None);
+        }
+        let files = self.changed_in_both(&checkout, to)?;
+        Ok(Some(match files.is_empty() {
+            // Such as a file where a folder has to be.
+            true => output.stderr.trim().trim_start_matches("error: ").to_owned(),
+            false => {
+                let more = files.len().saturating_sub(MOST_IN_THE_WAY);
+                let some = files[..files.len() - more].join(", ");
+                if more > 0 { format!("{some} and {more} more") } else { some }
+            }
+        }))
+    }
+
+    /// The files that differ in a commit and that have changes, or are not in
+    /// git at all.
+    fn changed_in_both(&self, checkout: &Path, to: &str) -> Result<Vec<String>> {
+        let files = |args: &[&str]| -> Result<Vec<String>> {
+            let text = self.text(checkout, args)?;
+            Ok(text.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
+        };
+        let diff = ["diff", "--no-renames", "--name-only", "-z"];
+        let mine = files(&[&diff[..], &["HEAD"]].concat())?;
+        let added = files(&[&diff[..], &["--diff-filter=A", "HEAD", to]].concat())?;
+        let mut theirs = files(&[&diff[..], &["HEAD", to]].concat())?;
+        let in_the_way = |file: &String| {
+            mine.contains(file) || added.contains(file) && checkout.join(file).symlink_metadata().is_ok()
+        };
+        theirs.retain(in_the_way);
+        Ok(theirs)
     }
 
     /// The worktree where a branch is checked out.

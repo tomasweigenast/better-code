@@ -369,7 +369,10 @@ impl Core {
                 let (target, result) = both(repo)?;
                 self.guard_range(&plan, repo, result)?;
                 if let Some(why) = git.in_the_way(&repo.root, target, result)? {
-                    bail!("{target} cannot move, something of yours is in the way: {why}");
+                    bail!(
+                        "{target} cannot move without losing changes of yours. Commit them or put them away, \
+                         and try again: {why}"
+                    );
                 }
                 Ok(())
             })?;

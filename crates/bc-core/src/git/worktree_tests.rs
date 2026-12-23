@@ -146,8 +146,7 @@ fn the_branch_of_the_user_moves_with_their_files() {
     t.write("b.txt", "mine\n");
     assert_eq!(t.git.in_the_way(&root, "main", &to).unwrap(), None);
     t.write("a.txt", "mine\n");
-    let problem = t.git.in_the_way(&root, "main", &to).unwrap().unwrap();
-    assert!(problem.contains("a.txt"), "{problem}");
+    assert_eq!(t.git.in_the_way(&root, "main", &to).unwrap().as_deref(), Some("a.txt"));
     assert!(t.git.advance(&root, "main", Some(&from), &to).is_err());
     assert_eq!((t.head(), t.read(&root, "a.txt")), (from.clone(), "mine\n".into()));
 
@@ -196,10 +195,22 @@ fn a_new_file_of_the_user_is_in_the_way_too() {
     let t = Test::new();
     let (_, to) = t.stage("one", "one.txt", "ours\n");
     t.write("one.txt", "mine\n");
-    let problem = t.git.in_the_way(&t.root(), "main", &to).unwrap().unwrap();
-    assert!(problem.contains("one.txt"), "{problem}");
+    assert_eq!(t.git.in_the_way(&t.root(), "main", &to).unwrap().as_deref(), Some("one.txt"));
     assert!(t.git.advance(&t.root(), "main", Some(&t.head()), &to).is_err());
     assert_eq!(t.read(&t.root(), "one.txt"), "mine\n");
+}
+
+#[test]
+fn only_some_of_many_files_in_the_way_are_named() {
+    let t = Test::new();
+    let (tree, _) = t.stage("one", "0.txt", "ours\n");
+    let mut to = String::new();
+    for n in 1..7 {
+        to = t.commit_in(&tree, &format!("{n}.txt"), "ours\n", "feat: more");
+    }
+    (0..7).for_each(|n| t.write(&format!("{n}.txt"), "mine\n"));
+    let problem = t.git.in_the_way(&t.root(), "main", &to).unwrap().unwrap();
+    assert_eq!(problem, "0.txt, 1.txt, 2.txt, 3.txt, 4.txt and 2 more");
 }
 
 #[test]
