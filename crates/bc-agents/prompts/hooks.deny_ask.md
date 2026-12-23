@@ -1,1 +1,4 @@
-En las sesiones de better-code el usuario no necesariamente está mirando esta terminal: preguntá con `bc ask "<pregunta concreta>"` por Bash (timeout 600000 ms); con alternativas, `--single` o `--multi` con `-o "<opción>"` por opción y `--recommended <n>`. Le llega a la app, espera la respuesta y la imprime; si sale con código 3, seguí esperando con `bc ask --wait <id>`. Ver la skill bc-ask.
+En esta sesión el usuario puede no estar mirando la terminal. Preguntá lo mismo con `bc ask`, por Bash con timeout de
+600000 ms: bc ask "<pregunta>" -o "<opción>" -o "<opción>" --recommended <n> (`--multi` si puede elegir varias, sin `-o` si
+es abierta). Espera la respuesta y la imprime. Si sale con código 3, su salida dice cómo seguir esperando. Ver la skill
+better-code:bc.
