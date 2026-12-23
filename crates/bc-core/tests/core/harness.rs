@@ -29,7 +29,7 @@ line() { printf '{"type":"assistant","message":{"content":[%s]}}\n' "$1"; }
 say() { line '{"type":"text","text":"'"$1"'"}'; }
 tool() { line '{"type":"tool_use","id":"t","name":"Bash","input":{"command":"'"$1"'"}}'; }
 answer() { printf '{"type":"result","result":"%s"}\n' "$1"; }
-wait_for() { until [ -e "$BC_HOME/$1" ]; do sleep 0.02; done; }
+wait_for() { until [ -e "$BC_HOME/$1" ]; do [ -d "$BC_HOME" ] || exit; sleep 0.02; done; }
 "#;
 
 pub struct Core {
@@ -156,8 +156,18 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
-        if self.thread.is_some() && !thread::panicking() {
-            self.stop();
+        if self.thread.is_none() {
+            return;
+        }
+        if !thread::panicking() {
+            return self.stop();
+        }
+        // Its agents would go on without the test.
+        if let Ok(mut stream) = UnixStream::connect(self.path("core.sock")) {
+            let _ = send(&mut stream, &Hello::new());
+            let _ = receive::<Hello>(&mut stream);
+            let _ = send(&mut stream, &Request::Shutdown { force: true });
+            let _ = receive::<Reply>(&mut stream);
         }
     }
 }

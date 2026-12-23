@@ -11,5 +11,6 @@ mod fake;
 mod hook;
 mod notes;
 mod plan;
+mod plan_run;
 mod queue;
 mod workflow;
