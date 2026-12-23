@@ -18,9 +18,11 @@ use bc_proto::{
     Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Project, SessionId, StallReason, StartAgent,
     What, now,
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::changes::Trail;
 use crate::core::State;
 use crate::live::clip;
 use crate::notes::Caller;
@@ -48,6 +50,7 @@ pub(crate) struct Work {
     written: u64,
     /// When the last of its questions was closed.
     pub answered: Option<Instant>,
+    pub trail: Arc<Mutex<Trail>>,
 }
 
 /// Some work for an agent.
@@ -65,6 +68,8 @@ pub(crate) struct NewAgent {
     /// A copy of `cwd` where it works instead.
     pub copy: Option<TempDir>,
     pub choice: AgentChoice,
+    /// Filled while it works.
+    pub trail: Arc<Mutex<Trail>>,
 }
 
 /// What the user wants to happen with an agent.
@@ -127,12 +132,13 @@ impl Core {
         };
         let copy = if name == "analyze" { Some(snapshot(&cwd)?) } else { None };
         let session = session.map(|s| s.id);
-        self.launch_agent(NewAgent { project, session, role, title, brief, input, cwd, copy, choice })
+        let trail = Arc::default();
+        self.launch_agent(NewAgent { project, session, role, title, brief, input, cwd, copy, choice, trail })
     }
 
     /// Starts any agent, also the ones that nobody can ask for.
     pub(crate) fn launch_agent(self: &Arc<Self>, new: NewAgent) -> Result<Agent> {
-        let NewAgent { project, session, role, title, brief, input, cwd, copy, choice } = new;
+        let NewAgent { project, session, role, title, brief, input, cwd, copy, choice, trail } = new;
         let choice = clean(choice);
         let backend = choice.backend.unwrap_or_else(|| CLAUDE.into());
         let registry = self.registry()?;
@@ -166,7 +172,7 @@ impl Core {
             ended_at: None,
         };
         self.store.add_agent(&agent, &brief)?;
-        let work = Work { cancel: cancel.clone(), order: None, written: 0, answered: None };
+        let work = Work { cancel: cancel.clone(), order: None, written: 0, answered: None, trail };
         state.work.insert(agent.id.clone(), work);
         self.publish(&mut state, Change::Agent(Box::new(agent.clone())));
         drop(state);
@@ -245,7 +251,12 @@ impl Core {
                     }
                 });
             let error = match result {
-                Ok(answer) => return (AgentStatus::Done, Some(answer.text)),
+                Ok(answer) => {
+                    if let Some(work) = self.state().work.get(id) {
+                        work.trail.lock().denied = answer.denied;
+                    }
+                    return (AgentStatus::Done, Some(answer.text));
+                }
                 Err(error) => error,
             };
             if let RunError::Unavailable { .. } = error {

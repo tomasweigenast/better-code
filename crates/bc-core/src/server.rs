@@ -218,7 +218,14 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.stop_flow(&session)?;
             Reply::Ok
         }
-        Request::Ready { origin, summary } => Reply::Flow(Box::new(core.ready(&origin, &summary)?)),
+        Request::Ready { origin, summary } => {
+            let (flow, missing) = core.ready(&origin, &summary)?;
+            Reply::Ready { flow: Box::new(flow), missing }
+        }
+        Request::Changes { origin } => core.project_changes(&origin)?,
+        Request::ReadChanges { origin, files, part } => {
+            Reply::Diff(core.read_changes(&origin, &files, part)?)
+        }
         Request::Propose { origin, repo, message } => {
             core.propose(&origin, repo.as_deref(), &message)?;
             Reply::Ok

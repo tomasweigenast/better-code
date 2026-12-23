@@ -123,7 +123,7 @@ impl Work {
 
     fn ready(&mut self, summary: &str) {
         let request = Request::Ready { origin: self.origin(), summary: summary.into() };
-        assert!(matches!(self.c.ask(request), Reply::Flow(_)));
+        assert!(matches!(self.c.ask(request), Reply::Ready { .. }));
     }
 
     /// The session says that it finished and ends its turn.
@@ -181,9 +181,40 @@ impl Work {
         self.core.touch(&format!("go-{agent}"));
     }
 
+    fn changes(&mut self, agent: &str) -> (bool, Vec<RepoChanges>) {
+        let origin = Origin { agent: Some(agent.into()), ..self.origin() };
+        match self.c.ask(Request::Changes { origin }) {
+            Reply::Changes { many, repos, problem: None } => (many, repos),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn read_changes(&mut self, agent: &str, files: &[&str], part: Option<usize>) -> Vec<DiffPart> {
+        let origin = Origin { agent: Some(agent.into()), ..self.origin() };
+        let files = files.iter().map(|file| file.to_string()).collect();
+        match self.c.ask(Request::ReadChanges { origin, files, part }) {
+            Reply::Diff(parts) => parts,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Opens everything that changed.
+    fn reads_all(&mut self, agent: &str) {
+        for repo in self.changes(agent).1 {
+            for file in repo.files {
+                let name = format!("{}/{}", repo.name, file.path);
+                let parts = self.read_changes(agent, &[&name], None)[0].parts;
+                (2..=parts).for_each(|part| drop(self.read_changes(agent, &[&name], Some(part))));
+            }
+        }
+    }
+
     #[track_caller]
     fn passes(&mut self, name: &str) {
         let agent = self.runs(name);
+        if name == "review" {
+            self.reads_all(&agent);
+        }
         self.note(&agent, NoteKind::ResultOk, "fine");
         self.ends(&agent);
     }
@@ -426,7 +457,7 @@ fn a_restart_at_any_moment_loses_and_repeats_nothing() {
     assert!(matches!(w.propose(&writer, "api", "feat: api"), Reply::Ok));
     w.restart();
     let writer = w.writer();
-    assert!(!w.brief(&writer).contains("- api: "), "only the ones that are missing");
+    assert!(!w.brief(&writer).contains("## api ("), "only the ones that are missing");
     w.proposes(&[("web", "feat: web")]);
     let approval = w.at(Stage::Approval);
     w.restart();
@@ -647,7 +678,7 @@ fn talking_to_the_session_withdraws_the_approval() {
     let writer = w.writer();
     let brief = w.brief(&writer);
     assert!(brief.contains("do X") && brief.contains("do Y too"), "{brief}");
-    assert!(brief.contains("- api: "), "the old message does not count");
+    assert!(brief.contains("## api ("), "the old message does not count");
     w.proposes(&[("api", "feat: x and y"), ("web", "feat: web")]);
     let flow = w.at(Stage::Approval);
     assert_eq!(flow.reason.as_deref(), Some("The checks were skipped."));
@@ -904,4 +935,132 @@ fn does_not_commit_old_files_that_it_cannot_show() {
     w.c.ok(request);
     w.at(Stage::Clearing);
     assert_eq!(git(&w.core, "api", &["status", "--porcelain"]), "");
+}
+
+/// What the agents of a review ask for, and what the user knows of it.
+#[test]
+fn the_user_knows_what_the_review_did_not_open() {
+    let checks = only(StepKind::Review);
+    let mut w = changed(ProjectConfig { checks, auto_approve: true, ..Default::default() });
+    let long: String = (0..2000).map(|n| format!("line {n}\n")).collect();
+    w.write("api/src/long.txt", &long);
+    w.write("api/Cargo.lock", "x\n");
+    w.finishes("did X");
+    let agent = w.runs("review");
+    let brief = w.brief(&agent);
+    assert!(brief.contains("bc diff") && !brief.contains("git diff"), "{brief}");
+
+    let (many, repos) = w.changes(&agent);
+    let names: Vec<_> = repos.iter().flat_map(|r| r.files.iter().map(|f| f.path.as_str())).collect();
+    assert_eq!((many, names), (true, vec!["Cargo.lock", "a.txt", "src/long.txt", "old.txt"]));
+    // By any of its names.
+    let api = w.core.path("api/a.txt");
+    for name in ["api/a.txt", "./a.txt", api.to_str().unwrap()] {
+        let parts = w.read_changes(&agent, &[name], None);
+        assert_eq!((parts[0].file.as_str(), parts[0].parts), ("api/a.txt", 1));
+        assert!(parts[0].text.ends_with("@@ -0,0 +1 @@\n+a\n"), "{parts:?}");
+    }
+    // Only what fits.
+    let parts = w.read_changes(&agent, &["api/src/long.txt", "web/old.txt"], None);
+    assert_eq!((parts.len(), parts[0].part, parts[0].parts), (1, 1, 2));
+    let origin = Origin { agent: Some(agent.clone()), ..w.origin() };
+    let mut error = |file: &str, part| {
+        let files = vec![file.to_owned()];
+        w.c.error(Request::ReadChanges { origin: origin.clone(), files, part })
+    };
+    assert!(error("nope.txt", None).contains("nope.txt is not one of the files that changed"));
+    assert!(error("a.txt", Some(2)).contains("api/a.txt has 1 part"));
+    // The user looking at something is not the review doing it.
+    let request = Request::ReadChanges { origin: w.origin(), files: vec!["web/old.txt".into()], part: None };
+    assert!(matches!(w.c.ask(request), Reply::Diff(_)));
+
+    w.note(&agent, NoteKind::ResultOk, "fine");
+    w.ends(&agent);
+    w.proposes(&[("api", "feat: api"), ("web", "feat: web")]);
+    let flow = w.at(Stage::Approval);
+    assert_eq!(flow.checks[0].unread, ["api/src/long.txt", "web/old.txt"]);
+    let reason = "The check \"review\" did not look at 2 of the files that changed.";
+    assert_eq!((flow.checks[0].state, flow.reason.as_deref()), (CheckState::Passed, Some(reason)));
+    assert_eq!((w.log("api").len(), w.log("web").len()), (1, 1));
+}
+
+#[test]
+fn what_a_check_was_not_allowed_to_do_is_told() {
+    let mut w = Work::new();
+    w.core.script(
+        "headless",
+        r#"cat > /dev/null; wait_for "go-$BC_AGENT_ID"
+echo '{"type":"result","result":"done","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"make"}}]}'"#,
+    );
+    let checks = only(StepKind::Review);
+    w.config(ProjectConfig { checks, auto_approve: true, messages: MessagesBy::User, ..Default::default() });
+    w.start(FlowStart::Text("do X".into()));
+    w.receives("do X");
+    w.write("api/a.txt", "a\n");
+    w.finishes("did X");
+    w.passes("review");
+    let flow = w.at(Stage::Approval);
+    assert_eq!(flow.checks[0].denied, ["Bash: make"]);
+    // Nobody wrote the message either.
+    assert_eq!(flow.reason.as_deref(), Some("Write the commit message."));
+}
+
+#[test]
+fn the_agent_that_writes_the_messages_has_all_it_needs() {
+    let writer = AgentChoice { model: Some("sonnet".into()), ..AgentChoice::default() };
+    let mut w = changed(ProjectConfig { checks: vec![], writer, ..Default::default() });
+    let long: String = (0..2000).map(|n| format!("line {n}\n")).collect();
+    w.write("api/long.txt", &long);
+    w.write("api/yarn.lock", "secret\n");
+    w.finishes("did X");
+    let writer = w.writer();
+    let brief = w.brief(&writer);
+    for text in ["## api (", "- A a.txt +1 -0", "+a\n", "- A yarn.lock", "- first", "+two", "do X", "did X"] {
+        assert!(brief.contains(text), "no {text:?} in {brief}");
+    }
+    assert!(brief.contains("… `bc diff api/long.txt`") && !brief.contains("+secret"), "{brief}");
+    assert!(brief.len() < 30_000, "{}", brief.len());
+    assert_eq!(w.c.snapshot().agent(&writer).unwrap().model.as_deref(), Some("sonnet"));
+}
+
+#[test]
+fn the_session_can_propose_the_messages() {
+    let config = ProjectConfig { checks: vec![], messages: MessagesBy::Session, ..Default::default() };
+    let mut w = changed(config);
+    w.write("web/.gitignore", "x\n");
+    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bc ready"}}));
+    let ready = |w: &mut Work| match w.c.ask(Request::Ready { origin: w.origin(), summary: "did X".into() }) {
+        Reply::Ready { missing, .. } => missing,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(ready(&mut w), ["api", "web"]);
+    let propose = |w: &mut Work, repo: &str, message: &str| {
+        let (origin, repo) = (w.origin(), Some(repo.into()));
+        w.c.ask(Request::Propose { origin, repo, message: message.into() })
+    };
+    let refused = propose(&mut w, "api", "feat: x\n\nCo-Authored-By: Claude <a@b.c>");
+    assert!(matches!(refused, Reply::Error(_)), "{refused:?}");
+    assert!(matches!(propose(&mut w, "api", "feat: api"), Reply::Ok));
+    assert_eq!(ready(&mut w), ["web"]);
+    w.hook("Stop", json!({}));
+    let flow = w.at(Stage::Approval);
+    let reason = "Write the commit message: the session did not propose one.";
+    assert_eq!(flow.reason.as_deref(), Some(reason));
+    let messages: Vec<_> = flow.repos.iter().map(|repo| repo.message.as_str()).collect();
+    assert_eq!(messages, ["feat: api", ""]);
+    assert!(!w.c.snapshot().agents.iter().any(|agent| agent.role == "commit"));
+    let late = propose(&mut w, "web", "feat: web");
+    assert!(matches!(&late, Reply::Error(e) if e.contains("too late")), "{late:?}");
+
+    // What it said before still counts.
+    let revision = flow.revision;
+    w.c.ok(Request::Reject { session: w.session.clone(), revision, feedback: "more".into() });
+    w.receives("more");
+    assert!(matches!(propose(&mut w, "web", "feat: web"), Reply::Ok));
+    w.finishes("did more");
+    let flow = w.at(Stage::Approval);
+    assert_eq!((flow.reason, flow.repos[0].message.as_str()), (None, "feat: api"));
+    w.approves();
+    w.at(Stage::Clearing);
+    assert_eq!((w.log("api")[0].as_str(), w.log("web")[0].as_str()), ("feat: api", "feat: web"));
 }

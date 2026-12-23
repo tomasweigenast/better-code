@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use bc_domain::diff::is_generated;
 use bc_domain::guard;
 use bc_proto::{Before, ChangedFile, FileChange, LineCount, Project, RepoCommit, Trace};
 use serde::{Deserialize, Serialize};
@@ -147,6 +148,13 @@ impl Git {
         let max = format!("-{MADE_MAX}");
         let messages = self.text(root, &["log", &max, "-z", "--format=%B", &range, "--"])?;
         Ok(messages.split('\0').map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()).collect())
+    }
+
+    /// The first lines of the last commits, newest first.
+    pub fn titles(&self, root: &Path, count: usize) -> Result<Vec<String>> {
+        let Some(head) = self.head(root)? else { return Ok(vec![]) };
+        let titles = self.text(root, &["log", &format!("-{count}"), "--format=%s", &head, "--"])?;
+        Ok(titles.lines().map(str::to_owned).collect())
     }
 
     pub fn base(&self, root: &Path) -> Result<Base> {
@@ -353,6 +361,21 @@ impl Changes {
         let more = files.len().saturating_sub(FILES_MAX);
         files.truncate(FILES_MAX);
         (files, more)
+    }
+
+    /// The files that somebody has to read to know what a task did.
+    pub fn to_read(&self, base: &Base) -> Vec<String> {
+        let files = self.files.iter().filter(|file| {
+            // Without lines there is nothing to read: an image, or another mode.
+            file.lines.is_some_and(|lines| lines.added + lines.removed > 0)
+        });
+        let files = files.map(|file| (file.name(), &file.content));
+        let files = files.filter(|(path, content)| base.changed.get(path) != Some(*content));
+        files.map(|(path, _)| path).filter(|path| !is_generated(path)).collect()
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.files.iter().any(|file| file.path == path.as_bytes() || file.name() == path)
     }
 
     fn chosen(&self, leave_out: &[String]) -> impl Iterator<Item = &Change> {

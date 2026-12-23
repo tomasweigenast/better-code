@@ -2,6 +2,7 @@
 //! through a socket; it is the only one that opens the database.
 
 mod agents;
+mod changes;
 mod claude;
 mod config;
 mod core;

@@ -780,6 +780,7 @@ dependencies = [
  "bc-agents",
  "bc-client",
  "bc-core",
+ "bc-domain",
  "bc-proto",
  "clap",
  "libc",
