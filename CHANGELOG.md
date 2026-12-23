@@ -7,91 +7,72 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [1.0.0] - Unreleased
 
-This version replaces the Go version (0.25.1). It is a rewrite in Rust, with a macOS app.
-It starts from zero: nothing is imported from the Go version.
+Version 1.0.0 is a rewrite. It is written in Rust, with a macOS app, and it replaces the version 0.25.1
+that was written in Go. It starts from zero: nothing is imported from the earlier version, and its data
+is not read, changed or deleted.
 
-### For people who used the Go version
+### If you used 0.25.1
 
-- **Start from zero.** better-code 1.0 does not read, import or change the data of the Go version.
-  Its folder, `~/.better-code`, is never opened. Your projects, sessions, plans and memories of
-  the Go version are not in 1.0. Add your projects again with `bc project new`.
-- **No Telegram.** The Telegram bot is not part of 1.0. Ask in an issue if you need it.
-- **No web dashboard.** The dashboard in the browser is gone. The app covers its features: projects,
-  agents, plans, the workflow, memory, usage and settings.
-- **No npm.** The packages `@tomasweigenast/better-code` and its platform packages are not published
-  any more. They are deprecated on npm with a message that points here.
-- **Linux is not supported.** Version 1.0 is for macOS. The last version for Linux is 0.25.1, which
-  stays on npm.
-- **Install from the app.** Download the `.dmg` from the Releases page, and install the `bc`
-  command from the app.
+- **Start from zero.** Your projects, sessions, plans and memories of 0.25.1 are not in 1.0. Create
+  the projects again with `bcode project new`.
+- **The command is `bcode`.** It was `bc`. The skills are `bcode`, `bcode-plan` and `bcode-memory`.
+- **Your old data stays where it is.** 0.25.1 kept its data in `~/.better-code`. 1.0 does not open, change
+  or delete that folder. 1.0 keeps its data in `~/.bc`, and `BC_HOME` changes it.
+- **Install from the app.** Download the `.dmg` from the Releases page, and install the command from the app.
+- **Old npm install.** 1.0 is not published to npm, and the earlier packages are deprecated there, pointing
+  to this repository. To remove the old command, run `npm uninstall -g @tomasweigenast/better-code`.
+  Version 0.25.1 stays on npm for Linux, which 1.0 does not support.
+- **No Telegram and no web dashboard.** The app covers what the dashboard did: projects, agents, plans,
+  the workflow, memory, usage and settings.
+- **Linux is not supported.** 1.0 is for macOS only. Linux stays on 0.25.1.
 
 ### Changed
 
-- The data folder is `~/.bc`. `BC_HOME` overrides it. If a previous build left its data in
-  `~/.better-code-next` and nothing else uses it, the first `bc core` run moves it to `~/.bc` once.
-  The move keeps the data. If both folders exist, nothing moves and bc says which one it uses.
-- Project settings are in `bc config` as flat keys: `max-rounds`, `auto-approve`, `commit`, `clear`,
-  `next`, `messages`, `read-guard`, `guard`, `compact-above`. The old `pipeline`, `on_done`,
-  `after_approval`, `hold`, `limits` and `commit_prompt` keys are not there. The checks are set with
-  `bc config checks`.
-- Tasks are a queue per project: `bc queue add|ls|edit|move|rm`. The session says it finished with
-  `bc ready`, not with a `BC_READY` line.
-- A task never pushes, tags or merges. Plans can push or open pull requests only when their `finish`
-  asks for it.
-- Plans: a stage is committed as a whole. `commit.files` is gone. `acp_policy`, `compact` and `role` are refused, and giving both `checks` and `steps` is refused with a message that says what to do.
-- Plan commands: `bc plan new <name> < plan.yml` saves a plan from standard input. `bc plan submit`
-  and `bc plan start` are separate steps. `bc plan step` and `bc plan handoff` are gone: the core
-  runs the final steps of a plan.
-- Memory uses its own database. The engram engine, its download and its `--no-llm` flag are gone.
-  Turn the model search off with `bc config general set memory-model-search off`.
-- Prompts are edited in Settings or with `bc config prompts`. Their names changed (`plan.*`, `role.*`,
-  `workflow.*`, `memory.*`, `hooks.*`). A prompt file from the Go version is not read.
-- Backends are set with `bc backends add|rm|ls|show|presets`. The file `backends.yml` is not edited by
-  hand any more. The presets are `opencode`, `codex`, `gemini`, `cmd` and `cmd-acp`.
-- An agent that goes silent is stopped after `agent-idle-minutes` (10 by default; it was 15). The
-  stopped agent's work goes to the backend's `fallback` list when there is one. There is no setting to
-  wait for you before that. `bc agents switch` moves an agent to another backend.
-- Skills are given by the core as a plugin. `bc install-skills` and `bc suggested` are gone, and
-  nothing is written into your repositories.
-- Hooks are not installed in your repositories. `bc install-hooks` is gone.
-- `bc daemon` is `bc core`. `bc core status` and `bc core stop` replace `bc status` and `bc stop`.
-  There is no `bc restart`: the app offers a restart after an update.
-- `bc version` is `bc --version`.
-- The guard for commit messages (naming better-code or an AI) is on by default. Turn it off per project
-  with `bc config set guard off`.
+- Project settings are flat keys of `bcode config`: `max-rounds`, `auto-approve`, `commit`, `clear`, `next`,
+  `messages`, `read-guard`, `guard`, `compact-above`. The keys `pipeline`, `on_done`, `after_approval`,
+  `hold`, `limits` and `commit_prompt` are gone. The checks are set with `bcode config checks`.
+- A session says it is ready with `bcode ready`, not with a `BC_READY` line at the end of a turn.
+- Tasks never push, tag or merge. A plan pushes or opens pull requests only when its `finish` asks for them.
+- `plan.yml`: `commit.files`, `acp_policy`, `compact` and `role` are refused, with a message that says what to
+  do. Giving both `checks` and `steps` is refused. `bcode plan new <name>` reads the plan from standard input.
+  The steps `bcode plan step` and `bcode plan handoff` are gone: the core runs the end of a plan.
+- Memory keeps its own database. The engram engine and its download are gone. The `--no-llm` flag is replaced
+  by `bcode config general set memory-model-search off`.
+- Prompts are edited in Settings or with `bcode config prompts`. Their names changed (`plan.*`, `role.*`,
+  `workflow.*`, `memory.*`, `hooks.*`). The `prompts.yml` file is gone.
+- Backends are managed with `bcode backends add|rm|ls|show|presets`. Each backend is global. The `backends.yml`
+  files are not edited by hand, and there are no per-project ones.
+- An agent that stays silent for `agent-idle-minutes` is stopped as stalled. Its backend's `fallback` takes
+  the work over by itself. With no fallback left, the agent waits as stalled for you, and
+  `bcode agents switch` or `bcode agents stop` decides. The default is 10 minutes (it was 15).
+- Claude's skills and hooks come from the core. `bcode install-skills`, `bcode install-hooks` and
+  `bcode suggested` are gone, and nothing is written into your repositories.
+- `bcode core status` and `bcode core stop` replace `bcode status` and `bcode stop`. `bcode core` runs the core
+  in a terminal, and `bcode --version` prints the version.
+- The compaction threshold of a plan stage is `compact_above`, a percentage (it was `compact`). The project
+  setting is `compact-above`.
+- The commit guard (messages and branches that name better-code or an AI) is on by default. Turn it off for one
+  project with `bcode config set guard off`.
 
 ### Removed
 
-- Telegram, the web dashboard (`bc dashboard`), `bc setup`, `bc events`, `bc statusline` (internal now),
-  `bc install-hooks`, `bc install-skills`, `bc suggested`, `bc backends test`.
-- The environment escapes `BC_ALLOW_NATIVE_AGENTS`, `BC_ALLOW_ASK_USER_QUESTION` and
-  `BC_ALLOW_BIG_READS`. The guards are fixed, except the read guard (`read-guard off`) and the commit
-  guard (`guard off`).
-- The per-project `backends.yml` and the `prompts.yml` file.
+- Telegram, the web dashboard, `bcode setup`, `bcode events` and `bcode install-hooks`.
+- `bcode install-skills` and `bcode suggested`, and `bcode backends test`.
+- The environment variables `BC_ALLOW_NATIVE_AGENTS`, `BC_ALLOW_ASK_USER_QUESTION` and `BC_ALLOW_BIG_READS`.
+  The guards that cannot be turned off are fixed. The read guard turns off with `bcode config set read-guard off`.
 
 ### Added
 
-- A macOS app with projects, sessions, the task queue, the Inbox for approvals, questions, memories and
-  plan stages, a plan graph, the usage view, and settings.
-- `bc usage`: what the work cost, by day, project, plan, stage, task, session, agent, role or model.
-  Costs are estimates from Claude Code.
-- `bc resume` and `bc read`: run an ended session again, and print what is on a session's screen.
-- `bc agents log`, `bc agents wait`, `bc agents rm`, `bc dismiss`.
-- `bc plan show`, `bc plan put`, `bc plan path`.
-- `bc memory get`, `edit`, `rm`, `pin`, `unpin`, `context` and `log`.
-- `bc config export` and `bc config import`, for all settings, backends and prompts in one file.
-- The guard reads the shell commands of a session: a commit or pull request they write that names better-code or an AI is refused.
-- `compact-above`: compacts a session when its context passes a percentage.
-- Install and uninstall of the `bc` command from the app, with a confirmation when another `bc` exists.
-- Release packages: a universal `.dmg` with the app and `bc`, and a `.tar.gz` with `bc` alone.
-
-### Security
-
-- Secrets (tokens, keys, passwords in URLs) are removed before anything is saved, searched or sent to a
-  model, and from what is kept of the agents.
-- The core only listens on a Unix socket in the data folder, and on `127.0.0.1` for cost data.
-
-## Earlier versions
-
-The versions up to 0.25.1 were written in Go and published on npm. Their history is in the
-`main` branch of the repository before this release.
+- A macOS app with projects, sessions, the task queue, the Inbox (approvals, questions, memories and plan
+  decisions), a plan graph, usage, and settings.
+- `bcode usage`: what the work cost, by day, project, plan, stage, task, session, agent, role or model.
+  The costs are estimates from Claude Code.
+- `bcode read` prints what is on a session's screen. `bcode diff` shows the changes, in parts when they are long.
+- `bcode queue edit`, `move`, and `bcode workflow check`, `skip`, `diff` and `stop`.
+- `bcode config checks` to set the checks of a project, and `bcode config export` and `bcode config import`
+  for all settings, backends and prompts in one file.
+- `bcode agents wait` and `bcode agents rm`, `bcode dismiss` for a question, and `bcode plan show` and
+  `bcode plan put` for the files of a plan.
+- The `bcode` command can be installed and removed from the app. It never changes `/usr/bin` and asks before
+  it replaces another `bcode`.
+- Release packages: a universal `.dmg` with the app and the command, and a `.tar.gz` with the command alone.
