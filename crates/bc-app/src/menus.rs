@@ -36,6 +36,7 @@ actions!(
         NewShell,
         NextTab,
         OpenSettings,
+        InstallCommand,
         PreviousTab,
         Quit,
         QuitAndStop,
@@ -120,6 +121,7 @@ pub fn init(cx: &mut App) {
     Workspace::on_action(cx, |w, _: &ShowTasks, window, cx| w.show_current_tasks(window, cx));
     Workspace::on_action(cx, |w, _: &ShowUsage, window, cx| w.show_usage(window, cx));
     Workspace::on_action(cx, |w, _: &OpenSettings, window, cx| w.show_settings(Page::General, window, cx));
+    Workspace::on_action(cx, |_, _: &InstallCommand, window, cx| install_command(window, cx));
     Workspace::on_action(cx, |w, _: &OpenBackendsSettings, window, cx| {
         w.show_settings(Page::Backends, window, cx)
     });
@@ -148,6 +150,7 @@ pub fn init(cx: &mut App) {
             MenuItem::action("About better-code", About),
             MenuItem::separator(),
             MenuItem::action("Settings", OpenSettings),
+            MenuItem::action("Install bc command…", InstallCommand),
             MenuItem::separator(),
             MenuItem::action("Hide better-code", Hide),
             MenuItem::action("Hide Others", HideOthers),
@@ -208,6 +211,19 @@ pub fn shortcuts() -> Vec<(&'static str, Vec<Command>)> {
             ],
         ),
     ]
+}
+
+/// The `bc` command is a link to the app: there is none where it cannot be made.
+fn install_command(window: &mut Window, cx: &mut App) {
+    #[cfg(unix)]
+    crate::command_line::change(true, window, cx);
+    #[cfg(not(unix))]
+    {
+        let note = gpui_kit::component::notification::Notification::error(
+            "The bc command is not available on this system",
+        );
+        gpui_kit::component::WindowExt::push_notification(window, note, cx);
+    }
 }
 
 /// What can be created, for the button of the title bar.

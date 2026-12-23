@@ -60,13 +60,17 @@ impl SettingsPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
         let state = cx.new(|cx| SettingsState::new(window, cx));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&core, |_, _, cx| cx.notify()),
             cx.on_focus_in(&state.focus_handle(cx), window, |_, window, cx| {
                 let panel = cx.entity_id().into();
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
         ];
+        #[cfg(unix)]
+        if let Some(command) = crate::command_line::entity(cx) {
+            subscriptions.push(cx.observe(&command, |_, _, cx| cx.notify()));
+        }
         let prompts = cx.new(prompts::PromptsForm::new);
         let backends = cx.new(backends::BackendsForm::new);
         Self { core, state, checks: HashMap::new(), prompts, backends, _subscriptions: subscriptions }
@@ -97,7 +101,7 @@ pub fn row<E: IntoElement + 'static>(
     SettingItem::new(title, SettingField::render(move |_, window, cx| render(window, cx)))
 }
 
-fn general(settings: &bc_proto::Settings) -> SettingPage {
+fn general(settings: &bc_proto::Settings, cx: &App) -> SettingPage {
     let theme = row("Theme", |_, cx| {
         let chosen = appearance::choice(cx);
         let choices = [
@@ -113,14 +117,23 @@ fn general(settings: &bc_proto::Settings) -> SettingPage {
                 .on_click(move |_, _, cx| appearance::choose(choice, cx))
         }))
     });
-    SettingPage::new("General").icon(IconName::Palette).groups(
-        std::iter::once(
-            SettingGroup::new()
-                .title("Appearance")
-                .item(theme.description("Terminals and the Claude sessions in them change too.")),
-        )
-        .chain(config::general(settings)),
-    )
+    let appearance = SettingGroup::new()
+        .title("Appearance")
+        .item(theme.description("Terminals and the Claude sessions in them change too."));
+    let mut groups = vec![appearance];
+    #[cfg(unix)]
+    groups.push(crate::command_line::settings_group(cx));
+    groups.extend(config::general(settings));
+    groups.push(data_group());
+    SettingPage::new("General").icon(IconName::Palette).groups(groups)
+}
+
+/// Where the data is, and what is said about it.
+fn data_group() -> SettingGroup {
+    let folder = bc_proto::home();
+    SettingGroup::new()
+        .title("Data")
+        .item(row("Folder", |_, _| div()).description(folder.display().to_string()))
 }
 
 fn project(project: &Project) -> SettingGroup {
@@ -287,7 +300,7 @@ impl Render for SettingsPanel {
         let prompts = prompts_page(self.prompts.clone());
         let backends = backends_page(self.backends.clone());
         let pages = [
-            general(&snapshot.settings),
+            general(&snapshot.settings, cx),
             memory,
             backends,
             prompts,

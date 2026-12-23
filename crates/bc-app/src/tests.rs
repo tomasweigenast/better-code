@@ -1,6 +1,8 @@
 //! The window as a person uses it, over a core that only remembers what it
 //! was asked.
 
+#[cfg(unix)]
+mod command_line;
 mod memory;
 mod plans;
 mod settings;

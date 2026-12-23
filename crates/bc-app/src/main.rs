@@ -3,6 +3,8 @@
 mod agent_panel;
 mod appearance;
 mod checks_view;
+#[cfg(unix)]
+mod command_line;
 mod core;
 #[cfg(feature = "driver")]
 mod demo;
@@ -71,6 +73,8 @@ fn init(link: Arc<dyn Link>, cx: &mut App) {
 fn main() {
     gpui_kit::application().with_assets(appearance::AppAssets).run(move |cx| {
         init(link(), cx);
+        #[cfg(unix)]
+        command_line::install(command_line::Installer::system(), cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

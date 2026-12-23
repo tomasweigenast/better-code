@@ -248,7 +248,7 @@ fn quote(text: &str) -> String {
 }
 
 /// Runs the script with the rights of an administrator.
-pub trait Elevate {
+pub trait Elevate: Send + Sync {
     fn run(&self, args: &[String]) -> Elevated;
 }
 
@@ -356,7 +356,7 @@ pub fn login_path(shell: &str) -> Option<String> {
 }
 
 /// Which `bc` a terminal would run, and whether it is ours.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shadow {
     None,
     Ours(PathBuf),
