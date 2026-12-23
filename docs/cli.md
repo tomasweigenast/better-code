@@ -93,10 +93,10 @@ Commands that act on a project use the project of the current folder, or `-p <pr
 | `bc memory get <id> [--history] [--json]` | Print a memory. |
 | `bc memory ls` | List memories, pinned first. |
 | `bc memory add --type <kind> --title <t> [--topic k]` | Save a memory. Its content is standard input. |
-| `bc memory edit <id>` | Change a memory. |
+| `bc memory edit <id> [< new-content]` | Change a memory. Its new content is standard input, if given. |
 | `bc memory rm <id>` | Forget a memory. |
 | `bc memory pin <id> \| unpin <id>` | Give a memory to everything that starts, or only to the relevant ones. |
-| `bc memory propose --type <kind> --title <t>` | Propose a memory for the user to approve. |
+| `bc memory propose --type <kind> --title <t> < content` | Propose a memory for the user to approve. Its content is standard input. |
 | `bc memory pending` | List the proposals. |
 | `bc memory approve [id...] \| --all` | Save proposals. |
 | `bc memory reject <id>` | Discard proposals. |

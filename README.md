@@ -16,8 +16,8 @@ plans that span several repositories, and a memory of decisions for each project
 
 ## Status
 
-This is version 1.0.0. It is for macOS only. Linux and Windows are not supported,
-for Linux, the last version is 0.25.1. See [CHANGELOG.md](CHANGELOG.md) for what
+This is version 1.0.0. It is for macOS only. Linux and Windows are not supported.
+For Linux, the last version is 0.25.1. See [CHANGELOG.md](CHANGELOG.md) for what
 changed from earlier versions.
 
 ## Requirements
