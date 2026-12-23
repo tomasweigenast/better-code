@@ -29,6 +29,15 @@ pub fn text(words: &[String]) -> Result<String> {
     if words == ["-"] { stdin() } else { Ok(words.join(" ")) }
 }
 
+/// Like [`text`], or what comes in the standard input without words. `missing`
+/// is the error if there is nothing.
+pub fn required(words: &[String], missing: &'static str) -> Result<String> {
+    let text = if words.is_empty() { piped()?.unwrap_or_default() } else { text(words)? };
+    let text = text.trim();
+    ensure!(!text.is_empty(), missing);
+    Ok(text.into())
+}
+
 /// The standard input until its end.
 pub fn stdin() -> Result<String> {
     let mut bytes = Vec::new();
@@ -96,6 +105,10 @@ pub fn note_id(text: &str) -> Result<i64, String> {
     id(text, 'n')
 }
 
+pub fn task_id(text: &str) -> Result<i64, String> {
+    id(text, 't')
+}
+
 /// Ids are shown with a letter that says what they are of, which is optional.
 fn id(text: &str, letter: char) -> Result<i64, String> {
     let number = text.strip_prefix([letter, letter.to_ascii_uppercase()]).unwrap_or(text);
@@ -122,6 +135,7 @@ mod tests {
     #[test]
     fn ids() {
         assert_eq!((question_id("q12"), question_id("12"), note_id("N3")), (Ok(12), Ok(12), Ok(3)));
+        assert_eq!(task_id("t12"), Ok(12));
         for text in ["", "q", "n12", "q-1", "-1", "+1", "qq1", "q1x", "99999999999999999999"] {
             assert_eq!(question_id(text), Err("ids look like q12".into()), "{text}");
         }

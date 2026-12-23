@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::input::{duration, note_id, question_id};
+use crate::input::{duration, note_id, question_id, task_id};
 
 /// Run and follow Claude Code sessions.
 ///
@@ -116,6 +116,8 @@ pub enum Command {
     /// Manage the programs that run agents, besides claude
     #[command(subcommand)]
     Backends(Backends),
+    /// See and change the tasks that wait for a session
+    Queue(Queue),
     /// Manage projects and their folders
     #[command(subcommand)]
     Project(Project),
@@ -350,6 +352,69 @@ pub enum Backends {
     Rm { name: String },
 }
 
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Queue {
+    #[command(subcommand)]
+    pub command: Option<QueueCommand>,
+    #[command(flatten)]
+    pub list: List,
+}
+
+/// What to list, and how.
+#[derive(clap::Args)]
+pub struct List {
+    /// Print them as JSON
+    #[arg(long)]
+    pub json: bool,
+    /// Project (name or id); by default, the one of the session or the directory
+    #[arg(short, long)]
+    pub project: Option<String>,
+}
+
+/// Tasks are given by their id, e.g. t12.
+#[derive(Subcommand)]
+pub enum QueueCommand {
+    /// List the tasks in order (the default); [+] marks those with more lines
+    Ls(List),
+    /// Put a task at the end and print its id
+    Add {
+        /// What to do; without it or with -, the standard input
+        text: Vec<String>,
+        /// Only this session takes it; by default, the first one that is free
+        #[arg(short, long)]
+        session: Option<String>,
+        /// Project (name or id); by default, the one of the session or the directory
+        #[arg(short, long)]
+        project: Option<String>,
+    },
+    /// Change a task; what is not given stays as it is
+    Edit {
+        #[arg(value_parser = task_id)]
+        task: i64,
+        /// The new text, or - to read it from the standard input
+        text: Vec<String>,
+        /// Only this session takes it
+        #[arg(short, long)]
+        session: Option<String>,
+        /// Any session can take it
+        #[arg(long, conflicts_with = "session")]
+        any: bool,
+    },
+    /// Put a task in another position; 1 is the first
+    Move {
+        #[arg(value_parser = task_id)]
+        task: i64,
+        #[arg(value_parser = clap::value_parser!(u32).range(1..))]
+        position: u32,
+    },
+    /// Remove tasks
+    Rm {
+        #[arg(required = true, value_name = "TASK", value_parser = task_id)]
+        tasks: Vec<i64>,
+    },
+}
+
 /// Projects are given by name or id, folders by alias or path.
 #[derive(Subcommand)]
 pub enum Project {
@@ -441,6 +506,10 @@ mod tests {
             &["delegate", "review", "--brief", "x", "-f", "y"],
             &["agents", "switch", "a1"],
             &["result", "maybe", "x"],
+            &["queue", "move", "t1", "0"],
+            &["queue", "edit", "t1", "--session", "a", "--any"],
+            &["queue", "rm"],
+            &["queue", "--json", "add", "x"],
         ] {
             assert!(Args::try_parse_from([&["bc"], args].concat()).is_err(), "{args:?}");
         }

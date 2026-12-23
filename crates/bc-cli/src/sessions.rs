@@ -172,7 +172,7 @@ fn find_session(wanted: &str) -> Result<(Client, String)> {
 
 /// By id, exact name (of a running session first: names are reused), or the
 /// start of an id.
-fn find<'a>(sessions: &'a [Session], wanted: &str) -> Result<&'a Session> {
+pub fn find<'a>(sessions: &'a [Session], wanted: &str) -> Result<&'a Session> {
     ensure!(!wanted.is_empty(), "which session? See `bc ls --all`");
     if let Some(session) = sessions.iter().find(|s| s.id == wanted) {
         return Ok(session);

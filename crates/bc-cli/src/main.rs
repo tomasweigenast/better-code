@@ -12,6 +12,7 @@ mod input;
 mod notes;
 mod output;
 mod projects;
+mod queue;
 mod sessions;
 mod statusline;
 
@@ -53,6 +54,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Delegate(args) => return agents::delegate(args),
         Command::Agents(command) => return agents::run(command),
         Command::Backends(command) => backends::run(command)?,
+        Command::Queue(args) => queue::run(args)?,
         Command::Project(command) => projects::run(command)?,
         Command::Core { command } => core::run(command)?,
         Command::Hook { event } => hook::run(event),

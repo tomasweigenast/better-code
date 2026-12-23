@@ -9,8 +9,8 @@ use std::thread;
 
 use bc_proto::{
     Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Folder, Frame, Hello, HookOutput, Live, Note,
-    NoteKind, Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, UnixListener,
-    UnixStream, now, receive, send,
+    NoteKind, Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, Task,
+    UnixListener, UnixStream, now, receive, send,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -203,7 +203,19 @@ fn default_answer(request: &Request) -> Reply {
             efforts: vec!["low".into()],
             default_effort: None,
         }]),
+        Request::Resolve { .. } => Reply::Resolved { project: snapshot().projects.remove(0), folder: 1 },
+        Request::AddTask { .. } | Request::UpdateTask { .. } => Reply::Task(task(14, None)),
         _ => Reply::Ok,
+    }
+}
+
+fn task(id: i64, session: Option<&str>) -> Task {
+    Task {
+        id,
+        project: 1,
+        session: session.map(Into::into),
+        text: format!("Task {id}\nwith details"),
+        created_at: now() - 3 * 60_000 - 500,
     }
 }
 
@@ -260,7 +272,7 @@ fn note(id: i64, kind: NoteKind) -> Note {
 /// Project "Shop" (1) with the folders "api" (1) and "web" (2); a running
 /// session "k3f9" named "fix login", and an ended one, "b2c4"; a working
 /// agent, "a1b2", and one that failed, "c3d4"; the question 12 of the session
-/// and 13 of the agent.
+/// and 13 of the agent; the tasks 12 for any session, and 13 for the running one.
 fn snapshot() -> Snapshot {
     let folder = |id, alias: &str| Folder {
         id,
@@ -312,7 +324,7 @@ fn snapshot() -> Snapshot {
         sessions: vec![ended, running],
         agents: vec![failed, agent("a1b2")],
         questions: vec![question, of_agent],
-        tasks: vec![],
+        tasks: vec![task(12, None), task(13, Some("k3f9"))],
         flows: vec![],
     }
 }

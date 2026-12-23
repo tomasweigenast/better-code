@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::Client;
-use bc_proto::{Folder, NewFolder, Project, Reply, Request, Snapshot};
+use bc_proto::{Folder, NewFolder, Origin, Project, Reply, Request, Snapshot};
 
 use crate::args;
+use crate::input::origin;
 use crate::output::{Cell, Style, confirm, print, print_json, print_table};
 
 pub fn run(command: args::Project) -> Result<()> {
@@ -84,6 +85,23 @@ fn ls(projects: &[Project], json: bool) -> Result<()> {
 pub fn snapshot(client: &mut Client) -> Result<Snapshot> {
     match client.request(&Request::Snapshot)? {
         Reply::Snapshot(snapshot) => Ok(snapshot),
+        _ => bail!("unexpected reply"),
+    }
+}
+
+/// The project that a command is about, found as the core does: the one given,
+/// the one of the agent or session that runs it, or the one of the directory.
+pub fn current(client: &mut Client, snapshot: &Snapshot, project: Option<String>) -> Result<Project> {
+    let Origin { session, agent, directory, project } = origin(project)?;
+    if project.is_none() {
+        let of_agent = agent.and_then(|id| snapshot.agent(&id)).map(|a| a.project);
+        let of_session = || session.and_then(|id| snapshot.session(&id)).map(|s| s.project);
+        if let Some(project) = of_agent.or_else(of_session).and_then(|id| snapshot.project(id)) {
+            return Ok(project.clone());
+        }
+    }
+    match client.request(&Request::Resolve { directory, project })? {
+        Reply::Resolved { project, .. } => Ok(project),
         _ => bail!("unexpected reply"),
     }
 }
