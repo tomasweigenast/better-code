@@ -27,6 +27,7 @@ use crate::flow_view::{
 use crate::menus::{stage_menu, switch_stage_menu};
 use crate::model::plan::{self, Doing};
 use crate::model::{self, checks, flow};
+use crate::names;
 use crate::prose::prose;
 use crate::state_icon::{agent_icon, doing_icon, state_icon};
 
@@ -307,21 +308,32 @@ impl StageView {
     fn render_task(&self, plan: &Plan, stage: &PlanStage, run: &StageRun, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let mut named_here = names::of_plan(plan);
+        named_here.extend(run.folders.iter().map(|folder| &**folder));
         let error = stage.error.clone().map(|error| match stage.status {
-            StageStatus::Failed => alert("stage-error", IconName::CircleX, theme.danger, error, cx),
-            _ => alert("stage-error", IconName::TriangleAlert, theme.warning, error, cx),
+            StageStatus::Failed => {
+                alert("stage-error", IconName::CircleX, theme.danger, error, &named_here, cx)
+            }
+            _ => alert("stage-error", IconName::TriangleAlert, theme.warning, error, &named_here, cx),
         });
         let warnings: Vec<_> = stage
             .warnings
             .iter()
             .enumerate()
             .map(|(ix, text)| {
-                alert(("stage-warning", ix), IconName::TriangleAlert, theme.warning, text.clone(), cx)
+                alert(
+                    ("stage-warning", ix),
+                    IconName::TriangleAlert,
+                    theme.warning,
+                    text.clone(),
+                    &named_here,
+                    cx,
+                )
             })
             .collect();
         let reason = self.flow(cx).filter(|flow| flow.needs_user()).and_then(|flow| flow.reason.clone());
-        let reason =
-            reason.map(|text| alert("stage-reason", IconName::TriangleAlert, theme.warning, text, cx));
+        let reason = reason
+            .map(|text| alert("stage-reason", IconName::TriangleAlert, theme.warning, text, &named_here, cx));
 
         let row = |name: &'static str, value: AnyElement| {
             h_flex()
@@ -333,6 +345,7 @@ impl StageView {
                 .child(div().flex_1().min_w_0().child(value))
         };
         let text = |text: String| div().child(text).into_any_element();
+        let names = |text: String| div().child(names::stand_out(text, &named_here, cx)).into_any_element();
         let who = plan::worker(run);
         let who = if self.is_task(plan) && plan::is_switchable(plan, stage) {
             let work = self.work.clone();
@@ -358,10 +371,10 @@ impl StageView {
         let facts = v_flex()
             .gap_1()
             .child(row("Done by", who))
-            .when(!run.folders.is_empty(), |v| v.child(row("Works in", text(run.folders.join(", ")))))
+            .when(!run.folders.is_empty(), |v| v.child(row("Works in", names(run.folders.join(", ")))))
             .when(!after.is_empty(), |v| v.child(row("After", text(after.join(", ")))))
             .child(row("At the end", text(done.into())))
-            .child(row("Branch", text(stage.branch.clone())))
+            .child(row("Branch", names(stage.branch.clone())))
             .when(stage.attempt > 1, |v| v.child(row("Attempt", text(stage.attempt.to_string()))));
 
         let prompt = Some(run.prompt.trim()).filter(|prompt| !prompt.is_empty()).map(|prompt| {
@@ -555,15 +568,21 @@ impl StageView {
             _ if stage.repos.is_empty() => return empty("Nothing changed yet", cx),
             None => return empty("Reading the changes…", cx),
             Some(Err(e)) => {
-                let error = alert("changes-error", IconName::CircleX, theme.danger, e.clone(), cx);
+                let error = alert("changes-error", IconName::CircleX, theme.danger, e.clone(), &[], cx);
                 return scrolls("stage-changes", div().p_4().child(error));
             }
             Some(Ok(changes)) => changes,
         };
-        let problem = changes
-            .problem
-            .clone()
-            .map(|text| alert("changes-problem", IconName::TriangleAlert, theme.warning, text, cx));
+        let problem = changes.problem.clone().map(|text| {
+            alert(
+                "changes-problem",
+                IconName::TriangleAlert,
+                theme.warning,
+                text,
+                &names::of_changes(&changes.repos),
+                cx,
+            )
+        });
         let repos: Vec<_> = changes.repos.iter().map(|repo| self.render_repo(repo, cx)).collect();
         if repos.is_empty() && problem.is_none() {
             return empty("Nothing changed", cx);

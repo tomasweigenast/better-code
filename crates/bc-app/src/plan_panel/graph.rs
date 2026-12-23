@@ -13,6 +13,7 @@ use crate::menus::closed_stage_menu;
 use crate::model::plan::graph::{Graph, Line, Node, graph};
 use crate::model::plan::{self};
 use crate::motion;
+use crate::names;
 use crate::state_icon::{doing_icon, step_icon};
 
 const WIDTH: f32 = 14.;
@@ -29,6 +30,8 @@ struct Card {
     icon: AnyElement,
     title: SharedString,
     doing: SharedString,
+    /// The names in it.
+    names: Vec<String>,
     time: Option<String>,
     /// Whether nothing happens in it, now or ever.
     quiet: bool,
@@ -63,6 +66,7 @@ impl PlanPanel {
             icon: doing_icon(&doing, cx).into_any_element(),
             title: plan::title(plan, id).to_owned().into(),
             doing: doing.label().into(),
+            names: vec![],
             time: stage.started_at.zip(end).map(|(start, end)| plan::took(end - start)),
             quiet: matches!(
                 stage.status,
@@ -80,15 +84,16 @@ impl PlanPanel {
             PlanStatus::Closing => StepState::Running,
             _ => StepState::Pending,
         };
-        let names: Vec<_> = plan.repos.iter().map(|repo| repo.name.clone()).collect();
+        let repos: Vec<_> = plan.repos.iter().map(|repo| repo.name.clone()).collect();
         let doing = match plan.status {
             PlanStatus::Closing | PlanStatus::Done => plan::describe(&self.core.read(cx).snapshot, plan),
-            _ => names.join(", "),
+            _ => repos.join(", "),
         };
         Card {
             icon: step_icon(state, cx).into_any_element(),
             title: "All together".into(),
             doing: doing.into(),
+            names: names::of_plan(plan).into_iter().map(str::to_owned).collect(),
             time: None,
             quiet: state == StepState::Pending,
             needs_user: failed || self.end_flow(cx).is_some(),
@@ -217,6 +222,7 @@ impl PlanPanel {
             Node::End => "plan-end".into(),
         };
         let label = format!("{}, {}", card.title, card.doing);
+        let names: Vec<_> = card.names.iter().map(|name| &**name).collect();
         let (graph, here) = (graph.clone(), node.clone());
         let keys = cx.listener(move |this: &mut Self, event: &KeyDownEvent, window, cx| {
             let (right, down) = match event.keystroke.key.as_str() {
@@ -286,7 +292,13 @@ impl PlanPanel {
                             .gap_2()
                             .text_xs()
                             .text_color(muted)
-                            .child(div().flex_1().min_w_0().truncate().child(card.doing))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(names::stand_out(card.doing, &names, cx)),
+                            )
                             .children(card.time.map(|time| div().flex_shrink_0().child(time))),
                     ),
             )

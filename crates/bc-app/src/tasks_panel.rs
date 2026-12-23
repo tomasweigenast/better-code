@@ -27,6 +27,7 @@ use crate::menus::{
 };
 use crate::model;
 use crate::motion::{self, Rows};
+use crate::names;
 use crate::state_icon::{stage_icon, state_icon};
 use crate::workspace::Workspace;
 
@@ -258,13 +259,11 @@ impl TasksPanel {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(model::flow::title(flow)),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(format!("{label} · {}", facts.join(" · "))),
-                    )
+                    .child(div().truncate().text_xs().text_color(muted).child(names::stand_out(
+                        format!("{label} · {}", facts.join(" · ")),
+                        &names::of_changes(&flow.repos),
+                        cx,
+                    )))
                     .children(checks_row(flow, &id, cx).map(|row| row.pt_1().ml_neg_1())),
             )
             .child(
@@ -597,12 +596,14 @@ impl BasePanel for TasksPanel {
 impl Panel for TasksPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let project = self.core.read(cx).snapshot.project(self.project).map(|p| p.name.clone());
+        let project = project.unwrap_or_default();
+        let title = names::stand_out(format!("Tasks · {project}"), &[&project], cx);
         h_flex()
             .gap_2()
             .max_w_56()
             .text_sm()
             .child(Icon::new(IconName::ListTodo).small().text_color(cx.theme().muted_foreground))
-            .child(div().min_w_0().truncate().child(format!("Tasks · {}", project.unwrap_or_default())))
+            .child(div().min_w_0().truncate().child(title))
     }
 
     fn dropdown_menu(&mut self, menu: PopupMenu, _: &mut Window, _: &mut Context<Self>) -> PopupMenu {

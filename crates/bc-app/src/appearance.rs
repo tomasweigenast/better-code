@@ -168,6 +168,7 @@ icon_assets!(
         CircleQuestionMark,
         FlaskConical,
         FoldVertical,
+        Folder,
         FolderPlus,
         GitBranch,
         GitCommitHorizontal,

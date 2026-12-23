@@ -27,6 +27,7 @@ use crate::core::Core;
 use crate::flow_view::{review_button, stopped_buttons};
 use crate::menus::plan_menu;
 use crate::model::plan::{self, graph::Node};
+use crate::names;
 use crate::state_icon::plan_icon;
 use crate::workspace::Workspace;
 
@@ -243,7 +244,11 @@ impl PlanPanel {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(plan.label().to_owned()),
                     )
-                    .child(div().truncate().text_xs().text_color(muted).child(facts.join(" · "))),
+                    .child(div().truncate().text_xs().text_color(muted).child(names::stand_out(
+                        facts.join(" · "),
+                        &names::of_plan(plan),
+                        cx,
+                    ))),
             )
             .child(
                 h_flex()
@@ -294,12 +299,7 @@ impl PlanPanel {
 const CLOSE_ROOM: f32 = 2.5;
 
 /// The first line of what is shown beside the graph.
-fn detail_header(
-    icon: AnyElement,
-    title: impl Into<SharedString>,
-    about: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
+fn detail_header(icon: AnyElement, title: impl Into<SharedString>, about: impl IntoElement, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     h_flex()
         .flex_shrink_0()
@@ -315,7 +315,7 @@ fn detail_header(
                 .flex_1()
                 .min_w_0()
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.into()))
-                .child(div().text_xs().text_color(muted).child(about.into())),
+                .child(div().text_xs().text_color(muted).child(about)),
         )
 }
 
@@ -325,6 +325,7 @@ fn alert(
     icon: IconName,
     color: Hsla,
     text: impl Into<SharedString>,
+    names: &[&str],
     cx: &App,
 ) -> AnyElement {
     let text = text.into();
@@ -341,7 +342,7 @@ fn alert(
         .bg(color.opacity(0.08))
         .text_sm()
         .child(Icon::new(icon).small().text_color(color).mt(rems(0.2)))
-        .child(div().flex_1().min_w_0().child(text))
+        .child(div().flex_1().min_w_0().child(names::stand_out(text, names, cx)))
         .into_any_element()
 }
 

@@ -26,6 +26,7 @@ use crate::flow_view::{
 use crate::menus::{flow_menu, hand_over_menu};
 use crate::model::{self, Wait, WaitKey};
 use crate::motion::{self, Rows};
+use crate::names;
 use crate::prose::prose;
 use crate::question_form::QuestionForm;
 use crate::state_icon::{agent_icon, plan_icon, stage_icon, state_icon};
@@ -194,7 +195,11 @@ impl InboxPanel {
                 .gap_2()
                 .text_sm()
                 .child(Icon::new(IconName::TriangleAlert).small().text_color(color).mt(rems(0.2)))
-                .child(div().flex_1().min_w_0().child(what))
+                .child(div().flex_1().min_w_0().child(names::stand_out(
+                    what,
+                    &names::of_changes(&flow.repos),
+                    cx,
+                )))
         });
         let said = said.filter(|text| !text.trim().is_empty()).map(|text| {
             let name = SharedString::from(format!("said-{id}"));
@@ -218,7 +223,13 @@ impl InboxPanel {
                     .tooltip("More")
                     .dropdown_menu(move |menu, _, cx| flow_menu(menu, &menu_id, cx)),
             );
-        let facts = (!facts.is_empty()).then(|| div().text_xs().text_color(muted).child(facts.join(" · ")));
+        let facts = (!facts.is_empty()).then(|| {
+            div().text_xs().text_color(muted).child(names::stand_out(
+                facts.join(" · "),
+                &names::of_changes(&flow.repos),
+                cx,
+            ))
+        });
         v_flex()
             .gap_3()
             .children(what)
@@ -261,7 +272,7 @@ impl InboxPanel {
         v_flex()
             .gap_3()
             .children(about)
-            .child(div().text_sm().line_clamp(8).child(message))
+            .child(div().text_sm().line_clamp(8).child(names::stand_out(message, &names::of_plan(plan), cx)))
             .child(h_flex().gap_2().children(send).child(open))
     }
 
@@ -272,19 +283,19 @@ impl InboxPanel {
         let id = if leaving { format!("{id}-{since}-leaving") } else { id };
         let snapshot = &self.core.read(cx).snapshot;
         let title = wait.title(snapshot);
-        let folder = match wait {
+        let folder_id = match wait {
             Wait::Session(session) => Some(session.folder),
             _ => wait.session().and_then(|id| snapshot.session(id)).map(|s| s.folder),
         };
         let of_plan = wait.plan(snapshot).filter(|_| !matches!(wait, Wait::Plan(_)));
         let of_plan = of_plan.and_then(|of| snapshot.plan(&of.plan)).map(|plan| plan.label().to_owned());
-        let place = snapshot.project(wait.project()).map_or_else(String::new, |p| {
-            match p.folders.iter().find(|f| Some(f.id) == folder).filter(|_| p.folders.len() > 1) {
-                Some(folder) => format!("{} · {}", p.name, folder.alias),
-                None => p.name.clone(),
-            }
-        });
-        let place = of_plan.map_or(place.clone(), |plan| format!("{place} · {plan}"));
+        let project = snapshot.project(wait.project());
+        let folder = project.filter(|p| p.folders.len() > 1);
+        let folder = folder.and_then(|p| p.folders.iter().find(|f| Some(f.id) == folder_id));
+        let names = [project.map(|p| &*p.name), folder.map(|f| &*f.alias)];
+        let names: Vec<_> = names.into_iter().flatten().collect();
+        let place: Vec<_> = names.iter().copied().chain(of_plan.as_deref()).collect();
+        let place = names::stand_out(place.join(" · "), &names, cx);
         let icon = match wait {
             Wait::Session(session) => state_icon(session, snapshot.session_flow(&session.id), cx),
             Wait::Agent(agent) => agent_icon(agent, cx).into_any_element(),
@@ -331,7 +342,15 @@ impl InboxPanel {
                             .gap_2()
                             .text_sm()
                             .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(div().flex_shrink_0().text_color(muted).child(place))
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(Icon::new(IconName::Folder).xsmall())
+                                    .child(place),
+                            )
                             .child(div().flex_1())
                             .children(behind.map(Sizable::xsmall))
                             .child(

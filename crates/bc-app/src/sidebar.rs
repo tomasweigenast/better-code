@@ -26,6 +26,7 @@ use crate::menus::{
 use crate::model;
 use crate::model::plan::Doing;
 use crate::motion::{self, Rows};
+use crate::names;
 use crate::settings_panel::more_menu;
 use crate::state_icon::{agent_icon, doing_icon, plan_icon, state_icon};
 use crate::workspace::Workspace;
@@ -419,6 +420,9 @@ impl Sidebar {
         let flow = core.snapshot.session_flow(&session.id);
         let (label, state) = (model::label(session), model::describe(session, flow));
         let (icon, detail) = (state_icon(session, flow, cx), model::detail(session, Some(project), flow));
+        // One that ended does not call for attention.
+        let folders = project.folders.iter().filter(|_| session.running());
+        let folders: Vec<_> = folders.map(|folder| &*folder.alias).collect();
         let hint = format!("{label}\n{state} · {}", model::short_path(&session.cwd));
         self.row(SharedString::from(format!("session-{id}")), selected, window, cx)
             .test_support()
@@ -445,7 +449,13 @@ impl Sidebar {
                                     .child(model::ago(now(), model::changed_at(session))),
                             ),
                     )
-                    .child(div().truncate().text_xs().text_color(muted).child(detail)),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(names::stand_out(detail, &folders, cx)),
+                    ),
             )
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             .tooltip_show_delay(HINT_DELAY)

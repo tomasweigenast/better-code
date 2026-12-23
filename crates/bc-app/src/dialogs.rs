@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::core::Core;
 use crate::model;
+use crate::names;
 
 /// Asks for a name and sends the request made with it.
 pub fn rename(
@@ -142,7 +143,11 @@ fn show_cleaned(plan: Option<PlanId>, title: &str, cleaned: Cleaned, window: &mu
                 (None, None) => String::new(),
             };
             v_flex()
-                .child(div().child(format!("{} · {}", kept.repo, kept.branch)))
+                .child(names::stand_out(
+                    format!("{} · {}", kept.repo, kept.branch),
+                    &[&kept.repo, &kept.branch],
+                    cx,
+                ))
                 .child(div().text_xs().font_family(mono.clone()).text_color(muted).child(at))
         };
         let list = v_flex()

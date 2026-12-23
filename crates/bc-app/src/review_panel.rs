@@ -27,6 +27,7 @@ use crate::menus::flow_menu;
 use crate::model::review::{self, Draft};
 use crate::model::{self, flow, plan};
 use crate::motion;
+use crate::names;
 use crate::prose::prose;
 use crate::state_icon::stage_icon;
 use crate::workspace::Workspace;
@@ -287,7 +288,11 @@ impl ReviewPanel {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().truncate().text_xs().text_color(muted).child(facts.join(" · "))),
+                    .child(div().truncate().text_xs().text_color(muted).child(names::stand_out(
+                        facts.join(" · "),
+                        &names::of_changes(&flow.repos),
+                        cx,
+                    ))),
             )
             .children(go_to_owner("review-open", flow.session.as_ref(), flow.plan.as_ref(), cx))
             .child(
@@ -343,7 +348,7 @@ impl ReviewPanel {
                     .gap_1()
                     .text_color(muted)
                     .child(Icon::new(IconName::GitBranch).small())
-                    .child(div().truncate().child(branch))
+                    .child(div().truncate().child(names::stand_out(branch.clone(), &[&branch], cx)))
             }))
             .child(div().flex_1())
             .child(match &done {
@@ -677,7 +682,11 @@ impl ReviewPanel {
                 )
                 .children(missing.map(|repo| {
                     let text = format!("The commit in {} has no message", repo.name);
-                    div().text_xs().text_color(theme.muted_foreground).child(text)
+                    div().text_xs().text_color(theme.muted_foreground).child(names::stand_out(
+                        text,
+                        &[&repo.name],
+                        cx,
+                    ))
                 })),
             true => buttons
                 .child(

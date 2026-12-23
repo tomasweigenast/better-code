@@ -18,6 +18,7 @@ use crate::menus::{
     UseSystemAppearance,
 };
 use crate::model;
+use crate::names;
 use crate::state_icon::{kind_icon, still_agent_icon, still_plan_icon, still_state_icon};
 use crate::workspace::Workspace;
 
@@ -27,6 +28,8 @@ struct Entry {
     icon: Icon,
     label: SharedString,
     detail: SharedString,
+    /// Of the projects, folders and branches in its texts.
+    names: Vec<String>,
     key: Option<Keystroke>,
     run: Run,
 }
@@ -37,6 +40,7 @@ impl Entry {
             icon: Icon::new(icon),
             label: label.into(),
             detail: SharedString::default(),
+            names: vec![],
             key: window
                 .highest_precedence_binding_for_action(&action)
                 .and_then(|b| b.keystrokes().first().map(|k| k.inner().clone())),
@@ -47,6 +51,7 @@ impl Entry {
     fn item(self: &Rc<Self>) -> CommandItem {
         let entry = self.clone();
         CommandItem::new().label(self.label.clone()).keywords([self.detail.clone()]).child(move |_, cx| {
+            let names: Vec<_> = entry.names.iter().map(|name| &**name).collect();
             let muted = cx.theme().muted_foreground;
             h_flex()
                 .w_full()
@@ -54,19 +59,22 @@ impl Entry {
                 .gap_2()
                 .text_sm()
                 .child(entry.icon.clone().small().flex_shrink_0())
-                .child(div().min_w_0().truncate().child(entry.label.clone()))
+                .child(div().min_w_0().truncate().child(names::stand_out(entry.label.clone(), &names, cx)))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(entry.detail.clone()),
+                    div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(names::stand_out(
+                        entry.detail.clone(),
+                        &names,
+                        cx,
+                    )),
                 )
                 .children(entry.key.clone().map(|key| Kbd::new(key).outline()))
         })
     }
+}
+
+fn names_of(project: &Project) -> Vec<String> {
+    let folders = project.folders.iter().map(|folder| folder.alias.clone());
+    [project.name.clone()].into_iter().chain(folders).collect()
 }
 
 pub fn open_commands(window: &mut Window, cx: &mut App) {
@@ -86,6 +94,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
                 icon: still_agent_icon(agent, cx),
                 label: format!("{}: {}", agent.role, agent.title).into(),
                 detail: format!("{} · {}", model::agent_state(agent), model::worker(agent)).into(),
+                names: vec![],
                 key: None,
                 run: Box::new(move |window, cx| {
                     let id = id.clone();
@@ -105,6 +114,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
                 icon: still_state_icon(session, flow, cx),
                 label: model::label(session).into(),
                 detail: project.map_or(detail.clone(), |p| format!("{} · {detail}", p.name)).into(),
+                names: project.map_or_else(Vec::new, names_of),
                 key: None,
                 run: Box::new(move |window, cx| {
                     let id = id.clone();
@@ -123,6 +133,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
                 icon: still_plan_icon(plan, snapshot, cx),
                 label: plan.label().to_owned().into(),
                 detail: model::plan::describe(snapshot, plan).into(),
+                names: names::of_plan(plan).into_iter().map(str::to_owned).collect(),
                 key: None,
                 run: Box::new(move |window, cx| {
                     let work = work.clone();
@@ -141,6 +152,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
                 icon: Icon::new(IconName::ListTodo),
                 label: format!("Tasks of {}", project.name).into(),
                 detail: if waiting == 0 { "".into() } else { format!("{waiting} in the queue").into() },
+                names: vec![project.name.clone()],
                 key: None,
                 run: Box::new(move |window, cx| {
                     Workspace::defer(window, cx, move |w, window, cx| w.show_tasks(id, window, cx));
@@ -185,6 +197,7 @@ pub fn choose_folder(kind: SessionKind, mut project: Project, window: &mut Windo
         .into_iter()
         .map(|folder| Entry {
             icon: Icon::new(kind_icon(kind)),
+            names: vec![folder.alias.clone()],
             label: folder.alias.into(),
             detail: model::short_path(&folder.path).into(),
             key: None,

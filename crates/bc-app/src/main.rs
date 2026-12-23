@@ -14,6 +14,7 @@ mod inbox;
 mod menus;
 mod model;
 mod motion;
+mod names;
 mod palette;
 mod plan_panel;
 mod project_dialog;

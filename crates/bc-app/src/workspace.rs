@@ -29,6 +29,7 @@ use crate::inbox::{self, InboxPanel};
 use crate::menus::{CommandPalette, ToggleSidebar, new_menu};
 use crate::model::{self, WaitKey};
 use crate::motion;
+use crate::names;
 use crate::palette;
 use crate::plan_panel::{self, PlanPanel};
 use crate::project_dialog;
@@ -708,7 +709,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn render_title(&self, title: String, cx: &App) -> impl IntoElement {
+    fn render_title(&self, title: String, project: Option<&str>, cx: &App) -> impl IntoElement {
         let side = || h_flex().flex_1();
         h_flex()
             .flex_1()
@@ -724,7 +725,14 @@ impl Workspace {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
                 ),
             )
-            .child(div().min_w_0().truncate().text_sm().text_color(cx.theme().muted_foreground).child(title))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(names::stand_out(title, project.as_slice(), cx)),
+            )
             .child(
                 side()
                     .justify_end()
@@ -748,7 +756,8 @@ impl Workspace {
             )
     }
 
-    fn title(&self, cx: &App) -> String {
+    /// And the project that it names.
+    fn title(&self, cx: &App) -> (String, Option<String>) {
         let snapshot = &self.core.read(cx).snapshot;
         let tasks = || {
             let tasks = self.current(cx).and_then(|id| self.panel::<TasksPanel>(id, cx))?;
@@ -759,17 +768,17 @@ impl Workspace {
             .or_else(|| self.current_review(cx).map(|flow| (model::flow_whose(snapshot, flow), flow.project)))
             .or_else(|| self.current_plan(cx).map(|plan| (plan.label().to_owned(), plan.project)))
             .or_else(tasks);
-        let Some((label, project)) = current else { return "better-code".into() };
+        let Some((label, project)) = current else { return ("better-code".into(), None) };
         match snapshot.project(project) {
-            Some(project) => format!("{label} — {}", project.name),
-            None => "better-code".into(),
+            Some(project) => (format!("{label} — {}", project.name), Some(project.name.clone())),
+            None => ("better-code".into(), None),
         }
     }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.title(cx);
+        let (title, project) = self.title(cx);
         window.set_window_title(&title);
         let center = if self.area.read(cx).is_empty(DockPlacement::Center, cx) {
             let (state, view) = empty::render(self.core.read(cx), self.current_project(cx));
@@ -811,7 +820,11 @@ impl Render for Workspace {
                 let paths = paths.paths().to_vec();
                 project_dialog::open(paths, window, cx);
             }))
-            .child(TitleBar::new().bg(cx.theme().title_bar).child(self.render_title(title, cx)))
+            .child(TitleBar::new().bg(cx.theme().title_bar).child(self.render_title(
+                title,
+                project.as_deref(),
+                cx,
+            )))
             .child(
                 div()
                     .relative()

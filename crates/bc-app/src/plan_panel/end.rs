@@ -15,6 +15,7 @@ use crate::checks_view::ChecksView;
 use crate::core::Core;
 use crate::flow_view::{boxed, go_to_agent, named, section};
 use crate::model::plan;
+use crate::names;
 use crate::state_icon::step_icon;
 
 /// With more, only the last ones are shown.
@@ -57,7 +58,7 @@ impl EndView {
                         .aria_label(detail.clone())
                         .text_sm()
                         .text_color(if failed { theme.danger } else { muted })
-                        .child(detail)
+                        .child(names::stand_out(detail, &names::of_plan(plan), cx))
                 });
                 let agent = step.agent.as_ref().filter(|id| snapshot.agent(id).is_some()).map(|id| {
                     Button::new(named("step-agent", name))
@@ -113,12 +114,18 @@ impl EndView {
                     .flex_1()
                     .min_w_0()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(repo.name.clone()))
-                    .child(div().text_color(muted).child(state)),
+                    .child(div().text_color(muted).child(names::stand_out(state, &names::of_plan(plan), cx))),
             );
-        let problem = repo
-            .problem
-            .clone()
-            .map(|text| alert(named("end-problem", &repo.name), IconName::CircleX, theme.danger, text, cx));
+        let problem = repo.problem.clone().map(|text| {
+            alert(
+                named("end-problem", &repo.name),
+                IconName::CircleX,
+                theme.danger,
+                text,
+                &names::of_plan(plan),
+                cx,
+            )
+        });
         let link = repo.pr.clone().map(|address| {
             h_flex()
                 .gap_2()
@@ -155,8 +162,9 @@ impl Render for EndView {
         };
         let flow = self.flow(cx);
         let reason = flow.filter(|flow| flow.needs_user()).and_then(|flow| flow.reason.clone());
-        let reason =
-            reason.map(|text| alert("end-reason", IconName::TriangleAlert, cx.theme().warning, text, cx));
+        let reason = reason.map(|text| {
+            alert("end-reason", IconName::TriangleAlert, cx.theme().warning, text, &names::of_plan(&plan), cx)
+        });
         let checks = flow.is_some_and(|flow| !flow.checks.is_empty());
         let checks = checks.then(|| section("Tests", cx).child(self.checks.clone()));
         let repos: Vec<_> = plan.repos.iter().map(|repo| self.render_repo(&plan, repo, cx)).collect();
@@ -169,7 +177,12 @@ impl Render for EndView {
             .child(section("Steps", cx).child(self.render_steps(&plan, cx)))
             .children(checks)
             .child(section("Repositories", cx).children(repos));
-        view.child(detail_header(icon.into_any_element(), "All together", about, cx))
-            .child(div().flex_1().min_h_0().child(scrolls("end-body", column)))
+        view.child(detail_header(
+            icon.into_any_element(),
+            "All together",
+            names::stand_out(about, &names::of_plan(&plan), cx),
+            cx,
+        ))
+        .child(div().flex_1().min_h_0().child(scrolls("end-body", column)))
     }
 }
