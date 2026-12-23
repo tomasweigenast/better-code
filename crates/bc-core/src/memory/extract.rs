@@ -15,7 +15,7 @@ use bc_domain::memory::{
     EXTRACT_CONCURRENCY, EXTRACT_MAX, EXTRACT_TIMEOUT, SCAN_MAX, transcript_tail, worth_extracting,
 };
 use bc_domain::redact::redact;
-use bc_proto::{Agent, AgentChoice, AgentStatus, PlanRef, Project, ProjectId, SessionKind};
+use bc_proto::{Agent, AgentChoice, AgentStatus, PlanRef, Project, ProjectId, SessionKind, What};
 use bc_store::MemoryJob;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -32,6 +32,10 @@ const TRANSCRIPT_MAX: u64 = 4 << 20;
 /// Work that nobody could look at in this many times is let go: it may be what
 /// stops the core.
 const ATTEMPTS: u32 = 2;
+/// Of what an agent was asked, how many characters are read.
+const BRIEF_MAX: usize = 2000;
+/// How much of a transcript is read at once.
+const ENTRIES_MAX: usize = 1 << 20;
 /// Characters of the titles that an agent is told not to repeat.
 const EXISTING_MAX: usize = 8000;
 /// Its answers are messages of commits, which are in git.
@@ -55,21 +59,52 @@ impl Core {
         settings.enabled && settings.extract
     }
 
-    /// Looks at what an agent answered. Before it is over for everybody else:
-    /// if the core dies in between, it is not lost.
+    /// Looks at the work of an agent. Before it is over for everybody else: if
+    /// the core dies in between, it is not lost.
     pub(crate) fn remember_agent(self: &Arc<Self>, agent: &Agent, answer: &str) {
-        if [EXTRACTOR, SCANNER, COMMIT].contains(&&*agent.role)
-            || !self.extracts()
-            || !worth_extracting(answer)
-        {
+        if [EXTRACTOR, SCANNER, COMMIT].contains(&&*agent.role) || !self.extracts() {
             return;
         }
-        let text = transcript_tail(&format!("TAREA: {}\n\nAGENTE: {answer}", agent.title));
+        let text = match self.work_of(agent, answer) {
+            Ok(text) if worth_extracting(&text) => text,
+            Ok(_) => return,
+            Err(e) => return log!("the work of agent {}: {e:#}", agent.id),
+        };
         let session = agent.session.as_deref();
         match self.store.add_memory_job(agent.project, session, agent.plan.as_ref(), &text, None) {
             Ok(_) => self.run_extractions(),
             Err(e) => log!("the work of agent {}: {e:#}", agent.id),
         }
+    }
+
+    /// What an agent was asked, said and did, without what its tools answered.
+    /// Answers are short: alone, they seldom have the why.
+    fn work_of(&self, agent: &Agent, answer: &str) -> Result<String> {
+        let (mut brief, mut work) = (None, vec![]);
+        let mut seq = 0;
+        loop {
+            let entries = self.store.entries(&agent.id, seq, ENTRIES_MAX)?;
+            if entries.is_empty() {
+                break;
+            }
+            seq += entries.len() as u64;
+            for entry in entries {
+                match entry.what {
+                    // The ones after it are for whoever took its place.
+                    What::Brief { text, .. } => brief = brief.or(Some(text)),
+                    What::Text { text } => work.push(format!("AGENTE: {}", text.trim())),
+                    What::Tool { name, summary, .. } => work.push(format!("HERRAMIENTA: {name}: {summary}")),
+                    _ => {}
+                }
+            }
+        }
+        // Most of them say it also while they work.
+        let answer = format!("AGENTE: {}", redact(answer.trim()));
+        if work.last() != Some(&answer) {
+            work.push(answer);
+        }
+        let brief: String = brief.as_deref().unwrap_or(&agent.title).trim().chars().take(BRIEF_MAX).collect();
+        Ok(format!("TAREA: {brief}\n\n{}", transcript_tail(&work.join("\n\n"))))
     }
 
     /// Looks at what was said in a session since the last time. On a thread of

@@ -22,6 +22,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use bc_domain::redact::redact;
 use bc_domain::settings::{config_uses, needed_by};
 
 use crate::changes::Trail;
@@ -230,7 +231,7 @@ impl Core {
             project: project.id,
             session: session.filter(|id| state.snapshot.session(id).is_some()),
             role: name,
-            title,
+            title: redact(&title),
             cwd,
             backend,
             model: choice.model,

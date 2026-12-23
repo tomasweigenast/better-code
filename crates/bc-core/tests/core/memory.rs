@@ -443,6 +443,28 @@ fn work_that_ends_is_looked_at_once() {
     assert_eq!(w.of_role("memory").len(), 1);
 }
 
+/// Agents answer in a few words: why it was done is in what they were asked.
+#[test]
+fn work_is_looked_at_with_what_was_asked_and_done() {
+    let mut w = Work::new(json!({"extract": true}));
+    let event = |content: Value| json!({"type": "assistant", "message": {"content": [content]}});
+    let tool = json!({"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make check"}});
+    let answer = [event(tool), json!({"type": "result", "result": "Listo."})];
+    w.write("answer", &answer.map(|line| format!("{line}\n")).concat());
+    let asked = long("Los precios van en centavos, porque con float no cuadraban. password=hunter2secret9");
+    let agent = w.start("explore", &asked);
+    assert!(!agent.title.contains("hunter2secret9"), "{}", agent.title);
+    w.ended(&agent.id);
+    let looked = w.wait_role("memory", 1);
+    let brief = w.brief(&looked[0]);
+    for text in ["TAREA: Los precios van en centavos", "HERRAMIENTA: Bash: make check", "AGENTE: Listo."] {
+        assert!(brief.contains(text), "no {text:?} in {brief}");
+    }
+    assert!(!brief.contains("hunter2secret9"), "{brief}");
+    // The agent itself was told everything.
+    assert!(w.brief(&agent).contains("hunter2secret9"));
+}
+
 #[test]
 fn what_was_said_in_a_session_is_looked_at_when_it_ends() {
     let mut w = Work::new(json!({"extract": true}));

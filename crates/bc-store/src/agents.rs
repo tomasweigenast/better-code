@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, bail};
-use bc_proto::{Agent, Entry, Millis, Usage};
+use bc_domain::redact::redact;
+use bc_proto::{Agent, AgentStatus, Entry, Millis, Usage, What};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
@@ -60,12 +61,12 @@ impl Store {
                 a.backend,
                 a.model,
                 a.effort,
-                serde_json::to_string(&a.status)?,
+                status(a)?,
                 a.started_at,
                 a.ended_at,
                 a.plan.as_ref().map(|p| &p.plan),
                 a.plan.as_ref().map(|p| &p.stage),
-                brief
+                redact(brief)
             ],
         );
         match added {
@@ -85,14 +86,20 @@ impl Store {
         Ok(self.conn.lock().execute("DELETE FROM agents WHERE id = ?1", [id])? > 0)
     }
 
-    /// Adds to a transcript, which has `seq` entries.
+    /// Adds to a transcript, which has `seq` entries. What an agent reads and
+    /// runs can have secrets: they are not kept.
     pub fn add_entries(&self, agent: &str, seq: u64, entries: &[Entry]) -> Result<()> {
         self.write(|db| {
             let mut insert = db.prepare_cached(
                 "INSERT INTO transcript_entries (agent, seq, at, what) VALUES (?1, ?2, ?3, ?4)",
             )?;
             for (seq, entry) in (seq..).zip(entries) {
-                insert.execute(params![agent, seq as i64, entry.at, serde_json::to_string(&entry.what)?])?;
+                insert.execute(params![
+                    agent,
+                    seq as i64,
+                    entry.at,
+                    serde_json::to_string(&without_secrets(&entry.what))?
+                ])?;
             }
             Ok(())
         })
@@ -177,21 +184,40 @@ impl Store {
 }
 
 /// Saves what changes while an agent works, in `db`.
+fn status(a: &Agent) -> Result<String> {
+    let status = match &a.status {
+        AgentStatus::Stalled { reason, detail } => {
+            AgentStatus::Stalled { reason: *reason, detail: redact(detail) }
+        }
+        AgentStatus::Failed { error } => AgentStatus::Failed { error: redact(error) },
+        status => status.clone(),
+    };
+    Ok(serde_json::to_string(&status)?)
+}
+
+fn without_secrets(what: &What) -> What {
+    match what {
+        What::Note { text } => What::Note { text: redact(text) },
+        What::Phase { text } => What::Phase { text: redact(text) },
+        What::Brief { role, text } => What::Brief { role: role.clone(), text: redact(text) },
+        What::Text { text } => What::Text { text: redact(text) },
+        What::Tool { id, name, summary, input } => {
+            What::Tool { id: id.clone(), name: name.clone(), summary: redact(summary), input: redact(input) }
+        }
+        What::ToolResult { id, output, error } => {
+            What::ToolResult { id: id.clone(), output: redact(output), error: *error }
+        }
+        What::Output { text } => What::Output { text: redact(text) },
+    }
+}
+
 pub(crate) fn save_agent_in(db: &Connection, a: &Agent, answer: Option<&str>) -> Result<()> {
     db.prepare_cached(
         "UPDATE agents SET backend = ?2, model = ?3, effort = ?4, status = ?5, ended_at = ?6,
              answer = coalesce(?7, answer)
          WHERE id = ?1",
     )?
-    .execute(params![
-        a.id,
-        a.backend,
-        a.model,
-        a.effort,
-        serde_json::to_string(&a.status)?,
-        a.ended_at,
-        answer
-    ])?;
+    .execute(params![a.id, a.backend, a.model, a.effort, status(a)?, a.ended_at, answer.map(redact)])?;
     Ok(())
 }
 

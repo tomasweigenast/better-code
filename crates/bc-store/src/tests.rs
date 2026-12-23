@@ -431,6 +431,37 @@ fn transcripts() {
 }
 
 #[test]
+fn the_secrets_of_an_agent_are_not_kept() {
+    let (_dir, s, p) = working();
+    let key = "hunter2secret9";
+    let secret = format!("con password={key} ahí");
+    let error = AgentStatus::Failed { error: secret.clone() };
+    let a = agent("leaky", &p, error, None);
+    s.add_agent(&a, &secret).unwrap();
+    s.save_agent(&a, Some(&secret)).unwrap();
+    let text = || secret.clone();
+    let all = [
+        What::Note { text: text() },
+        What::Phase { text: text() },
+        What::Brief { role: "x".into(), text: text() },
+        What::Text { text: text() },
+        What::Tool { id: "1".into(), name: "Bash".into(), summary: text(), input: text() },
+        What::ToolResult { id: "1".into(), output: text(), error: false },
+        What::Output { text: text() },
+    ]
+    .map(|what| Entry { at: 1, what });
+    s.add_entries("leaky", 0, &all).unwrap();
+    let kept = format!("{:?}", s.entries("leaky", 0, usize::MAX).unwrap());
+    assert_eq!(kept.matches("con password=[REDACTED] ahí").count(), 8, "{kept}");
+    let conn = s.conn.lock();
+    let row: String = conn
+        .query_row("SELECT brief || answer || status FROM agents WHERE id = 'leaky'", [], |r| r.get(0))
+        .unwrap();
+    assert!(!kept.contains(key) && !row.contains(key), "{row}");
+    assert_eq!(row.matches("[REDACTED]").count(), 3, "{row}");
+}
+
+#[test]
 fn questions() {
     let (_dir, s, p) = working();
     let one = s.add_question(question(&p, Some("run"))).unwrap();
