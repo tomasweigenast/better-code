@@ -1,6 +1,7 @@
 //! Plans: what a `plan.yml` can say, and what happens with its stages.
 
 mod check;
+mod edit;
 mod format;
 mod graph;
 mod names;
@@ -9,6 +10,7 @@ mod run;
 mod stage;
 
 pub use check::{check, traces};
+pub use edit::{edit_settings, edit_stage, set_check_agent, switch_stage};
 pub use format::{mentioned, parse};
 pub use graph::{ancestors, merge_order, waves};
 pub use names::{ids, pr_branch, pr_title, stage_branches};
