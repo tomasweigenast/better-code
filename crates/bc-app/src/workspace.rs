@@ -26,6 +26,7 @@ use crate::appearance;
 use crate::core::Core;
 use crate::empty;
 use crate::inbox::{self, InboxPanel};
+use crate::memory_panel::{self, MemoryPanel};
 use crate::menus::{CommandPalette, ToggleSidebar, new_menu};
 use crate::model::{self, WaitKey};
 use crate::motion;
@@ -38,6 +39,7 @@ use crate::session_panel::{self, SessionPanel};
 use crate::settings_panel::{self, Page, SettingsPanel};
 use crate::sidebar::{Selected, Sidebar};
 use crate::tasks_panel::{self, TasksPanel};
+use crate::usage_panel::{self, UsagePanel};
 
 /// Window dimensions, so in pixels.
 const SIDEBAR: Pixels = px(270.);
@@ -105,6 +107,16 @@ pub fn register_panels(cx: &mut App) {
     });
     register_panel(cx, inbox::PANEL_NAME, |_, window, cx| {
         panel_handle(cx.new(|cx| InboxPanel::new(window, cx)))
+    });
+    register_panel(cx, memory_panel::PANEL_NAME, |context, window, cx| {
+        let project = match context.info() {
+            PanelInfo::Panel(info) => info["memory"].as_i64().unwrap_or_default(),
+            _ => 0,
+        };
+        panel_handle(cx.new(|cx| MemoryPanel::new(project, window, cx)))
+    });
+    register_panel(cx, usage_panel::PANEL_NAME, |_, window, cx| {
+        panel_handle(cx.new(|cx| UsagePanel::new(window, cx)))
     });
     register_panel(cx, settings_panel::PANEL_NAME, |_, window, cx| {
         panel_handle(cx.new(|cx| SettingsPanel::new(window, cx)))
@@ -307,6 +319,8 @@ impl Workspace {
                 let project = tasks.read(cx).project_id();
                 self.project = Some(project);
                 selected = Some(Selected::Tasks(project));
+            } else if let Some(memory) = self.panel::<MemoryPanel>(current, cx) {
+                self.project = Some(memory.read(cx).project_id());
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(selected, cx));
@@ -433,6 +447,18 @@ impl Workspace {
         }
     }
 
+    /// Goes to the memory of a project, opening it if needed.
+    pub fn show_memory(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.all::<MemoryPanel>(cx).into_iter().find(|p| p.read(cx).project_id() == project);
+        match open {
+            Some(panel) => self.select(panel.entity_id().into(), window, cx),
+            None => {
+                let panel = cx.new(|cx| MemoryPanel::new(project, window, cx));
+                self.add(panel, None, window, cx);
+            }
+        }
+    }
+
     pub fn show_current_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.current_project(cx) {
             Some(project) => self.show_tasks(project, window, cx),
@@ -466,6 +492,10 @@ impl Workspace {
         self.show(InboxPanel::new, window, cx);
     }
 
+    pub fn show_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(UsagePanel::new, window, cx);
+    }
+
     pub fn show_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.show(SettingsPanel::new, window, cx).update(cx, |settings, cx| settings.show(page, cx));
     }
@@ -482,10 +512,14 @@ impl Workspace {
             self.area.update(cx, |area, cx| area.remove_panel(agent, window, cx));
         } else if let Some(inbox) = self.panel::<InboxPanel>(panel, cx) {
             self.area.update(cx, |area, cx| area.remove_panel(inbox, window, cx));
+        } else if let Some(usage) = self.panel::<UsagePanel>(panel, cx) {
+            self.area.update(cx, |area, cx| area.remove_panel(usage, window, cx));
         } else if let Some(settings) = self.panel::<SettingsPanel>(panel, cx) {
             self.area.update(cx, |area, cx| area.remove_panel(settings, window, cx));
         } else if let Some(tasks) = self.panel::<TasksPanel>(panel, cx) {
             self.area.update(cx, |area, cx| area.remove_panel(tasks, window, cx));
+        } else if let Some(memory) = self.panel::<MemoryPanel>(panel, cx) {
+            self.area.update(cx, |area, cx| area.remove_panel(memory, window, cx));
         } else if let Some(review) = self.panel::<ReviewPanel>(panel, cx) {
             self.area.update(cx, |area, cx| area.remove_panel(review, window, cx));
         } else if let Some(plan) = self.panel::<PlanPanel>(panel, cx) {
@@ -632,6 +666,11 @@ impl Workspace {
             }
         }
         for panel in self.all::<TasksPanel>(cx) {
+            if self.core.read(cx).snapshot.project(panel.read(cx).project_id()).is_none() {
+                self.close(panel.entity_id().into(), window, cx);
+            }
+        }
+        for panel in self.all::<MemoryPanel>(cx) {
             if self.core.read(cx).snapshot.project(panel.read(cx).project_id()).is_none() {
                 self.close(panel.entity_id().into(), window, cx);
             }

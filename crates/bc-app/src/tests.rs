@@ -1,7 +1,9 @@
 //! The window as a person uses it, over a core that only remembers what it
 //! was asked.
 
+mod memory;
 mod plans;
+mod usage;
 mod workflow;
 
 use std::sync::Arc;
@@ -29,6 +31,8 @@ use serde_json::{Value, json};
 use crate::agent_panel::AgentPanel;
 use crate::appearance::{self, Choice};
 use crate::core::{Connection, Core, Link};
+use crate::fakes::{Ledger, MemoryStore};
+use crate::memory_panel::MemoryPanel;
 use crate::menus::UseDarkAppearance;
 use crate::model::tests::{agent, project, question, session};
 use crate::plan_panel::PlanPanel;
@@ -61,6 +65,10 @@ struct Fake {
     agents: Mutex<Vec<Agent>>,
     changes: Mutex<Vec<RepoChanges>>,
     cleaned: Mutex<Cleaned>,
+    /// What the memory of the project is, as the core keeps it.
+    memory: Mutex<MemoryStore>,
+    /// What the work cost.
+    ledger: Mutex<Ledger>,
 }
 
 impl Link for Fake {
@@ -106,6 +114,19 @@ impl Link for Fake {
             Request::CreateProject { name, .. } => Reply::Project(project(9, name, &["a"])),
             Request::SetConfig { project: id, config, .. } => {
                 Reply::Project(Project { config: config.clone(), ..project(*id, "one", &["solo"]) })
+            }
+            Request::Memory { action, .. } => {
+                let mut memory = self.memory.lock();
+                let before = memory.summary().revision;
+                let reply = memory.handle(action.clone(), bc_proto::now())?;
+                if memory.summary().revision != before {
+                    let change = Change::Memory(memory.summary());
+                    self.update(Update::Event(Event { seq: 1, change }));
+                }
+                reply
+            }
+            Request::Usage { filter, by } => {
+                Reply::Usage(self.ledger.lock().report(filter, *by, bc_proto::now()))
             }
             Request::Diff { .. } | Request::StageDiff { .. } => Reply::Text(self.diff.lock().clone()),
             Request::PlanAgents { .. } => Reply::Agents(self.agents.lock().clone()),
@@ -324,7 +345,12 @@ impl<'a> Ui<'a> {
                 };
                 let plan =
                     || workspace.panel::<PlanPanel>(id, cx).map(|p| format!("plan-{}", p.read(cx).plan_id()));
-                let name = name.or_else(agent).or_else(tasks).or_else(review).or_else(plan);
+                let memory = || {
+                    workspace
+                        .panel::<MemoryPanel>(id, cx)
+                        .map(|p| format!("memory-{}", p.read(cx).project_id()))
+                };
+                let name = name.or_else(agent).or_else(tasks).or_else(review).or_else(plan).or_else(memory);
                 let name = name.unwrap_or("inbox".into());
                 if current == Some(id) { format!("[{name}]") } else { name }
             });

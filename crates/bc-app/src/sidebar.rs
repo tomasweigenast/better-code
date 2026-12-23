@@ -206,7 +206,10 @@ impl Sidebar {
     }
 
     fn render_inbox(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-        let count = model::inbox(&self.core.read(cx).snapshot).len();
+        let snapshot = &self.core.read(cx).snapshot;
+        // A group of proposals counts once, as the project it is in.
+        let reviews = snapshot.memory.iter().filter(|memory| memory.pending > 0).count();
+        let count = model::inbox(snapshot).len() + reviews;
         let row = self.row("inbox", self.selected == Some(Selected::Inbox), window, cx);
         let theme = cx.theme();
         row.test_support()

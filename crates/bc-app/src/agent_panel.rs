@@ -175,7 +175,8 @@ impl AgentPanel {
         let muted = cx.theme().muted_foreground;
         let end = agent.ended_at.unwrap_or_else(now);
         let took = model::ago(end, agent.started_at);
-        let facts = [model::worker(agent), agent.role.clone(), took].join(" · ");
+        let spent = crate::model::usage::line(&agent.usage);
+        let facts = [model::worker(agent), agent.role.clone(), took, spent].join(" · ");
         let id = agent.id.clone();
         h_flex()
             .flex_shrink_0()

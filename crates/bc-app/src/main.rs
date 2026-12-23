@@ -9,8 +9,11 @@ mod demo;
 mod dialogs;
 mod diff_pane;
 mod empty;
+#[cfg(any(test, feature = "driver"))]
+mod fakes;
 mod flow_view;
 mod inbox;
+mod memory_panel;
 mod menus;
 mod model;
 mod motion;
@@ -32,6 +35,7 @@ mod terminal_view;
 #[cfg(test)]
 mod tests;
 mod transcript;
+mod usage_panel;
 mod workflow_form;
 mod workspace;
 

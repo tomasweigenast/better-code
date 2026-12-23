@@ -43,6 +43,8 @@ actions!(
         ShowAll,
         ShowInbox,
         ShowTasks,
+        ShowUsage,
+        OpenMemorySettings,
         SplitDown,
         SplitRight,
         ToggleSidebar,
@@ -85,6 +87,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new("cmd-i", ShowInbox, None),
         KeyBinding::new("cmd-j", ShowTasks, None),
+        KeyBinding::new("cmd-u", ShowUsage, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),
@@ -113,7 +116,11 @@ pub fn init(cx: &mut App) {
     });
     Workspace::on_action(cx, |w, _: &ShowInbox, window, cx| w.show_inbox(window, cx));
     Workspace::on_action(cx, |w, _: &ShowTasks, window, cx| w.show_current_tasks(window, cx));
+    Workspace::on_action(cx, |w, _: &ShowUsage, window, cx| w.show_usage(window, cx));
     Workspace::on_action(cx, |w, _: &OpenSettings, window, cx| w.show_settings(Page::General, window, cx));
+    Workspace::on_action(cx, |w, _: &OpenMemorySettings, window, cx| {
+        w.show_settings(Page::Memory, window, cx)
+    });
     Workspace::on_action(cx, |w, _: &ToggleSidebar, _, cx| w.toggle_sidebar(cx));
     Workspace::on_action(cx, |_, _: &CommandPalette, window, cx| crate::palette::open_commands(window, cx));
     Workspace::on_action(cx, |_, _: &NewProject, window, cx| crate::project_dialog::open(vec![], window, cx));
@@ -187,6 +194,7 @@ pub fn shortcuts() -> Vec<(&'static str, Vec<Command>)> {
                 ("Command palette", Box::new(CommandPalette)),
                 ("Inbox", Box::new(ShowInbox)),
                 ("Tasks of the project", Box::new(ShowTasks)),
+                ("Usage", Box::new(ShowUsage)),
                 ("Toggle sidebar", Box::new(ToggleSidebar)),
                 ("Settings", Box::new(OpenSettings)),
             ],
@@ -659,10 +667,16 @@ pub fn project_menu(
     let tasks = item("Tasks", move |window, cx| {
         Workspace::defer(window, cx, move |w, window, cx| w.show_tasks(id, window, cx));
     });
+    let memory = item("Memory", move |window, cx| {
+        Workspace::defer(window, cx, move |w, window, cx| w.show_memory(id, window, cx));
+    });
     let workflow = item("Workflow settings", move |window, cx| {
         Workspace::defer(window, cx, move |w, window, cx| w.show_workflow(id, window, cx));
     });
-    let menu = new_session_menu(menu, id, cx).separator().item(tasks.icon(IconName::ListTodo));
+    let menu = new_session_menu(menu, id, cx)
+        .separator()
+        .item(tasks.icon(IconName::ListTodo))
+        .item(memory.icon(IconName::BookOpen));
     let mut menu = menu.item(workflow.icon(IconName::Workflow)).separator().label("Folders");
     let only = project.folders.len() == 1;
     for folder in project.folders {

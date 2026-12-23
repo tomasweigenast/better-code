@@ -13,9 +13,9 @@ use gpui_kit::*;
 
 use crate::core::Core;
 use crate::menus::{
-    ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenSettings, PreviousTab, QuitAndStop,
-    ShowInbox, ShowTasks, SplitDown, SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance,
-    UseSystemAppearance,
+    ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenMemorySettings, OpenSettings,
+    PreviousTab, QuitAndStop, ShowInbox, ShowTasks, ShowUsage, SplitDown, SplitRight, ToggleSidebar,
+    UseDarkAppearance, UseLightAppearance, UseSystemAppearance,
 };
 use crate::model;
 use crate::names;
@@ -160,12 +160,31 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
             }
         })
         .collect();
+    let memories = snapshot
+        .projects
+        .iter()
+        .map(|project| {
+            let id = project.id;
+            let detail = snapshot.memory(id).map(crate::model::memory::summary).unwrap_or_default();
+            Entry {
+                icon: Icon::new(IconName::BookOpen),
+                label: format!("Memory of {}", project.name).into(),
+                detail: detail.into(),
+                names: vec![project.name.clone()],
+                key: None,
+                run: Box::new(move |window, cx| {
+                    Workspace::defer(window, cx, move |w, window, cx| w.show_memory(id, window, cx));
+                }),
+            }
+        })
+        .collect();
     let actions = vec![
         Entry::action(IconName::Bot, "New Claude session", NewClaudeSession, window),
         Entry::action(IconName::SquareTerminal, "New shell", NewShell, window),
         Entry::action(IconName::FolderPlus, "New project…", NewProject, window),
         Entry::action(IconName::Inbox, "Show inbox", ShowInbox, window),
         Entry::action(IconName::ListTodo, "Show tasks", ShowTasks, window),
+        Entry::action(IconName::CircleDollarSign, "Show usage", ShowUsage, window),
         Entry::action(IconName::PanelRight, "New shell on the right", SplitRight, window),
         Entry::action(IconName::PanelBottom, "New shell below", SplitDown, window),
         Entry::action(IconName::Close, "Close tab", ClosePanel, window),
@@ -173,6 +192,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         Entry::action(IconName::ChevronLeft, "Previous tab", PreviousTab, window),
         Entry::action(IconName::PanelLeft, "Toggle sidebar", ToggleSidebar, window),
         Entry::action(IconName::Settings, "Settings", OpenSettings, window),
+        Entry::action(IconName::BookOpen, "Settings: memory", OpenMemorySettings, window),
         Entry::action(IconName::Monitor, "Appearance: same as the system", UseSystemAppearance, window),
         Entry::action(IconName::Sun, "Appearance: light", UseLightAppearance, window),
         Entry::action(IconName::Moon, "Appearance: dark", UseDarkAppearance, window),
@@ -183,6 +203,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         ("Plans", plans),
         ("Agents", agents),
         ("Tasks", tasks),
+        ("Memory", memories),
         ("Commands", actions),
     ];
     open("Search sessions, plans and commands", groups, window, cx);

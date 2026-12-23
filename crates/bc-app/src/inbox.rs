@@ -440,6 +440,67 @@ impl Render for InboxPanel {
         } else {
             v_flex().size_full().overflow_y_scrollbar().children(rows).into_any_element()
         };
-        div().size_full().track_focus(&self.focus).bg(cx.theme().background).child(list)
+        let reviews = self.render_reviews(cx);
+        div().size_full().track_focus(&self.focus).bg(cx.theme().background).child(
+            v_flex().size_full().min_h_0().children(reviews).child(div().flex_1().min_h_0().child(list)),
+        )
+    }
+}
+
+impl InboxPanel {
+    /// One line per project whose memory has proposals to review. They do not
+    /// wait like a question: they are grouped, and nothing is asked of them
+    /// one by one.
+    fn render_reviews(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let snapshot = &self.core.read(cx).snapshot;
+        let groups: Vec<_> = snapshot
+            .memory
+            .iter()
+            .filter(|memory| memory.pending > 0)
+            .filter_map(|memory| Some((memory.pending, snapshot.project(memory.project)?.clone())))
+            .collect();
+        groups
+            .into_iter()
+            .map(|(count, project)| {
+                let id = project.id;
+                let noun = if count == 1 { "memory" } else { "memories" };
+                let text = format!("{count} {noun} to review in {}", project.name);
+                let name = project.name.clone();
+                let approve = project.clone();
+                h_flex()
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_sm()
+                    .child(Icon::new(IconName::BookOpen).small().text_color(cx.theme().muted_foreground))
+                    .child(div().flex_1().min_w_0().truncate().child(names::stand_out(text, &[&name], cx)))
+                    .child(
+                        Button::new(SharedString::from(format!("review-approve-all-{id}")))
+                            .small()
+                            .outline()
+                            .label("Approve all")
+                            .on_click(move |_, window, cx| {
+                                let origin = crate::model::memory::origin(&approve);
+                                let action = bc_proto::MemoryAction::Approve { proposals: vec![] };
+                                let request = Request::Memory { origin, action };
+                                Core::send(request, window, cx);
+                            }),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("review-open-{id}")))
+                            .small()
+                            .ghost()
+                            .label("Review")
+                            .on_click(move |_, window, cx| {
+                                Workspace::defer(window, cx, move |w, window, cx| {
+                                    w.show_memory(id, window, cx)
+                                });
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect()
     }
 }

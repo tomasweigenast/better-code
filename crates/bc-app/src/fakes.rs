@@ -1,0 +1,651 @@
+//! What the core answers about memory and costs, for the tests and for the
+//! demo: the same answers, from data like a few weeks of real work.
+
+use std::collections::BTreeMap;
+
+use anyhow::{Result, bail};
+use bc_proto::{
+    Found, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryId, MemoryKind, MemoryRevision, MemorySource,
+    Millis, PlanRef, ProjectId, ProjectMemory, Proposal, Proposed, Provenance, Reply, SearchMethod, Tokens,
+    Usage, UsageBy, UsageFilter, UsageReport, UsageRow, Usd,
+};
+
+const DAY: Millis = 86_400_000;
+
+/// The memories and the proposals of every project, with their history.
+#[derive(Default)]
+pub struct MemoryStore {
+    project: ProjectId,
+    memories: Vec<Memory>,
+    proposals: Vec<Proposal>,
+    history: BTreeMap<MemoryId, Vec<MemoryRevision>>,
+    next: i64,
+    revision: u64,
+}
+
+fn by(author: &str, source: MemorySource, plan: Option<&str>) -> Provenance {
+    Provenance {
+        author: author.into(),
+        source,
+        session: None,
+        agent: None,
+        plan: plan.map(|plan| PlanRef { plan: plan.into(), stage: None }),
+    }
+}
+
+fn draft(kind: MemoryKind, title: &str, content: &str, topic: Option<&str>) -> MemoryDraft {
+    MemoryDraft {
+        kind,
+        title: title.into(),
+        content: content.into(),
+        topic: topic.map(str::to_owned),
+        folder: None,
+    }
+}
+
+impl MemoryStore {
+    /// Nothing is remembered yet.
+    pub fn empty(project: ProjectId) -> Self {
+        Self { project, next: 1, ..Self::default() }
+    }
+
+    /// What `storefront` remembers, in Spanish and in English, with the
+    /// proposals that wait and some history.
+    pub fn sample(project: ProjectId, now: Millis) -> Self {
+        let mut store = Self::empty(project);
+        let add = |store: &mut Self, draft: MemoryDraft, by: Provenance, pinned: bool, ago: Millis| {
+            let id = store.next;
+            store.next += 1;
+            let at = now - ago * 60_000;
+            let memory = Memory {
+                id,
+                project,
+                draft: draft.clone(),
+                pinned,
+                by: by.clone(),
+                created_at: at,
+                updated_at: at,
+                revision: 1,
+            };
+            store.history.insert(id, vec![MemoryRevision { revision: 1, draft, author: by.author, at }]);
+            store.memories.push(memory);
+        };
+        let mut decision = draft(
+            MemoryKind::Decision,
+            "Usamos Postgres 16 en producción",
+            "Elegimos Postgres 16 por las columnas generadas y el particionado mejorado. No se usa MySQL \
+             para nada nuevo; lo que hay en MySQL se migra cuando se toque.",
+            Some("db/engine"),
+        );
+        decision.folder = Some(10);
+        add(&mut store, decision, by("you", MemorySource::User, None), true, 60 * 24 * 12);
+        add(
+            &mut store,
+            draft(
+                MemoryKind::Convention,
+                "Migrations are forward-only",
+                "Never edit a migration that has shipped. Add a new file with the next number. The \
+                 rollback is a new migration too.",
+                Some("db/migrations"),
+            ),
+            by("you", MemorySource::User, None),
+            false,
+            60 * 24 * 9,
+        );
+        add(
+            &mut store,
+            draft(
+                MemoryKind::Gotcha,
+                "Tests need TZ=UTC",
+                "The snapshot tests break when the machine is not on UTC. `make test` sets it; plain \
+                 `cargo test` does not.",
+                None,
+            ),
+            by("review (codex)", MemorySource::Proposal, Some("shop-redesign")),
+            false,
+            60 * 24 * 4,
+        );
+        add(
+            &mut store,
+            draft(
+                MemoryKind::Gotcha,
+                "El webhook de pagos reintenta tres veces",
+                "Si respondemos lento, el proveedor reenvía el evento hasta tres veces. Las rutas de pago \
+                 tienen que ser idempotentes: la clave del pedido evita cobrar dos veces.",
+                Some("payments/webhooks"),
+            ),
+            by("session k3f9", MemorySource::Extraction, None),
+            false,
+            60 * 6,
+        );
+        add(
+            &mut store,
+            draft(
+                MemoryKind::Fact,
+                "Feature flags live in the flags table",
+                "Not in environment variables. A flag is read per request and cached for 30 seconds.",
+                Some("flags"),
+            ),
+            by("you", MemorySource::User, None),
+            false,
+            60 * 24 * 20,
+        );
+        add(
+            &mut store,
+            draft(
+                MemoryKind::Fact,
+                "El job nocturno corre a las 03:00 UTC",
+                "Recalcula los totales de los pedidos del día anterior. Si falla, no reintenta: hay que \
+                 relanzarlo a mano desde el panel de operaciones.",
+                None,
+            ),
+            by("scan", MemorySource::Scan, None),
+            false,
+            60 * 24 * 2,
+        );
+        add(
+            &mut store,
+            draft(
+                MemoryKind::Convention,
+                "Commit messages are in English",
+                "Conventional Commits, with the scope of the folder that changed.",
+                None,
+            ),
+            by("you", MemorySource::User, None),
+            false,
+            60 * 24 * 30,
+        );
+        let long = "The checkout calls three services in a row: pricing, tax and stock. Pricing is the only \
+                    one that is allowed to fail the whole request. Tax failures fall back to the last known \
+                    rate for the country and log a warning, and stock failures are retried in the background \
+                    because a stale count is better than an empty cart. Do not change this order without \
+                    talking to the people who run the pricing service, they have their own timeouts.";
+        add(
+            &mut store,
+            draft(MemoryKind::Decision, "Order of the checkout calls", long, Some("checkout/order")),
+            by("review (codex)", MemorySource::Proposal, Some("shop-redesign")),
+            false,
+            60 * 24 * 6,
+        );
+        for (kind, title, content, author, source, ago) in [
+            (
+                MemoryKind::Fact,
+                "The staging API listens on port 8081",
+                "Local runs use 8080; the compose file maps staging to 8081.",
+                "scan",
+                MemorySource::Scan,
+                30,
+            ),
+            (
+                MemoryKind::Convention,
+                "Los nombres de las rutas van en kebab-case",
+                "Por ejemplo `/pedidos/en-curso`, nunca `/pedidosEnCurso`.",
+                "review (codex)",
+                MemorySource::Proposal,
+                90,
+            ),
+            (
+                MemoryKind::Gotcha,
+                "Redis TTL is in seconds, not milliseconds",
+                "`SET key v PX` takes milliseconds: a TTL of 60 written as `EX` is a minute, as `PX` it is 60 ms.",
+                "session a1b2",
+                MemorySource::Extraction,
+                12,
+            ),
+            (
+                MemoryKind::Decision,
+                "Se descartó GraphQL para el panel interno",
+                "Demasiado para un panel de cuatro pantallas. Se queda REST con un cliente tipado.",
+                "plan shop-redesign",
+                MemorySource::Proposal,
+                240,
+            ),
+        ] {
+            let id = store.next;
+            store.next += 1;
+            store.proposals.push(Proposal {
+                id,
+                project,
+                draft: draft(kind, title, content, None),
+                by: by(author, source, None),
+                at: now - ago * 60_000,
+            });
+        }
+        store.revision = 1;
+        store
+    }
+
+    /// What the project remembers, as the snapshot has it.
+    pub fn summary(&self) -> ProjectMemory {
+        ProjectMemory {
+            project: self.project,
+            memories: self.memories.len(),
+            pending: self.proposals.len(),
+            revision: self.revision,
+        }
+    }
+
+    fn changed(&mut self) {
+        self.revision += 1;
+    }
+
+    fn find(&mut self, id: MemoryId) -> Result<&mut Memory> {
+        match self.memories.iter_mut().find(|m| m.id == id) {
+            Some(memory) => Ok(memory),
+            None => bail!("There is no memory m{id}"),
+        }
+    }
+
+    fn sorted(&self) -> Vec<Memory> {
+        let mut memories = self.memories.clone();
+        crate::model::memory::sort(&mut memories);
+        memories
+    }
+
+    fn record(&mut self, id: MemoryId, author: &str, at: Millis) {
+        if let Some(memory) = self.memories.iter().find(|m| m.id == id).cloned() {
+            let versions = self.history.entry(id).or_default();
+            versions.push(MemoryRevision {
+                revision: memory.revision,
+                draft: memory.draft,
+                author: author.into(),
+                at,
+            });
+        }
+    }
+
+    /// Changes what a draft says, with what the edit names.
+    fn apply(draft: &mut MemoryDraft, edit: &MemoryEdit) {
+        if let Some(kind) = edit.kind {
+            draft.kind = kind;
+        }
+        if let Some(title) = &edit.title {
+            draft.title = title.clone();
+        }
+        if let Some(content) = &edit.content {
+            draft.content = content.clone();
+        }
+        if let Some(topic) = &edit.topic {
+            draft.topic = (!topic.is_empty()).then(|| topic.clone());
+        }
+        if let Some(folder) = edit.folder {
+            draft.folder = (folder != 0).then_some(folder);
+        }
+    }
+
+    /// Answers a request of the memory of the project, as the core does.
+    pub fn handle(&mut self, action: MemoryAction, now: Millis) -> Result<Reply> {
+        Ok(match action {
+            MemoryAction::Search { query, kind, limit, text_only } => {
+                let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+                if words.is_empty() {
+                    let mut memories = self.sorted();
+                    memories.truncate(limit.unwrap_or(5));
+                    return Ok(Reply::Found(Found { memories, method: SearchMethod::Recent, note: None }));
+                }
+                let mut memories: Vec<Memory> = self
+                    .sorted()
+                    .into_iter()
+                    .filter(|m| kind.is_none_or(|kind| m.draft.kind == kind))
+                    .filter(|m| {
+                        let text = format!(
+                            "{} {} {}",
+                            m.draft.title,
+                            m.draft.content,
+                            m.draft.topic.clone().unwrap_or_default()
+                        )
+                        .to_lowercase();
+                        words.iter().any(|word| text.contains(word.as_str()))
+                    })
+                    .collect();
+                memories.truncate(limit.unwrap_or(5));
+                let method = match (text_only, memories.is_empty()) {
+                    (false, false) => SearchMethod::Model,
+                    _ => SearchMethod::Text,
+                };
+                // A model that is not there says so, next to the words' answer.
+                let note = (!text_only)
+                    .then(|| "The model did not answer in time. These are the words' matches.".to_owned());
+                Reply::Found(Found { memories, method, note })
+            }
+            MemoryAction::List { kind } => Reply::Memories(
+                self.sorted().into_iter().filter(|m| kind.is_none_or(|k| m.draft.kind == k)).collect(),
+            ),
+            MemoryAction::Get { memory } => Reply::Memory(Box::new(self.find(memory)?.clone())),
+            MemoryAction::Add { draft, pinned } => {
+                if draft.title.trim().is_empty() {
+                    bail!("The title is empty");
+                }
+                // A memory with the same topic takes the place of the one there is.
+                let same = draft.topic.as_ref().and_then(|topic| {
+                    self.memories.iter().find(|m| m.draft.topic.as_ref() == Some(topic)).map(|m| m.id)
+                });
+                let id = match same {
+                    Some(id) => {
+                        self.record(id, "you", now);
+                        let memory = self.find(id)?;
+                        memory.draft = draft;
+                        memory.updated_at = now;
+                        memory.revision += 1;
+                        id
+                    }
+                    None => {
+                        let id = self.next;
+                        self.next += 1;
+                        self.memories.push(Memory {
+                            id,
+                            project: self.project,
+                            draft: draft.clone(),
+                            pinned,
+                            by: by("you", MemorySource::User, None),
+                            created_at: now,
+                            updated_at: now,
+                            revision: 1,
+                        });
+                        self.history.insert(
+                            id,
+                            vec![MemoryRevision { revision: 1, draft, author: "you".into(), at: now }],
+                        );
+                        id
+                    }
+                };
+                self.changed();
+                Reply::Memory(Box::new(self.find(id)?.clone()))
+            }
+            MemoryAction::Edit { memory, edit } => {
+                if edit.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                    bail!("The title is empty");
+                }
+                self.record(memory, "you", now);
+                let target = self.find(memory)?;
+                Self::apply(&mut target.draft, &edit);
+                target.updated_at = now;
+                target.revision += 1;
+                let copy = target.clone();
+                self.changed();
+                Reply::Memory(Box::new(copy))
+            }
+            MemoryAction::Pin { memory, pinned } => {
+                let target = self.find(memory)?;
+                target.pinned = pinned;
+                let copy = target.clone();
+                self.changed();
+                Reply::Memory(Box::new(copy))
+            }
+            MemoryAction::Remove { memory } => {
+                self.find(memory)?;
+                self.memories.retain(|m| m.id != memory);
+                self.changed();
+                Reply::Ok
+            }
+            MemoryAction::History { memory } => {
+                self.find(memory)?;
+                Reply::Revisions(self.history.get(&memory).cloned().unwrap_or_default())
+            }
+            MemoryAction::Propose { draft } => {
+                let id = self.next;
+                self.next += 1;
+                let proposal = Proposal {
+                    id,
+                    project: self.project,
+                    draft,
+                    by: by("you", MemorySource::Proposal, None),
+                    at: now,
+                };
+                self.proposals.push(proposal.clone());
+                self.changed();
+                Reply::Proposed(Proposed::New(Box::new(proposal)))
+            }
+            MemoryAction::Pending => {
+                let mut proposals = self.proposals.clone();
+                proposals.sort_by_key(|p| p.at);
+                Reply::Proposals(proposals)
+            }
+            MemoryAction::EditProposal { proposal, edit } => {
+                let Some(target) = self.proposals.iter_mut().find(|p| p.id == proposal) else {
+                    bail!("There is no proposal p{proposal}")
+                };
+                Self::apply(&mut target.draft, &edit);
+                let copy = target.clone();
+                self.changed();
+                Reply::Proposals(vec![copy])
+            }
+            MemoryAction::Approve { proposals } => {
+                let take = |p: &Proposal| proposals.is_empty() || proposals.contains(&p.id);
+                let (taken, kept): (Vec<_>, Vec<_>) =
+                    std::mem::take(&mut self.proposals).into_iter().partition(take);
+                self.proposals = kept;
+                for proposal in taken {
+                    let id = self.next;
+                    self.next += 1;
+                    self.memories.push(Memory {
+                        id,
+                        project: self.project,
+                        draft: proposal.draft.clone(),
+                        pinned: false,
+                        by: proposal.by,
+                        created_at: now,
+                        updated_at: now,
+                        revision: 1,
+                    });
+                    self.history.insert(
+                        id,
+                        vec![MemoryRevision {
+                            revision: 1,
+                            draft: proposal.draft,
+                            author: "you".into(),
+                            at: now,
+                        }],
+                    );
+                }
+                self.changed();
+                Reply::Memories(self.sorted())
+            }
+            MemoryAction::Reject { proposals, reason: _ } => {
+                self.proposals.retain(|p| !(proposals.is_empty() || proposals.contains(&p.id)));
+                self.changed();
+                Reply::Ok
+            }
+            MemoryAction::Context { .. } => Reply::Text(String::new()),
+            MemoryAction::Log { .. } => Reply::MemoryLog(vec![]),
+            MemoryAction::Scan { .. } => bail!("The scan is not in this demo"),
+        })
+    }
+}
+
+/// One run of an agent or a session, as the core keeps what it cost.
+pub struct Run {
+    pub at: Millis,
+    pub project: ProjectId,
+    pub plan: Option<(String, String)>,
+    pub task: Option<(i64, String)>,
+    pub session: String,
+    pub role: String,
+    pub model: String,
+    pub usage: Usage,
+}
+
+/// The work of the last weeks, by run.
+#[derive(Default)]
+pub struct Ledger {
+    pub runs: Vec<Run>,
+    pub projects: Vec<(ProjectId, String)>,
+}
+
+/// A small generator that does not need a crate: the same data every time.
+fn lcg(seed: &mut u64) -> u64 {
+    *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+    *seed >> 33
+}
+
+impl Ledger {
+    /// Two weeks of work in two projects: several plans, tasks, roles and
+    /// models, and runs that nobody reported a cost for.
+    pub fn sample(now: Millis) -> Self {
+        let mut seed = 0x5eed_u64;
+        let roles = ["implement", "review", "memory", "checks", "docs"];
+        let models = ["opus", "sonnet", "haiku"];
+        let mut runs = vec![];
+        for days_ago in 0..14 {
+            let day = now - days_ago * DAY;
+            let count = 3 + lcg(&mut seed) % 6;
+            for n in 0..count {
+                let r = lcg(&mut seed);
+                let project = if r.is_multiple_of(3) { 2 } else { 1 };
+                let at = day - (lcg(&mut seed) % 20) as i64 * 3_600_000 - n as i64 * 60_000;
+                let (plan, task) = if project == 1 && r.is_multiple_of(2) {
+                    (
+                        Some(("shop-redesign".to_owned(), "Shop redesign".to_owned())),
+                        Some((n as i64 + 1, "Move the totals to the server".to_owned())),
+                    )
+                } else if project == 1 {
+                    (None, Some((100 + n as i64, "Paginate the orders".to_owned())))
+                } else {
+                    (None, None)
+                };
+                let silent = lcg(&mut seed).is_multiple_of(9);
+                let cost = (!silent).then(|| Usd(((lcg(&mut seed) % 900) as i64 + 20) * 1_000_000));
+                let tokens = Tokens {
+                    input: lcg(&mut seed) % 90_000,
+                    output: lcg(&mut seed) % 12_000,
+                    cache_read: lcg(&mut seed) % 900_000,
+                    cache_write: lcg(&mut seed) % 40_000,
+                };
+                runs.push(Run {
+                    at,
+                    project,
+                    plan,
+                    task,
+                    session: format!("s{}", r % 4),
+                    role: roles[(lcg(&mut seed) % roles.len() as u64) as usize].into(),
+                    model: models[(lcg(&mut seed) % models.len() as u64) as usize].into(),
+                    usage: Usage { cost, tokens: Some(tokens), unknown: u32::from(silent) },
+                });
+            }
+        }
+        // The days of the first week were not reported at all: that is data.
+        runs.retain(|run| !(run.at < now - 9 * DAY && run.project == 2));
+        Self { runs, projects: vec![(1, "storefront".into()), (2, "better-code".into())] }
+    }
+
+    fn project_name(&self, id: ProjectId) -> String {
+        self.projects.iter().find(|(p, _)| *p == id).map_or_else(|| "a project".into(), |(_, n)| n.clone())
+    }
+
+    /// What the runs that pass the filter cost, in rows of `by`.
+    pub fn report(&self, filter: &UsageFilter, by: UsageBy, now: Millis) -> UsageReport {
+        let runs: Vec<&Run> = self
+            .runs
+            .iter()
+            .filter(|run| filter.project.is_none_or(|p| run.project == p))
+            .filter(|run| {
+                filter.plan.as_ref().is_none_or(|p| run.plan.as_ref().is_some_and(|(id, _)| id == p))
+            })
+            .filter(|run| filter.since.is_none_or(|since| run.at >= since))
+            .filter(|run| filter.until.is_none_or(|until| run.at < until))
+            .filter(|run| run.at <= now)
+            .collect();
+        let mut groups: BTreeMap<(Option<String>, String), Usage> = BTreeMap::new();
+        for run in &runs {
+            let (key, label) = match by {
+                UsageBy::Day => (Some(day_key(run.at)), day_key(run.at)),
+                UsageBy::Project => (Some(run.project.to_string()), self.project_name(run.project)),
+                UsageBy::Plan => match &run.plan {
+                    Some((id, name)) => (Some(id.clone()), name.clone()),
+                    None => (None, "Without a plan".into()),
+                },
+                UsageBy::Task => match &run.task {
+                    Some((id, text)) => (Some(id.to_string()), text.clone()),
+                    None => (None, "Without a task".into()),
+                },
+                UsageBy::Session => (Some(run.session.clone()), format!("Session {}", run.session)),
+                UsageBy::Role | UsageBy::Stage => (Some(run.role.clone()), run.role.clone()),
+                UsageBy::Agent => (
+                    Some(format!("{}-{}", run.role, run.session)),
+                    format!("{} in {}", run.role, run.session),
+                ),
+                UsageBy::Model => (Some(run.model.clone()), run.model.clone()),
+            };
+            let usage = Usage { cost: run.usage.cost, tokens: run.usage.tokens, unknown: run.usage.unknown };
+            let entry = groups.entry((key, label)).or_default();
+            *entry = *entry + usage;
+        }
+        let mut rows: Vec<UsageRow> =
+            groups.into_iter().map(|((key, label), usage)| UsageRow { key, label, usage }).collect();
+        match by {
+            UsageBy::Day => rows.sort_by(|a, b| b.key.cmp(&a.key)),
+            _ => rows.sort_by(|a, b| b.usage.cost.cmp(&a.usage.cost).then(a.label.cmp(&b.label))),
+        }
+        let total = rows.iter().map(|row| row.usage).sum();
+        UsageReport { rows, total }
+    }
+}
+
+/// The day of a moment in UTC as `2026-12-23`.
+fn day_key(at: Millis) -> String {
+    // Civil from days, after Howard Hinnant's algorithm.
+    let z = at.div_euclid(DAY) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_day_is_written_as_the_calendar_has_it() {
+        assert_eq!(day_key(0), "1970-01-01");
+        assert_eq!(day_key(1_766_448_000_000), "2025-12-23");
+    }
+
+    #[test]
+    fn a_search_of_words_finds_what_has_them_in_either_language() {
+        let mut store = MemoryStore::sample(1, 1_000_000_000_000);
+        let Reply::Found(found) = store.handle(search("webhook", false), 0).unwrap() else { panic!() };
+        assert_eq!(found.memories.len(), 1);
+        assert_eq!(found.method, SearchMethod::Model);
+        let Reply::Found(found) = store.handle(search("webhook", true), 0).unwrap() else { panic!() };
+        assert_eq!(found.method, SearchMethod::Text);
+        assert!(found.note.is_none());
+    }
+
+    #[test]
+    fn a_draft_without_a_title_is_refused_by_the_core() {
+        let mut store = MemoryStore::empty(1);
+        let action = MemoryAction::Add { draft: draft(MemoryKind::Fact, " ", "x", None), pinned: false };
+        assert!(store.handle(action, 0).is_err());
+    }
+
+    #[test]
+    fn a_report_without_data_is_not_a_zero() {
+        let now = 1_000 * DAY;
+        let ledger = Ledger {
+            runs: vec![Run {
+                at: now - 1,
+                project: 1,
+                plan: None,
+                task: None,
+                session: "a".into(),
+                role: "docs".into(),
+                model: "opus".into(),
+                usage: Usage { cost: None, tokens: None, unknown: 1 },
+            }],
+            projects: vec![(1, "one".into())],
+        };
+        let report = ledger.report(&UsageFilter::default(), UsageBy::Project, now);
+        assert_eq!(report.total.cost, None);
+        assert_eq!(report.total.unknown, 1);
+    }
+
+    fn search(query: &str, text_only: bool) -> MemoryAction {
+        MemoryAction::Search { query: query.into(), kind: None, limit: None, text_only }
+    }
+}

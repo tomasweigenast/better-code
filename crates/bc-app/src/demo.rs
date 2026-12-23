@@ -6,26 +6,51 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use bc_client::Update;
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, Change, Cleaned, Event, Flow, FlowStart, Kept, Plan, PlanStage,
-    PlanStatus, Project, ProjectId, Reply, Request, Session, SessionStatus, Snapshot, Stage, StageStatus,
-    StepState, Task, now,
+    Agent, AgentStatus, AgentUpdate, Change, Cleaned, Event, Flow, FlowStart, Kept, MemoryAction, Plan,
+    PlanStage, PlanStatus, Project, ProjectId, Reply, Request, Session, SessionStatus, Settings, Snapshot,
+    Stage, StageStatus, StepState, Task, now,
 };
 use bc_term::GridSize;
 use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::core::Link;
+use crate::fakes::{Ledger, MemoryStore};
 use crate::screen::{Screen, ScreenEvent};
 
 pub struct Demo {
     snapshot: Mutex<Snapshot>,
     updates: Mutex<Option<Sender<Update>>>,
+    memory: Mutex<MemoryStore>,
+    ledger: Ledger,
 }
 
 impl Demo {
     pub fn new() -> Self {
-        let snapshot = serde_json::from_value(snapshot()).expect("the demo is valid");
-        Self { snapshot: Mutex::new(snapshot), updates: Mutex::new(None) }
+        let mut snapshot: Snapshot = serde_json::from_value(snapshot()).expect("the demo is valid");
+        let memory = MemoryStore::sample(1, now());
+        snapshot.memory = vec![memory.summary()];
+        // Memory is on in the demo, so that its screens have something to show.
+        snapshot.settings.memory.enabled = true;
+        Self {
+            snapshot: Mutex::new(snapshot),
+            updates: Mutex::new(None),
+            memory: Mutex::new(memory),
+            ledger: Ledger::sample(now()),
+        }
+    }
+
+    /// Asks the memory of the demo, and tells the snapshot what changed.
+    fn memory(&self, action: &MemoryAction) -> Result<Reply> {
+        let mut memory = self.memory.lock();
+        let before = memory.summary();
+        let reply = memory.handle(action.clone(), now())?;
+        let after = memory.summary();
+        if after != before {
+            self.snapshot.lock().memory = vec![after.clone()];
+            self.emit(Change::Memory(after));
+        }
+        Ok(reply)
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut Session)) -> Result<Reply> {
@@ -130,6 +155,16 @@ impl Link for Demo {
         std::thread::sleep(Duration::from_millis(50));
         match request {
             Request::GetUi { .. } => Ok(Reply::Value(None)),
+            Request::Memory { action, .. } => self.memory(action),
+            Request::Usage { filter, by } => Ok(Reply::Usage(self.ledger.report(filter, *by, now()))),
+            Request::ChangeSettings { changes, .. } => {
+                let mut settings = serde_json::to_value(&self.snapshot.lock().settings)?;
+                merge(&mut settings, changes);
+                let settings: Settings = serde_json::from_value(settings)?;
+                self.snapshot.lock().settings = settings.clone();
+                self.emit(Change::Settings(settings.clone()));
+                Ok(Reply::Settings(settings))
+            }
             Request::SetUi { .. } | Request::Shutdown { .. } => Ok(Reply::Ok),
             Request::AnswerPermission { session, .. } => self.change(session, |s| {
                 s.live =
@@ -643,6 +678,18 @@ fn transcript() -> serde_json::Value {
             "text": "What fails:\n\n| Case | Before | After |\n|---|---|---|\n| 3 × 0.335 | 1.02 | 1.01 |\n\n```ts\nconst total = round(sum(lines))\n```" },
         { "at": 0, "kind": "tool", "id": "3", "name": "Edit", "summary": "api/src/totals.ts", "input": "" },
     ])
+}
+
+/// Puts the changes over the settings, key by key.
+fn merge(settings: &mut serde_json::Value, changes: &serde_json::Value) {
+    match (settings, changes) {
+        (serde_json::Value::Object(old), serde_json::Value::Object(new)) => {
+            for (key, value) in new {
+                merge(old.entry(key.clone()).or_insert(serde_json::Value::Null), value);
+            }
+        }
+        (old, new) => *old = new.clone(),
+    }
 }
 
 fn snapshot() -> serde_json::Value {

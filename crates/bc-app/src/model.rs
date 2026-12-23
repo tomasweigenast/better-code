@@ -2,8 +2,10 @@
 
 pub mod checks;
 pub mod flow;
+pub mod memory;
 pub mod plan;
 pub mod review;
+pub mod usage;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

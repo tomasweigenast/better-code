@@ -21,6 +21,8 @@ use crate::core::Core;
 use crate::menus::{self, CommandPalette, NewProject, QuitAndStop};
 use crate::model;
 use crate::workflow_form::{self, ChecksForm};
+
+mod config;
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "settings";
@@ -29,6 +31,7 @@ pub const PANEL_NAME: &str = "settings";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    Memory,
     Projects,
     Shortcuts,
     About,
@@ -84,7 +87,7 @@ pub fn row<E: IntoElement + 'static>(
     SettingItem::new(title, SettingField::render(move |_, window, cx| render(window, cx)))
 }
 
-fn general() -> SettingPage {
+fn general(settings: &bc_proto::Settings) -> SettingPage {
     let theme = row("Theme", |_, cx| {
         let chosen = appearance::choice(cx);
         let choices = [
@@ -100,10 +103,13 @@ fn general() -> SettingPage {
                 .on_click(move |_, _, cx| appearance::choose(choice, cx))
         }))
     });
-    SettingPage::new("General").icon(IconName::Palette).group(
-        SettingGroup::new()
-            .title("Appearance")
-            .item(theme.description("Terminals and the Claude sessions in them change too.")),
+    SettingPage::new("General").icon(IconName::Palette).groups(
+        std::iter::once(
+            SettingGroup::new()
+                .title("Appearance")
+                .item(theme.description("Terminals and the Claude sessions in them change too.")),
+        )
+        .chain(config::general(settings)),
     )
 }
 
@@ -251,7 +257,9 @@ impl Render for SettingsPanel {
         let snapshot = &core.snapshot;
         let running = model::running(snapshot);
         // In the order of `Page`.
-        let pages = [general(), projects(&snapshot.projects), shortcuts(), about(running)];
+        let memory = config::memory(&snapshot.settings, &core.backends);
+        let pages =
+            [general(&snapshot.settings), memory, projects(&snapshot.projects), shortcuts(), about(running)];
         let workflows: Vec<_> = snapshot
             .projects
             .iter()
