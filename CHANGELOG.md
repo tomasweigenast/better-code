@@ -69,16 +69,15 @@ Commands of 0.25.1 are named here as they were (`bc ...`). Their new names are i
 These are not settings. They are on in every session:
 
 - Claude's `AskUserQuestion` is refused. Questions go through `bcode ask`, where you answer them.
-- A `plan.yml` file cannot be written into better-code's data folder. In a plan stage, nothing can be written outside
-  the stage's folders.
+- Claude's own subagents (the `Agent` tool, `Task` in older versions) are refused. Claude delegates with
+  `bcode delegate`.
+- Claude's editing tools cannot write a `plan.yml` file anywhere, nor anything in better-code's data folder. In a plan
+  stage, they cannot write outside the stage's folders.
 
 These two can be turned off per project:
 
 - The read guard refuses to read a file with more than 350 lines whole (`bcode config set read-guard off`).
 - The commit guard refuses messages and branches that name better-code or an AI (`bcode config set guard off`).
-
-bcode does not block Claude's own subagents (the `Agent` tool). The skill tells Claude to use `bcode delegate`
-instead, but nothing enforces it.
 
 ### Added
 
