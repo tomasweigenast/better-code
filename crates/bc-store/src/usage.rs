@@ -80,17 +80,24 @@ impl Store {
     }
 
     /// What a session's telemetry says. Its status line rows of the same run
-    /// are the same cost, so they go.
-    pub fn add_telemetry(&self, row: &NewUsage) -> Result<()> {
+    /// are the same cost, so they go, but only when telemetry says a cost: tokens
+    /// alone never erase a known one. Returns the cost that went away.
+    pub fn add_telemetry(&self, row: &NewUsage) -> Result<Usd> {
         self.write(|db| {
             add(db, row)?;
-            if let (Some(session), Some(run)) = (&row.session, row.run) {
-                db.execute(
-                    "DELETE FROM usage WHERE source = 'status' AND session = ?1 AND run = ?2",
-                    params![session, run],
-                )?;
-            }
-            Ok(())
+            let (Some(session), Some(run), Some(_)) = (&row.session, row.run, row.usage.cost) else {
+                return Ok(Usd::default());
+            };
+            let removed: Option<i64> = db.query_row(
+                "SELECT SUM(cost) FROM usage WHERE source = 'status' AND session = ?1 AND run = ?2",
+                params![session, run],
+                |r| r.get(0),
+            )?;
+            db.execute(
+                "DELETE FROM usage WHERE source = 'status' AND session = ?1 AND run = ?2",
+                params![session, run],
+            )?;
+            Ok(Usd(removed.unwrap_or_default()))
         })
     }
 

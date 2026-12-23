@@ -29,6 +29,31 @@ const EVERY: Duration = Duration::from_secs(24 * 3600);
 /// The version of the export. Others are refused.
 const VERSION: u32 = 1;
 
+/// How long an agent may be silent: the config's, if it says so, else the
+/// settings' minutes. Zero is never.
+pub(crate) fn idle_of(config: Option<Duration>, minutes: u32) -> Option<Duration> {
+    if let Some(idle) = config {
+        return (!idle.is_zero()).then_some(idle);
+    }
+    match minutes {
+        0 => None,
+        minutes => Some(Duration::from_secs(u64::from(minutes) * 60)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_comes_from_the_settings_unless_the_config_says_otherwise() {
+        assert_eq!(idle_of(None, 0), None, "0 minutes is for ever");
+        assert_eq!(idle_of(None, 10), Some(Duration::from_secs(600)));
+        assert_eq!(idle_of(Some(Duration::from_secs(3)), 10), Some(Duration::from_secs(3)));
+        assert_eq!(idle_of(Some(Duration::ZERO), 10), None, "a config of zero is for ever too");
+    }
+}
+
 /// The settings as they were saved. Damaged ones are replaced by the defaults.
 pub(crate) fn load(store: &Store) -> Result<Settings> {
     let Some(saved) = store.saved_settings()? else { return Ok(Settings::default()) };
@@ -203,6 +228,14 @@ impl Core {
             Some(settings) => settings.clone(),
             None => self.settings(),
         };
+        // What goes must not be in use: that is said before anything else is checked.
+        if let Some(backends) = &document.backends {
+            let current = self.store.backends()?;
+            let state = self.state();
+            for name in current.keys().filter(|name| !backends.contains_key(*name)) {
+                crate::agents::check_backend_free(&state, name, &settings)?;
+            }
+        }
         rules::validate(&settings, &names)?;
         for (key, text) in document.prompts.iter().flatten() {
             Prompts::validate(key, text)?;

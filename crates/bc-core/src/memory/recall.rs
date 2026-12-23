@@ -12,12 +12,13 @@ use bc_domain::memory::{
     is_weak, lines, parse_keywords, parse_picks, permutation,
 };
 use bc_domain::redact::redact;
-use bc_proto::{Found, Memory, MemoryKind, Project, ProjectId, SearchMethod, Usage};
+use bc_proto::{Agent, Found, Memory, MemoryKind, PlanRef, Project, ProjectId, SearchMethod, Usage};
 use bc_store::TextSearch;
 use parking_lot::Mutex;
 use serde_json::json;
 
 use super::{EXTRACTOR, SCANNER};
+use crate::core::State;
 use crate::{Core, log};
 
 /// The model that chooses, if the one of the settings is of another backend.
@@ -243,14 +244,20 @@ impl Core {
     }
 
     /// The same for an agent.
-    pub(crate) fn agent_memory(&self, project: ProjectId, role: &str, title: &str, brief: &str) -> String {
+    pub(crate) fn agent_memory(&self, agent: &Agent, brief: &str) -> String {
         // They get what there is in another way.
-        if role == EXTRACTOR || role == SCANNER {
+        if agent.role == EXTRACTOR || agent.role == SCANNER {
             return String::new();
         }
-        let Ok(project) = self.store.project(project) else { return String::new() };
-        let start: String = brief.chars().take(QUERY).collect();
-        self.memory_block(&project, &format!("{title}\n{start}"), role, Some(AUTO_TIMEOUT))
+        let Ok(project) = self.store.project(agent.project) else { return String::new() };
+        // The brief of a stage says more than what it is about.
+        let stage = agent.plan.as_ref().and_then(|of| stage_request(&self.state(), of));
+        let about = stage.unwrap_or_else(|| match brief.trim_start().starts_with(&agent.title) {
+            true => brief.to_owned(),
+            false => format!("{}\n{brief}", agent.title),
+        });
+        let start: String = about.chars().take(QUERY).collect();
+        self.memory_block(&project, &start, &agent.role, Some(AUTO_TIMEOUT))
     }
 
     /// The same for a session, which Claude Code waits for: no model is asked.
@@ -258,11 +265,7 @@ impl Core {
         let (project, work, label) = {
             let state = self.state();
             let Some(found) = state.snapshot.session(session) else { return String::new() };
-            let stage = found.plan.as_ref().and_then(|of| {
-                let spec = &state.snapshot.plan(&of.plan)?.spec;
-                let stage = spec.stage(of.stage.as_deref()?)?;
-                Some(format!("{}\n{}", stage.title, stage.prompt))
-            });
+            let stage = found.plan.as_ref().and_then(|of| stage_request(&state, of));
             let task = || state.snapshot.session_flow(session)?.task.clone();
             (found.project, stage.or_else(task).unwrap_or_default(), found.label().to_owned())
         };
@@ -270,4 +273,10 @@ impl Core {
         let start: String = work.chars().take(QUERY).collect();
         self.memory_block(&project, &start, &redact(&label), None)
     }
+}
+
+/// What the plan asks of a stage.
+fn stage_request(state: &State, of: &PlanRef) -> Option<String> {
+    let stage = state.snapshot.plan(&of.plan)?.spec.stage(of.stage.as_deref()?)?;
+    Some(format!("{}\n{}", stage.title, stage.prompt))
 }

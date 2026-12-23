@@ -312,6 +312,22 @@ fn a_model_chooses_when_the_words_say_little() {
 }
 
 #[test]
+fn the_model_of_another_backend_is_not_asked_to_claude() {
+    let mut w = Work::new(json!({"model_search": true}));
+    let spec = w.core.script("other", "answer done");
+    w.c.ok(Request::SetBackend { name: "other".into(), spec: Some(spec) });
+    w.add("Deploy con canary", "canary 5 por ciento");
+    w.found("rollout gradual");
+    change(&mut w.c, json!({"backend": "claude", "model": "sonnet"}));
+    w.found("otra cosa");
+    change(&mut w.c, json!({"backend": "other", "model": "gpt-5"}));
+    w.found("algo distinto");
+    for (n, model) in ["haiku", "sonnet", "haiku"].iter().enumerate() {
+        assert!(w.core.read(&format!("asked-{n}")).contains(&format!("--model {model} ")), "{n}");
+    }
+}
+
+#[test]
 fn if_the_model_fails_what_the_words_found_stays() {
     let mut w = Work::new(json!({"model_search": true}));
     w.add("Deploy con canary", "canary 5 por ciento");

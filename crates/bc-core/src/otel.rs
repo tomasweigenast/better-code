@@ -8,6 +8,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread;
@@ -102,6 +103,9 @@ enum Failure {
 }
 
 fn connection(core: &Weak<Core>, stream: TcpStream, token: &str) -> std::io::Result<()> {
+    // On macOS an accepted socket inherits the listener's O_NONBLOCK: a body that
+    // comes after its head would then be read as closed.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(READ_TIMEOUT))?;
     let started = Instant::now();
@@ -305,9 +309,42 @@ pub(crate) fn env(
     .collect()
 }
 
+/// The `env` of Claude Code's settings that apply to a session in `cwd`: the
+/// user's own file in the config dir, and the `.claude` settings of the folder
+/// and of its parents. Later ones win, as Claude Code reads them.
+pub(crate) fn settings_env(config_dir: &Path, cwd: &Path) -> Vec<(String, String)> {
+    let mut files = vec![config_dir.join("settings.json")];
+    for dir in cwd.ancestors() {
+        files.push(dir.join(".claude/settings.json"));
+        files.push(dir.join(".claude/settings.local.json"));
+    }
+    files
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .flat_map(|text| env_of_settings(&text))
+        .collect()
+}
+
+/// The string values of the `env` object of a settings file.
+fn env_of_settings(text: &str) -> Vec<(String, String)> {
+    let Ok(settings) = serde_json::from_str::<serde_json::Value>(text) else { return vec![] };
+    let Some(env) = settings.get("env").and_then(|env| env.as_object()) else { return vec![] };
+    env.iter().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned()))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_env_of_settings_files_counts_as_the_users_own() {
+        let file = r#"{"env": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://x", "N": 3}, "model": "opus"}"#;
+        assert_eq!(env_of_settings(file), [("OTEL_EXPORTER_OTLP_ENDPOINT".into(), "http://x".into())]);
+        assert!(env_of_settings("not json").is_empty());
+        assert!(env_of_settings(r#"{"env": []}"#).is_empty());
+        let theirs = env_of_settings(r#"{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}"#);
+        assert!(env(&theirs, "http://127.0.0.1:1/t", "k", 1).is_empty());
+    }
 
     #[test]
     fn a_session_gets_its_ids_unless_the_user_has_telemetry() {
@@ -321,6 +358,37 @@ mod tests {
 
     fn env_of(user: &[(String, String)]) -> Vec<(String, String)> {
         env(user, "http://127.0.0.1:1/t", "s", 1)
+    }
+
+    #[test]
+    fn a_body_that_comes_after_its_head_is_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(_) => thread::sleep(POLL),
+                }
+            };
+            // No core: a body that was read is answered with 503, one that was lost is not answered.
+            connection(&Weak::new(), stream, "tok")
+        });
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let body = "{\"resourceMetrics\":[]}";
+        write!(
+            client,
+            "POST /tok/v1/metrics HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        client.write_all(body.as_bytes()).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer:?}");
+        server.join().unwrap().unwrap();
     }
 
     #[test]

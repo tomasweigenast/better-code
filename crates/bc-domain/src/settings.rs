@@ -1,7 +1,7 @@
 //! What the user may change for all projects, checked without I/O.
 
 use anyhow::{Result, anyhow, bail, ensure};
-use bc_proto::Settings;
+use bc_proto::{AgentChoice, ProjectConfig, Settings};
 use serde_json::Value;
 
 /// A week: longer than that is not an idle agent but a forgotten one.
@@ -67,6 +67,12 @@ pub fn valid_model(model: &str) -> bool {
 }
 
 /// Whether a backend is needed by the settings, and why it cannot go.
+/// Whether a workflow sends some of its agents to this backend.
+pub fn config_uses(config: &ProjectConfig, backend: &str) -> bool {
+    let uses = |choice: &AgentChoice| choice.backend.as_deref() == Some(backend);
+    uses(&config.writer) || config.checks.iter().flatten().any(|step| uses(&step.choice))
+}
+
 pub fn needed_by(settings: &Settings, backend: &str) -> Result<()> {
     if settings.memory.backend == backend {
         bail!("memory uses {backend}: change the memory backend first");
@@ -120,6 +126,17 @@ mod tests {
         );
         assert!(check(json!({"retention": {"log_days": RETENTION_DAYS_MAX + 1}})).is_err());
         assert!(check(json!({"retention": {"transcript_days": 0}})).is_ok());
+    }
+
+    #[test]
+    fn a_workflow_uses_a_backend_by_its_writer_or_a_check() {
+        let mut config = ProjectConfig::default();
+        assert!(!config_uses(&config, "shop"));
+        config.checks[1][0].choice.backend = Some("shop".into());
+        assert!(config_uses(&config, "shop"));
+        config.checks[1][0].choice.backend = None;
+        config.writer.backend = Some("shop".into());
+        assert!(config_uses(&config, "shop") && !config_uses(&config, "claude"));
     }
 
     #[test]

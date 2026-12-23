@@ -195,7 +195,7 @@ impl Core {
             usage,
         };
         match self.store.add_telemetry(&row) {
-            Ok(()) => self.session_spent(state, &session.id, usage),
+            Ok(removed) => self.session_spent(state, &session.id, usage, removed),
             Err(e) => log!("saving the telemetry of {}: {e:#}", session.id),
         }
     }
@@ -227,7 +227,7 @@ impl Core {
         match self.store.add_status_cost(&row, total) {
             Ok(added) if added.0 > 0 => {
                 let usage = Usage { cost: Some(added), tokens: None, unknown: 0 };
-                self.session_spent(state, id, usage);
+                self.session_spent(state, id, usage, Usd::default());
             }
             Ok(_) => {}
             Err(e) => log!("saving the cost of {id}: {e:#}"),
@@ -235,9 +235,15 @@ impl Core {
     }
 
     /// Adds what was used to the session, and tells the clients if it shows.
-    fn session_spent(&self, state: &mut State, id: &str, usage: Usage) {
+    /// Adds what was used, and takes away `removed`: the status line costs that
+    /// telemetry replaced. Then the session shows what the store sums to.
+    fn session_spent(&self, state: &mut State, id: &str, usage: Usage, removed: Usd) {
         let Some(old) = state.snapshot.session(id).cloned() else { return };
-        let new = Session { usage: old.usage + usage, ..old.clone() };
+        let mut total = old.usage + usage;
+        if removed.0 > 0 {
+            total.cost = total.cost.map(|cost| cost - removed);
+        }
+        let new = Session { usage: total, ..old.clone() };
         if visible(&new.usage) != visible(&old.usage) {
             self.publish(state, Change::Session(Box::new(new)));
         } else if let Some(slot) = state.snapshot.sessions.iter_mut().find(|s| s.id == id) {
@@ -299,13 +305,7 @@ impl Core {
     /// The idle time that a headless agent may have: from the settings, unless
     /// the config says otherwise. Zero is for ever.
     pub(crate) fn idle_timeout(&self) -> Option<Duration> {
-        if let Some(idle) = self.config.idle_timeout {
-            return (!idle.is_zero()).then_some(idle);
-        }
-        match self.settings().agent_idle_minutes {
-            0 => None,
-            minutes => Some(Duration::from_secs(u64::from(minutes) * 60)),
-        }
+        crate::settings::idle_of(self.config.idle_timeout, self.settings().agent_idle_minutes)
     }
 
     /// Remembers the task of a flow that ended, for the last exports of its session.
@@ -363,8 +363,9 @@ impl Names<'_> {
     }
 }
 
-/// What a run adds to the usage of its agent: the same as the store sums it
-/// to, where a run that did not say its cost counts as unknown.
-pub(crate) fn counted(row: &NewUsage) -> Usage {
-    Usage { unknown: u32::from(row.usage.cost.is_none()), ..row.usage }
+/// What the end of a run adds to its agent beyond what is already shown: the
+/// unknown count, which the store sums from the rows. A run that did not say
+/// its cost counts as unknown.
+pub(crate) fn unknown_run(row: &NewUsage) -> Usage {
+    Usage { unknown: u32::from(row.usage.cost.is_none()), ..Usage::default() }
 }

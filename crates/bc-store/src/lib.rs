@@ -11,6 +11,8 @@ mod plans;
 mod projects;
 mod questions;
 #[cfg(test)]
+mod retention;
+#[cfg(test)]
 mod tests;
 mod usage;
 mod workflow;

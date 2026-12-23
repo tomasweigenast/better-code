@@ -185,7 +185,14 @@ impl Core {
             && state.snapshot.settings.telemetry
             && let Some(endpoint) = self.telemetry_endpoint()
         {
-            env.extend(crate::otel::env(self.session_env(), &endpoint, &session.id, run));
+            // The user's own telemetry, in the shell or in Claude Code's settings, stays theirs.
+            let user: Vec<_> = self
+                .session_env()
+                .iter()
+                .cloned()
+                .chain(crate::otel::settings_env(&self.config.claude_dir, Path::new(&session.cwd)))
+                .collect();
+            env.extend(crate::otel::env(&user, &endpoint, &session.id, run));
         }
 
         let (core, id) = (Arc::downgrade(self), session.id.clone());

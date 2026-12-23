@@ -15,20 +15,20 @@ use bc_agents::{
     handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, PlanRef, Project, SessionId, StallReason,
-    StartAgent, Usage, What, now,
+    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, PlanRef, Project, SessionId, Settings,
+    StallReason, StartAgent, Usage, What, now,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use bc_domain::settings::needed_by;
+use bc_domain::settings::{config_uses, needed_by};
 
 use crate::changes::Trail;
 use crate::core::State;
 use crate::live::clip;
 use crate::notes::Caller;
-use crate::usage::{Stint, counted};
+use crate::usage::{Stint, unknown_run};
 use crate::{Core, claude, env, log};
 
 /// Agents that ended and are still shown. The store has more.
@@ -318,7 +318,7 @@ impl Core {
         let mut recorder = Recorder::default();
         if let Ok(Some(agent)) = self.agent(id) {
             // Here, and not when it is asked for: a model may be asked.
-            job.request.context = self.agent_memory(agent.project, &agent.role, &agent.title, &brief);
+            job.request.context = self.agent_memory(&agent, &brief);
         }
         job.request.env = self.agent_env();
         job.request.vars = vec![
@@ -424,7 +424,8 @@ impl Core {
                         model: choice.model.clone(),
                         effort: choice.effort.clone(),
                         doing: None,
-                        usage: previous.usage + counted(&row),
+                        // What the run used is already shown: only its unknown cost is new.
+                        usage: previous.usage + unknown_run(&row),
                         ..previous.clone()
                     };
                     if let Err(e) = self.store.end_agent(&next, None, &row) {
@@ -529,7 +530,8 @@ impl Core {
             status,
             doing: None,
             ended_at: Some(now()),
-            usage: agent.usage + counted(&row),
+            // What the run used is already shown: only its unknown cost is new.
+            usage: agent.usage + unknown_run(&row),
             ..agent.clone()
         };
         if let Err(e) = self.store.end_agent(&agent, answer, &row) {
@@ -608,12 +610,11 @@ impl Core {
     /// Agents that already run keep the backends that they started with.
     pub(crate) fn set_backend(&self, name: &str, spec: Option<Value>) -> Result<()> {
         validate_name(name)?;
-        let settings = self.settings();
-        if spec.is_none() {
-            needed_by(&settings, name)?;
-        }
         // Nobody else changes them meanwhile.
-        let _state = self.state();
+        let state = self.state();
+        if spec.is_none() {
+            check_backend_free(&state, name, &state.snapshot.settings)?;
+        }
         let mut specs = self.store.backends()?;
         let spec = match spec {
             None => {
@@ -710,6 +711,19 @@ fn shortened(mut entry: Entry) -> Entry {
         text.push_str("\n…");
     }
     entry
+}
+
+/// What still needs a backend that is to go: the memory, a workflow, or an agent
+/// that is running with it. Says what, and what to do first.
+pub(crate) fn check_backend_free(state: &State, name: &str, settings: &Settings) -> Result<()> {
+    needed_by(settings, name)?;
+    if let Some(project) = state.snapshot.projects.iter().find(|p| config_uses(&p.config, name)) {
+        bail!("project {} uses {name} in its workflow: change that first", project.name);
+    }
+    if let Some(agent) = state.snapshot.agents.iter().find(|a| a.active() && a.backend == name) {
+        bail!("agent {} runs with {name}: stop it first", agent.id);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
