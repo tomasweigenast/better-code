@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use bc_agents::{Answer, Cancel, Event, Prompts, Registry, Request, Role, RunError, run};
-use bc_proto::What;
+use bc_proto::{Usage, What};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -22,6 +22,8 @@ pub struct Done {
     pub entries: Vec<What>,
     /// The processes that ran, with their backends.
     pub started: Vec<(u32, String)>,
+    /// What the backends said they used, with the model.
+    pub usage: Vec<(Usage, Option<String>)>,
 }
 
 impl Fake {
@@ -73,16 +75,17 @@ impl Fake {
     pub fn run_with(&self, cancel: &Cancel, mut on_event: impl FnMut(&Event)) -> Done {
         let registry = Registry::new(serde_json::from_value(self.backends.clone()).unwrap()).unwrap();
         let registry = registry.with_claude(self.claude.clone());
-        let (mut entries, mut started) = (vec![], vec![]);
+        let (mut entries, mut started, mut usage) = (vec![], vec![], vec![]);
         let result = run(&registry, &Prompts::default(), &self.request, cancel, |event| {
             on_event(&event);
             match event {
                 Event::Started { pid, backend } => started.push((pid, backend)),
                 Event::Entry(entry) => entries.push(entry.what),
+                Event::Usage { usage: spent, model } => usage.push((spent, model)),
                 Event::Ended => {}
             }
         });
-        Done { result, entries, started }
+        Done { result, entries, started, usage }
     }
 
     pub fn read(&self, name: &str) -> String {

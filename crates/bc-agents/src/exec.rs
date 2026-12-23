@@ -1,6 +1,7 @@
 //! Command line tools that get a prompt and print the answer.
 
-use bc_proto::What;
+use bc_proto::{Tokens, Usage, What};
+use serde_json::Value;
 
 use crate::process::{Framing, Message};
 use crate::progress::progress;
@@ -9,6 +10,22 @@ use crate::run::{Run, RunError};
 use crate::spec::{ExecSpec, Format, Input};
 use crate::tail::Tail;
 use crate::transcript::{json, tail};
+
+/// What a turn says it used, in tokens: no cost. Codex says it at the end of each turn.
+fn turn_usage(line: &Value) -> Option<Usage> {
+    if line["type"] != "turn.completed" {
+        return None;
+    }
+    let usage = line.get("usage")?;
+    let count = |key: &str| usage[key].as_u64().unwrap_or_default();
+    let tokens = Tokens {
+        input: count("input_tokens"),
+        output: count("output_tokens"),
+        cache_read: count("cached_input_tokens"),
+        cache_write: 0,
+    };
+    Some(Usage { cost: None, tokens: Some(tokens), unknown: 0 })
+}
 
 pub(crate) fn run(spec: &ExecSpec, run: &mut Run) -> Result<String, RunError> {
     let format = spec.response.format;
@@ -29,6 +46,9 @@ pub(crate) fn run(spec: &ExecSpec, run: &mut Run) -> Result<String, RunError> {
             Message::Stdout(line) if format == Format::Jsonl => match json(&line) {
                 Some(value) => {
                     response.line(&value);
+                    if let Some(usage) = turn_usage(&value) {
+                        run.usage(usage);
+                    }
                     match &mut progress {
                         Some(progress) => {
                             for what in progress.line(&value) {

@@ -3,6 +3,7 @@
 //! its answer. It blocks, so each run needs a thread; there is no other state.
 
 mod acp;
+mod ask;
 mod cancel;
 mod claude;
 mod exec;
@@ -22,6 +23,7 @@ mod tail;
 mod transcript;
 mod watch;
 
+pub use ask::{Asked, Question, ask};
 pub use cancel::Cancel;
 pub use files::{snapshot, with_files};
 pub use guardian::{guard, start_guardian};

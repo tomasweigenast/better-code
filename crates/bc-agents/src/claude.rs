@@ -1,6 +1,6 @@
 //! Claude Code without a terminal, `claude -p`.
 
-use bc_proto::What;
+use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
 
 use crate::process::{Framing, LINE_MAX, Message};
@@ -89,6 +89,10 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
     }
     let status = process.end().map_err(|e| run.failed(&e.to_string(), ""))?;
     let stderr = stderr.text();
+    // Also when it failed: the cost of a run that ended with an error is real.
+    if let Some(usage) = stream.spent.take() {
+        run.usage(usage);
+    }
     std::mem::take(&mut stream.denied).into_iter().for_each(|what| run.denied(what));
     let (answer, error) = stream.finish();
     if !status.success() {
@@ -108,6 +112,8 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
 /// Reads `--output-format stream-json`.
 struct Stream {
     result: Option<(String, bool)>,
+    /// What the result says the run used.
+    spent: Option<Usage>,
     /// What the user's rules did not let it do.
     denied: Vec<String>,
     /// What is not JSON. Without a result, it is the answer.
@@ -116,7 +122,7 @@ struct Stream {
 
 impl Default for Stream {
     fn default() -> Self {
-        Self { result: None, denied: vec![], plain: Tail::new(LINE_MAX) }
+        Self { result: None, spent: None, denied: vec![], plain: Tail::new(LINE_MAX) }
     }
 }
 
@@ -153,6 +159,7 @@ impl Stream {
                 let pointer =
                     if error && text(&event, "/result").is_empty() { "/subtype" } else { "/result" };
                 self.result = Some((text(&event, pointer).trim().into(), error));
+                self.spent = Some(spent(&event));
                 let denials = event["permission_denials"].as_array().into_iter().flatten();
                 self.denied = denials
                     .filter_map(|denial| match tool("", text(denial, "/tool_name"), &denial["tool_input"]) {
@@ -170,6 +177,18 @@ impl Stream {
     fn finish(self) -> (String, bool) {
         self.result.unwrap_or_else(|| (self.plain.text(), false))
     }
+}
+
+/// What the result of a run says it used: the cost, and the tokens if it has them.
+pub(crate) fn spent(result: &Value) -> Usage {
+    let count = |key: &str| result["usage"][key].as_u64().unwrap_or_default();
+    let tokens = result["usage"].is_object().then(|| Tokens {
+        input: count("input_tokens"),
+        output: count("output_tokens"),
+        cache_read: count("cache_read_input_tokens"),
+        cache_write: count("cache_creation_input_tokens"),
+    });
+    Usage { cost: result["total_cost_usd"].as_f64().and_then(Usd::from_dollars), tokens, unknown: 0 }
 }
 
 /// The content of a tool result: a string or a list of blocks.

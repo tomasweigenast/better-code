@@ -47,6 +47,18 @@ const PROMPTS: &[Prompt] = prompts! {
         "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
     "hooks.write_guard" ("file", "folders")
         "Reason shown to Claude when it tries to write a plan.yml file, into better-code's data or, in a plan stage, outside its folders.",
+    "memory.context" ("items", "count")
+        "Goes before what an agent is asked, or at the start of a session: what is remembered of the project.",
+    "memory.extract" ("transcript", "existing", "folders", "max")
+        "Brief of the memory agent, that looks for memories to propose in work that ended.",
+    "memory.pick" ("max")
+        "System prompt of the model that chooses the memories relevant to a search. It answers JSON: {\"ids\": [...]}.",
+    "memory.pick_user" ("query", "memories")
+        "What that model is asked: the search, and the numbered memories.",
+    "memory.rewrite" ()
+        "System prompt of the model that turns a search into keywords, for a project with too many memories. It answers JSON: {\"keywords\": [...]}.",
+    "memory.scan" ("focus", "folders", "existing", "max")
+        "Brief of the agent that looks for memories to propose in the files of a project.",
     "plan.checkpoint" ("prompt", "stages")
         "What the checks of a checkpoint stage are told that was asked.",
     "plan.conflict" ("title", "files", "left", "instructions", "prompt")

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use bc_proto::{Entry, What, now};
+use bc_proto::{Entry, Usage, What, now};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -114,6 +114,12 @@ pub enum Event {
         backend: String,
     },
     Entry(Entry),
+    /// What the backend says it used, as far as it says. Also for a run that
+    /// failed, and before it does.
+    Usage {
+        usage: Usage,
+        model: Option<String>,
+    },
     /// Nothing is left of the agent. Another one may take over.
     Ended,
 }
@@ -446,6 +452,12 @@ impl Run<'_> {
                 return Err(RunError::Unavailable { reason, backend: self.attempt.backend.into(), detail });
             }
         }
+    }
+
+    /// What the backend used. Adds up with the rest of the run.
+    pub fn usage(&mut self, usage: Usage) {
+        let model = Some(self.attempt.model.clone()).filter(|model| !model.is_empty());
+        (self.on_event)(Event::Usage { usage, model });
     }
 
     pub fn emit(&mut self, what: What) {

@@ -25,6 +25,9 @@ const READ: &[&str] = &[
     "Bash(bc diff:*)",
     "Bash(bc note:*)",
     "Bash(bc result:*)",
+    "Bash(bc memory search:*)",
+    "Bash(bc memory get:*)",
+    "Bash(bc memory propose:*)",
 ];
 
 impl Role {

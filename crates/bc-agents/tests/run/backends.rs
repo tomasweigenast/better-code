@@ -1,5 +1,5 @@
 use bc_agents::{Role, presets};
-use bc_proto::What;
+use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
 
 use crate::fake::Fake;
@@ -41,6 +41,45 @@ echo '{"type":"result","subtype":"success","result":"All good","is_error":false}
     for what in [What::Output { text: "warning\n".into() }, What::Text { text: "Looking.".into() }] {
         assert!(done.entries.contains(&what), "{}", done.transcript());
     }
+}
+
+#[test]
+fn what_the_result_says_it_used_is_told_even_when_the_run_fails() {
+    let result = r#"echo '{"type":"result","result":"x","is_error":false,"total_cost_usd":0.0125,"usage":{"input_tokens":3,"output_tokens":40,"cache_read_input_tokens":500,"cache_creation_input_tokens":60}}'"#;
+    let done = Fake::claude(result).run();
+    assert!(done.result.is_ok());
+    let spent = Usage {
+        cost: Some(Usd(12_500_000)),
+        tokens: Some(Tokens { input: 3, output: 40, cache_read: 500, cache_write: 60 }),
+        unknown: 0,
+    };
+    assert_eq!(done.usage, [(spent, None)]);
+
+    let failed = r#"echo '{"type":"result","result":"no credit","is_error":true,"total_cost_usd":0.5}'"#;
+    let done = Fake::claude(failed).run();
+    assert_eq!(done.failure(), "claude: the run ended with an error: no credit");
+    assert_eq!(done.usage.len(), 1);
+    assert_eq!(done.usage[0].0, Usage { cost: Some(Usd(500_000_000)), tokens: None, unknown: 0 });
+
+    // Without a result there is nothing to say: no cost, not zero.
+    let done = Fake::claude("echo '{\"type\":\"system\"}'; exit 3").run();
+    assert!(done.usage.is_empty());
+}
+
+#[test]
+fn codex_tells_tokens_and_no_cost() {
+    let turns = r#"echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":7}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":2}}'"#;
+    let done = Fake::new().backend("codex", &format!("{CODEX}{turns}"), preset("codex")).run();
+    assert_eq!(done.text(), "Finished");
+    let tokens = |input, output, cache_read| Usage {
+        cost: None,
+        tokens: Some(Tokens { input, output, cache_read, cache_write: 0 }),
+        unknown: 0,
+    };
+    assert_eq!(done.usage.len(), 2);
+    assert_eq!(done.usage[0], (tokens(10, 7, 4), None));
+    assert_eq!(done.usage[1].0, tokens(1, 2, 0));
 }
 
 #[test]
