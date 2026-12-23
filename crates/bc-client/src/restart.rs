@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::Client;
 
 /// The core that runs, with its state as far as it can be read.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Running {
     pub version: String,
     pub protocol: u32,
@@ -33,7 +33,7 @@ pub fn running() -> Result<Running> {
 }
 
 /// What a restart of the core takes away, and what comes back.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Impact {
     /// Claude sessions that run now: they come back, with their conversation.
     pub claude: Vec<String>,
@@ -48,15 +48,16 @@ pub struct Impact {
 }
 
 impl Impact {
-    /// Whether something is lost, and so the user must agree first.
+    /// Whether something may be lost, and so the user must agree first. What
+    /// is unknown may be lost.
     pub fn loses_work(&self) -> bool {
-        !self.shells.is_empty() || self.agents > 0 || self.stages > 0
+        !self.readable || !self.shells.is_empty() || self.agents > 0 || self.stages > 0
     }
 }
 
 /// Reads what runs from a raw state. Every field is optional.
 pub fn impact(state: Option<&Value>) -> Impact {
-    let Some(state) = state else { return Impact::default() };
+    let Some(state) = state.filter(|s| s.is_object()) else { return Impact::default() };
     let list = |key: &str| state.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let text = |v: &Value, key: &str| {
         v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
@@ -135,7 +136,8 @@ mod tests {
     #[test]
     fn nothing_readable_lists_nothing() {
         assert_eq!(impact(None), Impact::default());
-        assert!(!impact(Some(&json!("odd"))).readable || impact(Some(&json!("odd"))).claude.is_empty());
+        assert!(!impact(Some(&json!("odd"))).readable);
+        assert!(impact(None).loses_work());
         let quiet = impact(Some(&json!({ "sessions": [{ "kind": "claude", "status": "running" }] })));
         assert_eq!(quiet.claude, ["a session"]);
         assert!(!quiet.loses_work());

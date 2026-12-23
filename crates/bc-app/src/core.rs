@@ -13,6 +13,7 @@ use bc_proto::{
 };
 use bc_term::GridSize;
 use gpui_kit::component::WindowExt;
+use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
@@ -24,6 +25,8 @@ use crate::screen::{Screen, ScreenEvent};
 pub trait Link: Send + Sync + 'static {
     /// Sends the state and its changes until the receiver is dropped.
     fn watch(&self, updates: Sender<Update>);
+    /// The core that runs, of any version, read without starting one.
+    fn running(&self) -> Result<bc_client::Running>;
     fn call(&self, request: &Request) -> Result<Reply>;
     fn attach(&self, session: &str, size: GridSize, events: Sender<ScreenEvent>) -> Result<Screen>;
     /// Sends what an agent did and does, until its work is over. The channel
@@ -41,6 +44,10 @@ pub struct CoreLink {
 }
 
 impl Link for CoreLink {
+    fn running(&self) -> Result<bc_client::Running> {
+        bc_client::running()
+    }
+
     fn watch(&self, updates: Sender<Update>) {
         let stopped = self.stopped.clone();
         bc_client::watch(move |update| {
@@ -102,6 +109,8 @@ pub struct Core {
     pub backends: Vec<BackendInfo>,
     /// The version of the core that runs, as it announced itself.
     pub core_version: Option<String>,
+    /// What the core that runs has, read from it when it is not ours.
+    pub running: Option<bc_client::Running>,
     /// The revisions of flows on which the user decided, until they change or
     /// the core refuses it.
     decided: HashSet<(SessionId, u64)>,
@@ -137,6 +146,7 @@ impl Core {
             epoch: 0,
             backends: vec![],
             core_version: None,
+            running: None,
             decided: HashSet::new(),
             drafts: HashMap::new(),
             saving: HashMap::new(),
@@ -152,6 +162,11 @@ impl Core {
                         this.follow_flows();
                         if this.epoch != epoch {
                             this.load_backends(cx);
+                        }
+                        if this.stale()
+                            && (this.epoch != epoch || this.connection == Connection::OtherVersion)
+                        {
+                            this.load_running(cx);
                         }
                         cx.notify();
                     });
@@ -217,6 +232,32 @@ impl Core {
             }
         })
         .detach();
+    }
+
+    /// Asks for the core that runs, in the background: what a restart takes.
+    pub fn load_running(&self, cx: &mut Context<Self>) {
+        let link = self.link();
+        let reading = cx.background_spawn(async move { link.running().ok() });
+        cx.spawn(async move |this, cx| {
+            let running = reading.await;
+            let _ = this.update(cx, |this, cx| {
+                this.running = running;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the core that runs is not of this version of the app, while the
+    /// app can talk to it or not.
+    pub fn stale(&self) -> bool {
+        self.connection == Connection::OtherVersion
+            || self.core_version.as_deref().is_some_and(|v| v != env!("CARGO_PKG_VERSION"))
+    }
+
+    /// What a restart of the core that runs takes away and brings back.
+    pub fn impact(&self) -> bc_client::Impact {
+        bc_client::impact(self.running.as_ref().and_then(|r| r.state.as_ref()))
     }
 
     pub fn is_connected(&self) -> bool {
@@ -401,8 +442,62 @@ impl Core {
             .detach();
     }
 
+    /// Restarts the core. When something runs in it that a restart loses, the
+    /// user agrees first; with nothing at stake, the restart just happens.
+    pub fn ask_restart(window: &mut Window, cx: &mut App) {
+        let impact = Self::global(cx).read(cx).impact();
+        if !impact.loses_work() {
+            return Self::restart(window, cx);
+        }
+        let about = restart_summary(&impact);
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert
+                .confirm()
+                .title("Restart the core?")
+                .description(about.clone())
+                .ok_text("Restart")
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(|_, window, cx| {
+                    Self::restart(window, cx);
+                    true
+                })
+        });
+    }
+
     pub fn send(request: Request, window: &mut Window, cx: &mut App) {
         Self::perform(request, window, cx, |_, _, _| {});
+    }
+}
+
+/// What a restart does to what runs, in sentences for the user.
+pub fn restart_summary(impact: &bc_client::Impact) -> String {
+    if !impact.readable {
+        return "What the core runs could not be read, so it is not listed. Claude sessions come back and \
+                resume their conversation; shells end, and so does any work of agents."
+            .into();
+    }
+    let mut parts = vec![];
+    if !impact.claude.is_empty() {
+        parts.push(format!(
+            "These Claude sessions come back and resume their conversation: {}.",
+            impact.claude.join(", ")
+        ));
+    }
+    if !impact.shells.is_empty() {
+        parts.push(format!("These shells end and are not started again: {}.", impact.shells.join(", ")));
+    }
+    if impact.agents > 0 {
+        parts.push(format!("{} agent(s) at work are interrupted.", impact.agents));
+    }
+    if impact.stages > 0 {
+        parts.push(format!(
+            "{} stage(s) of plans that were running are marked as interrupted: retry them from the plan.",
+            impact.stages
+        ));
+    }
+    match parts.is_empty() {
+        true => "Nothing is running, so nothing is lost.".into(),
+        false => parts.join(" "),
     }
 }
 

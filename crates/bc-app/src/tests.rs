@@ -3,6 +3,7 @@
 
 #[cfg(unix)]
 mod command_line;
+mod core_update;
 mod memory;
 mod plans;
 mod settings;
@@ -59,6 +60,8 @@ struct Fake {
     early: Mutex<Option<Snapshot>>,
     /// The transcripts that are being read.
     watched: Mutex<Vec<(String, Sender<AgentUpdate>)>>,
+    /// The core that runs, when it is not the one of this version.
+    running: Mutex<Option<bc_client::Running>>,
     /// What every request but the ones about the layout fails with.
     error: Mutex<Option<String>>,
     /// The changes of every file.
@@ -76,6 +79,10 @@ struct Fake {
 }
 
 impl Link for Fake {
+    fn running(&self) -> Result<bc_client::Running> {
+        self.running.lock().clone().ok_or_else(|| anyhow::anyhow!("no core"))
+    }
+
     fn watch(&self, updates: Sender<Update>) {
         *self.updates.lock() = Some(updates);
     }
@@ -746,7 +753,9 @@ async fn a_core_of_another_version_is_replaced(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx, Arc::default()).await;
     ui.link.update(Update::OtherVersion);
     ui.settle();
+    // What it runs is not known: the user agrees first.
     ui.click("restart-core");
+    ui.click("ok");
     assert_eq!(ui.link.asked(), [json!("restart")]);
     ui.snapshot(vec![idle("a", 1)]);
     assert!(!ui.sees("restart-core"));
@@ -754,6 +763,7 @@ async fn a_core_of_another_version_is_replaced(cx: &mut TestAppContext) {
     ui.link.update(Update::OtherVersion);
     ui.settle();
     ui.click("restart-core");
+    ui.click("ok");
     assert_eq!(ui.link.asked(), [json!("restart")]);
 }
 

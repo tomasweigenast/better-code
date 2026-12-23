@@ -534,6 +534,8 @@ impl Render for Sidebar {
         let core = self.core.read(cx);
         let lost = core.is_loaded() && !core.is_connected();
         let other_version = core.connection == Connection::OtherVersion;
+        let stale = core.stale() && core.is_connected();
+        let notice = core.core_version.clone().unwrap_or_default();
         self.update_rows(cx);
         if self.is_moving() {
             window.request_animation_frame();
@@ -594,6 +596,29 @@ impl Render for Sidebar {
                         false => bar.child("Reconnecting to the core…"),
                     });
                 sidebar.child(motion::fade_in("lost", bar, cx))
+            })
+            .when(stale, |sidebar| {
+                // Quiet: the sessions keep running until the user restarts the core.
+                let text = format!("The core runs better-code {notice}. Restart it to use this version.");
+                let bar = h_flex()
+                    .min_h_8()
+                    .px_4()
+                    .py_1()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(theme.sidebar_border)
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(IconName::RefreshCw).xsmall())
+                    .child(div().flex_1().child(text))
+                    .child(
+                        Button::new("restart-notice")
+                            .ghost()
+                            .xsmall()
+                            .label("Restart…")
+                            .on_click(|_, window, cx| Core::ask_restart(window, cx)),
+                    );
+                sidebar.child(motion::fade_in("stale", bar, cx))
             })
     }
 }

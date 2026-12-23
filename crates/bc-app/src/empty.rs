@@ -10,7 +10,7 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::core::{Connection, Core};
+use crate::core::{Connection, Core, restart_summary};
 use crate::menus::{NewClaudeSession, NewProject, NewShell};
 
 /// With a name for what it says, which changes when that does.
@@ -18,9 +18,12 @@ pub fn render(core: &Core, project: Option<ProjectId>) -> (ElementId, Empty) {
     if !core.is_loaded() {
         return match &core.connection {
             Connection::OtherVersion => {
-                let hint = "The background process that runs your sessions is of another version. \
-                            Restart it to go on: Claude sessions continue, what runs in shells is lost.";
-                let view = message(IconName::RefreshCw, "better-code was updated", hint.into());
+                let about = restart_summary(&core.impact());
+                let hint = format!(
+                    "The background process that runs your sessions is of another version. \
+                     Restart it to go on. {about}"
+                );
+                let view = message(IconName::RefreshCw, "better-code was updated", hint);
                 ("other-version".into(), view.content(EmptyContent::new().child(restart_button().primary())))
             }
             Connection::Lost(reason) => {
@@ -60,7 +63,7 @@ pub fn render(core: &Core, project: Option<ProjectId>) -> (ElementId, Empty) {
 }
 
 pub fn restart_button() -> Button {
-    Button::new("restart-core").label("Restart it").on_click(|_, window, cx| Core::restart(window, cx))
+    Button::new("restart-core").label("Restart it").on_click(|_, window, cx| Core::ask_restart(window, cx))
 }
 
 fn action(id: &'static str, label: &'static str, action: &dyn Action) -> Button {

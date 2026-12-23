@@ -148,6 +148,10 @@ impl Demo {
 }
 
 impl Link for Demo {
+    fn running(&self) -> anyhow::Result<bc_client::Running> {
+        anyhow::bail!("the demo has no core")
+    }
+
     fn watch(&self, updates: Sender<Update>) {
         let _ = updates.try_send(Update::Snapshot(self.snapshot.lock().clone()));
         *self.updates.lock() = Some(updates);
