@@ -22,11 +22,12 @@ bcode project add demo ~/work/web
 ## The app says the core is an old version
 
 The background process was started by an earlier version. The app offers a restart. The
-sessions come back after a restart. Your tasks and plans stay. You can also restart from
+Claude sessions start again after a restart; shells and agents are listed as interrupted, and the
+database keeps your tasks, plans and memories. You can also restart from
 the terminal: `bcode core stop`, then open the app or run any `bcode` command again.
 
-`bcode core stop` refuses while sessions or agents run. `--force` stops the core anyway;
-the sessions keep running, and the next command starts the core again.
+`bcode core stop` refuses while sessions or agents run. `--force` stops the core anyway: the processes of
+its sessions end too, and Claude sessions start again when the core does.
 
 ## A session is not found
 

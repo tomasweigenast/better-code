@@ -56,10 +56,25 @@ Things that stay on your machine:
 
 ## The core
 
-The core is a background process. It runs while a client is connected or while work runs: a session, an agent
-or a plan. It stops by itself about a minute after nothing is left. `bcode core stop` stops it when it is idle.
-`bcode core stop --force` stops it with sessions running. The sessions keep running, and the next `bcode`
-command starts the core again and lists them.
+The core is a background process. It runs while a client is connected, or while a session,
+an agent or a plan is working. It stops by itself about a minute after nothing is left.
+
+- `bcode core stop` stops it when nothing runs. It refuses otherwise.
+- `bcode core stop --force` stops it with sessions running. The core ends the processes of its
+  terminals, so the sessions' processes end too.
+
+When the core starts again (the next `bcode` command, or the app), it restores what was running.
+What we saw, with a fake `claude` that writes its process id and its arguments:
+
+| What | After a forced stop and a new start |
+|---|---|
+| Claude session | Its process is started again, with the same session id. If Claude has a saved conversation for it, it resumes it (`--resume`). Without one, it starts a new conversation with that id (`--session-id`). The fake has no conversation, so we saw `--session-id`. The `--resume` branch is in the code (`claude.rs`, `has_conversation`), not run here. |
+| Shell session (`--shell`) | Not started again. Listed as `interrupted`. We saw this. |
+| Agent (`bcode delegate`, a plan's agent) | Marked interrupted, not started again. From the code (`interrupt_agents`); not run. |
+| Plan stage that was running | Marked interrupted. Nothing restarts it by itself; `bcode plan retry <plan> <stage>` does. From the code (`plans/stage.rs`); not run. |
+| Task of the queue in a workflow | Not tested. |
+
+`bcode ls -a` shows what came back, and its state.
 
 ## What the app does not do
 
