@@ -261,7 +261,7 @@ mod tests {
         assert!(check_line(&root, "note add --kind risk \"x\"", true).is_ok());
         assert!(check_line(&root, "delegate read --path a --brief \"x\"", true).is_ok());
         assert!(check_line(&root, "ask - <<'EOF'", true).is_ok());
-        assert!(check_line(&root, "config general set check_updates off", true).is_ok());
+        assert!(check_line(&root, "config general set check-updates off", true).is_ok());
         assert!(check_line(&root, "bogus --help", true).is_err());
         assert!(check_line(&root, "note frobnicate", true).is_err());
         assert!(check_line(&root, "ask \"x\" --frobnicate", true).is_err());

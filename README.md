@@ -9,8 +9,8 @@ background, lets several of them work on one project, and splits big work into
 stages. It runs on macOS. The command line is `bcode`.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview-light.png" alt="The better-code window: projects and their sessions in the sidebar, with the demo data">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/plan-dark.png">
+  <img src="docs/images/plan-light.png" alt="A plan in two repositories: its stages, who works in each one and what needs you, with demo data">
 </picture>
 
 You still use Claude Code. better-code adds a window to watch and drive your
@@ -72,6 +72,11 @@ repository. This example uses a folder called `api`.
    ```
 
    Press **Ctrl-]** to leave a session in a terminal running, and `bcode attach first` to return to it.
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark.png">
+     <img src="docs/images/session-light.png" alt="A Claude Code session in the app, with a question from one of its agents, with demo data">
+   </picture>
 
 3. **Give a task.** Add a task to the project's queue, and start it. The session
    takes the task and works on it. When it says it is ready, better-code runs the
@@ -183,8 +188,8 @@ that gives Claude its skills, and the settings you changed.
 When a core starts without `BC_HOME` and `~/.bc` does not exist yet, it moves the data of the
 previous build, `~/.better-code-next`, to `~/.bc`. That happens once. It is skipped, and the app says
 why, if a core is still running in the old folder, if plans keep worktrees in it, or if the move
-fails (the reason goes to `move-failed.txt` in the old folder). `~/.better-code`, the data of the Go
-version, is never read or changed.
+fails (the reason goes to `move-failed.txt` in the old folder). `~/.better-code`, the data of
+versions 0.x, is never read or changed.
 
 To use another folder, set `BC_HOME`. It always wins:
 
@@ -222,7 +227,7 @@ See [docs/data-and-network.md](docs/data-and-network.md).
   It sees only what is searched, after better-code removes secrets.
 - **GitHub.** better-code runs `gh` only when a plan asks for a pull request. The app also checks
   once a day, with one request to the GitHub API, whether a newer release exists, and shows a note
-  with a link (**is out**, with **Notes** and **Dismiss**). Only the app does this; the core does not.
+  with a link to its notes, which you can dismiss. Only the app does this; the core does not.
   Turn it off with `bcode config general set check-updates off`, or in **Settings → Updates**
   (**Check for updates**). Nothing is downloaded or installed.
 - **Nothing else.** better-code has no telemetry of its own. Cost numbers come from Claude

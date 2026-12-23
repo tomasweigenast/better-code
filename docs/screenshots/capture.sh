@@ -27,18 +27,20 @@ trap 'rm -rf "$THROWAWAY" "$STEPS"' EXIT
 # A covered window draws no frames on macOS, and a change starts animations
 # (fades, rows entering). Each real shot comes after a few throwaway shots, so
 # the animations have finished by then. One app process does the whole run.
-cat > "$STEPS" <<STEPS
-appearance light
-screenshot $THROWAWAY/light-1.png
-screenshot $THROWAWAY/light-2.png
-screenshot $THROWAWAY/light-3.png
-screenshot $OUT/overview-light.png
-appearance dark
-screenshot $THROWAWAY/dark-1.png
-screenshot $THROWAWAY/dark-2.png
-screenshot $THROWAWAY/dark-3.png
-screenshot $OUT/overview-dark.png
-STEPS
+shot() {
+  for i in 1 2 3; do echo "screenshot $THROWAWAY/$i.png"; done
+  echo "screenshot $OUT/$1.png"
+}
+{
+  for look in light dark; do
+    echo "appearance $look"
+    echo 'click label:"Plan Compute the totals of the cart in the server, 2 of 8 stages done · 2 need you"'
+    shot "plan-$look"
+    echo 'click label:"Fix the flaky login test, Working"'
+    shot "session-$look"
+  done
+  echo quit
+} > "$STEPS"
 
 BC_DEMO=1 GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1280x800 \
   "$ROOT/target/debug/better-code" < "$STEPS"
