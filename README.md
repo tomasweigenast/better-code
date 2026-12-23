@@ -120,7 +120,7 @@ memory belongs to a project, and can be about only one of its folders.
 - **Only you save.** Agents propose; you approve in the Inbox, in the Memory of the project,
   or here. Every memory keeps what it said before (`bc memory get m12 --history`).
 - **Where they come from.** Claude proposes while it works. When a task, a stage, a session
-  or an agent ends, a cheap agent reads what was said and proposes too (`--no-extract` stops
+  or an agent ends, a cheap agent reads what was asked, said and done and proposes too (`--no-extract` stops
   that). `bc memory scan --focus auth` sends one to read the project.
 - **Who gets them.** New sessions and agents, also those of plans, start with the pinned ones
   and those that look relevant, as notes that can be out of date.
@@ -128,7 +128,9 @@ memory belongs to a project, and can be about only one of its folders.
   little, it asks a small model to choose, which costs a fraction of a cent. If that fails or
   takes long, the words decide. `--text`, or `--no-model-search` for all, never asks.
 - **Secrets** (tokens, keys, passwords in URLs) are removed before anything is saved, looked for
-  or sent to a model. It goes by their shape: don't write them there.
+  or sent to a model, and from what is kept of the agents: what they were asked, their
+  transcripts and answers. The agent itself gets what you wrote. It goes by their shape: don't
+  write them there. The `plan.yml` of a plan is saved as you wrote it.
 
 If the memory fails or is slow, the work goes on without it. `bc memory log` says what it did.
 
