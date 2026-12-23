@@ -25,7 +25,10 @@ pub fn run(command: Option<Core>) -> Result<()> {
 fn status() -> Result<()> {
     let mut client = Client::connect_any()?;
     let core = client.core();
-    print(&format!("pid       {}\nversion   {}\n", core.pid, core.version))?;
+    print(&format!("pid       {}\nversion   {}\nfolder    {}\n", core.pid, core.version, home().display()))?;
+    if let Some(notice) = bc_proto::home_notice() {
+        print(&format!("notice    {notice}\n"))?;
+    }
     if core.protocol != PROTOCOL {
         return print("this bc can't talk to it; replace it with `bc core stop`\n");
     }

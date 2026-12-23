@@ -40,7 +40,9 @@ impl Config {
             claude_dir: var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
             shell: var("SHELL")
                 .unwrap_or_else(|| if cfg!(windows) { "powershell.exe" } else { "/bin/sh" }.into()),
-            bc: std::env::current_exe()?,
+            // Through a symlink (the one in the PATH) the hooks must still point
+            // inside the app, so that they keep working when the link changes.
+            bc: std::env::current_exe().and_then(|exe| exe.canonicalize().or(Ok(exe)))?,
             env: None,
             silent_start: Duration::from_secs(8),
             idle_timeout: None,

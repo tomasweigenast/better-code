@@ -9,6 +9,7 @@ mod core;
 mod env;
 mod flow;
 mod git;
+mod home;
 mod live;
 mod log;
 mod memory;
@@ -24,13 +25,12 @@ mod sessions;
 mod settings;
 mod usage;
 
-use std::fs::{File, TryLockError};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use bc_proto::{UnixListener, UnixStream};
+use bc_proto::UnixListener;
 
 pub use config::Config;
 pub use core::Core;
@@ -42,42 +42,30 @@ const IDLE_EXIT: Duration = Duration::from_secs(60);
 /// once if another one is running.
 pub fn run() -> Result<()> {
     env::forget_who_started_us();
-    let config = Config::from_env()?;
-    std::fs::create_dir_all(&config.home).with_context(|| format!("creating {}", config.home.display()))?;
+    let mut config = Config::from_env()?;
+    let user = std::env::home_dir().context("no home directory")?;
+    let fixed = std::env::var_os("BC_HOME").filter(|d| !d.is_empty()).map(PathBuf::from);
     // Held until the process ends, however it ends.
-    let lock = File::create(config.home.join("core.lock")).context("creating core.lock")?;
-    if !acquire(&lock, &config.home.join("core.sock"))? {
+    let Some(claim) = home::claim(&user, fixed.as_deref())? else {
         return Ok(());
-    }
+    };
+    config.home = claim.home;
     log::to_file(&config.home.join("core.log"));
+    if let Some(note) = &claim.note {
+        log!("{note}");
+    }
     log!("core {} started, pid {}", env!("CARGO_PKG_VERSION"), std::process::id());
     let mut guardian = std::process::Command::new(&config.bc);
     if let Err(e) = bc_agents::start_guardian(guardian.args(["core", "guard"])) {
         log!("{e:#}");
     }
     let result = serve(config, IDLE_EXIT);
+    drop(claim.lock);
     match &result {
         Ok(()) => log!("core stopped"),
         Err(e) => log!("core failed: {e:#}"),
     }
     result
-}
-
-/// Waits for a core that is ending. False if there is one at work.
-fn acquire(lock: &File, socket: &Path) -> Result<bool> {
-    let end = Instant::now() + Duration::from_secs(30);
-    loop {
-        match lock.try_lock() {
-            Ok(()) => return Ok(true),
-            Err(TryLockError::Error(e)) => return Err(e).context("locking core.lock"),
-            // It removes its socket first, and then its sessions take a while.
-            Err(TryLockError::WouldBlock) if UnixStream::connect(socket).is_ok() => return Ok(false),
-            Err(TryLockError::WouldBlock) => {
-                anyhow::ensure!(Instant::now() < end, "another core is running but does not answer");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-    }
 }
 
 /// The core without the parts that need a process of its own.
@@ -101,30 +89,4 @@ pub fn serve(config: Config, idle_exit: Duration) -> Result<()> {
     let _ = std::fs::remove_file(&path);
     core.close();
     Ok(())
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_one_core_at_a_time() {
-        let dir = tempfile::Builder::new().prefix("bc").tempdir_in("/tmp").unwrap();
-        let socket = dir.path().join("core.sock");
-        let open = || File::create(dir.path().join("core.lock")).unwrap();
-        let first = open();
-        assert!(acquire(&first, &socket).unwrap());
-        // It answers: the second one has nothing to do.
-        let listener = UnixListener::bind(&socket).unwrap();
-        assert!(!acquire(&open(), &socket).unwrap());
-        // It is ending: the second one takes its place.
-        drop(listener);
-        std::fs::remove_file(&socket).unwrap();
-        let ending = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            drop(first);
-        });
-        assert!(acquire(&open(), &socket).unwrap());
-        ending.join().unwrap();
-    }
 }

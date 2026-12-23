@@ -63,7 +63,7 @@ mod tests {
 
     use super::*;
 
-    const HOME: &str = "/h/.better-code";
+    const HOME: &str = "/h/.bc";
 
     fn judge(file: &str, allowed: Option<&[&str]>) -> Verdict {
         let file = target("Write", &json!({"file_path": file}), Path::new("/repo")).unwrap();
@@ -71,18 +71,17 @@ mod tests {
         verdict(&file, Path::new(HOME), allowed.as_deref())
     }
 
-    /// TestWriteGuard of the Go version. A worktree is only open to who works
-    /// in it.
+    /// A worktree is only open to who works in it.
     #[test]
     fn plans_and_our_home_are_not_written() {
-        let worktree = "/h/.better-code/projects/x/worktrees/m11/M11.2";
+        let worktree = "/h/.bc/projects/x/worktrees/m11/M11.2";
         for file in [
-            "/h/.better-code/projects/x/plans/m1/src/plan.yml",
+            "/h/.bc/projects/x/plans/m1/src/plan.yml",
             "/repo/.plan/m10/plan.yml",
             "plan.yaml",
-            "/h/.better-code/projects/x/worktrees/m11/M11.2/plan.yml",
-            "/h/.better-code/projects/x/worktrees/m11",
-            "/repo/../h/.better-code/config",
+            "/h/.bc/projects/x/worktrees/m11/M11.2/plan.yml",
+            "/h/.bc/projects/x/worktrees/m11",
+            "/repo/../h/.bc/config",
             "/repo/PLAN.YML",
         ] {
             for allowed in [None, Some(&[worktree, "/repo"][..])] {
@@ -90,15 +89,15 @@ mod tests {
             }
         }
         for file in [
-            "/repo/main.go",
-            "/h/.better-codex/a",
+            "/repo/main.rs",
+            "/h/.bcx/a",
             "/repo/.plan/m10/M10.2-report.md",
             ".plan/QUESTIONS.md",
             "my-plan.yml",
         ] {
             assert_eq!(judge(file, None), Verdict::Allowed, "{file}");
         }
-        let image = format!("{worktree}/internal/css/image.go");
+        let image = format!("{worktree}/src/image.rs");
         assert_eq!(judge(&image, Some(&[worktree])), Verdict::Allowed);
         assert_eq!(judge(&image, None), Verdict::Ours);
     }
@@ -110,7 +109,7 @@ mod tests {
         for outside in ["/w/a/../b/c.rs", "/w/ab/c.rs", "main.rs", "/etc/hosts"] {
             assert_eq!(judge(outside, allowed), Verdict::Outside, "{outside}");
         }
-        assert_eq!(judge("/h/.better-code/db", allowed), Verdict::Ours, "although it is inside of /h");
+        assert_eq!(judge("/h/.bc/db", allowed), Verdict::Ours, "although it is inside of /h");
         assert_eq!(judge("/w/a/x", Some(&[])), Verdict::Outside);
     }
 

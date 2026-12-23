@@ -17,7 +17,8 @@ mod usage;
 mod wire;
 mod workflow;
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,13 +37,76 @@ pub use workflow::*;
 /// Changes when old clients could no longer understand the core.
 pub const PROTOCOL: u32 = 6;
 
-/// Where all better-code data lives.
+/// The folder of the data, in the home directory of the user.
+pub const HOME_DIR: &str = ".bc";
+/// Where the data was before it moved to [`HOME_DIR`]. Only ever moved, never
+/// created again.
+pub const PREVIOUS_HOME_DIR: &str = ".better-code-next";
+/// Written in the previous folder when moving it failed, with the reason.
+pub const MOVE_FAILED_FILE: &str = "move-failed.txt";
+
+/// Where all better-code data lives: `BC_HOME` if it is set, else [`home_in`].
 pub fn home() -> PathBuf {
-    if let Some(dir) = std::env::var_os("BC_HOME").filter(|d| !d.is_empty()) {
-        return dir.into();
+    match std::env::var_os("BC_HOME").filter(|d| !d.is_empty()) {
+        Some(dir) => dir.into(),
+        None => home_in(&std::env::home_dir().unwrap_or_default()),
     }
-    // Next to the data of the Go version until the switch.
-    std::env::home_dir().unwrap_or_default().join(".better-code-next")
+}
+
+/// The folder of the data without `BC_HOME`, for a user whose home is `user`.
+/// It is `~/.bc`, unless only the previous folder exists: then that one, until
+/// the core moves it. Never writes, and never looks at any other folder.
+pub fn home_in(user: &Path) -> PathBuf {
+    let (current, previous) = (user.join(HOME_DIR), user.join(PREVIOUS_HOME_DIR));
+    if current.exists() || !previous.exists() { current } else { previous }
+}
+
+/// One sentence for the user when the previous folder is still in use, or was
+/// left behind. None when there is nothing to say, or with `BC_HOME`.
+pub fn home_notice() -> Option<String> {
+    if std::env::var_os("BC_HOME").is_some_and(|d| !d.is_empty()) {
+        return None;
+    }
+    notice_in(&std::env::home_dir()?)
+}
+
+/// [`home_notice`] for a home directory `user`.
+pub fn notice_in(user: &Path) -> Option<String> {
+    let (current, previous) = (user.join(HOME_DIR), user.join(PREVIOUS_HOME_DIR));
+    if !previous.is_dir() {
+        return None;
+    }
+    let prev = format!("~/{PREVIOUS_HOME_DIR}");
+    let cur = format!("~/{HOME_DIR}");
+    if current.exists() {
+        return Some(format!(
+            "The data is in {cur}. {prev} is left behind because {cur} already existed, and better-code does not use it; you can delete it."
+        ));
+    }
+    let worktrees = previous.join("worktrees").read_dir().is_ok_and(|mut dir| dir.next().is_some());
+    let reason = match std::fs::read_to_string(previous.join(MOVE_FAILED_FILE)) {
+        Ok(reason) => format!(" Moving it to {cur} failed: {}", reason.trim()),
+        Err(_) => String::new(),
+    };
+    if core_running(&previous) {
+        let plans = if worktrees { " Plans keep worktrees in it." } else { "" };
+        return Some(format!(
+            "better-code still uses {prev}, because a core is running there.{plans} It moves to {cur} when that core has ended and the next one starts.{reason}"
+        ));
+    }
+    if worktrees {
+        return Some(format!(
+            "{prev} stays where it is: plans keep worktrees in it, and it moves to {cur} once they are removed.{reason}"
+        ));
+    }
+    (!reason.is_empty()).then(|| reason.trim_start().to_owned())
+}
+
+/// Whether a core holds the lock of the folder.
+fn core_running(dir: &Path) -> bool {
+    use std::fs::TryLockError;
+    File::open(dir.join("core.lock"))
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
 pub fn socket_path() -> PathBuf {

@@ -13,4 +13,4 @@ en archivos (ni en .plan/ ni en otra carpeta). Si el brief pide un archivo de fi
 crees: dejá una nota por hallazgo con `--kind risk|nit|info` y el detalle por stdin. Las preguntas al usuario
 van por `bc ask`. En el repo escribí solo lo que es el entregable de la tarea (código, tests, la
 documentación del proyecto que te pidieron). Los planes de ejecución los guarda bc (`bc plan new|put`):
-nunca escribas un plan.yml ni nada en ~/.better-code.
+nunca escribas un plan.yml ni nada en la carpeta de datos de bc (la de BC_HOME).
