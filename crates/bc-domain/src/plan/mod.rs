@@ -5,6 +5,7 @@ mod format;
 mod graph;
 mod names;
 mod places;
+mod run;
 mod stage;
 
 pub use check::{check, traces};
@@ -12,18 +13,31 @@ pub use format::{mentioned, parse};
 pub use graph::{ancestors, merge_order, waves};
 pub use names::{ids, pr_branch, pr_title, stage_branches};
 pub use places::{Place, PlaceRepo, check_places, declared_repos, message_for, notices};
+pub use run::{begin, cancel, create, done, failed, ready, retry, running, start};
 pub use stage::{StageRun, resolve};
 
 #[cfg(test)]
 mod testing {
     use std::collections::BTreeMap;
 
-    use bc_proto::PlanSpec;
+    use bc_proto::{Plan, PlanSpec};
 
     use super::{Place, PlaceRepo};
 
     pub fn spec(text: &str) -> PlanSpec {
         super::parse(text, &BTreeMap::new()).unwrap_or_else(|error| panic!("{error:#}\n{text}"))
+    }
+
+    /// Submitted, with these stages.
+    pub fn draft(text: &str) -> Plan {
+        let spec = spec(text);
+        super::create(spec.name.clone(), 1, spec, vec![], 0)
+    }
+
+    pub fn started(text: &str) -> Plan {
+        let mut plan = draft(text);
+        super::start(&mut plan, 1).unwrap();
+        plan
     }
 
     /// `api` (the primary one) and `lib` share a repository; `web` has its

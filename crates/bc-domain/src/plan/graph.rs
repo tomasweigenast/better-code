@@ -64,6 +64,12 @@ pub fn ancestors(spec: &PlanSpec, stage: &str) -> Vec<StageId> {
     stages.filter(|id| found.contains(&id.as_str())).cloned().collect()
 }
 
+/// The ones that depend on it, also through others.
+pub(super) fn dependents(spec: &PlanSpec, stage: &str) -> Vec<StageId> {
+    let stages = spec.stages.iter().map(|stage| &stage.id);
+    stages.filter(|id| ancestors(spec, id).iter().any(|a| a == stage)).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::spec;
@@ -95,10 +101,12 @@ mod tests {
     }
 
     #[test]
-    fn what_a_stage_depends_on() {
+    fn what_a_stage_depends_on_and_what_depends_on_it() {
         let spec = spec(PLAN);
         assert_eq!(ancestors(&spec, "d"), ["a", "b", "c"]);
         assert_eq!(ancestors(&spec, "a"), [""; 0]);
         assert_eq!(ancestors(&spec, "z"), [""; 0]);
+        assert_eq!(dependents(&spec, "a"), ["d", "b", "c"]);
+        assert_eq!(dependents(&spec, "e"), [""; 0]);
     }
 }
