@@ -2,6 +2,9 @@
 //! changes anything: to look at the changes, an index and an object store of
 //! our own are used, outside the repository.
 
+mod remote;
+mod worktree;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::File;
@@ -20,11 +23,15 @@ use tempfile::TempDir;
 
 use crate::projects::repo_root;
 
+pub use remote::PullRequest;
+pub use worktree::{Conflict, Merged, collide};
+
 /// Files that are listed. The user is told how many more there are.
 const FILES_MAX: usize = 1000;
 /// Of a patch, for a client and for the guard.
 const PATCH_MAX: usize = 2 << 20;
 const GUARD_MAX: usize = 64 << 20;
+const TOO_BIG: &str = "the changes are too big to look for traces of better-code in them";
 const MADE_MAX: usize = 20;
 
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -56,6 +63,8 @@ pub struct Git {
 pub struct Repo {
     pub root: PathBuf,
     pub name: String,
+    /// What its changes are compared with. None for the last commit.
+    pub since: Option<String>,
 }
 
 /// What a repository was when a task started.
@@ -83,7 +92,7 @@ pub fn repos(project: &Project) -> Vec<Repo> {
             name = format!("{base}-{n}");
             n += 1;
         }
-        repos.push(Repo { root, name });
+        repos.push(Repo { root, name, since: None });
     }
     repos
 }
@@ -150,6 +159,40 @@ impl Git {
         Ok(messages.split('\0').map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()).collect())
     }
 
+    /// The patch between two commits: all, or of a file.
+    pub fn patch(&self, root: &Path, from: &str, to: &str, path: Option<&str>) -> Result<String> {
+        let mut args = vec!["diff-tree", "-r"];
+        args.extend(&PATCH[2..]);
+        args.extend([from, to, "--"]);
+        args.extend(path);
+        Ok(cut(self.text(root, &args)?))
+    }
+
+    fn between(&self, root: &Path, from: &str, to: &str) -> Result<Vec<Change>> {
+        let diff = ["diff-tree", "-r", "--no-renames", "-z"];
+        let output =
+            |what: &[&str]| checked_in(self.command(root), &[&diff[..], what, &[from, to]].concat(), b"");
+        read_files(&output(&["--raw", "--no-abbrev"])?, &output(&["--numstat"])?)
+    }
+
+    /// The files that changed between two commits, and how many more.
+    pub fn files(&self, root: &Path, from: &str, to: &str) -> Result<(Vec<ChangedFile>, usize)> {
+        Ok(listed(&self.between(root, from, to)?, &Base::default()))
+    }
+
+    /// What the guard finds in what was added between two commits.
+    pub fn traces(&self, root: &Path, from: &str, to: &str) -> Result<Vec<Trace>> {
+        let args = [&["diff-tree", "-r"], &PATCH[2..], &["-U0", from, to]].concat();
+        let patch = checked_in(self.command(root), &args, b"")?;
+        ensure!(patch.len() <= GUARD_MAX, TOO_BIG);
+        Ok(traces(self.between(root, from, to)?.iter(), &patch))
+    }
+
+    /// The first line of the message of a commit.
+    pub fn title(&self, root: &Path, commit: &str) -> Result<String> {
+        self.text(root, &["log", "-1", "--format=%s", commit, "--"])
+    }
+
     /// The first lines of the last commits, newest first.
     pub fn titles(&self, root: &Path, count: usize) -> Result<Vec<String>> {
         let Some(head) = self.head(root)? else { return Ok(vec![]) };
@@ -165,13 +208,20 @@ impl Git {
 
     /// Everything that is not committed, without what git ignores.
     pub fn changes(&self, root: &Path) -> Result<Changes> {
+        self.changes_since(root, None)
+    }
+
+    /// Also what was committed after `since`, for who only looks at it.
+    pub fn changes_since(&self, root: &Path, since: Option<&str>) -> Result<Changes> {
         let head = self.head(root)?;
+        let since = since.or(head.as_deref()).unwrap_or(EMPTY_TREE).to_owned();
         let place = |name: &str| self.text(root, &["rev-parse", "--git-path", name]).map(|p| root.join(p));
         let (index, objects) = (place("index")?, place("objects")?);
         let mut changes = Changes {
             git: self.clone(),
             root: root.to_owned(),
             head,
+            since,
             tree: String::new(),
             files: vec![],
             objects,
@@ -259,6 +309,8 @@ pub struct Changes {
     git: Git,
     root: PathBuf,
     pub head: Option<String>,
+    /// What they are compared with.
+    since: String,
     /// Of all the files as they are now.
     tree: String,
     files: Vec<Change>,
@@ -298,69 +350,22 @@ impl Changes {
         Ok(String::from_utf8_lossy(&self.output(args)?).trim_end().to_owned())
     }
 
-    fn since(&self) -> &str {
-        self.head.as_deref().unwrap_or(EMPTY_TREE)
-    }
-
     fn read_files(&mut self) -> Result<()> {
         let diff = ["diff-index", "--cached", "--no-renames", "-z"];
-        let raw = self.output(&[&diff[..], &["--raw", "--no-abbrev", self.since()]].concat())?;
-        let counts = self.output(&[&diff[..], &["--numstat", self.since()]].concat())?;
-        let mut lines = BTreeMap::new();
-        for entry in counts.split(|b| *b == 0) {
-            let mut fields = entry.splitn(3, |b| *b == b'\t');
-            let mut number = || std::str::from_utf8(fields.next()?).ok()?.parse().ok();
-            let count = number().zip(number()).map(|(added, removed)| LineCount { added, removed });
-            if let Some(path) = fields.next() {
-                lines.insert(path.to_vec(), count);
-            }
-        }
-        // ":100644 100644 <id> <id> M", and then the path.
-        let mut entries = raw.split(|b| *b == 0);
-        while let (Some(what), Some(path)) = (entries.next(), entries.next()) {
-            let what = String::from_utf8_lossy(what);
-            let fields: Vec<_> = what.trim_start_matches(':').split(' ').collect();
-            let [_, mode, _, id, status] = fields[..] else { bail!("git said something odd: {what}") };
-            let (change, content) = match status {
-                "A" => (FileChange::Added, format!("{mode} {id}")),
-                "D" => (FileChange::Deleted, String::new()),
-                _ => (FileChange::Modified, format!("{mode} {id}")),
-            };
-            let count = lines.get(path).copied().flatten();
-            self.files.push(Change { path: path.to_vec(), change, content, lines: count });
-        }
+        let raw = self.output(&[&diff[..], &["--raw", "--no-abbrev", &self.since]].concat())?;
+        let counts = self.output(&[&diff[..], &["--numstat", &self.since]].concat())?;
+        self.files = read_files(&raw, &counts)?;
         Ok(())
     }
 
     /// Changes if any file does, or if there is a commit.
     pub fn fingerprint(&self) -> String {
-        format!("{}:{}", self.since(), self.tree)
+        format!("{}:{}", self.since, self.tree)
     }
 
     /// For the user, and how many more there are.
     pub fn files(&self, base: &Base) -> (Vec<ChangedFile>, usize) {
-        let mut files: Vec<_> = self
-            .files
-            .iter()
-            .map(|file| {
-                let path = file.name();
-                let before = match base.changed.get(&path) {
-                    None => Before::No,
-                    Some(content) if *content == file.content => Before::Yes,
-                    Some(_) => Before::Partly,
-                };
-                ChangedFile { path, change: file.change, lines: file.lines, before }
-            })
-            .collect();
-        // Those that need attention must not be the ones that are missing.
-        files.sort_by_key(|file| match file.before {
-            Before::Yes => 0,
-            Before::Partly => 1,
-            Before::No => 2,
-        });
-        let more = files.len().saturating_sub(FILES_MAX);
-        files.truncate(FILES_MAX);
-        (files, more)
+        listed(&self.files, base)
     }
 
     /// The files that somebody has to read to know what a task did.
@@ -396,32 +401,91 @@ impl Changes {
     /// Of all the files, or of one.
     pub fn patch(&self, path: Option<&str>) -> Result<String> {
         let mut args = PATCH.to_vec();
-        args.extend([self.since(), "--"]);
+        args.extend([&self.since, "--"]);
         args.extend(path);
-        let mut patch = self.text(&args)?;
-        if patch.len() > PATCH_MAX {
-            patch.truncate(patch.floor_char_boundary(PATCH_MAX));
-            patch.push_str("\n… it is too long to show the rest");
-        }
-        Ok(patch)
+        Ok(cut(self.text(&args)?))
     }
 
     /// What the guard finds in the files that are not left out.
     pub fn traces(&self, leave_out: &[String]) -> Result<Vec<Trace>> {
-        let patch = self.output(&[&PATCH[..], &["-U0", self.since()]].concat())?;
-        ensure!(
-            patch.len() <= GUARD_MAX,
-            "the changes are too big to look for traces of better-code in them"
-        );
-        let added = added_lines(&String::from_utf8_lossy(&patch));
-        let none = vec![];
-        let traces = self.chosen(leave_out).flat_map(|file| {
-            let name = file.name();
-            let lines = added.get(&name).unwrap_or(&none);
-            guard::in_file(&name, file.change == FileChange::Added, lines.iter().map(String::as_str))
-        });
-        Ok(traces.collect())
+        let patch = self.output(&[&PATCH[..], &["-U0", &self.since]].concat())?;
+        ensure!(patch.len() <= GUARD_MAX, TOO_BIG);
+        Ok(traces(self.chosen(leave_out), &patch))
     }
+}
+
+/// What git says with `--raw` and `--numstat`, both with `-z`.
+fn read_files(raw: &[u8], counts: &[u8]) -> Result<Vec<Change>> {
+    let mut lines = BTreeMap::new();
+    for entry in counts.split(|b| *b == 0) {
+        let mut fields = entry.splitn(3, |b| *b == b'\t');
+        let mut number = || std::str::from_utf8(fields.next()?).ok()?.parse().ok();
+        let count = number().zip(number()).map(|(added, removed)| LineCount { added, removed });
+        if let Some(path) = fields.next() {
+            lines.insert(path.to_vec(), count);
+        }
+    }
+    // ":100644 100644 <id> <id> M", and then the path.
+    let mut files = vec![];
+    let mut entries = raw.split(|b| *b == 0);
+    while let (Some(what), Some(path)) = (entries.next(), entries.next()) {
+        let what = String::from_utf8_lossy(what);
+        let fields: Vec<_> = what.trim_start_matches(':').split(' ').collect();
+        let [_, mode, _, id, status] = fields[..] else { bail!("git said something odd: {what}") };
+        let (change, content) = match status {
+            "A" => (FileChange::Added, format!("{mode} {id}")),
+            "D" => (FileChange::Deleted, String::new()),
+            _ => (FileChange::Modified, format!("{mode} {id}")),
+        };
+        let count = lines.get(path).copied().flatten();
+        files.push(Change { path: path.to_vec(), change, content, lines: count });
+    }
+    Ok(files)
+}
+
+/// What the guard finds in some files of a patch without context.
+fn traces<'a>(files: impl Iterator<Item = &'a Change>, patch: &[u8]) -> Vec<Trace> {
+    let added = added_lines(&String::from_utf8_lossy(patch));
+    let none = vec![];
+    let traces = files.flat_map(|file| {
+        let name = file.name();
+        let lines = added.get(&name).unwrap_or(&none);
+        guard::in_file(&name, file.change == FileChange::Added, lines.iter().map(String::as_str))
+    });
+    traces.collect()
+}
+
+/// For the user, and how many more there are.
+fn listed(all: &[Change], base: &Base) -> (Vec<ChangedFile>, usize) {
+    let mut files: Vec<_> = all
+        .iter()
+        .map(|file| {
+            let path = file.name();
+            let before = match base.changed.get(&path) {
+                None => Before::No,
+                Some(content) if *content == file.content => Before::Yes,
+                Some(_) => Before::Partly,
+            };
+            ChangedFile { path, change: file.change, lines: file.lines, before }
+        })
+        .collect();
+    // Those that need attention must not be the ones that are missing.
+    files.sort_by_key(|file| match file.before {
+        Before::Yes => 0,
+        Before::Partly => 1,
+        Before::No => 2,
+    });
+    let more = files.len().saturating_sub(FILES_MAX);
+    files.truncate(FILES_MAX);
+    (files, more)
+}
+
+fn cut(mut patch: String) -> String {
+    if patch.len() > PATCH_MAX {
+        patch.truncate(patch.floor_char_boundary(PATCH_MAX));
+        patch.push_str("\n… it is too long to show the rest");
+    }
+    patch
 }
 
 /// The lines that a patch without context adds to each file.

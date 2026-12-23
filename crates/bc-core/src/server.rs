@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bc_proto::{AgentUpdate, Frame, Hello, Reply, Request, Size, UnixListener, UnixStream, receive, send};
 use bc_term::Output;
 
@@ -246,25 +246,54 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::SetConfig { origin, project, config } => {
             Reply::Project(core.set_config(&origin, project, config)?)
         }
-        Request::PutPlanFile { .. }
-        | Request::PlanFile { .. }
-        | Request::PlanFiles { .. }
-        | Request::PlanDir { .. }
-        | Request::CheckPlan { .. }
-        | Request::SubmitPlan { .. }
-        | Request::StartPlan { .. }
-        | Request::CancelPlan { .. }
-        | Request::RetryPlan { .. }
-        | Request::EditStage { .. }
-        | Request::EditPlan { .. }
-        | Request::SetCheckAgent { .. }
-        | Request::SwitchStage { .. }
-        | Request::CleanPlan { .. }
-        | Request::RemovePlan { .. }
-        | Request::StageChanges { .. }
-        | Request::StageDiff { .. }
-        | Request::PlanAgents { .. }
-        | Request::AgentHook { .. } => bail!("plans are not ready yet"),
+        Request::PutPlanFile { origin, plan, file, text } => {
+            core.put_plan_file(&origin, &plan, &file, &text)?;
+            Reply::Ok
+        }
+        Request::PlanFile { origin, plan, file } => Reply::Text(core.plan_file(&origin, &plan, &file)?),
+        Request::PlanFiles { origin, plan } => Reply::Names(core.plan_files(&origin, &plan)?),
+        Request::PlanDir { origin, plan } => Reply::Text(core.plan_dir_of(&origin, &plan)?),
+        Request::CheckPlan { origin, source } => {
+            Reply::PlanCheck(Box::new(core.check_plan(&origin, source)?))
+        }
+        Request::SubmitPlan { origin, source, start } => {
+            Reply::Plan(Box::new(core.submit_plan(&origin, source, start)?))
+        }
+        Request::StartPlan { origin, plan } => {
+            core.start_plan(&origin, &plan)?;
+            Reply::Ok
+        }
+        Request::CancelPlan { origin, plan, stage } => {
+            core.cancel_plan(&origin, &plan, stage.as_deref())?;
+            Reply::Ok
+        }
+        Request::RetryPlan { origin, plan, stage } => {
+            core.retry_plan(&origin, &plan, stage.as_deref())?;
+            Reply::Ok
+        }
+        Request::EditStage { origin, plan, stage } => {
+            Reply::Plan(Box::new(core.edit_stage(&origin, &plan, &stage)?))
+        }
+        Request::EditPlan { origin, plan, settings } => {
+            Reply::Plan(Box::new(core.edit_plan(&origin, &plan, &settings)?))
+        }
+        Request::SetCheckAgent { origin, plan, kind, choice, everywhere } => {
+            Reply::Plan(Box::new(core.set_check_agent(&origin, &plan, kind, &choice, everywhere)?))
+        }
+        Request::SwitchStage { origin, plan, stage, to } => {
+            core.switch_stage(&origin, &plan, &stage, &to)?;
+            Reply::Ok
+        }
+        Request::CleanPlan { origin, plan, force } => Reply::Cleaned(core.clean_plan(&origin, &plan, force)?),
+        Request::RemovePlan { origin, plan, force } => core.remove_plan(&origin, &plan, force)?,
+        Request::StageChanges { plan, stage } => core.stage_changes(&plan, &stage)?,
+        Request::StageDiff { plan, stage, repo, path } => {
+            Reply::Text(core.stage_diff(&plan, &stage, &repo, path.as_deref())?)
+        }
+        Request::PlanAgents { plan, stage } => Reply::Agents(core.plan_agents(&plan, stage.as_deref())?),
+        Request::AgentHook { agent, event, payload } => {
+            Reply::Hook(core.agent_hook(&agent, &event, &payload)?)
+        }
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

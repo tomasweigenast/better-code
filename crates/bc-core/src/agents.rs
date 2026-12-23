@@ -15,8 +15,8 @@ use bc_agents::{
     handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Project, SessionId, StallReason, StartAgent,
-    What, now,
+    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, PlanRef, Project, SessionId, StallReason,
+    StartAgent, What, now,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -57,6 +57,8 @@ pub(crate) struct Work {
 pub(crate) struct NewAgent {
     pub project: Project,
     pub session: Option<SessionId>,
+    /// The plan that it works for.
+    pub plan: Option<PlanRef>,
     pub role: Role,
     /// What it is called in a list.
     pub title: String,
@@ -67,9 +69,30 @@ pub(crate) struct NewAgent {
     pub cwd: PathBuf,
     /// A copy of `cwd` where it works instead.
     pub copy: Option<TempDir>,
+    /// Other directories that it may use. None for the ones of the project.
+    pub others: Option<Vec<PathBuf>>,
     pub choice: AgentChoice,
     /// Filled while it works.
     pub trail: Arc<Mutex<Trail>>,
+}
+
+impl NewAgent {
+    pub fn new(project: Project, role: Role, title: String, brief: String, cwd: PathBuf) -> Self {
+        Self {
+            project,
+            session: None,
+            plan: None,
+            role,
+            title,
+            input: brief.clone(),
+            brief,
+            cwd,
+            copy: None,
+            others: None,
+            choice: AgentChoice::default(),
+            trail: Arc::default(),
+        }
+    }
 }
 
 /// What the user wants to happen with an agent.
@@ -132,13 +155,14 @@ impl Core {
         };
         let copy = if name == "analyze" { Some(snapshot(&cwd)?) } else { None };
         let session = session.map(|s| s.id);
-        let trail = Arc::default();
-        self.launch_agent(NewAgent { project, session, role, title, brief, input, cwd, copy, choice, trail })
+        let new = NewAgent::new(project, role, title, brief, cwd);
+        self.launch_agent(NewAgent { session, input, copy, choice, ..new })
     }
 
     /// Starts any agent, also the ones that nobody can ask for.
     pub(crate) fn launch_agent(self: &Arc<Self>, new: NewAgent) -> Result<Agent> {
-        let NewAgent { project, session, role, title, brief, input, cwd, copy, choice, trail } = new;
+        let NewAgent { project, session, plan, role, title, brief, input, cwd, copy, others, choice, trail } =
+            new;
         let choice = clean(choice);
         let backend = choice.backend.unwrap_or_else(|| CLAUDE.into());
         let registry = self.registry()?;
@@ -146,7 +170,11 @@ impl Core {
         let name = role.name.clone();
         let place = copy.as_ref().map_or(cwd.as_path(), TempDir::path);
         let mut request = bc_agents::Request::new(role, input, place);
-        request.add_dirs = claude::other_folders(&project, &cwd).into_iter().cloned().collect();
+        request.add_dirs =
+            others.unwrap_or_else(|| claude::other_folders(&project, &cwd).into_iter().cloned().collect());
+        if plan.is_some() && request.role.edits {
+            request.claude_settings = claude::write_hook(&self.config.bc);
+        }
         request.backend = Some(backend.clone());
         request.model = choice.model.clone();
         request.effort = choice.effort.clone();
@@ -167,7 +195,7 @@ impl Core {
             model: choice.model,
             effort: choice.effort,
             status: AgentStatus::Running,
-            plan: None,
+            plan,
             doing: None,
             started_at: now(),
             ended_at: None,

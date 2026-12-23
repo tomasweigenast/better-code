@@ -5,13 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_domain::diff::{PART_MAX, is_generated, parts, share};
-use bc_proto::{
-    Before, ChangedFile, DiffPart, FileChange, Origin, Project, ProjectConfig, Reply, RepoChanges,
-};
+use bc_proto::{Before, ChangedFile, DiffPart, FileChange, Origin, Reply, RepoChanges};
 
 use crate::Core;
-use crate::flow::FlowState;
-use crate::git::{Changes, Repo, repos};
+use crate::flow::{FlowState, Site};
+use crate::git::{Changes, Repo};
 use crate::notes::Caller;
 
 /// What a brief for commit messages says at most: files and patches of all the
@@ -86,14 +84,29 @@ impl Core {
     /// The files that changed, for whoever asks. If its session has a task,
     /// what was there before is known.
     pub(crate) fn project_changes(&self, origin: &Origin) -> Result<Reply> {
-        let Caller { project, session, .. } = self.caller(origin)?;
-        let flow = session.and_then(|session| self.state().flows.get(&session.id).cloned());
-        let flow = flow.filter(|flow| flow.flow().project == project);
-        let flow = flow.unwrap_or_else(|| FlowState::none(project));
-        let project = self.store.project(project)?;
-        let config = ProjectConfig { guard: false, ..project.config.clone() };
-        let look = self.look(&project, &config, &flow, &BTreeMap::new());
-        Ok(Reply::Changes { many: repos(&project).len() > 1, repos: look.repos, problem: look.problem })
+        let (flow, site) = self.site_of(origin)?;
+        let look = self.look(&site.unguarded(), &flow, &BTreeMap::new());
+        Ok(Reply::Changes { many: site.repos.len() > 1, repos: look.repos, problem: look.problem })
+    }
+
+    /// Where whoever asks works: a stage of a plan, by who it is or by where
+    /// it is, or else the project.
+    fn site_of(&self, origin: &Origin) -> Result<(FlowState, Site)> {
+        let caller = self.caller(origin)?;
+        let project = self.store.project(caller.project)?;
+        let state = self.state();
+        let flow = match (&caller.plan, &caller.session) {
+            (Some(plan), _) => state.flows.get(&plan.flow()),
+            (None, Some(session)) => state.flows.get(&session.id),
+            (None, None) => None,
+        };
+        let flow = flow.filter(|flow| flow.flow().project == project.id).cloned();
+        let flow = flow.unwrap_or_else(|| FlowState::none(project.id));
+        let site = match &caller.plan {
+            Some(plan) => state.plan_site(plan, project)?,
+            None => Site::new(project),
+        };
+        Ok((flow, site))
     }
 
     pub(crate) fn read_changes(
@@ -104,10 +117,12 @@ impl Core {
     ) -> Result<Vec<DiffPart>> {
         ensure!(!files.is_empty(), "which file?");
         ensure!(part.is_none() || files.len() == 1, "a part is of a single file");
-        let Caller { project, agent, .. } = self.caller(origin)?;
-        let all = repos(&self.store.project(project)?);
+        let Caller { agent, .. } = self.caller(origin)?;
+        let (_, Site { repos: all, .. }) = self.site_of(origin)?;
         let git = self.git();
-        let changes = all.iter().map(|repo| git.changes(&repo.root).with_context(|| repo.name.clone()));
+        let changes = all.iter().map(|repo| {
+            git.changes_since(&repo.root, repo.since.as_deref()).with_context(|| repo.name.clone())
+        });
         let changes = changes.collect::<Result<Vec<_>>>()?;
         // A mistake in the last one must not come after a long wait.
         let found =
@@ -142,11 +157,11 @@ impl Core {
     /// write them: nobody has to read all of a big change for that.
     pub(crate) fn commit_brief(
         &self,
-        project: &Project,
+        all: &[Repo],
         changed: &[RepoChanges],
         flow: &FlowState,
     ) -> Result<String> {
-        let (all, prompts) = (repos(project), self.prompts());
+        let prompts = self.prompts();
         let each = changed.len().max(1);
         let texts = changed.iter().map(|repo| {
             let known = all.iter().find(|known| known.root == repo.root).context("the repository is gone")?;
@@ -156,7 +171,7 @@ impl Core {
             let files = listed.chain((more > 0).then(|| format!("- … {more} more"))).collect::<Vec<_>>();
             let titles = self.git().titles(&repo.root, BRIEF_COMMITS)?;
             let titles: Vec<_> = titles.iter().map(|title| format!("- {title}")).collect();
-            let diff = self.excerpts(&all, known, &task, BRIEF_PATCHES / each)?;
+            let diff = self.excerpts(all, known, &task, BRIEF_PATCHES / each)?;
             let root = repo.root.to_string_lossy();
             prompts.render(
                 "workflow.commit_repo",

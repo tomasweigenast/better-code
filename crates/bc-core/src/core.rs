@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bc_proto::{
-    Agent, AgentId, Change, Event, Project, ProjectId, QuestionId, Session, SessionId, Snapshot, Stage,
+    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, Snapshot, Stage,
     UnixStream, now,
 };
 use bc_store::Store;
@@ -17,7 +17,9 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::agents::{KEPT_AGENTS, Work};
 use crate::flow::FlowState;
+use crate::git::Base;
 use crate::permission::Queue;
+use crate::plans::PlanState;
 use crate::{Config, env, log};
 
 /// Changes that a client can be behind before it is dropped. It subscribes
@@ -71,8 +73,16 @@ pub(crate) struct State {
     pub processes: HashMap<String, Process>,
     /// Of every agent whose work is not over.
     pub work: HashMap<AgentId, Work>,
-    /// The flow of each session that has one: `snapshot` shows them.
-    pub flows: BTreeMap<SessionId, FlowState>,
+    /// The flow of each session and stage of a plan that has one: `snapshot`
+    /// shows them.
+    pub flows: BTreeMap<FlowId, FlowState>,
+    /// The same with the plans.
+    pub plans: BTreeMap<PlanId, PlanState>,
+    /// What only one thread does at a time.
+    pub busy: HashSet<String>,
+    /// The user's repositories that a command of a stage mentions, as they
+    /// were before it. By who runs it.
+    pub outside: HashMap<String, Vec<(PathBuf, Base)>>,
     /// Questions about what an agent wants to do, and whether the user allowed it.
     pub approvals: HashMap<QuestionId, bool>,
     /// Never one that an earlier core used: see [`bc_proto::Request::Hook`].
@@ -86,13 +96,21 @@ pub(crate) struct State {
 }
 
 impl State {
-    fn new(snapshot: Snapshot, flows: BTreeMap<SessionId, FlowState>, palette: Palette) -> Self {
+    fn new(
+        snapshot: Snapshot,
+        flows: BTreeMap<FlowId, FlowState>,
+        plans: BTreeMap<PlanId, PlanState>,
+        palette: Palette,
+    ) -> Self {
         Self {
             snapshot,
             subscribers: vec![],
             processes: HashMap::new(),
             work: HashMap::new(),
             flows,
+            plans,
+            busy: HashSet::new(),
+            outside: HashMap::new(),
             approvals: HashMap::new(),
             next_run: now() as u64,
             clients: 0,
@@ -142,6 +160,7 @@ impl Core {
                 Err(e) => log!("the flow of session {session} is damaged: {e}"),
             }
         }
+        let plans = Self::load_plans(&store, &mut flows)?;
         let snapshot = Snapshot {
             seq: 0,
             projects: store.projects()?,
@@ -150,13 +169,13 @@ impl Core {
             questions: store.pending_questions()?,
             tasks: store.tasks()?,
             flows: flows.values().map(|flow| flow.flow().clone()).collect(),
-            plans: vec![],
+            plans: plans.values().map(|plan| plan.plan.clone()).collect(),
         };
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
         let core = Arc::new(Self {
             config,
             store,
-            state: Mutex::new(State::new(snapshot, flows, palette)),
+            state: Mutex::new(State::new(snapshot, flows, plans, palette)),
             changed: Condvar::new(),
             committing: Mutex::new(()),
             env: OnceLock::new(),
@@ -290,7 +309,8 @@ impl Core {
             };
             let working = snapshot.sessions.iter().any(Session::running)
                 || !state.work.is_empty()
-                || snapshot.flows.iter().any(|flow| going(flow.stage));
+                || snapshot.flows.iter().any(|flow| going(flow.stage))
+                || Self::plans_at_work(&state);
             if state.clients > 0 || working {
                 idle_since = None;
                 self.changed.wait(&mut state);

@@ -15,7 +15,7 @@ use crate::{Core, log};
 impl Core {
     pub(crate) fn ask(&self, origin: &Origin, text: &str, choices: Option<Choices>) -> Result<Question> {
         check_question(text, choices.as_ref()).map_err(|e| anyhow!(e))?;
-        let Caller { project, agent, session } = self.caller(origin)?;
+        let Caller { project, agent, session, .. } = self.caller(origin)?;
         let mut state = self.state();
         ensure!(!state.closing, "the core is stopping");
         if let Some(agent) = &agent {

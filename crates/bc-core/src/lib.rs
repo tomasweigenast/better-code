@@ -13,6 +13,7 @@ mod live;
 mod log;
 mod notes;
 mod permission;
+mod plans;
 mod projects;
 mod questions;
 mod queue;
@@ -85,6 +86,7 @@ pub fn serve(config: Config, idle_exit: Duration) -> Result<()> {
     // Clients that connect meanwhile wait, instead of seeing half of it.
     core.restore();
     core.resume_flows();
+    core.resume_plans();
     server::accept(Arc::clone(&core), listener)?;
     core.wait_until_done(idle_exit);
     let _ = std::fs::remove_file(&path);

@@ -19,6 +19,9 @@ pub const FAST: Duration = Duration::from_millis(300);
 /// For events that happen once per turn, whose output Claude may use.
 const SLOW: Duration = Duration::from_secs(5);
 
+/// The tools that change files, or can.
+const GUARDED: [&str; 5] = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"];
+
 /// More than any payload that matters.
 const MAX_PAYLOAD: u64 = 16 << 20;
 
@@ -46,7 +49,9 @@ pub fn run(event: String) {
 
 /// How long all of it can take, if there is a limit.
 fn limit(request: &Request) -> Option<Duration> {
-    let Request::Hook { event, payload, .. } = request else { return Some(FAST) };
+    let (Request::Hook { event, payload, .. } | Request::AgentHook { event, payload, .. }) = request else {
+        return Some(FAST);
+    };
     match event.as_str() {
         // The core answers when the user does, here or in the terminal, and
         // meanwhile Claude shows its dialog: no limit once it is asked.
@@ -54,6 +59,10 @@ fn limit(request: &Request) -> Option<Duration> {
         // The question would be seen only in the terminal, where the user may
         // not be, if the answer of the core came late.
         "PreToolUse" if payload["tool_name"] == "AskUserQuestion" => Some(SLOW),
+        // What is not allowed would be done before the answer came.
+        "PreToolUse" if payload["tool_name"].as_str().is_some_and(|tool| GUARDED.contains(&tool)) => {
+            Some(SLOW)
+        }
         "PreToolUse" | "PostToolUse" => Some(FAST),
         _ => Some(SLOW),
     }
@@ -69,12 +78,18 @@ fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 
 fn prepare(event: String) -> Option<Request> {
     // Read even if it is not needed: Claude would get an error writing it.
     let payload = read_payload();
-    let session = session()?;
+    let (session, agent) = (variable("BC_SESSION"), variable("BC_AGENT_ID"));
+    if session.is_none() && agent.is_none() {
+        return None;
+    }
     let mut payload = serde_json::from_slice(&payload).ok()?;
     if event == "PostToolUse" {
         payload = Value::Object(small_fields(payload)?);
     }
-    Some(Request::Hook { session, run: run_id(), event, payload })
+    match (agent, session) {
+        (Some(agent), _) => Some(Request::AgentHook { agent, event, payload }),
+        (None, session) => Some(Request::Hook { session: session?, run: run_id(), event, payload }),
+    }
 }
 
 fn ask(mut client: Client, request: Request) -> Option<Value> {
@@ -92,7 +107,11 @@ fn small_fields(payload: Value) -> Option<Map<String, Value>> {
 
 /// The session this runs in, if it is one of ours.
 pub fn session() -> Option<String> {
-    std::env::var("BC_SESSION").ok().filter(|id| !id.is_empty())
+    variable("BC_SESSION")
+}
+
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 /// The process of the session that this runs in.
@@ -138,7 +157,8 @@ mod tests {
             limit(&Request::Hook { session: "a".into(), run: None, event: event.into(), payload })
         };
         assert_eq!(limit("PreToolUse", "AskUserQuestion"), Some(SLOW));
-        assert_eq!(limit("PreToolUse", "Bash"), Some(FAST));
+        assert_eq!(limit("PreToolUse", "Bash"), Some(SLOW));
+        assert_eq!(limit("PreToolUse", "Read"), Some(FAST));
         assert_eq!(limit("PostToolUse", "AskUserQuestion"), Some(FAST));
         assert_eq!(limit("Stop", ""), Some(SLOW));
         assert_eq!(limit("PermissionRequest", "Bash"), None);

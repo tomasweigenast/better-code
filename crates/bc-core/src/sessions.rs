@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use bc_domain::read_guard;
 use bc_proto::{
-    Activity, Agent, Change, HookOutput, Live, Permission, PermissionAnswer, Place, Project, Question,
-    Session, SessionKind, SessionStatus, Size, StartSession, now,
+    Activity, Agent, Change, FolderId, HookOutput, Live, Permission, PermissionAnswer, Place, PlanRef,
+    Project, Question, Session, SessionKind, SessionStatus, Size, StartSession, now,
 };
 use bc_term::{Event as TermEvent, GridSize, Spawn, Terminal};
 use serde_json::{Value, json};
@@ -53,6 +53,19 @@ fn new_id(mut taken: impl FnMut(&str) -> bool) -> String {
     }
 }
 
+/// What a session needs to start.
+pub(crate) struct NewSession {
+    pub project: Project,
+    pub folder: FolderId,
+    pub cwd: PathBuf,
+    pub kind: SessionKind,
+    pub name: Option<String>,
+    /// The stage that it does.
+    pub plan: Option<PlanRef>,
+    pub args: Vec<String>,
+    pub size: Size,
+}
+
 impl Core {
     pub(crate) fn start_session(self: &Arc<Self>, start: StartSession) -> Result<Session> {
         let (project, folder, cwd) = match start.place {
@@ -67,29 +80,36 @@ impl Core {
                 (project, folder, Self::canonical(&dir)?)
             }
         };
+        let StartSession { kind, name, args, size, .. } = start;
+        let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        self.open_session(NewSession { project, folder, cwd, kind, name, plan: None, args, size })
+    }
+
+    pub(crate) fn open_session(self: &Arc<Self>, new: NewSession) -> Result<Session> {
+        let NewSession { project, folder, cwd, kind, name, plan, args, size } = new;
         let mut session = Session {
             id: String::new(),
             project: project.id,
             folder,
-            kind: start.kind,
-            name: start.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()),
+            kind,
+            name,
             title: None,
             cwd,
             status: SessionStatus::Running,
             claude_id: None,
-            plan: None,
+            plan,
             started_at: now(),
             ended_at: None,
             live: Live { since: now(), ..Live::default() },
         };
         // Otherwise the SessionStart hook tells which one it is.
-        if start.kind == SessionKind::Claude && !claude::chooses_conversation(&start.args) {
+        if kind == SessionKind::Claude && !claude::chooses_conversation(&args) {
             session.claude_id = Some(uuid::Uuid::new_v4().to_string());
         }
         self.session_env(); // may take a while: not with the lock
         let mut state = self.state();
         session.id = self.free_id(&state);
-        self.launch(&mut state, &project, &session, &start.args, start.size)?;
+        self.launch(&mut state, &project, &session, &args, size)?;
         if let Err(e) = self.store.save_session(&session) {
             state.processes.remove(&session.id); // ends it
             return Err(e);
@@ -138,7 +158,13 @@ impl Core {
     ) -> Result<()> {
         ensure!(!state.closing, "the core is stopping");
         let command = match session.kind {
-            SessionKind::Claude => claude::command(&self.config, project, session, args),
+            SessionKind::Claude => {
+                let (mut args, others) = (args.to_vec(), self.other_directories(state, project, session)?);
+                if let Some(plan) = &session.plan {
+                    args.extend(self.stage_args(state, plan));
+                }
+                claude::command(&self.config, &others, session, &args)
+            }
             SessionKind::Shell if args.is_empty() && cfg!(unix) => {
                 vec![self.config.shell.clone(), "-l".into()]
             }
@@ -190,6 +216,14 @@ impl Core {
             });
         }
         Ok(())
+    }
+
+    /// What a session can use besides its own directory.
+    fn other_directories(&self, state: &State, project: &Project, session: &Session) -> Result<Vec<PathBuf>> {
+        match &session.plan {
+            Some(plan) => Ok(state.folders(plan, project)?.besides(&session.cwd)),
+            None => Ok(claude::other_folders(project, &session.cwd).into_iter().cloned().collect()),
+        }
     }
 
     fn on_exit(self: &Arc<Self>, id: &str, run: u64, code: u32) {
@@ -428,15 +462,25 @@ impl Core {
         event: &str,
         payload: &Value,
     ) -> Result<HookOutput> {
-        let mut state = self.state();
-        // Late hooks of a process that ended say nothing about what runs now.
-        if !find(&state, id)?.running() || !state.is_current(id, run) {
-            return Ok(HookOutput::default());
-        }
+        let session = {
+            let state = self.state();
+            // Late hooks of a process that ended say nothing about what runs now.
+            Some(find(&state, id)?).filter(|session| session.running() && state.is_current(id, run))
+        };
+        let Some(session) = session else { return Ok(HookOutput::default()) };
         if event == "PreToolUse"
-            && let Some(reason) = self.denies(&state, id, payload)
+            && let Some(reason) = self.denies(&session, payload)
         {
             return Ok(deny(&reason));
+        }
+        if let Some(of) = &session.plan
+            && let Ok(project) = self.store.project(session.project)
+        {
+            self.stage_hook(&project, of, id, event, payload);
+        }
+        let mut state = self.state();
+        if !state.is_current(id, run) {
+            return Ok(HookOutput::default());
         }
         let mut answer = None;
         let mut dialog = None;
@@ -479,16 +523,25 @@ impl Core {
     }
 
     /// Why Claude must do something in another way, if so.
-    fn denies(&self, state: &State, id: &str, payload: &Value) -> Option<String> {
+    fn denies(&self, session: &Session, payload: &Value) -> Option<String> {
         let tool = payload["tool_name"].as_str()?;
         if tool == "AskUserQuestion" {
             // Its questions are only seen in the terminal.
             return self.prompts().render("hooks.deny_ask", &[]).ok();
         }
-        let project = state.snapshot.project(state.snapshot.session(id)?.project)?;
+        let project = self.store.project(session.project).ok()?;
+        if let Some(reason) = self.forbids(&project, session.plan.as_ref(), payload) {
+            return Some(reason);
+        }
         let max = project.config.read_guard?;
         let cwd = Path::new(payload["cwd"].as_str()?);
-        let roots: Vec<_> = project.folders.iter().map(|folder| folder.path.as_path()).collect();
+        let folders = session.plan.as_ref().and_then(|of| self.state().folders(of, &project).ok());
+        let roots: Vec<_> = match &folders {
+            Some(folders) => {
+                folders.own.iter().chain(&folders.others).map(|(_, path)| path.as_path()).collect()
+            }
+            None => project.folders.iter().map(|folder| folder.path.as_path()).collect(),
+        };
         let files = read_guard::files(tool, &payload["tool_input"], cwd, &roots, max);
         let is_long = |file: &PathBuf| {
             let is_file = file.metadata().is_ok_and(|file| file.is_file());
@@ -508,7 +561,7 @@ impl Core {
     }
 }
 
-fn deny(reason: &str) -> HookOutput {
+pub(crate) fn deny(reason: &str) -> HookOutput {
     HookOutput {
         stdout: Some(json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

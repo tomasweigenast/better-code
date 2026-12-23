@@ -37,14 +37,26 @@ const PROMPTS: &[Prompt] = prompts! {
         "Brief of the read agent: the question and the selected files.",
     "agent.handoff" ("brief", "from", "reason", "changes", "tools", "messages")
         "Brief of an agent that takes over the work of another one that hung, hit a usage limit or was switched by the user.",
+    "hooks.commit_guard" ("place", "text")
+        "Reason shown to Claude when a commit message or a pull request tells that an AI was there.",
     "hooks.deny_agent" ()
         "Reason shown to Claude when a native subagent is blocked (forced delegation).",
     "hooks.deny_ask" ()
         "Reason shown to Claude when AskUserQuestion is blocked in a session (questions go through bc ask).",
     "hooks.read_guard" ("file", "min_lines")
         "Reason shown to Claude when the read guard blocks an unbounded read of a big file.",
-    "hooks.write_guard" ("file")
-        "Reason shown to Claude when it tries to write into better-code's data or a plan.yml file.",
+    "hooks.write_guard" ("file", "folders")
+        "Reason shown to Claude when it tries to write a plan.yml file, into better-code's data or, in a plan stage, outside its folders.",
+    "plan.checkpoint" ("prompt", "stages")
+        "What the checks of a checkpoint stage are told that was asked.",
+    "plan.conflict" ("title", "files", "left", "instructions", "prompt")
+        "Brief of the agent that solves the conflicts between the stages of a plan.",
+    "plan.fix" ("text", "summary", "prompt")
+        "Wraps a correction for an agent that does not know what the stage was about.",
+    "plan.resume" ("changes", "summary", "prompt")
+        "Sent to whoever goes on with a stage that somebody else left unfinished.",
+    "plan.stage" ("prompt", "folders", "others", "tests_by")
+        "What a stage is told: its prompt, where it works, and who writes the tests.",
     "role.analyze" ()
         "System prompt of the analyze agent (project-wide question on a read-only snapshot).",
     "role.commit" ()
@@ -287,7 +299,7 @@ mod tests {
         let variables = [("prompt", "do X"), ("summary", "did X"), ("before", "- a.rs"), ("repos", "- api")];
         let brief = Prompts::default().render("workflow.review_brief", &variables).unwrap();
         assert!(
-            brief.starts_with("Revisá los cambios sin commitear del repositorio.\n\nEl proyecto"),
+            brief.starts_with("Revisá los cambios del repositorio que lista `bc diff`.\n\nEl proyecto"),
             "{brief}"
         );
         assert!(

@@ -6,13 +6,13 @@ use super::*;
 
 /// A repository with `a.txt` and `b.txt` committed, whose git ignores the
 /// configuration of this computer.
-struct Test {
-    dir: TempDir,
-    git: Git,
+pub(super) struct Test {
+    pub dir: TempDir,
+    pub git: Git,
 }
 
 impl Test {
-    fn empty() -> Self {
+    pub fn empty() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let env = [
             ("PATH", std::env::var("PATH").unwrap()),
@@ -30,7 +30,7 @@ impl Test {
         test
     }
 
-    fn new() -> Self {
+    pub fn new() -> Self {
         let test = Self::empty();
         test.write("a.txt", "one\n");
         test.write("b.txt", "one\n");
@@ -39,35 +39,35 @@ impl Test {
         test
     }
 
-    fn root(&self) -> PathBuf {
+    pub fn root(&self) -> PathBuf {
         self.dir.path().join("repo")
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub fn write(&self, name: &str, text: &str) {
         let path = self.root().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub fn git(&self, args: &[&str]) -> String {
         self.git.text(&self.root(), args).unwrap()
     }
 
-    fn changes(&self) -> Changes {
+    pub fn changes(&self) -> Changes {
         self.git.changes(&self.root()).unwrap()
     }
 
-    fn files(&self, base: &Base) -> Vec<(String, FileChange, Before)> {
+    pub fn files(&self, base: &Base) -> Vec<(String, FileChange, Before)> {
         self.changes().files(base).0.into_iter().map(|file| (file.path, file.change, file.before)).collect()
     }
 
-    fn commit(&self, message: &str, leave_out: &[&str]) -> Result<String> {
+    pub fn commit(&self, message: &str, leave_out: &[&str]) -> Result<String> {
         let leave_out = leave_out.iter().map(|name| (*name).to_owned()).collect();
         let commit = RepoCommit { root: self.root(), message: message.into(), leave_out };
         self.git.commit(&self.changes(), &commit)
     }
 
-    fn hook(&self, name: &str, script: &str) {
+    pub fn hook(&self, name: &str, script: &str) {
         use std::os::unix::fs::PermissionsExt;
         let path = self.root().join(".git/hooks").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

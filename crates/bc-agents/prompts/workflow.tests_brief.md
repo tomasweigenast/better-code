@@ -1,4 +1,4 @@
-{% if tests_by == "implementer" %}Revisá y ejecutá{% else %}Escribí y ejecutá{% endif %} los tests de los cambios sin commitear del repositorio.
+{% if tests_by == "implementer" %}Revisá y ejecutá{% else %}Escribí y ejecutá{% endif %} los tests de los cambios del repositorio que lista `bc diff`.
 {% if tests_by == "check" %}
 Sos el dueño de los tests de este cambio: el implementador no escribió tests. Los tests o casos que pida el prompt
 original son tu tarea.

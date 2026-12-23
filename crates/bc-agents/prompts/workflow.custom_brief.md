@@ -1,4 +1,4 @@
-Sos el paso «{{ name }}», un agente independiente que corre sobre los cambios sin commitear del repositorio.
+Sos el paso «{{ name }}», un agente independiente que corre sobre los cambios del repositorio que lista `bc diff`.
 
 Instrucciones:
 {{ instructions }}

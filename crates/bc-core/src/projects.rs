@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, ensure};
-use bc_proto::{Change, FolderId, NewFolder, Project, ProjectId};
+use anyhow::{Result, bail, ensure};
+use bc_proto::{Change, FolderId, NewFolder, Plan, PlanStatus, Project, ProjectId};
 use bc_store::FolderSpec;
 
 use crate::Core;
@@ -37,7 +37,16 @@ impl Core {
         ensure!(running == 0, "the project has {running} running session(s): end them first");
         let working = state.snapshot.agents.iter().filter(|a| a.project == id && a.active()).count();
         ensure!(working == 0, "the project has {working} agent(s) at work: stop them first");
+        let plans = self.plans_in_the_way(&state, id);
+        ensure!(
+            plans.is_empty(),
+            "the project has plans that may have left something in its repositories: remove them first ({})",
+            plans.join(", ")
+        );
+        state.plans.retain(|_, plan| plan.plan.project != id);
         self.store.delete_project(id)?;
+        // It may not be there.
+        let _ = std::fs::remove_dir_all(self.plans_dir(id));
         let sessions = &state.snapshot.sessions;
         let gone: Vec<_> = sessions.iter().filter(|s| s.project == id).map(|s| s.id.clone()).collect();
         for session in gone {
@@ -63,6 +72,13 @@ impl Core {
 
     pub(crate) fn remove_folder(&self, id: FolderId) -> Result<Project> {
         let mut state = self.state();
+        let of_it = state.snapshot.projects.iter().find(|p| p.folders.iter().any(|folder| folder.id == id));
+        let running = |plan: &&Plan| !matches!(plan.status, PlanStatus::Draft | PlanStatus::Done);
+        let plans = state.plans.values().map(|plan| &plan.plan).filter(running);
+        let plan = plans.into_iter().find(|plan| Some(plan.project) == of_it.map(|project| project.id));
+        if let Some(plan) = plan {
+            bail!("the plan \"{}\" may need it: remove the plan first", plan.label());
+        }
         let project = self.store.remove_folder(id)?;
         // Its sessions went with it.
         let sessions = &state.snapshot.sessions;

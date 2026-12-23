@@ -1,4 +1,4 @@
-Revisá los cambios sin commitear del repositorio.
+Revisá los cambios del repositorio que lista `bc diff`.
 {% if repos %}
 
 El proyecto tiene varios repositorios, revisá los cambios de todos:

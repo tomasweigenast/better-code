@@ -22,9 +22,10 @@ const HOOKS: [(&str, bool); 9] = [
 
 /// The skill that says how to use `bc`. It comes in the program, so that it is
 /// always the one of this version.
-const PLUGIN: [(&str, &str); 2] = [
+const PLUGIN: [(&str, &str); 3] = [
     (".claude-plugin/plugin.json", include_str!("../../../skills/.claude-plugin/plugin.json")),
     ("bc/SKILL.md", include_str!("../../../skills/bc/SKILL.md")),
+    ("bc-plan/SKILL.md", include_str!("../../../skills/bc-plan/SKILL.md")),
 ];
 
 fn plugin_dir(home: &Path) -> PathBuf {
@@ -44,9 +45,20 @@ pub fn write_plugin(home: &Path) -> std::io::Result<()> {
 /// What sessions run without asking: it only talks to the user, to other
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
-const ALLOWED: [&str; 15] = [
+const ALLOWED: [&str; 26] = [
     "bc ask",
     "bc ready",
+    "bc diff",
+    "bc propose",
+    "bc plan new",
+    "bc plan put",
+    "bc plan show",
+    "bc plan path",
+    "bc plan validate",
+    "bc plan ls",
+    "bc plan status",
+    "bc plan logs",
+    "bc plan --help",
     "bc queue ls",
     "bc workflow status",
     "bc questions",
@@ -90,6 +102,20 @@ fn settings(bc: &Path) -> Value {
     })
 }
 
+/// The hook of an agent that can only change some folders.
+pub fn write_hook(bc: &Path) -> serde_json::Map<String, Value> {
+    let bc = quote(&bc.to_string_lossy());
+    let hook = |event: &str, tools: &str| {
+        let command = format!("{bc} hook {event}");
+        json!([{"matcher": tools, "hooks": [{"type": "command", "command": command}]}])
+    };
+    let hooks = json!({
+        "PreToolUse": hook("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|Bash"),
+        "PostToolUse": hook("PostToolUse", "Bash"),
+    });
+    [("hooks".to_owned(), hooks)].into_iter().collect()
+}
+
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
@@ -114,10 +140,10 @@ pub fn other_folders<'a>(project: &'a Project, cwd: &Path) -> Vec<&'a PathBuf> {
 }
 
 /// The command for a session. It continues `session.claude_id` if that
-/// conversation exists, or else starts it with that id.
-pub fn command(config: &Config, project: &Project, session: &Session, args: &[String]) -> Vec<String> {
+/// conversation exists, or else starts it with that id. `others` are the
+/// directories that it may use besides its own.
+pub fn command(config: &Config, others: &[PathBuf], session: &Session, args: &[String]) -> Vec<String> {
     let mut command = config.claude.clone();
-    let others = other_folders(project, &session.cwd);
     if !others.is_empty() {
         // Takes every argument up to the next option, so it goes first.
         command.push("--add-dir".into());
@@ -185,7 +211,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (config, project, mut session) = case(dir.path());
         let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
-        let args = command(&config, &project, &session, &["--model".into(), "opus".into()]);
+        let others: Vec<_> = other_folders(&project, &session.cwd).into_iter().cloned().collect();
+        let args = command(&config, &others, &session, &["--model".into(), "opus".into()]);
         assert_eq!(
             args[..5],
             ["claude".into(), "--add-dir".into(), path("web"), path("docs"), "--settings".into()]
@@ -197,7 +224,7 @@ mod tests {
         std::fs::create_dir_all(&conversations).unwrap();
         std::fs::write(conversations.join("id-1.jsonl"), "").unwrap();
         session.name = Some("arreglos".into());
-        let args = command(&config, &project, &session, &[]);
+        let args = command(&config, &others, &session, &[]);
         assert_eq!(args[8..], ["--resume", "id-1", "--name", "arreglos"]);
     }
 
