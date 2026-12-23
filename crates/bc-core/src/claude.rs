@@ -44,8 +44,11 @@ pub fn write_plugin(home: &Path) -> std::io::Result<()> {
 /// What sessions run without asking: it only talks to the user, to other
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
-const ALLOWED: [&str; 12] = [
+const ALLOWED: [&str; 15] = [
     "bc ask",
+    "bc ready",
+    "bc queue ls",
+    "bc workflow status",
     "bc questions",
     "bc note",
     "bc result",
@@ -153,6 +156,8 @@ mod tests {
             env: Some(vec![]),
             silent_start: std::time::Duration::MAX,
             idle_timeout: std::time::Duration::MAX,
+            settle: std::time::Duration::ZERO,
+            clear_timeout: std::time::Duration::ZERO,
         };
         let mut folders = vec![folder(1, "api"), folder(2, "web"), folder(3, "docs")];
         folders.push(Folder { path: dir.join("missing"), ..folders[0].clone() });

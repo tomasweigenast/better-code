@@ -6,6 +6,8 @@ mod claude;
 mod config;
 mod core;
 mod env;
+mod flow;
+mod git;
 mod live;
 mod log;
 mod notes;
@@ -81,6 +83,7 @@ pub fn serve(config: Config, idle_exit: Duration) -> Result<()> {
     })?;
     // Clients that connect meanwhile wait, instead of seeing half of it.
     core.restore();
+    core.resume_flows();
     server::accept(Arc::clone(&core), listener)?;
     core.wait_until_done(idle_exit);
     let _ = std::fs::remove_file(&path);

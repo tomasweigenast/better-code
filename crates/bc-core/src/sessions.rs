@@ -1,8 +1,12 @@
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use bc_domain::read_guard;
 use bc_proto::{
     Activity, Agent, Change, HookOutput, Live, Permission, PermissionAnswer, Place, Project, Question,
     Session, SessionKind, SessionStatus, Size, StartSession, now,
@@ -187,7 +191,7 @@ impl Core {
         Ok(())
     }
 
-    fn on_exit(&self, id: &str, run: u64, code: u32) {
+    fn on_exit(self: &Arc<Self>, id: &str, run: u64, code: u32) {
         let mut state = self.state();
         // An earlier process of the session, or one that comes back later.
         if state.closing || state.processes.get(id).is_none_or(|p| p.run != run) {
@@ -201,6 +205,7 @@ impl Core {
             s.ended_at = Some(now());
             s.live = Live { since: now(), cost_usd: s.live.cost_usd, ..Live::default() };
         });
+        self.flow_session_ended(&mut state, id);
         // Its agents go on: the user sees them.
         self.close_questions(&mut state, |q| q.agent.is_none() && q.session.as_deref() == Some(id));
         let mut ended: Vec<_> = state
@@ -316,6 +321,7 @@ impl Core {
     /// After it is gone from the store, with what still mentions it.
     pub(crate) fn forget_session(&self, state: &mut State, id: &str) {
         state.processes.remove(id);
+        state.flows.remove(id);
         self.publish(state, Change::SessionRemoved(id.to_owned()));
         let agents = state.snapshot.agents.iter().filter(|a| a.session.as_deref() == Some(id));
         for agent in agents.cloned().collect::<Vec<_>>() {
@@ -415,7 +421,7 @@ impl Core {
     /// Returns what the hook must tell Claude Code. For a permission dialog,
     /// that is when it is answered.
     pub(crate) fn hook(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         run: Option<u64>,
         event: &str,
@@ -426,10 +432,18 @@ impl Core {
         if !find(&state, id)?.running() || !state.is_current(id, run) {
             return Ok(HookOutput::default());
         }
+        if event == "PreToolUse"
+            && let Some(reason) = self.denies(&state, id, payload)
+        {
+            return Ok(deny(&reason));
+        }
         let mut answer = None;
         let mut dialog = None;
         if let Some(process) = state.processes.get_mut(id) {
-            process.hooked = true;
+            if !std::mem::replace(&mut process.hooked, true) {
+                // Nothing else may change, and someone may wait for this.
+                self.changed.notify_all();
+            }
             let queue = &mut process.permissions;
             match event {
                 "PermissionRequest" if payload["tool_name"] != "AskUserQuestion" => {
@@ -458,8 +472,31 @@ impl Core {
                 None => live::hook(&mut s.live, event, payload, now()),
             }
         });
+        self.flow_hook(&mut state, id, event, payload);
         drop(state);
         Ok(answer.and_then(|a| a.recv().ok()).unwrap_or_default())
+    }
+
+    /// Why Claude must do something in another way, if so.
+    fn denies(&self, state: &State, id: &str, payload: &Value) -> Option<String> {
+        let tool = payload["tool_name"].as_str()?;
+        if tool == "AskUserQuestion" {
+            // Its questions are only seen in the terminal.
+            return self.prompts().render("hooks.deny_ask", &[]).ok();
+        }
+        let project = state.snapshot.project(state.snapshot.session(id)?.project)?;
+        let max = project.config.read_guard?;
+        let cwd = Path::new(payload["cwd"].as_str()?);
+        let roots: Vec<_> = project.folders.iter().map(|folder| folder.path.as_path()).collect();
+        let files = read_guard::files(tool, &payload["tool_input"], cwd, &roots, max);
+        let is_long = |file: &PathBuf| {
+            let is_file = file.metadata().is_ok_and(|file| file.is_file());
+            is_file && File::open(file).is_ok_and(|text| read_guard::is_long(BufReader::new(text), max))
+        };
+        let file = files.into_iter().find(is_long)?;
+        let name = file.strip_prefix(cwd).unwrap_or(&file).to_string_lossy().into_owned();
+        let variables = [("file", name.as_str()), ("min_lines", &max.to_string())];
+        self.prompts().render("hooks.read_guard", &variables).ok()
     }
 
     pub(crate) fn status_line(&self, id: &str, run: Option<u64>, payload: &Value) {
@@ -467,6 +504,16 @@ impl Core {
         if state.is_current(id, run) {
             self.update(&mut state, id, |s| live::status_line(&mut s.live, payload));
         }
+    }
+}
+
+fn deny(reason: &str) -> HookOutput {
+    HookOutput {
+        stdout: Some(json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }})),
     }
 }
 

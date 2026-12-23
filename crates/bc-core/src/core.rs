@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bc_proto::{
-    Agent, AgentId, Change, Event, Project, ProjectId, QuestionId, Session, Snapshot, UnixStream, now,
+    Agent, AgentId, Change, Event, Project, ProjectId, QuestionId, Session, SessionId, Snapshot, Stage,
+    UnixStream, now,
 };
 use bc_store::Store;
 use bc_term::{Palette, Terminal};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::agents::{KEPT_AGENTS, Work};
+use crate::flow::FlowState;
 use crate::permission::Queue;
 use crate::{Config, env, log};
 
@@ -38,6 +40,8 @@ pub struct Core {
     state: Mutex<State>,
     /// Signaled when anything that a thread waits for changes.
     pub(crate) changed: Condvar,
+    /// Held while commits are made.
+    pub(crate) committing: Mutex<()>,
     env: OnceLock<Vec<(String, String)>>,
 }
 
@@ -67,6 +71,8 @@ pub(crate) struct State {
     pub processes: HashMap<String, Process>,
     /// Of every agent whose work is not over.
     pub work: HashMap<AgentId, Work>,
+    /// The flow of each session that has one: `snapshot` shows them.
+    pub flows: BTreeMap<SessionId, FlowState>,
     /// Questions about what an agent wants to do, and whether the user allowed it.
     pub approvals: HashMap<QuestionId, bool>,
     /// Never one that an earlier core used: see [`bc_proto::Request::Hook`].
@@ -80,12 +86,13 @@ pub(crate) struct State {
 }
 
 impl State {
-    fn new(snapshot: Snapshot, palette: Palette) -> Self {
+    fn new(snapshot: Snapshot, flows: BTreeMap<SessionId, FlowState>, palette: Palette) -> Self {
         Self {
             snapshot,
             subscribers: vec![],
             processes: HashMap::new(),
             work: HashMap::new(),
+            flows,
             approvals: HashMap::new(),
             next_run: now() as u64,
             clients: 0,
@@ -127,6 +134,14 @@ impl Core {
         let store = Store::open(&config.home.join("bc.db"))?;
         store.prune_events(now() - LOG_DAYS * DAY)?;
         store.forget_agents(now() - AGENT_DAYS * DAY)?;
+        let mut flows = BTreeMap::new();
+        for (session, saved) in store.flows()? {
+            // One that is damaged must not keep the others from working.
+            match serde_json::from_value::<FlowState>(saved) {
+                Ok(flow) => drop(flows.insert(session, flow)),
+                Err(e) => log!("the flow of session {session} is damaged: {e}"),
+            }
+        }
         let snapshot = Snapshot {
             seq: 0,
             projects: store.projects()?,
@@ -134,14 +149,15 @@ impl Core {
             agents: store.agents(KEPT_AGENTS)?,
             questions: store.pending_questions()?,
             tasks: store.tasks()?,
-            flows: vec![],
+            flows: flows.values().map(|flow| flow.flow().clone()).collect(),
         };
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
         let core = Arc::new(Self {
             config,
             store,
-            state: Mutex::new(State::new(snapshot, palette)),
+            state: Mutex::new(State::new(snapshot, flows, palette)),
             changed: Condvar::new(),
+            committing: Mutex::new(()),
             env: OnceLock::new(),
         });
         // Takes as long as the user's shell takes to start.
@@ -268,7 +284,12 @@ impl Core {
         let mut idle_since: Option<Instant> = None;
         while !state.stop {
             let snapshot = &state.snapshot;
-            let working = snapshot.sessions.iter().any(Session::running) || !state.work.is_empty();
+            let going = |stage| {
+                matches!(stage, Stage::Checking | Stage::Drafting | Stage::Committing | Stage::Clearing)
+            };
+            let working = snapshot.sessions.iter().any(Session::running)
+                || !state.work.is_empty()
+                || snapshot.flows.iter().any(|flow| going(flow.stage));
             if state.clients > 0 || working {
                 idle_since = None;
                 self.changed.wait(&mut state);

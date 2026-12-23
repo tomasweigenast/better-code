@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 bc-agents.workspace = true
+bc-domain.workspace = true
 bc-proto.workspace = true
 bc-store.workspace = true
 bc-term.workspace = true

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -14,7 +15,8 @@ use bc_agents::{
     handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, StallReason, StartAgent, What, now,
+    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Project, SessionId, StallReason, StartAgent,
+    What, now,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -46,6 +48,23 @@ pub(crate) struct Work {
     written: u64,
     /// When the last of its questions was closed.
     pub answered: Option<Instant>,
+}
+
+/// Some work for an agent.
+pub(crate) struct NewAgent {
+    pub project: Project,
+    pub session: Option<SessionId>,
+    pub role: Role,
+    /// What it is called in a list.
+    pub title: String,
+    /// What it was asked.
+    pub brief: String,
+    /// The same, with the files that it is about.
+    pub input: String,
+    pub cwd: PathBuf,
+    /// A copy of `cwd` where it works instead.
+    pub copy: Option<TempDir>,
+    pub choice: AgentChoice,
 }
 
 /// What the user wants to happen with an agent.
@@ -95,10 +114,9 @@ impl Core {
             name != "read" || !files.is_empty(),
             "the read role needs files (use analyze when you don't know which)"
         );
+        // Before anything that takes a while.
         let choice = clean(choice);
-        let backend = choice.backend.unwrap_or_else(|| CLAUDE.into());
-        let registry = self.registry()?;
-        registry.check(&backend, choice.effort.as_deref())?;
+        self.registry()?.check(choice.backend.as_deref().unwrap_or(CLAUDE), choice.effort.as_deref())?;
 
         let Caller { project, session, .. } = self.caller(&origin)?;
         let project = self.store.project(project)?;
@@ -108,6 +126,18 @@ impl Core {
             files => with_files(&self.prompts(), &brief, &cwd, files)?,
         };
         let copy = if name == "analyze" { Some(snapshot(&cwd)?) } else { None };
+        let session = session.map(|s| s.id);
+        self.launch_agent(NewAgent { project, session, role, title, brief, input, cwd, copy, choice })
+    }
+
+    /// Starts any agent, also the ones that nobody can ask for.
+    pub(crate) fn launch_agent(self: &Arc<Self>, new: NewAgent) -> Result<Agent> {
+        let NewAgent { project, session, role, title, brief, input, cwd, copy, choice } = new;
+        let choice = clean(choice);
+        let backend = choice.backend.unwrap_or_else(|| CLAUDE.into());
+        let registry = self.registry()?;
+        registry.check(&backend, choice.effort.as_deref())?;
+        let name = role.name.clone();
         let place = copy.as_ref().map_or(cwd.as_path(), TempDir::path);
         let mut request = bc_agents::Request::new(role, input, place);
         request.add_dirs = claude::other_folders(&project, &cwd).into_iter().cloned().collect();
@@ -123,7 +153,7 @@ impl Core {
         let agent = Agent {
             id: self.free_id(&state),
             project: project.id,
-            session: session.map(|s| s.id).filter(|id| state.snapshot.session(id).is_some()),
+            session: session.filter(|id| state.snapshot.session(id).is_some()),
             role: name,
             title,
             cwd,
@@ -470,12 +500,12 @@ impl Core {
         self.store.set_backend(name, spec.as_ref())
     }
 
-    fn registry(&self) -> Result<Registry> {
+    pub(crate) fn registry(&self) -> Result<Registry> {
         let specs = parse(self.store.backends()?)?;
         Ok(Registry::new(specs)?.with_claude(self.config.claude.clone()))
     }
 
-    fn prompts(&self) -> Prompts {
+    pub(crate) fn prompts(&self) -> Prompts {
         // Without them there are the defaults.
         let overrides = self.store.prompt_overrides().inspect_err(|e| log!("reading the prompts: {e:#}"));
         Prompts::new(overrides.unwrap_or_default())

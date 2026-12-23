@@ -135,7 +135,11 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             Reply::Resolved { project, folder }
         }
         Request::StartSession(start) => Reply::Session(Box::new(core.start_session(start)?)),
-        Request::Resume { session, size } => Reply::Session(Box::new(core.resume_session(&session, size)?)),
+        Request::Resume { session, size } => {
+            let resumed = core.resume_session(&session, size)?;
+            core.flow_session_resumed(&session);
+            Reply::Session(Box::new(resumed))
+        }
         Request::Send { session, text, submit } => {
             core.send_text(&session, &text, submit)?;
             Reply::Ok
@@ -209,15 +213,32 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.remove_task(task)?;
             Reply::Ok
         }
-        Request::StartFlow { .. }
-        | Request::StopFlow { .. }
-        | Request::Ready { .. }
-        | Request::Propose { .. }
-        | Request::DecideChecks { .. }
-        | Request::Approve { .. }
-        | Request::Reject { .. }
-        | Request::Diff { .. }
-        | Request::SetConfig { .. } => anyhow::bail!("the workflow does not run yet"),
+        Request::StartFlow { session, start } => Reply::Flow(Box::new(core.start_flow(&session, start)?)),
+        Request::StopFlow { session } => {
+            core.stop_flow(&session)?;
+            Reply::Ok
+        }
+        Request::Ready { origin, summary } => Reply::Flow(Box::new(core.ready(&origin, &summary)?)),
+        Request::Propose { origin, repo, message } => {
+            core.propose(&origin, repo.as_deref(), &message)?;
+            Reply::Ok
+        }
+        Request::DecideChecks { origin, session, revision, run } => {
+            core.decide_checks(&origin, &session, revision, run)?;
+            Reply::Ok
+        }
+        Request::Approve { origin, session, revision, commits } => {
+            core.approve_flow(&origin, &session, revision, commits)?;
+            Reply::Ok
+        }
+        Request::Reject { session, revision, feedback } => {
+            core.reject(&session, revision, &feedback)?;
+            Reply::Ok
+        }
+        Request::Diff { session, root, path } => Reply::Text(core.diff(&session, &root, path.as_deref())?),
+        Request::SetConfig { origin, project, config } => {
+            Reply::Project(core.set_config(&origin, project, config)?)
+        }
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

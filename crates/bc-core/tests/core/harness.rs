@@ -36,6 +36,7 @@ pub struct Core {
     pub dir: TempDir,
     /// Of agents, from the next start.
     pub idle_timeout: Duration,
+    pub clear_timeout: Duration,
     thread: Option<JoinHandle<anyhow::Result<()>>>,
 }
 
@@ -49,7 +50,8 @@ impl Core {
         let claude = dir.path().join("bin/claude");
         std::fs::write(&claude, CLAUDE).unwrap();
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut core = Self { dir, idle_timeout: Duration::from_secs(60), thread: None };
+        let mut core =
+            Self { dir, idle_timeout: Duration::from_secs(60), clear_timeout: WAIT * 2, thread: None };
         core.start(Duration::from_secs(3600));
         core
     }
@@ -64,6 +66,8 @@ impl Core {
             env: Some(vec![("FROM_SHELL".into(), "sí".into())]),
             silent_start: Duration::from_millis(1000),
             idle_timeout: self.idle_timeout,
+            settle: Duration::ZERO,
+            clear_timeout: self.clear_timeout,
         };
         self.thread = Some(thread::spawn(move || bc_core::serve(config, idle_exit)));
     }

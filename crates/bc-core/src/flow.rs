@@ -1,0 +1,1092 @@
+//! Takes a change from its task to its commits: does what [`Machine`] says,
+//! and tells it what happened.
+//!
+//! Every step is saved before anything is done about it. What is done runs on
+//! threads of its own, each one for a revision of the flow: if it is not the
+//! one of now when the thread ends, nobody needs it any more.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use bc_agents::Role;
+use bc_domain::{Action, Machine, Message, Outcome, config, guard, judge, wants_compaction};
+use bc_proto::{
+    Activity, Agent, AgentChoice, AgentStatus, Before, Change, CheckState, Flow, FlowStart, Origin, Project,
+    ProjectConfig, ProjectId, RepoChanges, RepoCommit, SessionKind, Stage, Step, StepKind, Trace, TracePlace,
+    now,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::agents::NewAgent;
+use crate::core::State;
+use crate::git::{Base, Changes, Git, repos};
+use crate::live::clip;
+use crate::notes::Caller;
+use crate::{Core, log};
+
+/// How long a session has to say that it received a message.
+const RECEIVE_TIME: Duration = Duration::from_secs(30);
+/// How long a git that an earlier core started has to end.
+const OLD_GIT_TIME: Duration = Duration::from_secs(60);
+
+const TOO_MANY_OLD: &str = "too many files had changed before the task to show them all: \
+    commit them, or have git ignore them, first";
+
+/// A flow, and what clients don't see of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FlowState {
+    pub machine: Machine,
+    /// The repositories when it started.
+    base: BTreeMap<PathBuf, Base>,
+    /// The fingerprints of what the user sees.
+    shown: BTreeMap<PathBuf, String>,
+    /// The proposed messages.
+    messages: BTreeMap<PathBuf, String>,
+    /// The agent that writes them.
+    writer: Option<String>,
+    /// Approved, and not made yet.
+    commits: Vec<RepoCommit>,
+    making: Option<Making>,
+}
+
+/// A commit that git may have made if nobody says what became of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Making {
+    root: PathBuf,
+    before: Option<String>,
+}
+
+/// What there is to commit.
+#[derive(Default)]
+struct Look {
+    repos: Vec<RepoChanges>,
+    shown: BTreeMap<PathBuf, String>,
+    problem: Option<String>,
+}
+
+impl FlowState {
+    fn new(machine: Machine, base: BTreeMap<PathBuf, Base>) -> Self {
+        Self {
+            machine,
+            base,
+            shown: BTreeMap::new(),
+            messages: BTreeMap::new(),
+            writer: None,
+            commits: vec![],
+            making: None,
+        }
+    }
+
+    pub fn flow(&self) -> &Flow {
+        self.machine.flow()
+    }
+
+    fn show(&mut self, look: &mut Look) {
+        self.shown = std::mem::take(&mut look.shown);
+        self.writer = None;
+    }
+}
+
+impl Core {
+    // What clients ask for.
+
+    pub(crate) fn start_flow(self: &Arc<Self>, session: &str, start: FlowStart) -> Result<Flow> {
+        let project = {
+            let state = self.state();
+            free_session(&state, session)?
+        };
+        let known = !matches!(start, FlowStart::Checks);
+        let base = self.bases(&self.store.project(project)?, known)?;
+        let mut state = self.state();
+        free_session(&state, session)?;
+        let (text, took) = match start {
+            FlowStart::Next => {
+                let task = next_task(&state, project, session);
+                task.map(|(id, text)| (text, Some(id))).context("no task in the queue is for this session")?
+            }
+            FlowStart::Task(id) => {
+                let task = state.snapshot.tasks.iter().find(|t| t.id == id && t.project == project);
+                let task = task.with_context(|| format!("there is no task t{id} in the queue"))?;
+                (task.text.clone(), Some(id))
+            }
+            FlowStart::Text(text) => {
+                ensure!(!text.trim().is_empty(), "the task is empty");
+                (text.trim().to_owned(), None)
+            }
+            FlowStart::Checks => {
+                let machine = Machine::adopt(session.to_owned(), project, "");
+                self.begin(&mut state, FlowState::new(machine, base), None)?;
+                self.turn_over(&mut state, session);
+                return flow_of(&state, session);
+            }
+        };
+        let (machine, actions) = Machine::start(session.to_owned(), project, text);
+        self.begin(&mut state, FlowState::new(machine, base), took)?;
+        self.perform(&state, session, actions);
+        flow_of(&state, session)
+    }
+
+    pub(crate) fn stop_flow(self: &Arc<Self>, session: &str) -> Result<()> {
+        let mut state = self.state();
+        let flow = state.flows.get(session).context("the session has no task")?;
+        ensure!(flow.flow().stage != Stage::Committing, "it is being committed: wait a moment");
+        let agents = working_agents(flow);
+        self.close_flow(&mut state, session, "stopped")?;
+        drop(state);
+        self.stop_agents(&agents);
+        Ok(())
+    }
+
+    /// Whoever runs in the session says that its work is done.
+    pub(crate) fn ready(self: &Arc<Self>, origin: &Origin, summary: &str) -> Result<Flow> {
+        let Caller { agent, session, .. } = self.caller(origin)?;
+        ensure!(agent.is_none(), "only the session says that it finished: use `bc result`");
+        let session = session.context("run it from the session that finished")?;
+        ensure!(session.kind == SessionKind::Claude, "only a session of Claude can say that it finished");
+        ensure!(!summary.trim().is_empty(), "say what changed: bc ready \"<summary>\"");
+        let id = session.id.as_str();
+        if self.state().flows.contains_key(id) {
+            let mut state = self.state();
+            self.step(&mut state, id, |flow, _| flow.machine.ready(summary).map(|()| vec![]))?;
+        } else {
+            let base = self.bases(&self.store.project(session.project)?, false)?;
+            let mut state = self.state();
+            let machine = Machine::adopt(id.to_owned(), session.project, summary);
+            self.begin(&mut state, FlowState::new(machine, base), None)?;
+        }
+        let mut state = self.state();
+        if !is_busy(&state, id) {
+            // The user said it, after the turn.
+            self.turn_over(&mut state, id);
+        }
+        flow_of(&state, id)
+    }
+
+    /// The message that an agent wrote for a commit.
+    pub(crate) fn propose(
+        self: &Arc<Self>,
+        origin: &Origin,
+        repo: Option<&str>,
+        message: &str,
+    ) -> Result<()> {
+        let message = message.trim();
+        ensure!(!message.is_empty(), "the message is empty");
+        let agent = origin.agent.as_deref();
+        let mut state = self.state();
+        let flow = state.flows.values().find(|flow| agent.is_some() && flow.writer.as_deref() == agent);
+        let flow = flow.context("nobody asked you for a commit message")?.flow();
+        let (session, project) = (flow.session.clone(), self.store.project(flow.project)?);
+        let all = repos(&project);
+        let found = match repo {
+            Some(name) => all.iter().find(|repo| repo.name == name || repo.root == Path::new(name)),
+            None => all.first().filter(|_| all.len() == 1),
+        };
+        let names: Vec<_> = all.iter().map(|repo| repo.name.as_str()).collect();
+        let found = found.with_context(|| format!("say which one with --repo: {}", names.join(", ")))?;
+        if project.config.guard
+            && let Some(trace) = guard::in_message(message).first()
+        {
+            // It can still write another one.
+            bail!("the message must not say \"{}\": write it without that", trace.text);
+        }
+        self.step(&mut state, &session, |flow, _| {
+            flow.messages.insert(found.root.clone(), message.to_owned());
+            Ok(vec![])
+        })
+    }
+
+    pub(crate) fn decide_checks(
+        self: &Arc<Self>,
+        origin: &Origin,
+        session: &str,
+        revision: u64,
+        run: bool,
+    ) -> Result<()> {
+        if !run {
+            self.only_user(origin)?;
+        }
+        let mut state = self.state();
+        self.step(&mut state, session, |flow, config| flow.machine.decide_checks(revision, run, config))
+    }
+
+    pub(crate) fn approve_flow(
+        self: &Arc<Self>,
+        origin: &Origin,
+        session: &str,
+        revision: u64,
+        mut commits: Vec<RepoCommit>,
+    ) -> Result<()> {
+        self.only_user(origin)?;
+        let flow = self.state().flows.get(session).cloned().context("the session has no task")?;
+        flow.machine.check_approval(revision)?;
+        let project = self.store.project(flow.flow().project)?;
+        if !project.config.commit {
+            commits.clear();
+        }
+        let mut roots = vec![];
+        for commit in &commits {
+            let repo = flow.flow().repos.iter().find(|repo| repo.root == commit.root);
+            let repo = repo.with_context(|| format!("{} has no changes to commit", commit.root.display()))?;
+            ensure!(repo.commit.is_none(), "{} was already committed", repo.name);
+            ensure!(!roots.contains(&&commit.root), "{} is there twice", repo.name);
+            roots.push(&commit.root);
+        }
+
+        let git = self.git();
+        let mut made = vec![];
+        for repo in flow.flow().repos.iter().filter(|repo| repo.commit.is_none()) {
+            let changes = git.changes(&repo.root).with_context(|| repo.name.clone())?;
+            if flow.shown.get(&repo.root) != Some(&changes.fingerprint()) {
+                let reason = "The files changed since you saw them.";
+                self.show_again(session, revision, &commits, reason.to_owned());
+                bail!("the files changed since you saw them: look at them again");
+            }
+            let Some(commit) = commits.iter().find(|commit| commit.root == repo.root) else { continue };
+            if let Some(path) = changes.unknown(&commit.leave_out) {
+                bail!("{path} is not one of the changes of {}", repo.name);
+            }
+            if changes.has_any(&commit.leave_out) {
+                ensure!(!commit.message.trim().is_empty(), "{} needs a commit message", repo.name);
+                self.refuse_traces(&project.config, &changes, commit).with_context(|| repo.name.clone())?;
+                ensure!(!hides_old(repo), "{}: {TOO_MANY_OLD}", repo.name);
+                made.push(commit.clone());
+            }
+        }
+        let mut state = self.state();
+        self.step(&mut state, session, |flow, config| {
+            let actions = flow.machine.approve(revision, made.clone(), config)?;
+            flow.commits = made;
+            Ok(actions)
+        })
+    }
+
+    pub(crate) fn reject(self: &Arc<Self>, session: &str, revision: u64, feedback: &str) -> Result<()> {
+        let mut state = self.state();
+        let running = state.snapshot.session(session).is_some_and(|session| session.running());
+        ensure!(running, "session {session} is not running: resume it first, to tell it why");
+        self.step(&mut state, session, |flow, _| flow.machine.reject(revision, feedback))
+    }
+
+    pub(crate) fn diff(&self, session: &str, root: &Path, path: Option<&str>) -> Result<String> {
+        let project = {
+            let state = self.state();
+            state.flows.get(session).context("the session has no task")?.flow().project
+        };
+        let known = repos(&self.store.project(project)?).into_iter().any(|repo| repo.root == root);
+        ensure!(known, "{} is not a repository of the project", root.display());
+        self.git().changes(root)?.patch(path)
+    }
+
+    pub(crate) fn set_config(
+        &self,
+        origin: &Origin,
+        project: ProjectId,
+        new: ProjectConfig,
+    ) -> Result<Project> {
+        self.only_user(origin)?;
+        let new = config::check(new)?;
+        let registry = self.registry()?;
+        for step in new.checks.iter().flatten() {
+            let backend = step.choice.backend.as_deref().unwrap_or(bc_agents::CLAUDE);
+            registry.check(backend, step.choice.effort.as_deref()).with_context(|| step.name.clone())?;
+        }
+        let mut state = self.state();
+        self.store.set_config(project, &new)?;
+        let project = self.store.project(project)?;
+        Ok(self.publish_project(&mut state, project))
+    }
+
+    /// What decides about the work of the agents is not up to them.
+    fn only_user(&self, origin: &Origin) -> Result<()> {
+        let session = origin.session.as_deref();
+        let in_claude = {
+            let state = self.state();
+            let session = session.and_then(|id| state.snapshot.session(id));
+            session.is_some_and(|session| session.kind == SessionKind::Claude)
+        };
+        ensure!(origin.agent.is_none() && !in_claude, "only the user can do this");
+        Ok(())
+    }
+
+    // What happens.
+
+    /// A hook of the session. After its state is up to date.
+    pub(crate) fn flow_hook(self: &Arc<Self>, state: &mut State, id: &str, event: &str, payload: &Value) {
+        if !state.flows.contains_key(id) {
+            return;
+        }
+        let text = |name: &str| payload[name].as_str().unwrap_or_default();
+        match event {
+            "UserPromptSubmit" => {
+                let prompt = text("prompt");
+                self.step_or_log(state, id, |flow, _| flow.machine.prompted(prompt));
+            }
+            "Stop" => self.turn_over(state, id),
+            // A turn that the user cut has no other end.
+            "Notification" if text("notification_type") == "idle_prompt" => self.turn_over(state, id),
+            "SessionStart" if text("source") == "clear" => {
+                self.step_or_log(state, id, |flow, config| flow.machine.cleared(config));
+            }
+            _ => {}
+        }
+    }
+
+    fn turn_over(self: &Arc<Self>, state: &mut State, id: &str) {
+        let Some(flow) = state.flows.get(id) else { return };
+        if !flow.machine.is_question() {
+            self.step_or_log(state, id, |flow, config| flow.machine.turn_ended(true, config));
+            return;
+        }
+        // Whether something changed takes a while to know.
+        let (flow, turn) = (flow.clone(), prompts(state, id));
+        self.spawn(id, move |core, id| {
+            let changed = core.is_changed(&flow);
+            let mut state = core.state();
+            if prompts(&state, id) == turn && revision(&state, id) == Some(flow.flow().revision) {
+                core.step_or_log(&mut state, id, |flow, config| flow.machine.turn_ended(changed, config));
+            }
+        });
+    }
+
+    pub(crate) fn flow_session_ended(self: &Arc<Self>, state: &mut State, id: &str) {
+        self.step_or_log(state, id, |flow, _| {
+            flow.machine.session_ended();
+            vec![]
+        });
+    }
+
+    /// The user brought the session back.
+    pub(crate) fn flow_session_resumed(self: &Arc<Self>, id: &str) {
+        self.step_or_log(&mut self.state(), id, |flow, _| flow.machine.session_resumed());
+    }
+
+    /// Goes on with everything after a restart, once the sessions are back.
+    pub(crate) fn resume_flows(self: &Arc<Self>) {
+        let mut state = self.state();
+        let ids: Vec<_> = state.flows.keys().cloned().collect();
+        for id in ids {
+            let running = state.snapshot.session(&id).is_some_and(|session| session.running());
+            self.step_or_log(&mut state, &id, |flow, config| {
+                if !running {
+                    flow.machine.session_ended();
+                }
+                flow.machine.resume(flow.commits.clone(), config)
+            });
+        }
+    }
+
+    // The steps.
+
+    /// Changes the flow of a session, saves it, and starts what comes next. If
+    /// it cannot be saved, nothing happened.
+    fn step(
+        self: &Arc<Self>,
+        state: &mut State,
+        id: &str,
+        change: impl FnOnce(&mut FlowState, &ProjectConfig) -> Result<Vec<Action>>,
+    ) -> Result<()> {
+        let old = state.flows.get(id).context("the session has no task")?;
+        let config = state.snapshot.project(old.flow().project).map(|project| project.config.clone());
+        let mut new = old.clone();
+        let actions = change(&mut new, &config.context("the project was removed")?)?;
+        if new != *old {
+            if new.flow().revision != old.flow().revision {
+                new.machine.flow_mut().since = now();
+            }
+            self.save(state, new, None)?;
+        }
+        self.perform(state, id, actions);
+        Ok(())
+    }
+
+    /// The same for what happens, which nobody waits an answer about.
+    fn step_or_log(
+        self: &Arc<Self>,
+        state: &mut State,
+        id: &str,
+        change: impl FnOnce(&mut FlowState, &ProjectConfig) -> Vec<Action>,
+    ) {
+        if state.flows.contains_key(id)
+            && let Err(e) = self.step(state, id, |flow, config| Ok(change(flow, config)))
+        {
+            log!("the flow of session {id}: {e:#}");
+        }
+    }
+
+    /// The same from a thread that works for a revision. False if it is not
+    /// the one of now.
+    fn step_at(
+        self: &Arc<Self>,
+        id: &str,
+        at: u64,
+        change: impl FnOnce(&mut FlowState, &ProjectConfig) -> Vec<Action>,
+    ) -> bool {
+        let mut state = self.state();
+        let current = !state.closing && revision(&state, id) == Some(at);
+        current && self.step(&mut state, id, |flow, config| Ok(change(flow, config))).is_ok()
+    }
+
+    fn save(&self, state: &mut State, new: FlowState, took: Option<i64>) -> Result<()> {
+        let flow = new.flow().clone();
+        self.store.save_flow(&flow.session, &serde_json::to_value(&new)?, took)?;
+        let old = state.flows.insert(flow.session.clone(), new);
+        if old.is_none_or(|old| *old.flow() != flow) {
+            self.publish(state, Change::Flow(Box::new(flow)));
+        }
+        Ok(())
+    }
+
+    /// The first step of a flow, which takes its task out of the queue.
+    fn begin(&self, state: &mut State, mut new: FlowState, took: Option<i64>) -> Result<()> {
+        let flow = new.machine.flow_mut();
+        flow.since = now();
+        // Never one that a thread of an earlier flow works for.
+        let last = state.flows.get(&flow.session).map_or(0, |old| old.flow().revision);
+        flow.revision = (now() as u64).max(last + 1);
+        let (session, project, task) = (flow.session.clone(), flow.project, flow.task.clone());
+        self.save(state, new, took)?;
+        if took.is_some() {
+            self.publish_queue(state, project)?;
+        }
+        let title = task.map(|task| clip(&task, 200));
+        self.record(project, Some(&session), "flow.start", json!({"task": title}));
+        Ok(())
+    }
+
+    fn close_flow(&self, state: &mut State, id: &str, how: &str) -> Result<()> {
+        self.store.delete_flow(id)?;
+        if let Some(flow) = state.flows.remove(id) {
+            self.record(flow.flow().project, Some(id), "flow.end", json!({"how": how}));
+            self.publish(state, Change::FlowClosed(id.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Runs on a thread of its own, without the lock.
+    fn spawn(self: &Arc<Self>, id: &str, work: impl FnOnce(&Arc<Self>, &str) + Send + 'static) {
+        let (core, session) = (Arc::clone(self), id.to_owned());
+        let thread = thread::Builder::new().name(format!("flow-{id}"));
+        if let Err(e) = thread.spawn(move || work(&core, &session)) {
+            log!("the flow of session {id}: {e}");
+        }
+    }
+
+    fn perform(self: &Arc<Self>, state: &State, id: &str, actions: Vec<Action>) {
+        let Some(at) = revision(state, id) else { return };
+        for action in actions {
+            self.spawn(id, move |core, id| match action {
+                Action::Send(message) => core.tell(id, at, &message),
+                Action::Check(steps) => core.run_checks(id, at, steps),
+                Action::Compact => core.compact(id),
+                Action::StopAgents => {
+                    let agents = core.state().flows.get(id).map(working_agents).unwrap_or_default();
+                    core.stop_agents(&agents);
+                }
+                Action::Draft { messages } => core.draft(id, at, messages),
+                Action::Commit(commits) => core.commit(id, at, &commits),
+                Action::Clear => core.clear(id, at),
+                Action::Next => core.next(id, at),
+                Action::Done => {
+                    let mut state = core.state();
+                    if revision(&state, id) == Some(at)
+                        && let Err(e) = core.close_flow(&mut state, id, "done")
+                    {
+                        log!("the flow of session {id}: {e:#}");
+                    }
+                }
+            });
+        }
+    }
+
+    // What the session has to be told.
+
+    fn wording(&self, message: &Message) -> Result<String> {
+        let prompts = self.prompts();
+        let text = match message {
+            Message::Task(text) => text.clone(),
+            Message::Fix { checks, findings } => {
+                let checks = checks.join(", ");
+                prompts.render("workflow.fix", &[("checks", &checks), ("findings", findings)])?
+            }
+            Message::Reject(feedback) if feedback.is_empty() => {
+                prompts.render("workflow.reject_empty", &[])?
+            }
+            Message::Reject(feedback) => prompts.render("workflow.reject", &[("feedback", feedback)])?,
+            Message::Continue => prompts.render("workflow.continue", &[])?,
+        };
+        Ok(format!("{text}\n\n{}", prompts.render("workflow.ready", &[])?))
+    }
+
+    fn tell(self: &Arc<Self>, id: &str, at: u64, message: &Message) {
+        let told = || -> Result<()> {
+            let text = self.wording(message)?;
+            if !self.wait_free(id, at)? {
+                return Ok(());
+            }
+            self.send_text(id, &text, true)?;
+            let received = self.wait_flow(id, at, RECEIVE_TIME, |flow| flow.machine.unsent().is_none());
+            ensure!(received, "The session did not take the message: look at its terminal.");
+            Ok(())
+        };
+        if let Err(e) = told() {
+            self.step_at(id, at, |flow, _| {
+                flow.machine.stopped(&format!("{e:#}"));
+                vec![]
+            });
+        }
+    }
+
+    /// Waits until the session can read a message. False if the flow went on
+    /// without it.
+    fn wait_free(&self, id: &str, at: u64) -> Result<bool> {
+        let mut state = self.state();
+        loop {
+            if state.closing || revision(&state, id) != Some(at) {
+                return Ok(false);
+            }
+            let session = state.snapshot.session(id).filter(|session| session.running());
+            session.context("The session ended before it finished.")?;
+            // Until it says something, it may be asking whether to trust the folder.
+            if state.processes.get(id).is_some_and(|process| process.hooked) && !is_busy(&state, id) {
+                break;
+            }
+            self.changed.wait(&mut state);
+        }
+        drop(state);
+        thread::sleep(self.config.settle);
+        Ok(true)
+    }
+
+    /// Waits for something about a revision of a flow. True also if it is over.
+    fn wait_flow(&self, id: &str, at: u64, limit: Duration, what: impl Fn(&FlowState) -> bool) -> bool {
+        let end = Instant::now() + limit;
+        let mut state = self.state();
+        while !state.closing && state.flows.get(id).is_some_and(|f| f.flow().revision == at && !what(f)) {
+            if self.changed.wait_until(&mut state, end).timed_out() {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn compact(self: &Arc<Self>, id: &str) {
+        let (config, used, checks) = {
+            let state = self.state();
+            let flow = state.flows.get(id).map(FlowState::flow).filter(|flow| flow.stage == Stage::Checking);
+            let (Some(flow), Some(session)) = (flow, state.snapshot.session(id)) else { return };
+            if !session.running() || is_busy(&state, id) {
+                return;
+            }
+            let Some(project) = state.snapshot.project(flow.project) else { return };
+            let checks: Vec<_> = flow.checks.iter().map(|check| check.name.clone()).collect();
+            (project.config.clone(), session.live.context, checks.join(", "))
+        };
+        if !wants_compaction(config.compact_above, used) {
+            return;
+        }
+        let compact = self.prompts().render("workflow.compact", &[("checks", &checks)]);
+        let sent = compact.and_then(|text| {
+            let line = text.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+            self.send_text(id, &format!("/compact {line}"), true)
+        });
+        if let Err(e) = sent {
+            log!("compacting session {id}: {e:#}");
+        }
+    }
+
+    fn clear(self: &Arc<Self>, id: &str, at: u64) {
+        let cleared = || -> Result<()> {
+            if self.wait_free(id, at)? {
+                self.send_text(id, "/clear", true)?;
+                // The hook that starts the new conversation goes on.
+                self.wait_flow(id, at, self.config.clear_timeout, |_| false);
+            }
+            Ok(())
+        };
+        if let Err(e) = cleared() {
+            log!("clearing session {id}: {e:#}");
+        }
+        self.step_at(id, at, |flow, config| flow.machine.cleared(config));
+    }
+
+    /// Takes the next task of the queue, or ends.
+    fn next(self: &Arc<Self>, id: &str, at: u64) {
+        let next = || -> Result<()> {
+            let Some(project) = self.state().flows.get(id).map(|flow| flow.flow().project) else {
+                return Ok(());
+            };
+            let base = self.bases(&self.store.project(project)?, true)?;
+            let mut state = self.state();
+            if state.closing || revision(&state, id) != Some(at) {
+                return Ok(());
+            }
+            let running = state.snapshot.session(id).is_some_and(|session| session.running());
+            let Some((task, text)) = next_task(&state, project, id).filter(|_| running) else {
+                return self.close_flow(&mut state, id, "done");
+            };
+            let (machine, actions) = Machine::start(id.to_owned(), project, text);
+            self.begin(&mut state, FlowState::new(machine, base), Some(task))?;
+            self.perform(&state, id, actions);
+            Ok(())
+        };
+        if let Err(e) = next() {
+            // The queue is as it was: the user can start it again.
+            log!("the next task of session {id}: {e:#}");
+            let mut state = self.state();
+            if revision(&state, id) == Some(at) {
+                let _ = self.close_flow(&mut state, id, "failed");
+            }
+        }
+    }
+
+    // The checks.
+
+    fn run_checks(self: &Arc<Self>, id: &str, at: u64, steps: Vec<Step>) {
+        let Some(flow) = self.state().flows.get(id).cloned() else { return };
+        let context = self.context(&flow);
+        for step in steps {
+            let started = match &context {
+                Ok(context) => self.start_check(&flow, context, &step),
+                Err(e) => Err(anyhow!("{e:#}")),
+            };
+            let agent = match started {
+                Ok(agent) => agent.id,
+                Err(e) => {
+                    let error = Some(format!("{e:#}"));
+                    let outcome = Outcome { state: CheckState::Error, summary: error, findings: vec![] };
+                    self.step_at(id, at, |flow, config| flow.machine.checked(&step.name, outcome, config));
+                    continue;
+                }
+            };
+            let current = self.step_at(id, at, |flow, _| {
+                flow.machine.set_agent(&step.name, &agent);
+                vec![]
+            });
+            if !current {
+                self.stop_agents(&[agent]);
+                continue;
+            }
+            self.spawn(id, move |core, id| {
+                if let Some(outcome) = core.outcome(&agent) {
+                    core.step_at(id, at, |flow, config| flow.machine.checked(&step.name, outcome, config));
+                }
+            });
+        }
+    }
+
+    /// Waits for an agent that checks something. None if it has to start again.
+    fn outcome(&self, agent: &str) -> Option<Outcome> {
+        let status = self.wait_agent(agent);
+        let judged = status.and_then(|status| {
+            let outcome = judge(&status, self.store.agent_notes(agent)?);
+            let answer = self.store.agent_answer(agent)?.unwrap_or_default();
+            Ok(outcome.map(|mut outcome| {
+                if outcome.state == CheckState::Error && status == AgentStatus::Done && !answer.is_empty() {
+                    let summary = outcome.summary.unwrap_or_default();
+                    outcome.summary = Some(format!("{summary}: {}", clip(&answer, 300)));
+                }
+                outcome
+            }))
+        });
+        judged.unwrap_or_else(|e| {
+            Some(Outcome { state: CheckState::Error, summary: Some(format!("{e:#}")), findings: vec![] })
+        })
+    }
+
+    /// How the work of an agent ended.
+    fn wait_agent(&self, id: &str) -> Result<AgentStatus> {
+        let mut state = self.state();
+        while state.work.contains_key(id) {
+            self.changed.wait(&mut state);
+        }
+        drop(state);
+        Ok(self.existing_agent(id)?.status)
+    }
+
+    /// What every brief says about the work.
+    fn context(&self, flow: &FlowState) -> Result<Vec<(&'static str, String)>> {
+        let project = self.store.project(flow.flow().project)?;
+        let git = self.git();
+        let all = repos(&project);
+        let mut before = vec![];
+        for repo in &all {
+            let base = flow.base.get(&repo.root).cloned().unwrap_or_default();
+            let files = git.changes(&repo.root).with_context(|| repo.name.clone())?.files(&base).0;
+            let old = files.into_iter().filter(|file| file.before == Before::Yes);
+            before.extend(old.map(|file| format!("- {}", repo.root.join(file.path).display())));
+        }
+        let repos: Vec<_> =
+            all.iter().map(|repo| format!("- {}: {}", repo.name, repo.root.display())).collect();
+        Ok(vec![
+            ("repos", if repos.len() > 1 { repos.join("\n") } else { String::new() }),
+            ("before", before.join("\n")),
+            ("prompt", flow.machine.request()),
+            ("summary", flow.flow().summary.clone().unwrap_or_default()),
+        ])
+    }
+
+    fn start_check(
+        self: &Arc<Self>,
+        flow: &FlowState,
+        context: &[(&'static str, String)],
+        step: &Step,
+    ) -> Result<Agent> {
+        let mut variables: Vec<_> = context.iter().map(|(name, text)| (*name, text.as_str())).collect();
+        let (role, key) = match step.kind {
+            StepKind::Review => ("review", "workflow.review_brief"),
+            StepKind::Tests => ("tests", "workflow.tests_brief"),
+            StepKind::Custom => {
+                variables.extend([("name", step.name.as_str()), ("instructions", step.prompt.as_str())]);
+                (if step.edits { "step-edit" } else { "step" }, "workflow.custom_brief")
+            }
+        };
+        let brief = self.prompts().render(key, &variables)?;
+        let about = flow.flow().task.as_deref().or(flow.flow().summary.as_deref()).unwrap_or("The changes");
+        let title = match step.kind {
+            StepKind::Custom => format!("{}: {about}", step.name),
+            _ => about.to_owned(),
+        };
+        self.start_worker(flow, role, &title, brief, step.choice.clone())
+    }
+
+    /// An agent that works for a flow, where its session does.
+    fn start_worker(
+        self: &Arc<Self>,
+        flow: &FlowState,
+        role: &str,
+        title: &str,
+        brief: String,
+        choice: AgentChoice,
+    ) -> Result<Agent> {
+        let session = self.state().snapshot.session(&flow.flow().session).cloned();
+        let session = session.context("the session was removed")?;
+        self.launch_agent(NewAgent {
+            project: self.store.project(session.project)?,
+            session: Some(session.id),
+            role: Role::find(role).with_context(|| format!("there is no role {role}"))?,
+            title: clip(title.lines().next().unwrap_or_default(), 100),
+            input: brief.clone(),
+            brief,
+            cwd: Self::canonical(&session.cwd)?,
+            copy: None,
+            choice,
+        })
+    }
+
+    fn stop_agents(&self, agents: &[String]) {
+        for agent in agents {
+            // It fails if it has just ended.
+            let _ = self.stop_agent(agent);
+        }
+    }
+
+    // The changes.
+
+    pub(crate) fn git(&self) -> Git {
+        Git { env: self.session_env().to_vec() }
+    }
+
+    /// The repositories of a project now, before a task. Without `known`, it is
+    /// not known what was there before.
+    fn bases(&self, project: &Project, known: bool) -> Result<BTreeMap<PathBuf, Base>> {
+        let git = self.git();
+        let base = |root: &Path| match known {
+            true => git.base(root),
+            false => Ok(Base { head: git.head(root)?, changed: BTreeMap::new() }),
+        };
+        let bases = repos(project).into_iter().map(|repo| {
+            let base = base(&repo.root).with_context(|| repo.name)?;
+            Ok((repo.root, base))
+        });
+        bases.collect()
+    }
+
+    /// Whether the files are not the ones that the user was shown. Any doubt
+    /// counts.
+    fn is_changed(&self, flow: &FlowState) -> bool {
+        let look = self.store.project(flow.flow().project).map(|project| {
+            let config = ProjectConfig { guard: false, ..project.config.clone() };
+            self.look(&project, &config, flow, &flow.messages)
+        });
+        look.is_err() || look.is_ok_and(|look| look.problem.is_some() || look.shown != flow.shown)
+    }
+
+    fn look(
+        &self,
+        project: &Project,
+        config: &ProjectConfig,
+        flow: &FlowState,
+        messages: &BTreeMap<PathBuf, String>,
+    ) -> Look {
+        let git = self.git();
+        let mut look = Look::default();
+        let mut problems = vec![];
+        for repo in repos(project) {
+            let done = flow.flow().repos.iter().find(|r| r.root == repo.root && r.commit.is_some());
+            if let Some(done) = done {
+                look.repos.push(done.clone());
+                continue;
+            }
+            let message = messages.get(&repo.root).cloned().unwrap_or_default();
+            let seen = || -> Result<Option<(RepoChanges, String)>> {
+                let changes = git.changes(&repo.root)?;
+                let base = flow.base.get(&repo.root).cloned();
+                // It was not there when the task started.
+                let base = base.unwrap_or_else(|| Base { head: changes.head.clone(), ..Base::default() });
+                let made = git.made(&repo.root, base.head.as_deref())?;
+                let (files, more_files) = changes.files(&base);
+                if files.is_empty() && made.is_empty() {
+                    return Ok(None);
+                }
+                let branch = git.branch(&repo.root)?;
+                let mut traces = vec![];
+                if config.guard {
+                    traces.extend(made.iter().chain([&message]).flat_map(|text| guard::in_message(text)));
+                    traces.extend(branch.iter().flat_map(|branch| guard::in_branch(branch)));
+                    let old = files.iter().filter(|file| file.before == Before::Yes);
+                    traces.extend(changes.traces(&old.map(|file| file.path.clone()).collect::<Vec<_>>())?);
+                }
+                let made = made.iter().filter_map(|text| text.lines().next().map(str::to_owned)).collect();
+                let repo = RepoChanges {
+                    root: repo.root.clone(),
+                    name: repo.name.clone(),
+                    branch,
+                    message,
+                    files,
+                    more_files,
+                    made,
+                    traces,
+                    commit: None,
+                };
+                Ok(Some((repo, changes.fingerprint())))
+            };
+            match seen() {
+                Ok(None) => {}
+                Ok(Some((changes, fingerprint))) => {
+                    if hides_old(&changes) {
+                        problems.push(format!("{}: {TOO_MANY_OLD}", repo.name));
+                    }
+                    look.shown.insert(repo.root, fingerprint);
+                    look.repos.push(changes);
+                }
+                Err(e) => problems.push(format!("{}: {e:#}", repo.name)),
+            }
+        }
+        look.problem = Some(problems.join("; ")).filter(|problems| !problems.is_empty());
+        look
+    }
+
+    /// Finds out what changed, and has the messages of the commits written.
+    fn draft(self: &Arc<Self>, id: &str, at: u64, with_messages: bool) {
+        let Some(flow) = self.state().flows.get(id).cloned() else { return };
+        // After a restart some may be there already.
+        let mut messages = if flow.writer.is_some() { flow.messages.clone() } else { BTreeMap::new() };
+        let mut drafted = || -> Result<Option<Look>> {
+            let project = self.store.project(flow.flow().project)?;
+            let look = self.look(&project, &project.config, &flow, &messages);
+            let missing: Vec<_> = look
+                .repos
+                .iter()
+                .filter(|repo| repo.commit.is_none() && !messages.contains_key(&repo.root))
+                .filter(|repo| repo.more_files > 0 || repo.files.iter().any(|f| f.before != Before::Yes))
+                .map(|repo| (repo.root.clone(), format!("- {}: {}", repo.name, repo.root.display())))
+                .collect();
+            if !with_messages || missing.is_empty() {
+                return Ok(Some(look));
+            }
+            let mut context = self.context(&flow)?;
+            context.retain(|(name, _)| *name != "repos");
+            let list: Vec<_> = missing.iter().map(|(_, line)| line.as_str()).collect();
+            context.push(("repos", list.join("\n")));
+            let variables: Vec<_> = context.iter().map(|(name, text)| (*name, text.as_str())).collect();
+            let brief = self.prompts().render("workflow.commit_brief", &variables)?;
+            let agent =
+                self.start_worker(&flow, "commit", "Commit messages", brief, AgentChoice::default())?;
+            let kept = messages.clone();
+            let current = self.step_at(id, at, |flow, _| {
+                (flow.writer, flow.messages) = (Some(agent.id.clone()), kept);
+                vec![]
+            });
+            if !current {
+                self.stop_agents(&[agent.id]);
+                return Ok(None);
+            }
+            let status = self.wait_agent(&agent.id)?;
+            let Some(flow) = self.state().flows.get(id).cloned() else { return Ok(None) };
+            messages = flow.messages.clone();
+            let mut look = self.look(&project, &project.config, &flow, &messages);
+            let failure = match status {
+                AgentStatus::Interrupted => return Ok(None),
+                AgentStatus::Failed { error } => format!(" ({error})"),
+                AgentStatus::Stopped => " (its agent was stopped)".into(),
+                _ => String::new(),
+            };
+            if look.problem.is_none() && missing.iter().any(|(root, _)| !messages.contains_key(root)) {
+                look.problem = Some(format!("Write the commit message: nobody proposed one{failure}."));
+            }
+            Ok(Some(look))
+        };
+        let mut look = match drafted() {
+            Ok(Some(look)) => look,
+            Ok(None) => return,
+            Err(e) => Look { problem: Some(format!("{e:#}")), ..Look::default() },
+        };
+        self.step_at(id, at, |flow, config| {
+            flow.show(&mut look);
+            let actions = flow.machine.drafted(look.repos, look.problem, config);
+            // The ones that need no user.
+            flow.commits = actions.iter().find_map(commits_of).unwrap_or_default();
+            actions
+        });
+    }
+
+    /// Asks the user again, with what there is now and what they wrote.
+    fn show_again(self: &Arc<Self>, id: &str, at: u64, commits: &[RepoCommit], reason: String) {
+        let Some(flow) = self.state().flows.get(id).cloned() else { return };
+        let mut messages = flow.messages.clone();
+        messages.extend(commits.iter().map(|commit| (commit.root.clone(), commit.message.clone())));
+        let mut look = match self.store.project(flow.flow().project) {
+            Ok(project) => self.look(&project, &project.config, &flow, &messages),
+            Err(e) => Look { problem: Some(format!("{e:#}")), ..Look::default() },
+        };
+        let reason = look.problem.take().map_or(reason.clone(), |problem| format!("{reason} {problem}"));
+        self.step_at(id, at, |flow, _| {
+            flow.messages = messages;
+            (flow.commits, flow.making) = (vec![], None);
+            flow.show(&mut look);
+            flow.machine.back_to_approval(look.repos, reason);
+            vec![]
+        });
+    }
+
+    fn refuse_traces(&self, config: &ProjectConfig, changes: &Changes, commit: &RepoCommit) -> Result<()> {
+        if !config.guard {
+            return Ok(());
+        }
+        let mut traces = guard::in_message(&commit.message);
+        traces.extend(self.git().branch(&commit.root)?.iter().flat_map(|branch| guard::in_branch(branch)));
+        traces.extend(changes.traces(&commit.leave_out)?);
+        let Some(Trace { place, text }) = traces.first() else { return Ok(()) };
+        let place = match place {
+            TracePlace::Message => "the commit message",
+            TracePlace::Branch => "the name of the branch",
+            TracePlace::File(path) => path,
+        };
+        bail!("\"{text}\" in {place} tells that better-code or an AI was there")
+    }
+
+    fn commit(self: &Arc<Self>, id: &str, at: u64, commits: &[RepoCommit]) {
+        // Two sessions may share a repository.
+        let _one_at_a_time = self.committing.lock();
+        for commit in commits {
+            match self.commit_one(id, at, commit) {
+                Ok(Some(made)) => {
+                    let saved = self.step_at(id, at, |flow, _| {
+                        flow.making = None;
+                        flow.commits.retain(|other| other.root != commit.root);
+                        let repos = &mut flow.machine.flow_mut().repos;
+                        if let Some(repo) = repos.iter_mut().find(|repo| repo.root == commit.root) {
+                            repo.commit = Some(made.clone());
+                            repo.message = commit.message.clone();
+                        }
+                        vec![]
+                    });
+                    if !saved {
+                        return;
+                    }
+                }
+                Ok(None) => return,
+                Err(e) => {
+                    let name = commit.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.show_again(id, at, commits, format!("{name} was not committed: {e:#}"));
+                    return;
+                }
+            }
+        }
+        self.step_at(id, at, |flow, config| flow.machine.committed(config));
+    }
+
+    /// The new commit. None if the flow is not there any more.
+    fn commit_one(self: &Arc<Self>, id: &str, at: u64, commit: &RepoCommit) -> Result<Option<String>> {
+        let Some(flow) = self.state().flows.get(id).cloned() else { return Ok(None) };
+        let (git, root) = (self.git(), &commit.root);
+        if let Some(making) = flow.making.as_ref().filter(|making| making.root == *root) {
+            git.wait_unlocked(root, OLD_GIT_TIME)?;
+            let made = git.was_committed(root, making.before.as_deref(), &commit.message)?;
+            if made.is_some() {
+                return Ok(made);
+            }
+        }
+        let changes = git.changes(root)?;
+        ensure!(flow.shown.get(root) == Some(&changes.fingerprint()), "its files changed after the approval");
+        let project = self.store.project(flow.flow().project)?;
+        self.refuse_traces(&project.config, &changes, commit)?;
+        let making = Making { root: root.clone(), before: changes.head.clone() };
+        let saved = self.step_at(id, at, |flow, _| {
+            flow.making = Some(making);
+            vec![]
+        });
+        if !saved {
+            return Ok(None);
+        }
+        let made = git.commit(&changes, commit)?;
+        let data = json!({"repo": root, "commit": made});
+        self.record(project.id, Some(id), "flow.commit", data);
+        Ok(Some(made))
+    }
+}
+
+/// Whether some of the files that the user can't see are from before the task:
+/// the first ones of the list are.
+fn hides_old(repo: &RepoChanges) -> bool {
+    repo.more_files > 0 && repo.files.last().is_some_and(|file| file.before == Before::Yes)
+}
+
+fn commits_of(action: &Action) -> Option<Vec<RepoCommit>> {
+    if let Action::Commit(commits) = action { Some(commits.clone()) } else { None }
+}
+
+fn revision(state: &State, id: &str) -> Option<u64> {
+    state.flows.get(id).map(|flow| flow.flow().revision)
+}
+
+fn prompts(state: &State, id: &str) -> Option<(u64, u64)> {
+    state.processes.get(id).map(|process| (process.run, process.prompts))
+}
+
+fn flow_of(state: &State, id: &str) -> Result<Flow> {
+    state.flows.get(id).map(|flow| flow.flow().clone()).context("the session has no task")
+}
+
+fn is_busy(state: &State, id: &str) -> bool {
+    let busy = [Activity::Working, Activity::Permission, Activity::Compacting];
+    state.snapshot.session(id).is_some_and(|session| session.running() && busy.contains(&session.live.state))
+}
+
+/// The project of a session that can start something.
+fn free_session(state: &State, id: &str) -> Result<ProjectId> {
+    let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
+    ensure!(session.kind == SessionKind::Claude, "only a session of Claude can do a task");
+    ensure!(session.running(), "session {id} is not running: resume it first");
+    ensure!(!state.flows.contains_key(id), "session {id} already has a task");
+    ensure!(!is_busy(state, id), "session {id} is working: wait until it ends its turn");
+    Ok(session.project)
+}
+
+/// The first one that the session can take.
+fn next_task(state: &State, project: ProjectId, session: &str) -> Option<(i64, String)> {
+    let mut tasks = state.snapshot.tasks(project);
+    let task = tasks.find(|task| task.session.as_deref().is_none_or(|only| only == session))?;
+    Some((task.id, task.text.clone()))
+}
+
+/// The agents that work for a flow.
+fn working_agents(flow: &FlowState) -> Vec<String> {
+    let checks = flow.flow().checks.iter().filter(|check| check.state == CheckState::Running);
+    checks.filter_map(|check| check.agent.clone()).chain(flow.writer.clone()).collect()
+}

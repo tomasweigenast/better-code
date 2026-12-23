@@ -812,6 +812,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bc-agents",
+ "bc-domain",
  "bc-proto",
  "bc-store",
  "bc-term",

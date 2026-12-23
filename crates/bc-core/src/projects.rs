@@ -8,7 +8,7 @@ use crate::Core;
 
 /// The repository a directory is in: the closest one with a `.git`, which is
 /// a file in worktrees and submodules.
-fn repo_root(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn repo_root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_owned)
 }
 
@@ -42,6 +42,7 @@ impl Core {
         let gone: Vec<_> = sessions.iter().filter(|s| s.project == id).map(|s| s.id.clone()).collect();
         for session in gone {
             state.processes.remove(&session);
+            state.flows.remove(&session);
         }
         self.publish(&mut state, Change::ProjectRemoved(id));
         Ok(())

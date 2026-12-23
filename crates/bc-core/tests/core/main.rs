@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod agents;
+mod flow;
 mod harness;
 mod questions;
 mod sessions;
