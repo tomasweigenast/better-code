@@ -10,7 +10,7 @@ Native rewrite (Rust + gpui) of better-code. The Go version is on `main`: read i
 - Nothing about better-code may end up in the user's repos: no files, and no trace in branches, commits or PRs.
 
 ## Layout
-- `crates/bc-proto` protocol and state types, shared by all; `bc-term` PTY + emulator + UI-neutral `Frame`; `bc-store` SQLite (only the core opens it); `bc-core` background process; `bc-client` connection, `watch` and `RemoteTerminal`; `bc-cli` the `bc` command (also runs the core: `bc core`); `bc-app` gpui app.
+- `crates/bc-proto` protocol and state types, shared by all; `bc-term` PTY + emulator + UI-neutral `Frame`; `bc-store` SQLite (only the core opens it); `bc-domain` rules of the workflow, settings and guards, without I/O; `bc-agents` backends, roles and prompts of agents; `bc-core` background process (`flow.rs` does what `bc-domain` says); `bc-client` connection, `watch` and `RemoteTerminal`; `bc-cli` the `bc` command (also runs the core: `bc core`); `bc-app` gpui app.
 - `skills/` the skills bc gives to its Claude sessions.
 - `gpui-kit` is pinned to an exact version and re-exports gpui: import from `gpui_kit`, never from `gpui`. Update it on purpose, together with `rust-toolchain.toml`.
 - Drive the real app from a script: build with `--features driver` and set `GPUI_KIT_DRIVER=stdin` (commands `click`, `type`, `key`, `scroll`, `screenshot`...). It uses the user's real clipboard.

@@ -22,10 +22,31 @@ Closing the app leaves everything running.
 | `bc-proto` | messages between the core and its clients |
 | `bc-term` | PTY and terminal emulator, without UI |
 | `bc-store` | the database |
+| `bc-domain` | the rules of the workflow and its guards, without I/O |
+| `bc-agents` | the programs that run agents, their roles and prompts |
 | `bc-core` | sessions, hooks and engines |
 | `bc-client` | connection to the core, remote terminals |
 | `bc-cli` | the `bc` command |
 | `bc-app` | the app (gpui) |
+
+## From a task to its commits
+
+Tasks wait in a queue for each project (Tasks in the app, `bc queue`). A session
+of Claude takes one and says that it finished with `bc ready`. Then bc:
+
+1. Runs the checks: a review, tests, and any others that the project has. Groups
+   run one after the other, the checks of a group at the same time.
+2. Sends what they find back to the session, for two rounds by default.
+3. Asks for approval in the Inbox with the diff and a commit message for each
+   repository. What had changed before the task is marked and left out.
+4. Commits, clears the conversation and starts the next task.
+
+A risk that is still there after the last round always waits for the user, and
+nothing is ever pushed, tagged or merged. Before each commit, a guard refuses
+messages, branches and files that mention better-code or an AI. Each project
+changes all this in Settings > Projects or with `bc config`.
+
+Every step is saved: after a crash, it goes on where it was.
 
 ## Development
 
