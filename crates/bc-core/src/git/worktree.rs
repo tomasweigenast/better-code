@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bc_proto::CommitInfo;
 use serde::{Deserialize, Serialize};
 
-use super::{COMMIT_TIMEOUT, Git, TIMEOUT, checked, checked_in, run};
+use super::{COMMIT_TIMEOUT, Git, TIMEOUT, checked, checked_in, run, settled};
 
 /// The id that git gives to what does not exist.
 const NOTHING: &str = "0000000000000000000000000000000000000000";
@@ -89,6 +89,10 @@ impl Git {
     /// Makes a worktree with a new branch at a commit. What an earlier try
     /// left half made is made again: call it only if nobody worked there.
     pub fn add_worktree(&self, root: &Path, path: &Path, branch: &str, at: &str) -> Result<()> {
+        settled(|| self.make_worktree(root, path, branch, at))
+    }
+
+    fn make_worktree(&self, root: &Path, path: &Path, branch: &str, at: &str) -> Result<()> {
         self.discard_worktree(root, path)?;
         if let Some(tip) = self.tip(root, branch)? {
             ensure!(tip == at, "there is already a branch {branch}");
@@ -103,11 +107,13 @@ impl Git {
 
     /// The same without a branch.
     pub fn add_detached(&self, root: &Path, path: &Path, at: &str) -> Result<()> {
-        self.discard_worktree(root, path)?;
-        std::fs::create_dir_all(path.parent().unwrap_or(path))?;
-        let mut command = self.command(root);
-        command.args(["worktree", "add", "-q", "--detach"]).arg(path).arg(at);
-        checked(command, b"", COMMIT_TIMEOUT).map(drop)
+        settled(|| {
+            self.discard_worktree(root, path)?;
+            std::fs::create_dir_all(path.parent().unwrap_or(path))?;
+            let mut command = self.command(root);
+            command.args(["worktree", "add", "-q", "--detach"]).arg(path).arg(at);
+            checked(command, b"", COMMIT_TIMEOUT).map(drop)
+        })
     }
 
     /// Removes a worktree with all that is in it. Does nothing if it is not there.
@@ -126,14 +132,15 @@ impl Git {
         self.text(root, &["worktree", "prune"]).map(drop)
     }
 
-    /// Whether somebody left there something that is not in a commit.
     /// The worktree of a branch that has none any more.
     pub fn restore_worktree(&self, root: &Path, path: &Path, branch: &str) -> Result<()> {
-        self.discard_worktree(root, path)?;
-        std::fs::create_dir_all(path.parent().unwrap_or(path))?;
-        let mut command = self.command(root);
-        command.args(["worktree", "add", "-q"]).arg(path).arg(branch);
-        checked(command, b"", COMMIT_TIMEOUT).map(drop)
+        settled(|| {
+            self.discard_worktree(root, path)?;
+            std::fs::create_dir_all(path.parent().unwrap_or(path))?;
+            let mut command = self.command(root);
+            command.args(["worktree", "add", "-q"]).arg(path).arg(branch);
+            checked(command, b"", COMMIT_TIMEOUT).map(drop)
+        })
     }
 
     /// Moves to a commit that has all of the one that is checked out.
@@ -141,6 +148,7 @@ impl Git {
         self.text(worktree, &["merge", "-q", "--ff-only", "--no-autostash", commit]).map(drop)
     }
 
+    /// Whether somebody left there something that is not in a commit.
     pub fn is_dirty(&self, worktree: &Path) -> Result<bool> {
         Ok(!self.text(worktree, &["status", "--porcelain", "--untracked-files=all"])?.is_empty())
     }

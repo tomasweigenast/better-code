@@ -35,6 +35,8 @@ const TOO_BIG: &str = "the changes are too big to look for traces of better-code
 const MADE_MAX: usize = 20;
 
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a worktree can take to be made, before its files are written.
+const HALF_MADE: Duration = Duration::from_secs(2);
 /// The user's hooks may run all their tests.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
@@ -125,9 +127,11 @@ impl Git {
     }
 
     fn text(&self, root: &Path, args: &[&str]) -> Result<String> {
-        let mut command = self.command(root);
-        command.arg("--no-optional-locks").args(args);
-        Ok(String::from_utf8_lossy(&checked(command, b"", TIMEOUT)?).trim_end().to_owned())
+        settled(|| {
+            let mut command = self.command(root);
+            command.arg("--no-optional-locks").args(args);
+            Ok(String::from_utf8_lossy(&checked(command, b"", TIMEOUT)?).trim_end().to_owned())
+        })
     }
 
     /// The commit that is checked out. None before the first one.
@@ -537,6 +541,23 @@ fn checked(command: Command, input: &[u8], limit: Duration) -> Result<Vec<u8>> {
     };
     let lines: Vec<_> = error.trim().lines().collect();
     bail!("git failed: {}", lines[lines.len().saturating_sub(20)..].join("\n"))
+}
+
+/// Git reads all the worktrees of a repository for many things, and fails if
+/// one of them is being made at that moment, by us or by anybody. It is a
+/// matter of waiting. `work` must be fine to do again.
+fn settled<T>(work: impl Fn() -> Result<T>) -> Result<T> {
+    let end = Instant::now() + HALF_MADE;
+    loop {
+        let done = work();
+        match &done {
+            // The name of the file is the same in all languages.
+            Err(e) if format!("{e:#}").contains("/commondir") && Instant::now() < end => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            _ => return done,
+        }
+    }
 }
 
 /// Through files: something that a hook leaves running would keep a pipe open.

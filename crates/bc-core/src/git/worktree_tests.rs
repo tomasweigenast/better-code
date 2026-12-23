@@ -69,6 +69,32 @@ fn a_worktree_comes_and_goes_without_a_trace() {
     );
 }
 
+/// Git writes the files of a new worktree one by one, and its other commands
+/// fail if they read them in between.
+#[test]
+fn waits_for_a_worktree_that_is_being_made() {
+    let t = Test::new();
+    let (root, head) = (t.root(), t.head());
+    t.git.add_worktree(&root, &t.at("one"), "wip/one", &head).unwrap();
+    let half = root.join(".git/worktrees/one/commondir");
+    let whole = fs::read(&half).unwrap();
+    fs::write(&half, "").unwrap();
+    let list = t.git.command(&root).args(["worktree", "list"]).output().unwrap();
+    assert!(!list.status.success(), "git does not mind any more: this is not needed");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fs::write(&half, &whole).unwrap();
+        });
+        t.git.add_worktree(&root, &t.at("two"), "wip/two", &head).unwrap();
+    });
+    assert_eq!(t.git.worktrees(&root).unwrap().len(), 3);
+    // Not for ever.
+    fs::write(&half, "").unwrap();
+    let error = t.git.worktrees(&root).unwrap_err().to_string();
+    assert!(error.contains("commondir"), "{error}");
+}
+
 #[test]
 fn merges_say_what_they_bring() {
     let t = Test::new();
