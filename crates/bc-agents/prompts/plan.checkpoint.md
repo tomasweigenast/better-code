@@ -1,5 +1,5 @@
-Se juntaron estos cambios, que se hicieron por separado y ya están commiteados. Mirá que funcionen juntos y que cumplan
-lo que se pidió en cada uno.
+These changes were made separately, are already committed, and have now been put together. Check that they work together
+and that they do what was asked in each one.
 {% if prompt %}
 
 {{ prompt }}

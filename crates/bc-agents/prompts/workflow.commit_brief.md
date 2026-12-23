@@ -1,17 +1,17 @@
-Escribí el mensaje de commit para los cambios de cada uno de estos repositorios. Uno por repositorio: proponé cada uno con
-`bc propose --repo <nombre> "<mensaje>"`.
+Write the commit message for the changes of each of these repositories. One for each repository: propose each one with
+`bc propose --repo <name> "<message>"`.
 
 {{ repos }}
 
-Los cambios largos están recortados. Casi siempre alcanza con esto; si para entender qué cambió te falta algo, miralo con
-`bc diff <archivo>`.
+Long changes are cut. This is nearly always enough; if you need more to understand what changed, look at it with
+`bc diff <file>`.
 {% if prompt %}
 
-Lo que se pidió, para entender el motivo (no lo cites):
+What was asked, to understand the reason (don't quote it):
 {{ prompt }}
 {% endif %}
 {% if summary %}
 
-Lo que se hizo:
+What was done:
 {{ summary }}
 {% endif %}

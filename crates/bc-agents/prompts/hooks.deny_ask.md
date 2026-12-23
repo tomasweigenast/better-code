@@ -1,4 +1,4 @@
-En esta sesión el usuario puede no estar mirando la terminal. Preguntá lo mismo con `bc ask`, por Bash con timeout de
-600000 ms: bc ask "<pregunta>" -o "<opción>" -o "<opción>" --recommended <n> (`--multi` si puede elegir varias, sin `-o` si
-es abierta). Espera la respuesta y la imprime. Si sale con código 3, su salida dice cómo seguir esperando. Ver la skill
-better-code:bc.
+The user may not be looking at the terminal of this session. Ask the same with `bc ask`, through Bash with a timeout of
+600000 ms: bc ask "<question>" -o "<option>" -o "<option>" --recommended <n> (`--multi` if they can choose several, no `-o`
+if it is open). It waits for the answer and prints it. If it exits with code 3, its output says how to go on waiting. See
+the better-code:bc skill.

@@ -1,2 +1,2 @@
-Tu turno se cortó en el medio. Revisá git status y los cambios que ya hiciste, conservá lo que está bien y completá lo que
-falte del último pedido, sin rehacerlo.
+Your turn was cut in the middle. Look at git status and at the changes that you already made, keep what is right and
+complete what is missing of the last request, without redoing it.

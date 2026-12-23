@@ -1,8 +1,8 @@
-Permisos de esta tarea. Para inspeccionar el proyecto usá las herramientas de lectura, búsqueda y listado. Las ediciones de archivos *_test.go dentro del worktree tienen aprobación automática.
+Permissions of this task. To look at the project, use the tools that read, search and list. Edits of *_test.go files inside the worktree are approved automatically.
 {% if commands %}
-Comandos preaprobados desde la raíz del worktree (copiá el comando exacto):
+Commands approved in advance, from the root of the worktree (copy the exact command):
 {{ commands }}
 {% endif %}
 {% if strict %}
-Usá exclusivamente los comandos preaprobados. Si bc note o bc result requieren un comando fuera de esa lista, entregá los hallazgos y el RESULTADO en tu respuesta final.
+Use only the commands approved in advance. If `bc note` or `bc result` need one that is not in that list, put the findings and the result in your final answer.
 {% endif %}

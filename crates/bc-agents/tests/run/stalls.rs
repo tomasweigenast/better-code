@@ -94,8 +94,8 @@ fn who_decides_when_it_stalls() {
     let done = fake.run();
     // The next one repeats what it was told.
     let text = done.text();
-    assert!(text.starts_with("CONTEXT\n\nOtro agente (hang)"), "{text}");
-    assert!(text.contains("stopped responding") && text.ends_with("Tarea original:\nBRIEF"), "{text}");
+    assert!(text.starts_with("CONTEXT\n\nAnother agent (hang)"), "{text}");
+    assert!(text.contains("stopped responding") && text.ends_with("Original task:\nBRIEF"), "{text}");
     assert!(done.transcript().contains("next goes on."));
 }
 

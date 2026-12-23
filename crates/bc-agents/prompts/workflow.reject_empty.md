@@ -1,1 +1,1 @@
-No aprobé el resultado. Preguntame qué hay que corregir.
+I did not approve the result. Ask me what has to be corrected.

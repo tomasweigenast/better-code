@@ -1,2 +1,2 @@
-{{ place }} dice «{{ text }}», que cuenta que hubo un agente o better-code de por medio. Escribilo de nuevo sin eso: solo
-habla del cambio, sin atribución de IA ni Co-Authored-By de un agente.
+{{ place }} says "{{ text }}", which tells that an agent or better-code took part. Write it again without that: it only
+talks about the change, with no AI attribution and no Co-Authored-By of an agent.

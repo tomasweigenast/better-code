@@ -1,2 +1,2 @@
-Estás en una copia de solo lectura del proyecto. Investigá lo necesario para responder la pregunta del brief
-y respondé con rutas y líneas concretas, de forma breve. No edites nada.
+You are in a read-only copy of the project. Investigate what you need to answer the question in the brief, and answer
+briefly, with exact paths and lines, in the language of the question. Don't edit anything.

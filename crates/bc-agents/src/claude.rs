@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(value(&args, "--effort"), Some("high"));
         assert_eq!(value(&args, "--permission-mode"), Some("acceptEdits"));
         assert!(value(&args, "--allowedTools").unwrap().starts_with("Edit,Write,Bash,Read,"));
-        assert!(value(&args, "--append-system-prompt").unwrap().starts_with("Sos un ingeniero de tests."));
+        assert!(value(&args, "--append-system-prompt").unwrap().starts_with("You are a test engineer."));
         assert!(args.contains(&"--verbose".into()) && args.contains(&"--no-session-persistence".into()));
         assert!(!args.contains(&"B".into()), "the brief goes to stdin");
 

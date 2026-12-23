@@ -141,7 +141,7 @@ fn a_session_that_ended_comes_back_with_its_conversation() {
     w.stage("endpoint", StageStatus::Running);
     let runs = w.core.claude_runs();
     assert!(runs.last().unwrap().contains("--resume"), "{runs:?}");
-    w.receives(&again, "Tu turno se cortó");
+    w.receives(&again, "Your turn was cut");
     w.ends_turn(&again, "did it");
     w.is_done();
     assert_eq!(w.log("api", "wip/orders-endpoint"), ["feat: endpoint", "first"]);
@@ -154,7 +154,7 @@ fn an_agent_corrects_what_the_checks_find() {
         "name: orders\ndefaults: {{executor: headless, checks: [tests]}}\nfinish: [commit]\n{ONE}"
     ));
     let first = w.does("endpoint", &[("api/new.txt", "new\n")]);
-    assert!(w.brief(&first).contains("Tests: los escribe un agente"));
+    assert!(w.brief(&first).contains("Tests: an independent tests agent"));
     w.checks("endpoint", "tests", false);
     let second = w.next(&first);
     let brief = w.brief(&second);
@@ -181,7 +181,7 @@ fn an_agent_that_forgets_to_say_it_is_asked_once() {
     w.ends(&first);
     let second = w.next(&first);
     let brief = w.brief(&second);
-    assert!(brief.contains("quedó por la mitad") && brief.contains("api/new.txt"), "{brief}");
+    assert!(brief.contains("left half done") && brief.contains("api/new.txt"), "{brief}");
     w.ends(&second);
     let stage = w.stage("endpoint", StageStatus::Interrupted);
     assert!(stage.error.unwrap().contains("ended twice"));
@@ -317,7 +317,7 @@ fn another_agent_goes_on_with_a_stage() {
     let back = StageSwitch { executor: Some(Executor::Session), ..StageSwitch::default() };
     w.c.ok(w.switch("endpoint", back));
     let session = w.session("endpoint");
-    w.receives(&session, "por la mitad");
+    w.receives(&session, "half done");
     w.ends_turn(&session, "did it");
     w.is_done();
     assert_eq!(w.show("api", "wip/orders-endpoint:new.txt"), "new");

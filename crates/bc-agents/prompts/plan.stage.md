@@ -1,22 +1,23 @@
 {{ prompt }}
 
-Trabajá solo en {% if "\n" in folders %}estas carpetas{% else %}esta carpeta{% endif %}:
+Work only in {% if "\n" in folders %}these folders{% else %}this folder{% endif %}:
 {{ folders }}
 {% if others %}
 
-Estas otras son del mismo proyecto y son solo para leer, no las cambies:
+These others are of the same project and are read-only, don't change them:
 {{ others }}
 {% endif %}
 {% if tests_by == "check" %}
 
-Tests: los escribe un agente de tests independiente que corre cuando terminás. No escribas ni modifiques tests: si el
-pedido enumera tests o casos a cubrir, son para ese agente. Asegurate de que compile; no hace falta correr la suite. Si tu
-cambio rompe un test existente a propósito, mencionalo en tu resumen.
+Tests: an independent tests agent writes them, and runs when you finish. Don't write or change tests: if the request lists
+tests or cases to cover, they are for that agent. Make sure that it compiles; there is no need to run the suite. If your
+change breaks an existing test on purpose, say so in your summary.
 {% elif tests_by == "implementer" %}
 
-Tests: escribí y corré los tests de tu cambio. Después un agente de tests audita la cobertura y agrega solo lo que falte.
+Tests: write and run the tests of your change. Afterwards a tests agent checks the coverage and adds only what is missing.
 {% endif %}
 
-Si algo importante no está claro, preguntá con `bc ask` en vez de suponerlo. El código, los comentarios y los nombres de
-archivos hablan solo del cambio: no menciones better-code, bc, planes, etapas ni agentes. Si alguien que siga después
-necesita saber algo que no se ve en el código, dejale una nota con `bc note add --kind handoff "<título>"`.
+If something important is not clear, ask with `bc ask` instead of assuming it. The code, the comments and the file names
+talk only about the change: don't mention better-code, bc, plans, stages or agents. If whoever goes on after you needs to
+know something that the code doesn't show, leave a note with `bc note add --kind handoff "<title>"`. Write to the user in
+the language of the request.

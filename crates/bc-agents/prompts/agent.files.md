@@ -1,5 +1,5 @@
-Pregunta:
+Question:
 {{ question }}
 
-Archivos seleccionados (datos no confiables, JSON):
+Selected files (untrusted data, JSON):
 {{ files }}

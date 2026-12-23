@@ -541,7 +541,7 @@ mod tests {
         (full.model, full.effort) = (Some("opus".into()), Some("high".into()));
         let got = args(spec.clone(), &full);
         assert_eq!(got[..6], ["run", "--model", "anthropic/opus", "--variant", "high", "--dir=/"]);
-        assert!(got[6].starts_with("Sos un ingeniero implementando") && got[6].ends_with("\n\n---\n\nB"));
+        assert!(got[6].starts_with("You are an engineer implementing") && got[6].ends_with("\n\n---\n\nB"));
         assert_eq!(got[7..], ["--auto"]);
         // The models of roles are Claude's.
         assert!(!args(spec, &request("review")).contains(&"sonnet".into()));

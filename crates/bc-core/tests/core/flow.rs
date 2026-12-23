@@ -420,7 +420,7 @@ fn a_restart_at_any_moment_loses_and_repeats_nothing() {
 
     // In the middle of its turn.
     w.restart();
-    w.receives("Tu turno se cort");
+    w.receives("Your turn was cut");
     w.write("api/a.txt", "a\n");
     w.write("web/a.txt", "a\n");
     w.finishes("did it");
@@ -541,7 +541,7 @@ fn an_agent_that_does_not_say_what_it_found_is_not_a_yes() {
     // The user stops one.
     let revision = flow.revision;
     w.c.ok(Request::Reject { flow: w.session.clone(), revision, feedback: String::new() });
-    w.receives("Preguntame");
+    w.receives("Ask me");
     w.finishes("again");
     let agent = w.runs("review");
     w.c.ok(Request::StopAgent { agent });
@@ -796,7 +796,7 @@ wait_for "go-$BC_AGENT_ID"; echo done"#,
         ("step", "step-edit", "claude")
     );
     assert_eq!(perf.title, "perf: do X");
-    assert!(w.brief(&perf.id).contains("«perf»") && w.brief(&docs.id).contains("look at docs"));
+    assert!(w.brief(&perf.id).contains("\"perf\"") && w.brief(&docs.id).contains("look at docs"));
     w.passes("perf");
     assert_eq!(w.flow().checks[2].state, CheckState::Pending);
     w.passes("docs");
@@ -848,7 +848,7 @@ fn compacts_the_session_while_the_checks_run() {
         w.finishes("did X");
         w.runs("review");
         if compacts {
-            w.typed("/compact Mientras");
+            w.typed("/compact While you compact");
             // The correction waits for it.
             w.hook("PreCompact", json!({}));
             w.fails("review", "bug");
@@ -899,7 +899,7 @@ fn tells_claude_how_to_do_some_things() {
     std::fs::write(&long, "x\n".repeat(351)).unwrap();
     std::fs::write(w.core.path("api/short.txt"), "x\n".repeat(350)).unwrap();
     let reason = before("Read", json!({"file_path": long})).unwrap();
-    assert!(reason.contains("web/long.txt, más de 350 líneas"), "{reason}");
+    assert!(reason.contains("web/long.txt, more than 350 lines"), "{reason}");
     assert_eq!(before("Read", json!({"file_path": long, "limit": 100})), None);
     assert!(before("Bash", json!({"command": "cat ../web/../web/long.txt"})).is_none(), "in doubt, it may");
     assert_eq!(before("Read", json!({"file_path": w.core.path("api/short.txt")})), None);

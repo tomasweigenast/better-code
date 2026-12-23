@@ -1,7 +1,7 @@
 {% if folders %}
-No cambies {{ file }}: este trabajo solo puede cambiar archivos de estas carpetas:
+Don't change {{ file }}: this work can only change files in these folders:
 {{ folders }}
-Si hace falta cambiar algo afuera, no lo hagas por otro camino: dejalo dicho en tu resumen, o preguntá con `bc ask`.
+If something outside has to change, don't do it some other way: say so in your summary, or ask with `bc ask`.
 {% else %}
-No escribas {{ file }}: los planes de ejecución y las notas entre agentes los guarda bc. Plan: `bc plan new <name> < plan.yml` y `bc plan put <name> <archivo> < contenido`. Notas para otras etapas o agentes: `bc note add --kind info "título" < detalle`.
+Don't write {{ file }}: bc keeps the plans and the notes between agents. Plan: `bc plan new <name> < plan.yml` and `bc plan put <name> <file> < content`. Notes for other stages or agents: `bc note add --kind info "title" < details`.
 {% endif %}

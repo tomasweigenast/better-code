@@ -47,7 +47,7 @@ merge: {instructions: keep the order}
     assert_eq!(contract.cwd, w.tree("contract", "api"));
     let brief = w.brief(&contract);
     let web = format!("- web: {}", w.tree("contract", "web").display());
-    for text in ["write the types", &web, "solo para leer", "- docs: ", "bc ready"] {
+    for text in ["write the types", &web, "read-only", "- docs: ", "bc ready"] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
 
@@ -80,7 +80,7 @@ merge: {instructions: keep the order}
     w.change("together", &[("api/old.txt", "one\n<<<<<<< HEAD\nendpoint\n=======\nthree\n")]);
     w.ends(&solver);
     let solver = w.next(&solver);
-    assert!(w.brief(&solver).contains("quedaron sin resolver"));
+    assert!(w.brief(&solver).contains("left these unresolved"));
     w.change("together", &[("api/old.txt", "one\nendpoint\nfilter\nthree\n")]);
     w.ends(&solver);
     let tests = w.worker("together", "tests");

@@ -60,7 +60,7 @@ say 'Running '; say 'the tests.'; say 'not mine' other
 update '{"sessionUpdate":"tool_call","toolCallId":"t","kind":"execute","title":"go test","rawInput":{"command":"go test ./..."}}'
 update '{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"in_progress"}'
 update '{"sessionUpdate":"tool_call_update","toolCallId":"t","status":"failed","content":[{"type":"content","content":{"type":"text","text":"FAIL"}},{"type":"diff"}]}'
-say 'RESULTADO: '; say OK
+say 'RESULT: '; say OK
 answer 6 '{"stopReason":"end_turn"}'
 read -r line; echo closed > closed
 "#;
@@ -73,7 +73,7 @@ read -r line; echo closed > closed
     fake.request.role = Role::find("tests").unwrap();
     fake.request.effort = Some("high".into());
     let done = fake.run();
-    assert_eq!(done.text(), "Running the tests.\n\nRESULTADO: OK");
+    assert_eq!(done.text(), "Running the tests.\n\nRESULT: OK");
     assert_eq!(
         done.entries[1..],
         [
@@ -92,11 +92,14 @@ read -r line; echo closed > closed
                 input: "go test ./...".into()
             },
             What::ToolResult { id: "t".into(), output: "FAIL".into(), error: true },
-            What::Text { text: "RESULTADO: OK".into() },
+            What::Text { text: "RESULT: OK".into() },
         ]
     );
     let received = fake.read("received");
-    assert!(received.contains("Comandos preaprobados") && received.contains("- go test ./..."), "{received}");
+    assert!(
+        received.contains("Commands approved in advance") && received.contains("- go test ./..."),
+        "{received}"
+    );
     assert_eq!(fake.read("closed"), "closed", "it can end by itself");
 }
 

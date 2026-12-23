@@ -230,17 +230,17 @@ mod tests {
     fn leaves_out_what_is_empty() {
         let text =
             Prompts::default().render("agent.handoff", &[("brief", "do X"), ("from", "codex")]).unwrap();
-        assert!(text.starts_with("Otro agente (codex) estaba haciendo esta tarea y se detuvo. Continuá"));
-        assert!(text.ends_with("antes de editar.\n\n---\n\nTarea original:\ndo X"), "{text}");
+        assert!(text.starts_with("Another agent (codex) was doing this task and stopped. Go on"));
+        assert!(text.ends_with("before you edit.\n\n---\n\nOriginal task:\ndo X"), "{text}");
         let text = Prompts::default()
             .render(
                 "agent.handoff",
                 &[("reason", "usage limit"), ("tools", "- Bash: ls"), ("messages", "hi")],
             )
             .unwrap();
-        assert!(text.contains("se detuvo (usage limit). "), "{text}");
+        assert!(text.contains("and stopped (usage limit). "), "{text}");
         assert!(
-            text.contains("anterior:\n- Bash: ls\n\nÚltimos mensajes del agente anterior:\nhi\n\n---"),
+            text.contains("agent used:\n- Bash: ls\n\nLast messages of the previous agent:\nhi\n\n---"),
             "{text}"
         );
     }
@@ -272,7 +272,7 @@ mod tests {
             assert!(error.contains(message), "{error}");
             let rendered =
                 overriding("hooks.read_guard", text).render("hooks.read_guard", &[("file", "a.go")]);
-            assert!(rendered.unwrap().starts_with("Archivo grande (a.go,"));
+            assert!(rendered.unwrap().starts_with("Big file (a.go,"));
         }
         let error = Prompts::validate("role.read", "{{ x }}").unwrap_err().to_string();
         assert_eq!(error, "role.read: unknown variable x (it has none)");
@@ -289,19 +289,19 @@ mod tests {
     #[test]
     fn who_commits_does_not_talk_about_us() {
         let text = Prompts::default().render("role.commit", &[]).unwrap();
-        assert!(text.contains("nunca menciones better-code, bc, planes, etapas, agentes ni IA"));
+        assert!(text.contains("never mention better-code, bc, plans, stages, agents or AI"));
     }
 
     #[test]
     fn the_brief_of_the_tests_says_who_writes_them() {
         for (who, text) in [
-            ("check", "Sos el dueño de los tests"),
-            ("implementer", "El implementador ya escribió tests"),
-            ("", "no los dupliques: completá los huecos"),
+            ("check", "You own the tests"),
+            ("implementer", "Whoever implemented it already wrote tests"),
+            ("", "don't duplicate them: fill the gaps"),
         ] {
             let brief = Prompts::default().render("workflow.tests_brief", &[("tests_by", who)]).unwrap();
             assert!(brief.contains(text), "{brief}");
-            assert!(!brief.contains("original:") && !brief.contains("\n\n\n"), "{brief}");
+            assert!(!brief.contains("Original prompt:") && !brief.contains("\n\n\n"), "{brief}");
         }
     }
 
@@ -310,17 +310,17 @@ mod tests {
         let variables = [("prompt", "do X"), ("summary", "did X"), ("before", "- a.rs"), ("repos", "- api")];
         let brief = Prompts::default().render("workflow.review_brief", &variables).unwrap();
         assert!(
-            brief.starts_with("Revisá los cambios del repositorio que lista `bc diff`.\n\nEl proyecto"),
+            brief.starts_with("Review the changes of the repository that `bc diff` lists.\n\nThe project"),
             "{brief}"
         );
         assert!(
-            brief.ends_with("Prompt original:\ndo X\n\nResumen del agente al terminar:\ndid X"),
+            brief.ends_with("Original prompt:\ndo X\n\nSummary of the agent when it finished:\ndid X"),
             "{brief}"
         );
-        assert!(brief.contains("`bc diff <archivo>"), "{brief}");
+        assert!(brief.contains("`bc diff <file>"), "{brief}");
         let variables = [("name", "api"), ("root", "/api"), ("files", "- M a.rs"), ("diff", "+x")];
         let repo = Prompts::default().render("workflow.commit_repo", &variables).unwrap();
-        assert_eq!(repo, "## api (/api)\n\nArchivos:\n- M a.rs\n\nCambios:\n+x");
+        assert_eq!(repo, "## api (/api)\n\nFiles:\n- M a.rs\n\nChanges:\n+x");
         let compact = Prompts::default().render("workflow.compact", &[("checks", "review")]).unwrap();
         assert!(!compact.contains('\n'), "it is typed after /compact");
     }

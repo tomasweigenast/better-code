@@ -123,7 +123,7 @@ mod tests {
         {
             assert!(brief.contains(part), "no {part:?} in {brief}");
         }
-        assert!(!brief.contains("secret") && !brief.contains("Cambios actuales"));
+        assert!(!brief.contains("secret") && !brief.contains("Current changes"));
     }
 
     #[test]

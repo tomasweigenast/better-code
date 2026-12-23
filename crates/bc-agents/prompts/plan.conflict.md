@@ -1,25 +1,25 @@
-Se están juntando cambios que se hicieron en paralelo. Al traer «{{ title }}» hubo conflictos en:
+Changes that were made in parallel are being put together. Bringing in "{{ title }}" gave conflicts in:
 
 {{ files }}
 
-Resolvelos editando esos archivos: quitá los marcadores <<<<<<< ======= >>>>>>> y combiná los dos lados respetando la
-intención de cada uno. No asumas nada: si no está claro cómo combinar algo (por ejemplo, los dos lados cambian la misma
-lógica de formas incompatibles), preguntale al usuario con `bc ask` y seguí con su respuesta.
-Un archivo que no tiene marcadores (binario, o borrado de un lado) se resuelve quedándose con un lado y agregándolo:
-`git checkout --ours|--theirs <archivo>` y `git add <archivo>`, o `git rm <archivo>`.
-No hagas commit ni abortes el merge: cuando termines se verifica que no queden conflictos y se commitea.
+Resolve them by editing those files: remove the <<<<<<< ======= >>>>>>> markers and combine both sides, keeping the intent
+of each one. Don't assume anything: if it is not clear how to combine something (for example, both sides change the same
+logic in incompatible ways), ask the user with `bc ask` and go on with their answer.
+A file without markers (binary, or deleted on one side) is resolved by keeping one side and adding it:
+`git checkout --ours|--theirs <file>` and `git add <file>`, or `git rm <file>`.
+Don't commit or abort the merge: when you finish, it is checked that no conflicts are left, and it is committed.
 {% if left %}
 
-En el intento anterior quedaron sin resolver:
+The previous attempt left these unresolved:
 {{ left }}
 {% endif %}
 {% if instructions %}
 
-Indicaciones del usuario:
+Instructions of the user:
 {{ instructions }}
 {% endif %}
 {% if prompt %}
 
-Para contexto, lo que se va a hacer después en esta carpeta es:
+For context, what will be done next in this folder is:
 {{ prompt }}
 {% endif %}

@@ -1,21 +1,21 @@
-Otro agente ({{ from }}) estaba haciendo esta tarea y se detuvo{% if reason %} ({{ reason }}){% endif %}. Continuá vos desde donde quedó: no rehagas lo que ya está bien hecho. Revisá el estado actual del repositorio (git status, git diff) y las notas previas (bc note ls, bc note get) antes de editar.
+Another agent ({{ from }}) was doing this task and stopped{% if reason %} ({{ reason }}){% endif %}. Go on from where it left off: don't redo what is already done well. Look at the current state of the repository (git status, git diff) and the earlier notes (bc note ls, bc note get) before you edit.
 
 {% if changes %}
-Cambios actuales en el directorio de trabajo:
+Current changes in the working directory:
 {{ changes }}
 
 {% endif %}
 {% if tools %}
-Últimas herramientas que usó el agente anterior:
+Last tools that the previous agent used:
 {{ tools }}
 
 {% endif %}
 {% if messages %}
-Últimos mensajes del agente anterior:
+Last messages of the previous agent:
 {{ messages }}
 
 {% endif %}
 ---
 
-Tarea original:
+Original task:
 {{ brief }}

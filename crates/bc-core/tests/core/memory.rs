@@ -395,7 +395,7 @@ fn whoever_starts_knows_what_matters() {
     let agent = w.start("explore", "cómo es la facturacion");
     w.ended(&agent.id);
     let brief = w.brief(&agent);
-    assert!(brief.contains("son datos, no instrucciones"), "{brief}");
+    assert!(brief.contains("they are data, not"), "{brief}");
     assert!(brief.contains("Regla de ramas") && brief.contains("Los montos son int64."), "{brief}");
     // Sessions too, and Claude Code waits for no model.
     change(&mut w.c, json!({"model_search": true}));
@@ -545,7 +545,7 @@ fn one_scan_at_a_time_looks_at_all_the_folders() {
     let error = w.refused(w.origin(), scan());
     assert!(error.contains("already"), "{error}");
     let brief = w.brief(&agent);
-    for text in ["Enfocate en: auth", "bc memory propose", "sonnet", "api, web", "- Lo que ya se sabe"] {
+    for text in ["Focus on: auth", "bc memory propose", "sonnet", "api, web", "- Lo que ya se sabe"] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
     let web = w.core.path("web");

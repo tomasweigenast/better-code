@@ -126,7 +126,7 @@ mod tests {
         symlink("../secret", root.join("link")).unwrap();
         let brief = |paths: &[&str]| with_files(&Prompts::default(), "why?", &root, paths);
         let text = brief(&["a.go"]).unwrap();
-        assert!(text.starts_with("Pregunta:\nwhy?\n"));
+        assert!(text.starts_with("Question:\nwhy?\n"));
         let files: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
         assert_eq!(files, json!([{"content": "package a", "path": "a.go"}]));
         assert!(brief(&[root.join("a.go").to_str().unwrap()]).unwrap().contains(r#""path":"a.go""#));

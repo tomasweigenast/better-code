@@ -1,15 +1,15 @@
-Este trabajo ya empezó y quedó por la mitad. Revisá git status y los cambios que ya hay con `bc diff` antes de editar, leé
-las notas con `bc note ls`, conservá lo que está bien y completá lo que falte.
+This work was started and left half done. Look at git status and at the changes that are there with `bc diff` before you
+edit, read the notes with `bc note ls`, keep what is right and complete what is missing.
 {% if changes %}
 
-Archivos que ya cambiaron:
+Files that already changed:
 {{ changes }}
 {% endif %}
 {% if summary %}
 
-Último resumen de quien trabajó antes:
+Last summary of who worked on it before:
 {{ summary }}
 {% endif %}
 
-Pedido:
+What is asked:
 {{ prompt }}

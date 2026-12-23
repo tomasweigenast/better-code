@@ -1,12 +1,12 @@
-Estás corrigiendo un trabajo que ya está hecho en esta carpeta, sin commitear.{% if summary %} Resumen de quien lo hizo:
+You are correcting work that is already done in this folder, not committed.{% if summary %} Summary of who did it:
 {{ summary }}{% endif %}
 
 
 {{ text }}
 
-Si un riesgo necesita una decisión del usuario, preguntá con `bc ask --risk <id>` (el id de la nota); `--risk none` si la pregunta es sobre otra cosa.
+If a risk needs a decision of the user, ask with `bc ask --risk <id>` (the id of the note), or `--risk none` if the question is about something else.
 
 ---
 
-Pedido original, para que tengas el contexto:
+What was asked at first, so that you have the context:
 {{ prompt }}

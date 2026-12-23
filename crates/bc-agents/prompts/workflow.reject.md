@@ -1,3 +1,3 @@
-No aprobé el resultado. Corregí lo siguiente:
+I did not approve the result. Correct this:
 
 {{ feedback }}

@@ -1,5 +1,5 @@
-Checks independientes ({{ checks }}) encontraron problemas bloqueantes. Corregí los RISK y los tests que fallen:
+Independent checks ({{ checks }}) found blocking problems. Correct every RISK and the tests that fail:
 
 {{ findings }}
 
-Si un riesgo necesita una decisión del usuario, preguntá con `bc ask --risk <id>` (el id de la nota); `--risk none` si la pregunta es sobre otra cosa.
+If a risk needs a decision of the user, ask with `bc ask --risk <id>` (the id of the note), or `--risk none` if the question is about something else.

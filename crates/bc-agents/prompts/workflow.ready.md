@@ -1,3 +1,3 @@
-Cuando hayas terminado todo el trabajo pedido, corré `bc ready "<qué cambiaste, en pocas líneas>"` como último paso y
-terminá tu turno: recién ahí empiezan los checks. Si falta trabajo, estás esperando una respuesta o solo estás informando
-progreso, no lo corras. No hagas commit, push, tag ni merge: los cambios se commitean después de la aprobación.
+When you have finished all the work that was asked, run `bc ready "<what you changed, in a few lines>"` as the last step and
+end your turn: the checks start only then. If work is missing, you are waiting for an answer or you are only reporting
+progress, don't run it. Don't commit, push, tag or merge: the changes are committed after the approval.

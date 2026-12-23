@@ -1,16 +1,16 @@
 ## {{ name }} ({{ root }})
 {% if files %}
 
-Archivos:
+Files:
 {{ files }}
 {% endif %}
 {% if log %}
 
-Últimos commits, para seguir su idioma y su estilo:
+Last commits, to follow their language and style:
 {{ log }}
 {% endif %}
 {% if diff %}
 
-Cambios:
+Changes:
 {{ diff }}
 {% endif %}
