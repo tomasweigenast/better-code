@@ -1,6 +1,8 @@
 //! The window as a person uses it, over a core that only remembers what it
 //! was asked.
 
+mod workflow;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +18,8 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext, Entity, TestAppContext, Window, WindowAppearance, WindowOptions, px, size,
+    AnyWindowHandle, AppContext, ElementId, Entity, TestAppContext, Window, WindowAppearance, WindowOptions,
+    px, size,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -26,9 +29,11 @@ use crate::appearance::{self, Choice};
 use crate::core::{Connection, Core, Link};
 use crate::menus::UseDarkAppearance;
 use crate::model::tests::{agent, project, question, session};
+use crate::review_panel::ReviewPanel;
 use crate::screen::{Screen, ScreenEvent};
 use crate::session_panel::SessionPanel;
 use crate::settings_panel::{Page, SettingsPanel};
+use crate::tasks_panel::TasksPanel;
 use crate::workspace::Workspace;
 
 #[derive(Default)]
@@ -47,6 +52,8 @@ struct Fake {
     watched: Mutex<Vec<(String, Sender<AgentUpdate>)>>,
     /// What every request but the ones about the layout fails with.
     error: Mutex<Option<String>>,
+    /// The changes of every file.
+    diff: Mutex<String>,
 }
 
 impl Link for Fake {
@@ -90,6 +97,10 @@ impl Link for Fake {
                 Reply::Session(Box::new(session))
             }
             Request::CreateProject { name, .. } => Reply::Project(project(9, name, &["a"])),
+            Request::SetConfig { project: id, config, .. } => {
+                Reply::Project(Project { config: config.clone(), ..project(*id, "one", &["solo"]) })
+            }
+            Request::Diff { .. } => Reply::Text(self.diff.lock().clone()),
             _ => Reply::Ok,
         })
     }
@@ -242,7 +253,7 @@ impl<'a> Ui<'a> {
     }
 
     fn click(&mut self, id: &'static str) {
-        self.act(|window, cx| window.click(id, cx));
+        self.act(|window, cx| window.click(element(window, id), cx));
     }
 
     fn press(&mut self, key: &str) {
@@ -250,19 +261,19 @@ impl<'a> Ui<'a> {
     }
 
     fn sees(&mut self, id: &'static str) -> bool {
-        self.act(|window, _| window.try_find(id).is_some())
+        self.act(|window, _| window.try_find(element(window, id)).is_some())
     }
 
     fn value(&mut self, id: &'static str) -> Option<String> {
-        self.act(|window, _| window.find(id).value().map(|v| v.to_string()))
+        self.act(|window, _| window.find(element(window, id)).value().map(|v| v.to_string()))
     }
 
     fn label(&mut self, id: &'static str) -> Option<String> {
-        self.act(|window, _| window.find(id).label().map(|v| v.to_string()))
+        self.act(|window, _| window.find(element(window, id)).label().map(|v| v.to_string()))
     }
 
     fn disabled(&mut self, id: &'static str) -> bool {
-        self.act(|window, _| window.find(id).disabled().unwrap_or_default())
+        self.act(|window, _| window.find(element(window, id)).disabled().unwrap_or_default())
     }
 
     /// The tabs in order, with the current one between brackets.
@@ -275,7 +286,17 @@ impl<'a> Ui<'a> {
                 let settings = || workspace.panel::<SettingsPanel>(id, cx).map(|_| "settings".to_owned());
                 let name = panel.map(|p| p.read(cx).session_id().clone()).or_else(settings);
                 let agent = || workspace.panel::<AgentPanel>(id, cx).map(|p| p.read(cx).agent_id().clone());
-                let name = name.or_else(agent).unwrap_or("inbox".into());
+                let tasks = || {
+                    workspace
+                        .panel::<TasksPanel>(id, cx)
+                        .map(|p| format!("tasks-{}", p.read(cx).project_id()))
+                };
+                let review = || {
+                    workspace
+                        .panel::<ReviewPanel>(id, cx)
+                        .map(|p| format!("review-{}", p.read(cx).session_id()))
+                };
+                let name = name.or_else(agent).or_else(tasks).or_else(review).unwrap_or("inbox".into());
                 if current == Some(id) { format!("[{name}]") } else { name }
             });
             names.collect::<Vec<_>>().join(" ")
@@ -288,6 +309,15 @@ impl<'a> Ui<'a> {
             let groups = workspace.panels(cx).into_iter().filter_map(|id| workspace.group_of(id, cx));
             groups.map(|(node, ..)| node.as_u64()).collect::<std::collections::HashSet<_>>().len()
         })
+    }
+}
+
+/// `tasks-1` is also the first one of the `tasks`.
+fn element(window: &Window, id: &'static str) -> ElementId {
+    let number = id.rsplit_once('-').and_then(|(name, n)| Some((name, n.parse::<u64>().ok()?)));
+    match number {
+        Some(id) if window.try_find(id).is_some() => id.into(),
+        _ => id.into(),
     }
 }
 

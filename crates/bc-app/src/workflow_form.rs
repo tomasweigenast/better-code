@@ -112,7 +112,7 @@ fn rounds(id: ProjectId, config: &ProjectConfig) -> SettingItem {
 fn approval(id: ProjectId, config: &ProjectConfig) -> Vec<SettingItem> {
     vec![
         switch(id, "auto-approve", "Approve automatically", config.auto_approve, |c, on| c.auto_approve = on)
-            .description("Only when every check passed and none of them found a risk."),
+            .description("Goes on without asking when the checks find nothing."),
         switch(id, "commit", "Commit", config.commit, |c, on| c.commit = on)
             .description("In every repository with changes, with the message that you approved."),
         switch(id, "clear", "Clear the conversation", config.clear, |c, on| c.clear = on)

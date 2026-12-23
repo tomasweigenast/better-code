@@ -9,7 +9,7 @@ use async_channel::{Receiver, Sender};
 use bc_client::Update;
 use bc_proto::{
     AgentUpdate, BackendInfo, Flow, Origin, Project, ProjectConfig, ProjectId, Reply, Request, Session,
-    SessionId, Snapshot,
+    SessionId, Snapshot, Stage,
 };
 use bc_term::GridSize;
 use gpui_kit::component::WindowExt;
@@ -184,6 +184,12 @@ impl Core {
         let snapshot = &self.snapshot;
         self.decided.retain(|(id, revision)| snapshot.flow(id).is_some_and(|f| f.revision == *revision));
         self.drafts.retain(|id, _| snapshot.flow(id).is_some_and(|flow| !Draft::is_over(flow)));
+        for (id, draft) in &mut self.drafts {
+            if snapshot.flow(id).is_some_and(|flow| flow.stage == Stage::Fixing) {
+                // It has it already: the next time there is something else to say.
+                draft.feedback.clear();
+            }
+        }
     }
 
     /// What the user changed in an approval, up to date with it.
