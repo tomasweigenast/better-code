@@ -517,9 +517,14 @@ impl Core {
     /// user agrees first; with nothing at stake, the restart just happens.
     pub fn ask_restart(window: &mut Window, cx: &mut App) {
         let impact = Self::global(cx).read(cx).impact();
-        if !impact.loses_work() {
-            return Self::restart(window, cx);
+        if impact.loses_work() {
+            Self::confirm_restart(impact, window, cx);
+        } else {
+            Self::restart(window, cx);
         }
+    }
+
+    fn confirm_restart(impact: bc_client::Impact, window: &mut Window, cx: &mut App) {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             alert
                 .confirm()
