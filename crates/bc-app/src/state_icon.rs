@@ -108,6 +108,7 @@ fn doing_look(doing: &Doing, cx: &App) -> (IconName, Hsla) {
         Doing::Working(stage) => stage_look(*stage, cx),
         Doing::Asking => (IconName::CircleQuestionMark, theme.warning),
         Doing::Permission => (IconName::ShieldAlert, theme.warning),
+        Doing::Turn => (IconName::MessageCircle, theme.warning),
         Doing::Stalled => (IconName::TriangleAlert, theme.warning),
         Doing::Interrupted => (IconName::CirclePause, theme.warning),
         Doing::Done => (IconName::CircleCheck, theme.success),
@@ -125,7 +126,7 @@ pub fn doing_icon(doing: &Doing, cx: &App) -> impl IntoElement + use<> {
         _ => false,
     };
     let motion = match doing {
-        Doing::Asking | Doing::Permission | Doing::Stalled => motion(State::Permission),
+        Doing::Asking | Doing::Permission | Doing::Turn | Doing::Stalled => motion(State::Permission),
         _ => motion(State::Working).filter(|_| turns),
     };
     moving_icon(name.path().to_string(), name, color, motion, cx)

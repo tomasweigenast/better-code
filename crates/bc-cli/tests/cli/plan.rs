@@ -344,6 +344,18 @@ fn says_what_each_stage_waits_for() {
     });
     assert!(permission.contains("Waits for: a permission (api)"), "{permission}");
 
+    let waiting = |stage| {
+        status(&|s| {
+            let live = Live { state: Activity::Waiting, ..Live::default() };
+            s.sessions.push(Session { plan: Some(api()), live, ..session("s1") });
+            s.flows = vec![stage_flow("api", stage)];
+        })
+    };
+    let turn = waiting(Stage::Working);
+    assert!(turn.contains("Waits for: you in a session (api)"), "{turn}");
+    let checked = waiting(Stage::Checking);
+    assert!(!checked.contains("Waits for"), "{checked}");
+
     let failed = status(&|s| {
         let stage = &mut s.plans[0].stages[0];
         (stage.status, stage.error) = (StageStatus::Failed, Some("no\nluck".into()));

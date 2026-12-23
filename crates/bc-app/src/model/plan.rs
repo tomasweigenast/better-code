@@ -21,6 +21,8 @@ pub enum Doing {
     Working(Stage),
     Asking,
     Permission,
+    /// Its session ended its turn without being done, or shows a dialog.
+    Turn,
     Stalled,
     Interrupted,
     Done,
@@ -34,7 +36,8 @@ impl Doing {
     pub fn needs_user(&self) -> bool {
         match self {
             Doing::Working(stage) => matches!(stage, Stage::Stopped | Stage::Approval),
-            Doing::Asking | Doing::Permission | Doing::Stalled | Doing::Interrupted | Doing::Failed => true,
+            Doing::Asking | Doing::Permission | Doing::Turn | Doing::Stalled => true,
+            Doing::Interrupted | Doing::Failed => true,
             _ => false,
         }
     }
@@ -47,7 +50,8 @@ impl Doing {
             Doing::Working(Stage::Working) => "Working".into(),
             Doing::Working(stage) => flow::stage(*stage).into(),
             Doing::Asking => "Has a question".into(),
-            Doing::Permission => "Needs permission".into(),
+            Doing::Permission => State::Permission.describe(),
+            Doing::Turn => State::Waiting.describe(),
             Doing::Stalled => "Needs another agent".into(),
             Doing::Interrupted => "Interrupted".into(),
             Doing::Done => "Done".into(),
@@ -89,8 +93,8 @@ pub fn stuck(snapshot: &Snapshot, work: &PlanRef) -> Option<Doing> {
         return Some(Doing::Asking);
     }
     let mut sessions = snapshot.sessions.iter().filter(|s| s.running() && s.plan.as_ref() == Some(work));
-    if sessions.any(|session| state(session) == State::Permission) {
-        return Some(Doing::Permission);
+    if let Some(session) = sessions.find(|session| super::waits(snapshot, session)) {
+        return Some(if state(session) == State::Permission { Doing::Permission } else { Doing::Turn });
     }
     let mut agents = snapshot.agents.iter().filter(|agent| agent.plan.as_ref() == Some(work));
     agents.any(|agent| matches!(agent.status, AgentStatus::Stalled { .. })).then_some(Doing::Stalled)
@@ -523,6 +527,21 @@ pub mod tests {
             ..Snapshot::default()
         };
         assert_eq!(see(&snapshot, &plan), ["Has a question", "Needs permission", "Needs another agent"]);
+    }
+
+    /// Claude Code asks whether to trust a folder before it says anything.
+    #[test]
+    fn a_session_that_waits_stops_its_stage_unless_the_checks_run() {
+        use StageStatus::*;
+        let plan = running("m", [Running, Pending, Pending]);
+        let mut waiting = session("s", 1, Activity::Waiting);
+        waiting.plan = Some(PlanRef::stage("m", "a"));
+        let mut snapshot = Snapshot { sessions: vec![waiting], ..Snapshot::default() };
+        assert_eq!(see(&snapshot, &plan)[0], "Waiting for you");
+        let work = PlanRef::stage("m", "a");
+        let flow = Flow { id: work.flow(), plan: Some(work), ..some_flow("s", Stage::Checking) };
+        snapshot.flows = vec![flow];
+        assert_eq!(see(&snapshot, &plan)[0], "Checking");
     }
 
     #[test]

@@ -57,9 +57,16 @@ fn stuck(snapshot: &Snapshot, work: &PlanRef) -> Option<State> {
     if questions(snapshot, work).next().is_some() {
         return Some(State::waiting("waits for an answer", "an answer"));
     }
-    let mut sessions = snapshot.sessions.iter().filter(|s| s.running() && s.plan.as_ref() == Some(work));
-    if sessions.any(|s| s.live.state == Activity::Permission) {
+    let sessions = || snapshot.sessions.iter().filter(|s| s.running() && s.plan.as_ref() == Some(work));
+    if sessions().any(|s| s.live.state == Activity::Permission) {
         return Some(State::waiting("waits for a permission", "a permission"));
+    }
+    // Not while its work is checked, when it has nothing to do.
+    let its_turn = snapshot
+        .flow(&work.flow())
+        .is_none_or(|flow| matches!(flow.stage, Stage::Working | Stage::Fixing | Stage::Continuing));
+    if its_turn && sessions().any(|s| s.live.state == Activity::Waiting) {
+        return Some(State::waiting("waits for you in its session", "you in a session"));
     }
     let mut agents = snapshot.agents.iter().filter(|a| a.plan.as_ref() == Some(work));
     let stalled = agents.find(|a| matches!(a.status, AgentStatus::Stalled { .. }))?;

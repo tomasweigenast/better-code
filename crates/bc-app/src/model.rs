@@ -347,7 +347,7 @@ pub fn plan_key(plan: &str) -> String {
 }
 
 /// Whether a session waits by itself, and not as a part of its flow.
-fn waits(snapshot: &Snapshot, session: &Session) -> bool {
+pub fn waits(snapshot: &Snapshot, session: &Session) -> bool {
     let flow = snapshot.session_flow(&session.id);
     session.needs_user() && flow::shown_stage(session, flow).is_none()
 }
