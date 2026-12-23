@@ -1,16 +1,16 @@
 # Settings and backends
 
-Settings live in the app (**Settings**) and in the `bc config` command. Both write the same values.
+Settings live in the app (**Settings**) and in the `bcode config` command. Both write the same values.
 
 ## Settings for all projects
 
 ```sh
-bc config general                         # show them
-bc config general set telemetry off
-bc config general set agent-idle-minutes 15   # 0 keeps a silent agent for ever
-bc config general set log-days 90         # 0 keeps it for ever
-bc config general set transcript-days 30  # the agents that ended, with what they did
-bc config general reset telemetry
+bcode config general                         # show them
+bcode config general set telemetry off
+bcode config general set agent-idle-minutes 15   # 0 keeps a silent agent for ever
+bcode config general set log-days 90         # 0 keeps it for ever
+bcode config general set transcript-days 30  # the agents that ended, with what they did
+bcode config general reset telemetry
 ```
 
 | Key | Default | Meaning |
@@ -28,17 +28,17 @@ bc config general reset telemetry
 ## Settings for one project
 
 ```sh
-bc config show                    # the settings of the project of this folder
-bc config set max-rounds 3        # how many times checks can send work back
-bc config set auto-approve on     # go on without asking when nothing was found
-bc config set commit on           # commit after approval
-bc config set clear on            # clear the conversation after the commit
-bc config set next on             # take the next task of the queue
-bc config set read-guard 350      # bigger files are not read whole; `off` turns it off
-bc config set guard off           # the guard that refuses commits naming bc or an AI
-bc config set compact-above 50    # compact a session above this percentage of context
-bc config set messages agent      # who writes commit messages: agent, session or user
-bc config set messages-model sonnet
+bcode config show                    # the settings of the project of this folder
+bcode config set max-rounds 3        # how many times checks can send work back
+bcode config set auto-approve on     # go on without asking when nothing was found
+bcode config set commit on           # commit after approval
+bcode config set clear on            # clear the conversation after the commit
+bcode config set next on             # take the next task of the queue
+bcode config set read-guard 350      # bigger files are not read whole; `off` turns it off
+bcode config set guard off           # the guard that refuses commits naming bcode or an AI
+bcode config set compact-above 50    # compact a session above this percentage of context
+bcode config set messages agent      # who writes commit messages: agent, session or user
+bcode config set messages-model sonnet
 ```
 
 Use `-p <project>` when you run the command outside the project's folder.
@@ -49,26 +49,26 @@ The checks run after an agent says it is finished. Each check is a step; steps i
 group run at the same time, and groups run one after the other.
 
 ```sh
-bc config checks                          # list them
-bc config checks add lint --prompt "Run the linter and report failures"
-bc config checks edit review --model sonnet
-bc config checks move tests --before review   # put tests in a group before review
-bc config checks rm lint
+bcode config checks                          # list them
+bcode config checks add lint --prompt "Run the linter and report failures"
+bcode config checks edit review --model sonnet
+bcode config checks move tests --before review   # put tests in a group before review
+bcode config checks rm lint
 ```
 
 The default is a review, then the tests.
 
 ## Prompts
 
-Every prompt that bc sends to an agent can be changed. A prompt uses `{{ name }}`
-for the values bc fills in. The list is in `bc config prompts`:
+Every prompt that bcode sends to an agent can be changed. A prompt uses `{{ name }}`
+for the values bcode fills in. The list is in `bcode config prompts`:
 
 ```sh
-bc config prompts                 # every prompt, what it is for, and whether it changed
-bc config prompts reset workflow.fix
+bcode config prompts                 # every prompt, what it is for, and whether it changed
+bcode config prompts reset workflow.fix
 ```
 
-A prompt that would not work is not saved, and bc says why. Prompts are also in
+A prompt that would not work is not saved, and bcode says why. Prompts are also in
 **Settings > Prompts**.
 
 ## Backends
@@ -76,14 +76,14 @@ A prompt that would not work is not saved, and bc says why. Prompts are also in
 A backend is a program that runs agents, besides Claude Code. Claude is built in.
 
 ```sh
-bc backends presets               # the ready ones: cmd, cmd-acp, codex, gemini, opencode
-bc backends add opencode --preset opencode
-bc backends ls
-bc backends show opencode         # its spec as JSON
-bc backends rm opencode
+bcode backends presets               # the ready ones: cmd, cmd-acp, codex, gemini, opencode
+bcode backends add opencode --preset opencode
+bcode backends ls
+bcode backends show opencode         # its spec as JSON
+bcode backends rm opencode
 ```
 
-To write one, give its spec as JSON on standard input to `bc backends add <name>`. The keys:
+To write one, give its spec as JSON on standard input to `bcode backends add <name>`. The keys:
 
 - `command`, `args`: the program and its arguments. `{model}`, `{effort}`, `{dir}` and `{prompt}`
   are filled in. An argument that ends up empty is dropped with the option before it.
@@ -98,7 +98,7 @@ To write one, give its spec as JSON on standard input to `bc backends add <name>
 - `transport: acp`, `acp_policy` (`auto`, `manual`, `strict`), `acp_allow_commands`: for backends that speak
   the Agent Client Protocol.
 
-Choose the backend of the checks with `bc config checks`, and of a delegation with `--backend`.
+Choose the backend of the checks with `bcode config checks`, and of a delegation with `--backend`.
 
 ## Stalled agents
 
@@ -107,17 +107,15 @@ happens when it prints a usage or rate limit and goes quiet. What happens next:
 
 - If its backend has `fallback` entries, the next one takes the work over by itself. It gets
   the original task, why the first one stopped, and what that one did.
-- If there is no fallback, the run ends with an error that says it stopped responding,
-  or that the usage ran out.
-- `bc agents switch <agent> --backend <name>` hands the work of an agent to another backend,
-  under the same id.
+- If no fallback is left, the agent waits as stalled, for you. Give the work to another backend
+  with `bcode agents switch <agent> --backend <name>`, or end it with `bcode agents stop <agent>`.
+- Memory jobs (the extraction and the scan) that stall just fail. They do not wait for you.
 
-There is no setting that makes bc wait for you before it switches; see
-[CHANGELOG.md](../CHANGELOG.md).
+There is no setting that makes an agent wait for you before a fallback takes over.
 
 ## Export and import
 
 ```sh
-bc config export bc.yml           # settings, backends and prompts, in one file
-bc config import bc.yml           # apply them here; `-` reads standard input
+bcode config export settings.yml           # settings, backends and prompts, in one file
+bcode config import settings.yml           # apply them here; `-` reads standard input
 ```

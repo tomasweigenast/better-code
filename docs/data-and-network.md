@@ -4,42 +4,70 @@
 
 | What | Where |
 |---|---|
-| Everything bc keeps: database, sessions' logs, plans' worktrees, settings you changed | `~/.bc` |
+| The database, the activity log, the plans' files, the worktrees of plans, the plugin of skills, the settings you changed | `~/.bc` |
 | Another folder | the path in `BC_HOME`, when that variable is set. It always wins. |
 
 `BC_HOME` is read on every start. For a test, use a temporary folder:
 
 ```sh
-BC_HOME=$(mktemp -d /tmp/bc-test.XXXX) bc project ls
+BC_HOME=$(mktemp -d /tmp/bc-test.XXXX) bcode project ls
 ```
 
-Your repositories are not changed by bc. bc does not write files, hooks or branches into them,
-except the commits and worktrees that you approve, which git records as usual.
+bcode never reads or changes `~/.better-code`, the data of earlier versions.
+
+## What bcode writes into your repositories
+
+Nothing that names better-code ends up in your repositories, their branches, commits or pull requests.
+The guard refuses commit messages and branch names that do, and it can be turned off per project only with
+`bcode config set guard off`.
+
+Git objects are the only thing bcode adds, and only while a plan runs:
+
+- **Worktrees** of the stages, in `~/.bc/worktrees/<plan>/`. They are outside your repository. Git records
+  them in the repository's `.git` folder until they are removed.
+- **Branches** `wip/<plan>-<stage>`, one per stage, in each repository the stage changes. They are temporary.
+- **The merge** is done in a worktree of its own (`~/.bc/worktrees/<plan>/end/`). Your branches move only when
+  every repository is fine.
+
+When a plan ends, its `clean` step removes the worktrees and the `wip/` branches. A branch that holds work that
+exists nowhere else, or a pull request, stays, and bcode says where. `bcode plan clean <plan>` does the same at any time.
+
+Claude gets its settings and its skills without a file in your repository: hooks are passed on the command line
+(`--settings`), and the skills are a plugin folder in `~/.bc/plugin` (`--plugin-dir`).
+
+bcode reads the conversations that Claude Code keeps in `~/.claude/projects`, to resume a session and to find
+memories. It does not write there.
 
 ## What leaves your machine
 
 | Who | What is sent | When |
 |---|---|---|
 | Claude Code | Your prompts, the files it reads, and its answers. | Whenever a session or an agent runs. |
-| A backend (opencode, codex, gemini, your own command) | What it is given: the brief, the files, the answer. | When an agent uses that backend. Each backend sends to its own service. |
-| Memory model (Claude `haiku` by default) | A search, or a short list of memories. Secrets are removed first. | Only for a search that finds little, an extraction, or a scan. Off with `memory-model-search off` or `--text`. |
-| `gh` (GitHub CLI) | Your branch and pull request text. | Only when a plan or a task asks for a pull request. |
-| GitHub API | One request a day to read the latest release, so bc can say that a new version exists. Nothing about you is sent. | Once a day. Off with `bc config general set check-updates off`, or in Settings. Nothing is downloaded or installed. |
+| A backend (opencode, codex, gemini, or your own command) | What it is given: the brief, the files, the answer. | When an agent uses that backend. Each backend sends to its own service. |
+| Memory model (Claude `haiku` by default) | A search, or a short list of memories. Secrets are removed first. | For a search that finds little, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
+| `gh` (GitHub CLI) | The branch and the text of a pull request. | Only when a plan asks for a pull request (`pr` in its `finish`). Its branch is pushed first, when the plan asks for `push` or `pr`. |
+| GitHub API | One request a day to read the latest release, so bcode can say that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in Settings. Nothing is downloaded or installed. |
 
 Things that stay on your machine:
 
-- The OpenTelemetry listener that receives the cost numbers from Claude Code. It listens only on
-  `127.0.0.1`, with a random token in its address. Off with `bc config general set telemetry off`.
-- The command socket in the data folder. Only your user can use it.
+- The OpenTelemetry listener that receives the cost numbers from Claude Code. It listens only on `127.0.0.1`.
+  Off with `bcode config general set telemetry off`.
+- The core's socket, in the data folder.
+
+## The core
+
+The core is a background process. It runs while a client is connected or while work runs: a session, an agent
+or a plan. It stops by itself about a minute after nothing is left. `bcode core stop` stops it when it is idle.
+`bcode core stop --force` stops it with sessions running. The sessions keep running, and the next `bcode`
+command starts the core again and lists them.
 
 ## What the app does not do
 
 - It does not sign in to anything.
 - It does not upload crash reports or usage statistics.
-- It does not install a background service, a login item or a LaunchAgent.
+- It does not install a login item or a LaunchAgent.
 
 ## Secrets
 
-Before text reaches the database, the memory search, a memory model or an extraction,
-bc removes what looks like a secret: tokens, keys, passwords, and passwords in URLs.
-The agent itself gets what you wrote.
+Before text reaches the database, a memory search, a memory model or an extraction, bcode removes what looks
+like a secret: tokens, keys, passwords, and passwords in URLs. The agent itself gets what you wrote.

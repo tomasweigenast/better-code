@@ -1,12 +1,12 @@
 # Plans
 
 A plan splits big work into stages. Each stage works on a branch of its own,
-and several stages can run at the same time. When every stage is done, bc puts
+and several stages can run at the same time. When every stage is done, bcode puts
 the work together in every repository, or in none.
 
 ## Write a plan
 
-A plan is a `plan.yml` file. Ask Claude for one (the `bc-plan` skill helps it), or write it:
+A plan is a `plan.yml` file. Ask Claude for one (the `bcode-plan` skill helps it), or write it:
 
 ```yaml
 name: orders
@@ -44,12 +44,12 @@ Some keys from older versions are refused with a message that says what to do:
 ## Run it
 
 ```sh
-bc plan validate orders.yml     # what runs, in which wave, who does it, and the merge order
-bc plan new orders < orders.yml # save it
-bc plan submit orders           # hand it over; it does not start yet
-bc plan start orders            # start it
-bc plan status orders           # stage by stage
-bc plan logs orders endpoint -f # what the agents of a stage do, live
+bcode plan validate orders.yml     # what runs, in which wave, who does it, and the merge order
+bcode plan new orders < orders.yml # save it
+bcode plan submit orders           # hand it over; it does not start yet
+bcode plan start orders            # start it
+bcode plan status orders           # stage by stage
+bcode plan logs orders endpoint -f # what the agents of a stage do, live
 ```
 
 `validate` prints the waves. For the example above: `contract` runs first, then
@@ -61,7 +61,8 @@ not run, hand it over to another agent, try it again, or cancel it.
 
 ## Stages, branches and worktrees
 
-- Each stage works in its own git worktree, on a `wip/` branch. Your branches do not move.
+- Each stage works in its own git worktree, in `~/.bc/worktrees/<plan>/<stage>`, on a branch named
+  `wip/<plan>-<stage>`. Your branches do not move until the end.
 - A stage starts from the plan's base, or from its dependencies.
 - `max_parallel` limits how many stages run at once.
 - A stage runs as an interactive session (`executor: session`) or as a headless agent
@@ -83,22 +84,23 @@ When all stages are done, `finish` decides what happens. The steps, in order:
 - `tests`: the tests run on the merged result.
 - `integrate`: your branches get the work, in every repository, or in none. Automatic.
 - `push` and `pr`: only if the plan asks for them.
-- `clean`: removes the worktrees and the temporary branches.
+- `clean`: removes the worktrees and the `wip/` branches. A branch with work that exists nowhere else, or a
+  pull request, stays, and bcode says where.
 
 The default is `commit`, `merge`, `tests`, `integrate`, `clean`. A plan never pushes,
 tags or merges a pull request unless its `finish` says so.
 
-If a step fails, the plan stops and tells you why. `bc plan retry orders <stage>` tries
+If a step fails, the plan stops and tells you why. `bcode plan retry orders <stage>` tries
 again. Conflicts go to a merge agent (`conflict_agent`), which asks you when it is not
 sure what the right merge is.
 
 ## Cancel, switch and clean up
 
 ```sh
-bc plan cancel orders [stage]         # stop the plan, or one stage; its files stay
-bc plan switch orders endpoint --backend opencode
-bc plan clean orders                  # remove worktrees and branches of its stages
-bc plan rm orders                     # forget the plan after cleaning it
+bcode plan cancel orders [stage]         # stop the plan, or one stage; its files stay
+bcode plan switch orders endpoint --backend opencode
+bcode plan clean orders                  # remove worktrees and branches of its stages
+bcode plan rm orders                     # forget the plan after cleaning it
 ```
 
-`bc plan clean` keeps the work that exists nowhere else, and says where it is. The branches that got the work of the plan, or its PR, always stay.
+`bcode plan clean` keeps the work that exists nowhere else, and says where it is. The branches that got the work of the plan, or its PR, always stay.
