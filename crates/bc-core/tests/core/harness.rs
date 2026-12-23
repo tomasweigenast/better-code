@@ -16,7 +16,11 @@ pub const WAIT: Duration = Duration::from_secs(10);
 /// `input`. Its `BC_RUN` goes to `runs`. Without a terminal, it is the script
 /// `bin/headless`.
 const CLAUDE: &str = r#"#!/bin/sh
-[ "$1" = -p ] && exec sh "$BC_HOME/bin/headless" "$@"
+if [ "$1" = -p ]; then
+  # A question to a model does not know where the core is.
+  export BC_HOME="${BC_HOME-${0%/bin/claude}}"
+  exec sh "$BC_HOME/bin/headless" "$@"
+fi
 echo "$BC_RUN" >> "$BC_HOME/runs"
 echo "$@" >> "$BC_HOME/args"
 printf '\033[?2004hready\n'
@@ -68,7 +72,7 @@ impl Core {
             bc: self.path("bin/bc"),
             env: Some(vec![("FROM_SHELL".into(), "sí".into()), ("PATH".into(), self.search_path())]),
             silent_start: Duration::from_millis(1000),
-            idle_timeout: self.idle_timeout,
+            idle_timeout: Some(self.idle_timeout),
             settle: Duration::ZERO,
             clear_timeout: self.clear_timeout,
         };

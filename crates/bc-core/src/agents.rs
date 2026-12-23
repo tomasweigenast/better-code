@@ -22,10 +22,13 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use bc_domain::settings::needed_by;
+
 use crate::changes::Trail;
 use crate::core::State;
 use crate::live::clip;
 use crate::notes::Caller;
+use crate::usage::{Stint, counted};
 use crate::{Core, claude, env, log};
 
 /// Agents that ended and are still shown. The store has more.
@@ -48,6 +51,8 @@ pub(crate) struct Work {
     order: Option<Order>,
     /// Entries of its transcript that are in the store.
     written: u64,
+    /// What the run of now used, and for what, until it ends.
+    pub stint: Stint,
     /// When the last of its questions was closed.
     pub answered: Option<Instant>,
     pub trail: Arc<Mutex<Trail>>,
@@ -74,6 +79,11 @@ pub(crate) struct NewAgent {
     pub choice: AgentChoice,
     /// Filled while it works.
     pub trail: Arc<Mutex<Trail>>,
+    /// The longest it can take. Then it is stopped.
+    pub limit: Option<Duration>,
+    /// What it looks at for memories. Nobody waits for such an agent: if it
+    /// can't go on, it fails instead of asking the user.
+    pub job: Option<i64>,
 }
 
 impl NewAgent {
@@ -91,6 +101,8 @@ impl NewAgent {
             others: None,
             choice: AgentChoice::default(),
             trail: Arc::default(),
+            limit: None,
+            job: None,
         }
     }
 }
@@ -105,6 +117,18 @@ impl Work {
     pub fn interrupt(&self) {
         self.cancel.cancel();
     }
+
+    /// What a backend said it used during the run, and with which model.
+    pub fn add_spent(&mut self, usage: Usage, model: Option<String>) {
+        self.stint.usage = self.stint.usage + usage;
+        self.stint.model = model.or(self.stint.model.take());
+    }
+
+    /// The usage of the run so far, which is over for it. The task stays.
+    pub fn take_stint(&mut self) -> Stint {
+        let task = self.stint.task;
+        std::mem::replace(&mut self.stint, Stint { task, ..Stint::default() })
+    }
 }
 
 /// What the thread of an agent needs.
@@ -112,6 +136,8 @@ struct Job {
     request: bc_agents::Request,
     registry: Registry,
     cancel: Cancel,
+    /// Nobody waits for it.
+    background: bool,
     /// Where it works, if that is a copy.
     _copy: Option<TempDir>,
 }
@@ -161,8 +187,22 @@ impl Core {
 
     /// Starts any agent, also the ones that nobody can ask for.
     pub(crate) fn launch_agent(self: &Arc<Self>, new: NewAgent) -> Result<Agent> {
-        let NewAgent { project, session, plan, role, title, brief, input, cwd, copy, others, choice, trail } =
-            new;
+        let NewAgent {
+            project,
+            session,
+            plan,
+            role,
+            title,
+            brief,
+            input,
+            cwd,
+            copy,
+            others,
+            choice,
+            trail,
+            limit,
+            job: memory_job,
+        } = new;
         let choice = clean(choice);
         let backend = choice.backend.unwrap_or_else(|| CLAUDE.into());
         let registry = self.registry()?;
@@ -178,12 +218,13 @@ impl Core {
         request.backend = Some(backend.clone());
         request.model = choice.model.clone();
         request.effort = choice.effort.clone();
-        request.idle_timeout = Some(self.config.idle_timeout);
+        request.idle_timeout = self.idle_timeout();
         request.on_stall = OnStall::Fallback;
 
         let cancel = Cancel::new();
         let mut state = self.state();
         ensure!(!state.closing, "the core is stopping");
+        let task = session.as_deref().and_then(|id| self.task_for(&state, id, Instant::now()));
         let agent = Agent {
             id: self.free_id(&state),
             project: project.id,
@@ -202,7 +243,8 @@ impl Core {
             ended_at: None,
         };
         self.store.add_agent(&agent, &brief)?;
-        let work = Work { cancel: cancel.clone(), order: None, written: 0, answered: None, trail };
+        let stint = Stint { task, ..Stint::default() };
+        let work = Work { cancel: cancel.clone(), order: None, written: 0, answered: None, trail, stint };
         state.work.insert(agent.id.clone(), work);
         self.publish(&mut state, Change::Agent(Box::new(agent.clone())));
         drop(state);
@@ -211,19 +253,48 @@ impl Core {
         self.record(agent.project, agent.session.as_deref(), "agent.start", data);
 
         let (core, id) = (Arc::clone(self), agent.id.clone());
-        let job = Job { request, registry, cancel, _copy: copy };
+        let job = Job { request, registry, cancel, background: memory_job.is_some(), _copy: copy };
         let thread = thread::Builder::new().name(format!("agent-{id}"));
         let spawned = thread.spawn(move || {
             let work = catch_unwind(AssertUnwindSafe(|| core.work(&id, job)));
             let failed = || (AgentStatus::Failed { error: "better-code failed: see core.log".into() }, None);
             let (status, answer) = work.unwrap_or_else(|_| failed());
-            core.finish_agent(&mut core.state(), &id, status, answer.as_deref());
+            if let (Some(answer), Some(agent)) = (&answer, core.agent(&id).ok().flatten()) {
+                core.remember_agent(&agent, answer);
+            }
+            core.finish_agent(&mut core.state(), &id, status.clone(), answer.as_deref());
+            if let Some(job) = memory_job {
+                core.extracted(job, &status);
+            }
         });
         if let Err(e) = spawned {
             let status = AgentStatus::Failed { error: format!("cannot start a thread: {e}") };
             self.finish_agent(&mut self.state(), &agent.id, status, None);
+            anyhow::bail!("cannot start a thread for the agent: {e}");
+        }
+        if let Some(limit) = limit {
+            self.stop_later(&agent.id, limit);
         }
         Ok(agent)
+    }
+
+    /// Stops an agent that is still at work after this long.
+    fn stop_later(self: &Arc<Self>, id: &str, limit: Duration) {
+        let (core, id, until) = (Arc::clone(self), id.to_owned(), Instant::now() + limit);
+        let wait = move || {
+            let mut state = core.state();
+            while state.work.contains_key(&id) {
+                if core.changed.wait_until(&mut state, until).timed_out() {
+                    drop(state);
+                    log!("agent {id} took more than {}s", limit.as_secs());
+                    let _ = core.stop_agent(&id);
+                    return;
+                }
+            }
+        };
+        if let Err(e) = thread::Builder::new().name("agent-limit".into()).spawn(wait) {
+            log!("cannot start a thread: {e}");
+        }
     }
 
     /// Everything that an agent does, whoever does it. When it returns, its
@@ -245,6 +316,10 @@ impl Core {
         let prompts = self.prompts();
         let brief = job.request.brief.clone();
         let mut recorder = Recorder::default();
+        if let Ok(Some(agent)) = self.agent(id) {
+            // Here, and not when it is asked for: a model may be asked.
+            job.request.context = self.agent_memory(agent.project, &agent.role, &agent.title, &brief);
+        }
         job.request.env = self.agent_env();
         job.request.vars = vec![
             ("BC_HOME".into(), self.config.home.to_string_lossy().into_owned()),
@@ -276,6 +351,7 @@ impl Core {
                         recorder.record(&entry.what);
                         let _ = entries.send(shortened(entry));
                     }
+                    Event::Usage { usage, model } => self.agent_spent(&mut self.state(), id, usage, model),
                     Event::Ended => {
                         self.close_questions(&mut self.state(), |q| q.agent.as_deref() == Some(id));
                     }
@@ -290,6 +366,9 @@ impl Core {
                 Err(error) => error,
             };
             if let RunError::Unavailable { .. } = error {
+                if job.background {
+                    return (AgentStatus::Failed { error: error.to_string() }, None);
+                }
                 note(error.to_string());
             }
             let reason = match &error {
@@ -336,13 +415,22 @@ impl Core {
                     let cancel = Cancel::new();
                     work.cancel = cancel.clone();
                     let previous = state.snapshot.agent(id).cloned().ok_or(AgentStatus::Stopped)?;
-                    self.update_agent(&mut state, id, |agent| {
-                        agent.status = AgentStatus::Running;
-                        agent.backend = choice.backend.clone().unwrap_or_else(|| CLAUDE.into());
-                        agent.model = choice.model.clone();
-                        agent.effort = choice.effort.clone();
-                        agent.doing = None;
-                    });
+                    // The run of the previous one ends here: its row and the new state of the agent go together.
+                    let stint = state.work.get_mut(id).map(Work::take_stint).unwrap_or_default();
+                    let row = self.run_row(&previous, stint);
+                    let next = Agent {
+                        status: AgentStatus::Running,
+                        backend: choice.backend.clone().unwrap_or_else(|| CLAUDE.into()),
+                        model: choice.model.clone(),
+                        effort: choice.effort.clone(),
+                        doing: None,
+                        usage: previous.usage + counted(&row),
+                        ..previous.clone()
+                    };
+                    if let Err(e) = self.store.end_agent(&next, None, &row) {
+                        log!("saving agent {id}: {e:#}");
+                    }
+                    self.publish(&mut state, Change::Agent(Box::new(next)));
                     return Ok((previous, choice, registry, cancel));
                 }
                 None => {}
@@ -435,8 +523,16 @@ impl Core {
     /// The end of its work.
     fn finish_agent(&self, state: &mut State, id: &str, status: AgentStatus, answer: Option<&str>) {
         let Some(agent) = state.snapshot.agent(id) else { return };
-        let agent = Agent { status, doing: None, ended_at: Some(now()), ..agent.clone() };
-        if let Err(e) = self.store.save_agent(&agent, answer) {
+        let stint = state.work.get_mut(id).map(Work::take_stint).unwrap_or_default();
+        let row = self.run_row(agent, stint);
+        let agent = Agent {
+            status,
+            doing: None,
+            ended_at: Some(now()),
+            usage: agent.usage + counted(&row),
+            ..agent.clone()
+        };
+        if let Err(e) = self.store.end_agent(&agent, answer, &row) {
             log!("saving agent {id}: {e:#}");
         }
         let data = json!({"agent": id, "status": agent.status});
@@ -512,6 +608,10 @@ impl Core {
     /// Agents that already run keep the backends that they started with.
     pub(crate) fn set_backend(&self, name: &str, spec: Option<Value>) -> Result<()> {
         validate_name(name)?;
+        let settings = self.settings();
+        if spec.is_none() {
+            needed_by(&settings, name)?;
+        }
         // Nobody else changes them meanwhile.
         let _state = self.state();
         let mut specs = self.store.backends()?;
@@ -555,7 +655,7 @@ impl Core {
     }
 
     /// Everything that an agent gets: unlike a terminal, it inherits nothing.
-    fn agent_env(&self) -> Vec<(String, String)> {
+    pub(crate) fn agent_env(&self) -> Vec<(String, String)> {
         let bc = self.config.bc.parent().unwrap_or(&self.config.home);
         let env = self.session_env();
         if !env.is_empty() {
@@ -567,7 +667,7 @@ impl Core {
     }
 }
 
-fn parse(specs: BTreeMap<String, Value>) -> Result<BTreeMap<String, ExecSpec>> {
+pub(crate) fn parse(specs: BTreeMap<String, Value>) -> Result<BTreeMap<String, ExecSpec>> {
     let parse = |(name, spec)| {
         let spec = serde_json::from_value(spec).with_context(|| format!("backend {name}"))?;
         Ok((name, spec))

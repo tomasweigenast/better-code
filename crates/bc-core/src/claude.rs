@@ -22,19 +22,27 @@ const HOOKS: [(&str, bool); 9] = [
 
 /// The skill that says how to use `bc`. It comes in the program, so that it is
 /// always the one of this version.
-const PLUGIN: [(&str, &str); 3] = [
-    (".claude-plugin/plugin.json", include_str!("../../../skills/.claude-plugin/plugin.json")),
+const PLUGIN: [(&str, &str); 2] = [
     ("bc/SKILL.md", include_str!("../../../skills/bc/SKILL.md")),
     ("bc-plan/SKILL.md", include_str!("../../../skills/bc-plan/SKILL.md")),
 ];
+/// Only while there is a memory.
+const MEMORY: (&str, &str) = ("bc-memory/SKILL.md", include_str!("../../../skills/bc-memory/SKILL.md"));
+const MANIFEST: &str = ".claude-plugin/plugin.json";
+const FULL_MANIFEST: &str = include_str!("../../../skills/.claude-plugin/plugin.json");
 
 fn plugin_dir(home: &Path) -> PathBuf {
     home.join("plugin")
 }
 
 /// Puts the plugin where sessions read it from.
-pub fn write_plugin(home: &Path) -> std::io::Result<()> {
-    for (name, text) in PLUGIN {
+pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
+    let manifest = match memory {
+        true => FULL_MANIFEST.to_owned(),
+        false => FULL_MANIFEST.replace(", \"./bc-memory\"", ""),
+    };
+    let skills = PLUGIN.into_iter().chain(memory.then_some(MEMORY));
+    for (name, text) in skills.chain([(MANIFEST, &*manifest)]) {
         let file = plugin_dir(home).join(name);
         std::fs::create_dir_all(file.parent().unwrap_or(home))?;
         std::fs::write(file, text)?;
@@ -45,7 +53,7 @@ pub fn write_plugin(home: &Path) -> std::io::Result<()> {
 /// What sessions run without asking: it only talks to the user, to other
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
-const ALLOWED: [&str; 26] = [
+const ALLOWED: [&str; 34] = [
     "bc ask",
     "bc ready",
     "bc diff",
@@ -68,6 +76,14 @@ const ALLOWED: [&str; 26] = [
     "bc agents log",
     "bc agents wait",
     "bc backends ls",
+    "bc memory status",
+    "bc memory search",
+    "bc memory get",
+    "bc memory ls",
+    "bc memory propose",
+    "bc memory pending",
+    "bc memory context",
+    "bc memory log",
     "bc delegate read",
     "bc delegate analyze",
     "bc delegate explore",
@@ -90,7 +106,7 @@ fn settings(bc: &Path) -> Value {
         (event.to_owned(), json!([group]))
     });
     json!({
-        "permissions": {"allow": ALLOWED.map(|command| format!("Bash({command}:*)"))},
+        "permissions": {"allow": ALLOWED.map(|command| format!("Bash({command}:*)")).as_slice()},
         "hooks": hooks.collect::<serde_json::Map<_, _>>(),
         "statusLine": {"type": "command", "command": format!("{bc} statusline"), "padding": 0},
         // Nothing about tools in the user's history.
@@ -181,7 +197,7 @@ mod tests {
             bc: "/Applications/it's here/bc".into(),
             env: Some(vec![]),
             silent_start: std::time::Duration::MAX,
-            idle_timeout: std::time::Duration::MAX,
+            idle_timeout: Some(std::time::Duration::MAX),
             settle: std::time::Duration::ZERO,
             clear_timeout: std::time::Duration::ZERO,
         };
@@ -230,17 +246,23 @@ mod tests {
     }
 
     #[test]
-    fn the_plugin_has_the_skill() {
+    fn the_plugin_has_the_skills_that_are_of_use() {
         let dir = tempfile::tempdir().unwrap();
-        // An old one is replaced.
-        for _ in 0..2 {
-            write_plugin(dir.path()).unwrap();
-        }
         let plugin = plugin_dir(dir.path());
-        let manifest = std::fs::read(plugin.join(".claude-plugin/plugin.json")).unwrap();
-        let manifest: Value = serde_json::from_slice(&manifest).unwrap();
-        let skill = plugin.join(manifest["skills"][0].as_str().unwrap()).join("SKILL.md");
-        assert!(std::fs::read_to_string(skill).unwrap().starts_with("---\nname: bc\n"));
+        // An old one is replaced.
+        for (memory, expected) in [(true, vec!["bc", "bc-plan", "bc-memory"]), (false, vec!["bc", "bc-plan"])]
+        {
+            write_plugin(dir.path(), memory).unwrap();
+            let manifest = std::fs::read(plugin.join(MANIFEST)).unwrap();
+            let manifest: Value = serde_json::from_slice(&manifest).unwrap();
+            let skills = manifest["skills"].as_array().unwrap();
+            let names = skills.iter().map(|skill| skill.as_str().unwrap().trim_start_matches("./"));
+            assert_eq!(names.clone().collect::<Vec<_>>(), expected);
+            for name in names {
+                let text = std::fs::read_to_string(plugin.join(name).join("SKILL.md")).unwrap();
+                assert!(text.starts_with(&format!("---\nname: {name}\n")), "{name}");
+            }
+        }
     }
 
     #[test]

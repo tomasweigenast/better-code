@@ -22,7 +22,7 @@ fn serve(home: &std::path::Path) -> thread::JoinHandle<anyhow::Result<()>> {
         bc: home.join("bc"),
         env: Some(vec![]),
         silent_start: WAIT,
-        idle_timeout: WAIT,
+        idle_timeout: Some(WAIT),
         settle: Duration::ZERO,
         clear_timeout: Duration::from_secs(8),
     };

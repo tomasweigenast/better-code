@@ -11,7 +11,9 @@ mod flow;
 mod git;
 mod live;
 mod log;
+mod memory;
 mod notes;
+mod otel;
 mod permission;
 mod plans;
 mod projects;
@@ -19,6 +21,8 @@ mod questions;
 mod queue;
 mod server;
 mod sessions;
+mod settings;
+mod usage;
 
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -79,8 +83,9 @@ fn acquire(lock: &File, socket: &Path) -> Result<bool> {
 /// The core without the parts that need a process of its own.
 pub fn serve(config: Config, idle_exit: Duration) -> Result<()> {
     env::prepare_process();
-    claude::write_plugin(&config.home).context("writing the plugin of the sessions")?;
     let core = Core::open(config)?;
+    // It has the plugin that the sessions need, also those that come back now.
+    core.follow_memory_settings();
     let path = core.config.home.join("core.sock");
     // Left by a core that did not end well; the lock says nobody uses it.
     let _ = std::fs::remove_file(&path);

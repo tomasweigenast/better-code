@@ -180,6 +180,13 @@ impl Core {
         env.push(("BC_HOME".into(), self.config.home.to_string_lossy().into_owned()));
         env.push(("BC_SESSION".into(), session.id.clone()));
         env.push(("BC_RUN".into(), run.to_string()));
+        // Only Claude Code reports what it uses; the agents tell it by their result.
+        if session.kind == SessionKind::Claude
+            && state.snapshot.settings.telemetry
+            && let Some(endpoint) = self.telemetry_endpoint()
+        {
+            env.extend(crate::otel::env(self.session_env(), &endpoint, &session.id, run));
+        }
 
         let (core, id) = (Arc::downgrade(self), session.id.clone());
         let terminal = Terminal::spawn(
@@ -264,6 +271,7 @@ impl Core {
         let session = state.snapshot.session(id).cloned();
         drop(state);
         if let Some(session) = session {
+            self.remember_session(&session.id, None);
             self.record(session.project, Some(&session.id), "session.end", json!({"code": code}));
         }
     }
@@ -529,6 +537,18 @@ impl Core {
         });
         self.flow_hook(&mut state, id, event, payload);
         drop(state);
+        match event {
+            // The conversation ends, and the session goes on with another.
+            "SessionEnd" if payload["reason"] == "clear" => {
+                self.remember_session(id, payload["transcript_path"].as_str().map(PathBuf::from));
+            }
+            // One that is resumed knows it already.
+            "SessionStart" if payload["source"] != "resume" => {
+                let block = self.session_memory(id);
+                return Ok(if block.is_empty() { HookOutput::default() } else { start_with(&block) });
+            }
+            _ => {}
+        }
         Ok(answer.and_then(|a| a.recv().ok()).unwrap_or_default())
     }
 
@@ -567,8 +587,16 @@ impl Core {
         let mut state = self.state();
         if state.is_current(id, run) {
             self.update(&mut state, id, |s| live::status_line(&mut s.live, payload));
+            let run = state.processes.get(id).map(|p| p.run).or(run);
+            self.status_cost(&mut state, id, run, payload);
         }
     }
+}
+
+/// What Claude knows from the start.
+fn start_with(context: &str) -> HookOutput {
+    let output = json!({"hookEventName": "SessionStart", "additionalContext": context});
+    HookOutput { stdout: Some(json!({ "hookSpecificOutput": output })) }
 }
 
 pub(crate) fn deny(reason: &str) -> HookOutput {

@@ -1,0 +1,273 @@
+//! Finding what is relevant: by the words first, and by asking a model if they
+//! say little. And telling it to whoever starts.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use bc_agents::{CLAUDE, Question, ask};
+use bc_domain::memory::{
+    AUTO_TIMEOUT, CACHE_TTL, CANDIDATE_MAX, CONTEXT_RESULTS, Mode, WEAK_BELOW, choose_mode, context_items,
+    is_weak, lines, parse_keywords, parse_picks, permutation,
+};
+use bc_domain::redact::redact;
+use bc_proto::{Found, Memory, MemoryKind, Project, ProjectId, SearchMethod, Usage};
+use bc_store::TextSearch;
+use parking_lot::Mutex;
+use serde_json::json;
+
+use super::{EXTRACTOR, SCANNER};
+use crate::{Core, log};
+
+/// The model that chooses, if the one of the settings is of another backend.
+const MODEL: &str = "haiku";
+/// Of what an agent is asked, the start says what it is about.
+const QUERY: usize = 1000;
+const MAX_ANSWERS: usize = 256;
+
+/// What to look for.
+pub(crate) struct Recall<'a> {
+    pub project: ProjectId,
+    /// The last ones if it is empty.
+    pub query: &'a str,
+    pub kind: Option<MemoryKind>,
+    pub limit: usize,
+    /// How long all of it can take. Without one, no model is asked.
+    pub timeout: Option<Duration>,
+    /// For the log.
+    pub who: &'a str,
+}
+
+/// What the model answered, while it is worth something.
+#[derive(Default)]
+pub(crate) struct Answers(Mutex<Vec<(Key, Instant, Vec<i64>)>>);
+
+#[derive(PartialEq)]
+struct Key {
+    project: ProjectId,
+    revision: u64,
+    query: String,
+    kind: Option<MemoryKind>,
+    limit: usize,
+}
+
+impl Answers {
+    fn get(&self, key: &Key) -> Option<Vec<i64>> {
+        let all = self.0.lock();
+        let (_, _, ids) = all.iter().find(|(known, at, _)| known == key && at.elapsed() < CACHE_TTL)?;
+        Some(ids.clone())
+    }
+
+    fn put(&self, key: Key, ids: Vec<i64>) {
+        let mut all = self.0.lock();
+        // The ones of an older revision are of no use any more.
+        all.retain(|(old, at, _)| {
+            at.elapsed() < CACHE_TTL
+                && (old.project != key.project || old.revision == key.revision)
+                && *old != key
+        });
+        if all.len() >= MAX_ANSWERS {
+            all.remove(0);
+        }
+        all.push((key, Instant::now(), ids));
+    }
+}
+
+impl Core {
+    pub(crate) fn recall(&self, wanted: &Recall) -> Result<Found> {
+        let started = Instant::now();
+        let &Recall { project, kind, limit, .. } = wanted;
+        // Before anything sees it: the index, the model or the log.
+        let query = redact(wanted.query.trim());
+        if query.is_empty() {
+            let memories = self.store.recent_memories(project, kind, limit)?;
+            return Ok(Found { memories, method: SearchMethod::Recent, note: None });
+        }
+        let TextSearch { memories, strict } =
+            self.store.search_memories(project, &query, kind, limit.max(WEAK_BELOW))?;
+        let memories = memories.into_iter().take(limit).collect();
+        let mut found = Found { memories, method: SearchMethod::Text, note: None };
+        let mut usage = Usage::default();
+        let settings = self.memory_settings();
+        if let Some(timeout) =
+            wanted.timeout.filter(|_| is_weak(strict) && settings.enabled && settings.model_search)
+        {
+            // Something may be better than nothing, so what the words found
+            // stays if the model can't say.
+            match self.pick(wanted, &query, started + timeout, &mut usage) {
+                Ok(Some(memories)) => {
+                    found = Found { memories, method: SearchMethod::Model, note: None };
+                }
+                Ok(None) => {}
+                Err(e) => found.note = Some(redact(&format!("{e:#}"))),
+            }
+        }
+        let more = json!({
+            "count": found.memories.len(),
+            "method": found.method,
+            "note": found.note,
+            "cost": usage.cost,
+            "millis": started.elapsed().as_millis() as u64,
+        });
+        self.memory_noted(project, "recalled", wanted.who, &crate::live::clip(&query, 200), more);
+        Ok(found)
+    }
+
+    /// The ones that a model says that are relevant, which can be none. `None`
+    /// if there is nothing to choose from.
+    fn pick(
+        &self,
+        &Recall { project, kind, limit, .. }: &Recall,
+        query: &str,
+        until: Instant,
+        usage: &mut Usage,
+    ) -> Result<Option<Vec<Memory>>> {
+        let all = self.store.memories(project, kind)?;
+        if all.is_empty() {
+            return Ok(None);
+        }
+        let revision = self.state().snapshot.memory(project).map_or(0, |memory| memory.revision);
+        let key = Key { project, revision, query: query.to_owned(), kind, limit };
+        if let Some(ids) = self.answers.get(&key) {
+            let known = ids.iter().filter_map(|id| all.iter().find(|memory| memory.id == *id));
+            return Ok(Some(known.cloned().collect()));
+        }
+        let mode = choose_mode(&all);
+        let all = match mode {
+            Mode::Candidates => self.candidates(project, kind, query, until, usage)?,
+            Mode::Full | Mode::Index => all,
+        };
+        // Models prefer what comes first. The same query has the same order.
+        let mut seed = DefaultHasher::new();
+        query.hash(&mut seed);
+        let order = permutation(all.len(), seed.finish());
+        let shown: Vec<Memory> = order.into_iter().map(|i| all[i].clone()).collect();
+        let prompts = self.prompts();
+        let memories = lines(mode, &shown).join("\n");
+        let system = prompts.render("memory.pick", &[("max", &limit.to_string())])?;
+        let text = prompts.render("memory.pick_user", &[("query", query), ("memories", &memories)])?;
+        let answer = self.ask_model(project, &system, &text, until, usage)?;
+        let picked: Vec<Memory> =
+            parse_picks(&answer, shown.len(), limit)?.into_iter().map(|i| shown[i].clone()).collect();
+        self.answers.put(key, picked.iter().map(|memory| memory.id).collect());
+        Ok(Some(picked))
+    }
+
+    /// Of a project with more than a model can read, the ones that could be
+    /// about it, in any language.
+    fn candidates(
+        &self,
+        project: ProjectId,
+        kind: Option<MemoryKind>,
+        query: &str,
+        until: Instant,
+        usage: &mut Usage,
+    ) -> Result<Vec<Memory>> {
+        let system = self.prompts().render("memory.rewrite", &[])?;
+        let keywords = parse_keywords(&self.ask_model(project, &system, query, until, usage)?)?;
+        let mut found: Vec<Memory> = vec![];
+        for text in [query, &keywords.join(" ")] {
+            for memory in self.store.find_memories(project, text, kind, CANDIDATE_MAX)? {
+                if found.len() < CANDIDATE_MAX && !found.iter().any(|known| known.id == memory.id) {
+                    found.push(memory);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn ask_model(
+        &self,
+        project: ProjectId,
+        system: &str,
+        text: &str,
+        until: Instant,
+        usage: &mut Usage,
+    ) -> Result<String> {
+        let settings = self.memory_settings();
+        let model = if settings.backend == CLAUDE { &*settings.model } else { MODEL };
+        let timeout = until.saturating_duration_since(Instant::now());
+        if timeout < Duration::from_millis(100) {
+            bail!("it took too long");
+        }
+        // A directory of its own: the instructions of a project would only
+        // cost more.
+        let cwd = tempfile::tempdir().context("a directory for the model")?;
+        let env = self.agent_env();
+        let asked = ask(&Question {
+            command: &self.config.claude,
+            env: &env,
+            cwd: cwd.path(),
+            model,
+            system,
+            text,
+            timeout,
+        });
+        if !asked.usage.is_empty() {
+            self.record_recall(project, CLAUDE, model, asked.usage);
+            *usage = *usage + asked.usage;
+        }
+        asked.answer
+    }
+
+    /// What somebody that starts with this work has to know, or nothing.
+    pub(crate) fn memory_block(
+        &self,
+        project: &Project,
+        query: &str,
+        who: &str,
+        timeout: Option<Duration>,
+    ) -> String {
+        let block = || -> Result<String> {
+            if !self.memory_settings().enabled {
+                return Ok(String::new());
+            }
+            let mut memories = self.store.memories(project.id, None)?;
+            memories.retain(|memory| memory.pinned);
+            let wanted =
+                Recall { project: project.id, query, kind: None, limit: CONTEXT_RESULTS, timeout, who };
+            memories.extend(self.recall(&wanted)?.memories);
+            let alias = |id| project.folders.iter().find(|folder| folder.id == id).map(|f| f.alias.clone());
+            let items = context_items(&memories, alias);
+            if items.count == 0 {
+                return Ok(String::new());
+            }
+            let count = items.count.to_string();
+            self.prompts().render("memory.context", &[("items", &items.text), ("count", &count)])
+        };
+        block().unwrap_or_else(|e| {
+            log!("the memory of {}: {e:#}", project.name);
+            String::new()
+        })
+    }
+
+    /// The same for an agent.
+    pub(crate) fn agent_memory(&self, project: ProjectId, role: &str, title: &str, brief: &str) -> String {
+        // They get what there is in another way.
+        if role == EXTRACTOR || role == SCANNER {
+            return String::new();
+        }
+        let Ok(project) = self.store.project(project) else { return String::new() };
+        let start: String = brief.chars().take(QUERY).collect();
+        self.memory_block(&project, &format!("{title}\n{start}"), role, Some(AUTO_TIMEOUT))
+    }
+
+    /// The same for a session, which Claude Code waits for: no model is asked.
+    pub(crate) fn session_memory(&self, session: &str) -> String {
+        let (project, work, label) = {
+            let state = self.state();
+            let Some(found) = state.snapshot.session(session) else { return String::new() };
+            let stage = found.plan.as_ref().and_then(|of| {
+                let spec = &state.snapshot.plan(&of.plan)?.spec;
+                let stage = spec.stage(of.stage.as_deref()?)?;
+                Some(format!("{}\n{}", stage.title, stage.prompt))
+            });
+            let task = || state.snapshot.session_flow(session)?.task.clone();
+            (found.project, stage.or_else(task).unwrap_or_default(), found.label().to_owned())
+        };
+        let Ok(project) = self.store.project(project) else { return String::new() };
+        let start: String = work.chars().take(QUERY).collect();
+        self.memory_block(&project, &start, &redact(&label), None)
+    }
+}

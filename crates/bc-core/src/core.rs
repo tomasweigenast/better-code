@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bc_proto::{
-    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, Settings,
-    Snapshot, Stage, UnixStream, now,
+    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, Snapshot, Stage,
+    UnixStream, now,
 };
 use bc_store::Store;
 use bc_term::{Palette, Terminal};
@@ -18,6 +18,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use crate::agents::{KEPT_AGENTS, Work};
 use crate::flow::FlowState;
 use crate::git::Base;
+use crate::memory::{Answers, Extractions};
 use crate::permission::Queue;
 use crate::plans::PlanState;
 use crate::{Config, env, log};
@@ -25,12 +26,6 @@ use crate::{Config, env, log};
 /// Changes that a client can be behind before it is dropped. It subscribes
 /// again and gets a new snapshot.
 const EVENT_QUEUE: usize = 1024;
-
-/// Days that the activity log is kept.
-const LOG_DAYS: i64 = 90;
-/// Days that agents that ended and closed questions are kept.
-const AGENT_DAYS: i64 = 30;
-const DAY: i64 = 24 * 3600 * 1000;
 
 /// The setting that says that terminals are light.
 const LIGHT: &str = "terminal.light";
@@ -45,6 +40,12 @@ pub struct Core {
     /// Held while commits are made.
     pub(crate) committing: Mutex<()>,
     env: OnceLock<Vec<(String, String)>>,
+    /// The endpoint of the telemetry receiver, if it could start.
+    pub(crate) telemetry: OnceLock<Option<String>>,
+    pub(crate) answers: Answers,
+    pub(crate) extractions: Extractions,
+    /// Held while something is read for its memories.
+    pub(crate) remembering: Mutex<()>,
 }
 
 struct Subscriber {
@@ -92,6 +93,8 @@ pub(crate) struct State {
     pub closing: bool,
     /// The colors of terminals.
     pub palette: Palette,
+    /// What the usage needs that is not saved.
+    pub usage: crate::usage::Tracker,
     stop: bool,
 }
 
@@ -116,6 +119,7 @@ impl State {
             clients: 0,
             closing: false,
             palette,
+            usage: Default::default(),
             stop: false,
         }
     }
@@ -152,8 +156,8 @@ impl Drop for Presence {
 impl Core {
     pub fn open(config: Config) -> Result<Arc<Self>> {
         let store = Store::open(&config.home.join("bc.db"))?;
-        store.prune_events(now() - LOG_DAYS * DAY)?;
-        store.forget_agents(now() - AGENT_DAYS * DAY)?;
+        let settings = crate::settings::load(&store)?;
+        crate::settings::retain(&store, &settings);
         let mut flows = BTreeMap::new();
         for (session, saved) in store.flows()? {
             // One that is damaged must not keep the others from working.
@@ -163,7 +167,7 @@ impl Core {
             }
         }
         let plans = Self::load_plans(&store, &mut flows)?;
-        let snapshot = Snapshot {
+        let mut snapshot = Snapshot {
             seq: 0,
             projects: store.projects()?,
             sessions: store.sessions()?,
@@ -172,9 +176,10 @@ impl Core {
             tasks: store.tasks()?,
             flows: flows.values().map(|flow| flow.flow().clone()).collect(),
             plans: plans.values().map(|plan| plan.plan.clone()).collect(),
-            memory: vec![],
-            settings: Settings::default(),
+            memory: store.memory_counts()?,
+            settings,
         };
+        Self::restore_usage(&store, &mut snapshot)?;
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
         let core = Arc::new(Self {
             config,
@@ -183,12 +188,17 @@ impl Core {
             changed: Condvar::new(),
             committing: Mutex::new(()),
             env: OnceLock::new(),
+            telemetry: OnceLock::new(),
+            answers: Answers::default(),
+            extractions: Extractions::default(),
+            remembering: Mutex::new(()),
         });
         // Takes as long as the user's shell takes to start.
         let c = Arc::clone(&core);
         thread::spawn(move || {
             c.session_env();
         });
+        crate::settings::spawn_retention(&core);
         Ok(core)
     }
 

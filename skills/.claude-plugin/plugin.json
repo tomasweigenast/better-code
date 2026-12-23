@@ -1,7 +1,7 @@
 {
   "name": "better-code",
-  "description": "How to work inside a better-code session: ask the user, leave notes, delegate, and plan work in stages",
+  "description": "How to work inside a better-code session: ask the user, leave notes, delegate, plan work in stages, and remember what matters of each project",
   "version": "0.1.0",
   "author": { "name": "better-code" },
-  "skills": ["./bc", "./bc-plan"]
+  "skills": ["./bc", "./bc-plan", "./bc-memory"]
 }

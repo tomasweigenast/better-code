@@ -65,6 +65,10 @@ pub(crate) struct FlowState {
     /// Whoever does it ended without a word, and was already told to go on.
     #[serde(default)]
     pub nudged: bool,
+    /// The task run of a flow with a task that is not a stage: what its session
+    /// and its checks use is counted for it.
+    #[serde(default)]
+    pub task_run: Option<i64>,
 }
 
 /// Where a flow works, and by which rules.
@@ -123,6 +127,7 @@ impl FlowState {
             planned: BTreeMap::new(),
             told: None,
             nudged: false,
+            task_run: None,
         }
     }
 
@@ -605,6 +610,14 @@ impl Core {
 
     /// The first step of a flow, which takes its task out of the queue.
     pub(crate) fn begin(&self, state: &mut State, mut new: FlowState, took: Option<i64>) -> Result<()> {
+        let of = new.machine.flow();
+        if new.task_run.is_none()
+            && of.plan.is_none()
+            && let Some(task) = &of.task
+        {
+            let (project, title) = (of.project, clip(task, 200));
+            new.task_run = Some(self.store.add_task_run(project, &title, now())?);
+        }
         let flow = new.machine.flow_mut();
         flow.since = now();
         // Never one that a thread of an earlier flow works for.
@@ -623,6 +636,10 @@ impl Core {
     pub(crate) fn close_flow(&self, state: &mut State, id: &str, how: &str) -> Result<()> {
         self.store.delete_flow(id)?;
         if let Some(flow) = state.flows.remove(id) {
+            // The last exports of the session still belong to its task.
+            if let (Some(task), Some(session)) = (flow.task_run, flow.flow().session.as_deref()) {
+                Self::task_ended(state, session, task);
+            }
             self.record(flow.flow().project, Some(id), "flow.end", json!({"how": how}));
             self.publish(state, Change::FlowClosed(id.to_owned()));
         }
@@ -661,6 +678,8 @@ impl Core {
                     {
                         log!("the flow {id}: {e:#}");
                     }
+                    drop(state);
+                    core.remember_session(id, None);
                 }
             });
         }

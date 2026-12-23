@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use bc_proto::{AgentUpdate, Frame, Hello, Reply, Request, Size, UnixListener, UnixStream, receive, send};
 use bc_term::Output;
 
+use crate::memory::EXTRACTOR;
 use crate::sessions::grid;
 use crate::{Core, log};
 
@@ -108,7 +109,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::Shutdown { force } => {
             let snapshot = core.snapshot();
             let sessions = snapshot.sessions.iter().filter(|s| s.running()).count();
-            let agents = snapshot.agents.iter().filter(|a| a.active()).count();
+            let agents = snapshot.agents.iter().filter(|a| a.active() && a.role != EXTRACTOR).count();
             let mut busy = vec![];
             if sessions > 0 {
                 busy.push(format!("{sessions} session(s) are running"));
@@ -197,6 +198,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.set_backend(&name, spec)?;
             Reply::Ok
         }
+        Request::Memory { origin, action } => core.memory(&origin, action)?,
         Request::AddNote { origin, note } => Reply::Notes(vec![core.add_note(&origin, note)?]),
         Request::Notes { origin } => Reply::Notes(core.notes(&origin)?),
         Request::AddTask { project, text, session } => {
@@ -303,15 +305,19 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.store.set_ui(&key, &value)?;
             Reply::Ok
         }
-        Request::Presets
-        | Request::Settings
-        | Request::ChangeSettings { .. }
-        | Request::Prompts
-        | Request::SetPrompt { .. }
-        | Request::ExportConfig
-        | Request::ImportConfig { .. }
-        | Request::Memory { .. }
-        | Request::Usage { .. } => anyhow::bail!("not ready yet"),
+        Request::Presets => Reply::Presets(core.presets()?),
+        Request::Settings => Reply::Settings(core.settings()),
+        Request::ChangeSettings { origin, changes } => {
+            Reply::Settings(core.change_settings(&origin, &changes)?)
+        }
+        Request::Prompts => Reply::Prompts(core.prompt_list()?),
+        Request::SetPrompt { origin, key, text } => {
+            core.set_prompt(&origin, &key, text.as_deref())?;
+            Reply::Ok
+        }
+        Request::ExportConfig => Reply::Text(core.export_config()?),
+        Request::ImportConfig { origin, text } => Reply::Imported(core.import_config(&origin, &text)?),
+        Request::Usage { filter, by } => Reply::Usage(core.usage_report(filter, by)?),
         Request::Subscribe
         | Request::Attach { .. }
         | Request::WatchAgent { .. }

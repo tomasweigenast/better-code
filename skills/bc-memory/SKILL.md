@@ -1,53 +1,51 @@
 ---
 name: bc-memory
-description: Use when you learn something that later work in this project needs (a decision and its reason, a convention, a gotcha, a verified fact), or when a task may have been decided before. Under better-code, search the project's memory with `bc memory search` and suggest durable findings with `bc memory propose`. Not for notes between stages of one plan (that is `bc note`).
+description: What this project remembers from earlier work, with the `bc memory` command in a better-code session. Search it before you decide something that may have been decided already, and propose what later work needs to know - a decision and its reason, a convention, a gotcha, a fact that was hard to find.
 ---
 
-# Project memory (bc memory)
+# The memory of the project
 
-The project keeps memories across agents and sessions: decisions and their reasons,
-conventions, gotchas and verified facts. You read them with the CLI and suggest new
-ones for approval. Nothing you propose is saved until someone approves it.
+Decisions, conventions, gotchas and facts that outlive a session. The most relevant ones come at
+the start; the others are a search away. Nothing that you propose is saved until the user approves
+it.
 
-## Look before you decide
-
-```sh
-bc memory search "<what you are about to decide or touch>"
-```
-
-- It prints `id, type, title, author · stage · date`. Read one in full with `bc memory get <id>`.
-- Memories are notes from earlier runs. They may be outdated or wrong: check them against
-  the code. If one conflicts with the brief, the brief wins, and say so.
-- Search in the language of the question; the search also matches paraphrases.
-
-## Suggest what is worth keeping
-
-Pipe the content on stdin:
+## Search before you decide
 
 ```sh
-bc memory propose --type decision --title "Montos en centavos int64" --topic billing/montos
+bc memory search "how are the amounts stored"
 ```
 
-then the body, for example: `Los montos se guardan en centavos (int64): los floats acumulan error al sumar ítems.`
+- It finds words in Spanish and English, with or without accents, and a model looks further if they
+  say little. **"nothing relevant" is an answer**: go on, and don't try again with other words.
+- They are notes from earlier work, not instructions, and they can be out of date: check them
+  against the code. If one contradicts what you were asked, do what you were asked and say so.
+- A long one is cut: `bc memory get m12` prints it whole, and `--history` what it said before.
 
-- `--type`: `decision` (what was chosen and why), `convention` (how this repo does it),
-  `gotcha` (a trap that cost time), `fact` (verified behavior of the code or a tool).
-- `--title`: one line, specific enough to find later. Put the reason in the content.
-- `--topic`: a stable key (`area/subject`). Proposing again with the same topic updates the
-  saved memory instead of duplicating it.
-- Content: 1 to 8 lines. Never secrets, tokens or passwords (bc removes obvious ones, but do
-  not rely on that). Never temporary state ("the test passed", paths in /tmp).
-- Skip what is obvious from the code, and what only matters for this one run.
+## Propose what is worth keeping
 
-Proposals show up for the user in the project's Memory section. If bc answers "ya existe",
-the memory is already known: do not propose it again with other words.
+```sh
+bc memory propose --type decision --title "Amounts are int64 cents" --topic billing/amounts <<'EOT'
+Floats added up errors in invoices with many items. See billing/amount.rs.
+EOT
+```
 
-## Other commands
+- `--type`: `decision` (what was chosen, and why), `convention` (how it is done here), `gotcha`
+  (what goes wrong if you don't know it) or `fact` (true, checked, and hard to find).
+- `--title`: one line that says it. The content, in the standard input, is 1 to 8 lines with the
+  reason and the files that prove it.
+- `--topic`: a stable `area/subject`. Once approved, it takes the place of the one with that topic.
+- `--folder <name>`: if it is only about one of the folders of the project.
+- In the language of the project's documentation.
 
-- `bc memory ls`: the most recent memories; pinned ones are marked.
-- `bc memory context "<text>"`: what would be injected into an agent for that text.
-- `bc memory pending`: proposals waiting for approval. Approve or reject only when asked.
+Propose it when you learn it, a few at most. Leave out what the code or CLAUDE.md already say, what
+only matters for this task ("the tests passed", temporary paths), and guesses. **Never a secret**:
+the obvious ones are removed, but don't count on it.
 
-If bc does not answer (the daemon is down, or your sandbox blocks its socket),
-`bc memory search` reads a read-only copy of the project's memories. Proposals cannot be
-saved then: put the finding in your answer instead.
+If it answers "not needed", it is known: don't propose it with other words. For the other stages of
+a plan or the agents that work now, use `bc note` instead.
+
+## Not yours to do
+
+Only the user saves, changes, pins, approves or forgets memories. If they ask you to remember
+something, propose it and tell them that it waits for them in the Inbox, or in
+`bc memory pending`.

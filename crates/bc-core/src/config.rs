@@ -22,7 +22,8 @@ pub struct Config {
     /// for the user.
     pub silent_start: Duration,
     /// How long a headless agent may say nothing before it counts as hung.
-    pub idle_timeout: Duration,
+    /// `None`: what the settings say (`agent_idle_minutes`).
+    pub idle_timeout: Option<Duration>,
     /// What Claude Code needs between saying that it is ready and being it.
     pub settle: Duration,
     /// How long `/clear` may take. Then we go on as if it had worked.
@@ -42,7 +43,7 @@ impl Config {
             bc: std::env::current_exe()?,
             env: None,
             silent_start: Duration::from_secs(8),
-            idle_timeout: Duration::from_secs(10 * 60),
+            idle_timeout: None,
             settle: Duration::from_secs(1),
             clear_timeout: Duration::from_secs(8),
         })
