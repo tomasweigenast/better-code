@@ -128,6 +128,19 @@ fn silent_without_a_core_and_does_not_start_it() {
 }
 
 #[test]
+fn a_tool_that_may_be_refused_goes_on_without_a_core() {
+    let home = home();
+    for tool in ["Read", "Agent", "Task"] {
+        let payload = json!({"tool_name": tool, "tool_input": {}, "cwd": "/"}).to_string();
+        let started = Instant::now();
+        let command = in_session(home.path(), &["hook", "PreToolUse"]);
+        assert_silent(&run_with_input(command, payload.as_bytes()));
+        assert!(started.elapsed() < Duration::from_secs(2), "{tool}: nobody to wait for");
+    }
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn silent_when_the_core_refuses() {
     let core = Core::answering(|_| Some(Reply::Error("no such session".into())));
     assert_silent(&run_with_input(in_session(core.home.path(), &["hook", "Stop"]), b"{}"));

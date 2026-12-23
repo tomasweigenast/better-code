@@ -19,8 +19,8 @@ pub const FAST: Duration = Duration::from_millis(300);
 /// For events that happen once per turn, whose output Claude may use.
 const SLOW: Duration = Duration::from_secs(5);
 
-/// The tools that change files, or can.
-const GUARDED: [&str; 5] = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"];
+/// The tools that the core may refuse. `Task` is the old name of `Agent`.
+const GUARDED: [&str; 8] = ["Agent", "Bash", "Edit", "MultiEdit", "NotebookEdit", "Read", "Task", "Write"];
 
 /// More than any payload that matters.
 const MAX_PAYLOAD: u64 = 16 << 20;
@@ -157,8 +157,11 @@ mod tests {
             limit(&Request::Hook { session: "a".into(), run: None, event: event.into(), payload })
         };
         assert_eq!(limit("PreToolUse", "AskUserQuestion"), Some(SLOW));
-        assert_eq!(limit("PreToolUse", "Bash"), Some(SLOW));
-        assert_eq!(limit("PreToolUse", "Read"), Some(FAST));
+        for tool in ["Agent", "Bash", "Edit", "Read", "Task", "Write"] {
+            assert_eq!(limit("PreToolUse", tool), Some(SLOW), "{tool}");
+            assert_eq!(limit("PostToolUse", tool), Some(FAST), "{tool}");
+        }
+        assert_eq!(limit("PreToolUse", "Grep"), Some(FAST));
         assert_eq!(limit("PostToolUse", "AskUserQuestion"), Some(FAST));
         assert_eq!(limit("Stop", ""), Some(SLOW));
         assert_eq!(limit("PermissionRequest", "Bash"), None);
