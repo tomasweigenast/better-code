@@ -41,9 +41,71 @@ Releases are not notarized yet, so macOS blocks the first start. To open it:
 
 Control-click, Open no longer works on macOS 15 and later.
 
-Then install the command. In the app, choose **Install bcode command** from the
-menu or from **Settings**. The app shows which `bcode` is already on your PATH, if
-there is one, and asks before it changes anything.
+The app works on its own. The terminal command is optional: see
+[Use bcode in your terminal](#use-bcode-in-your-terminal-optional).
+
+## Your first five minutes
+
+Everything here works in the app. The terminal commands are the other way to do
+the same, and they need the optional command. Start from a folder that is a git
+repository. This example uses a folder called `api`.
+
+1. **Create a project.** In the app, click **New project…** and choose the folder
+   `api`. A project has one or more folders. The first one is the primary folder.
+   In a terminal, after the optional command is installed:
+
+   ```sh
+   bcode project new demo ~/work/api
+   ```
+
+2. **Start a session.** In the project, click **New session**. Claude Code opens in
+   a terminal of the app. Your session keeps running when you close the app. In a terminal:
+
+   ```sh
+   cd ~/work/api
+   bcode run -n first
+   ```
+
+   Press **Ctrl-]** to leave a session in a terminal running, and `bcode attach first` to return to it.
+
+3. **Give a task.** Add a task to the project's queue, and start it. The session
+   takes the task and works on it. When it says it is ready, better-code runs the
+   checks (a review and the tests) and asks you to approve the changes in the
+   **Inbox**. When you approve, the changes are committed. In a terminal:
+
+   ```sh
+   bcode queue add "Add a hello function to README.md"
+   bcode workflow start
+   ```
+
+4. **Delegate a small job.** A session can send a job to a separate agent. The agent
+   runs on its own and returns an answer. You see it in the agents of the project.
+   In a terminal:
+
+   ```sh
+   bcode delegate review --brief "Review the uncommitted changes for bugs"
+   ```
+
+5. **Look at the cost.** In the app, open **Window > Usage**. In a terminal:
+
+   ```sh
+   bcode usage --by session
+   ```
+
+## Use bcode in your terminal (optional)
+
+The `bcode` command drives better-code from a terminal, such as Terminal or iTerm.
+Use it to follow a plan, to answer a question an agent asked, or to attach a terminal to
+a session. The app does all of this too, and the app and its sessions work without the command.
+
+Install it from the app: choose **Install bcode command** from the menu, or in
+**Settings**. The app shows which `bcode` is already on your PATH, if there is one,
+and asks before it changes anything.
+
+What it creates: a link named `bcode` in `/usr/local/bin` that points to the command
+inside the app. If that folder is not writable, macOS asks for your administrator
+password. If there was another `bcode` there, the app keeps it under another name and
+puts it back when you uninstall.
 
 Check it:
 
@@ -52,51 +114,9 @@ bcode --version
 which -a bcode       # the first line should be /usr/local/bin/bcode
 ```
 
-## Your first five minutes
-
-Start from a folder that is a git repository. This example uses a folder called `api`.
-
-1. **Create a project.** In the app, click **New project…**, or run:
-
-   ```sh
-   bcode project new demo ~/work/api
-   ```
-
-   A project has one or more folders. The first one is the primary folder.
-
-2. **Start a session.** In the app, click **New session** in the project. Or run:
-
-   ```sh
-   cd ~/work/api
-   bcode run -n first
-   ```
-
-   Claude Code opens in the window. Press **Ctrl-]** in a terminal to leave it
-   running and go back to your shell. `bcode attach first` returns to it.
-
-3. **Give a task.** Put a task in the queue and start it:
-
-   ```sh
-   bcode queue add "Add a hello function to README.md"
-   bcode workflow start
-   ```
-
-   The session takes the task and works on it. When it says it is ready with
-   `bcode ready`, better-code runs the checks (a review and the tests) and asks you to
-   approve the changes in the **Inbox**. When you approve, better-code commits them.
-
-4. **Delegate a small job.** A session can send a job to a separate agent. The
-   agent runs on its own and returns an answer:
-
-   ```sh
-   bcode delegate review --brief "Review the uncommitted changes for bugs"
-   ```
-
-5. **Look at the cost.** When the work is done:
-
-   ```sh
-   bcode usage --by session
-   ```
+To undo it, use **Uninstall** in the same place in the app. If the app is already
+deleted, remove the link with `rm /usr/local/bin/bcode`. Remove it only if it points
+to better-code (`ls -l /usr/local/bin/bcode`).
 
 ## Concepts
 
@@ -201,22 +221,43 @@ See [docs/data-and-network.md](docs/data-and-network.md) for the details.
 
 ## When the core runs
 
-The core starts when the app or a `bcode` command needs it. Closing the app does
-not stop it, so your sessions keep running.
+The core starts when the app or a `bcode` command needs it. The core owns the
+sessions, so closing the app does not stop them.
 
 The core stops by itself when nothing is left to do: no app or command connected,
-no session, agent or plan working. It waits about a minute before it stops.
+and no session, agent or plan working. It waits about a minute before it stops.
 
 To stop it yourself:
 
 ```sh
-bcode core status    # is it running, and which version
-bcode core stop      # refuses while sessions or agents run
-bcode core stop --force
+bcode core status          # is it running, and which version
+bcode core stop            # refuses while sessions or agents run
+bcode core stop --force    # stops it with sessions running; see below
 ```
 
-`--force` stops it even with sessions running. The sessions keep running: the next
-command starts the core again, and it lists them as before.
+`--force` ends the processes of the sessions too. When the core starts again, it
+brings the sessions back as far as it can. What comes back is in
+[Data and network](docs/data-and-network.md#the-core).
+
+## Keeping the token use low
+
+better-code makes Claude read less, and spend less on the big jobs.
+
+- **Read less, delegate big reads.** The skill for better-code tells Claude to delegate big reads and to do
+  small things itself. When the read guard refuses a file, the message tells Claude to search with `rg`
+  and read a slice, or to delegate the question.
+- **The read guard.** A file with more than 350 lines is not read whole. A read without a line limit is refused, and so
+  are `cat`, `less` and `more` of such a file, and `head` or `tail` asking for more lines than the limit.
+  Commands with pipes or other shell syntax are not checked. Change the limit or turn it off for one
+  project: `bcode config set read-guard 350`, or `bcode config set read-guard off`.
+- **Delegate the big reads.** `bcode delegate read --path <file> --brief "<question>"` sends a question to a
+  read agent, which returns only the answer. It runs on `sonnet` with low effort by default. For a
+  cheaper model, add `--model haiku`.
+- **Compact long conversations.** A session is compacted when its context passes `compact-above`, 50 %
+  by default. Change it with `bcode config set compact-above 70`, or turn it off with
+  `bcode config set compact-above off`.
+
+To see what the work cost, see [Costs](docs/costs.md).
 
 ## Settings, costs and plans in detail
 
@@ -230,10 +271,10 @@ command starts the core again, and it lists them as before.
 
 ## Uninstall
 
-1. Stop the core: `bcode core stop`. Add `--force` if sessions run and you want them ended.
-2. Remove the command. In the app, choose **Install bcode command**, then **Uninstall**
-   in the same place. It removes only a link to better-code, and puts back any
-   command it had replaced.
+1. Stop the core. It stops by itself about a minute after nothing runs. To stop it now, run
+   `bcode core stop` (it refuses while sessions run; add `--force` to end them too).
+2. Remove the terminal command, if you installed it: use **Uninstall** in the app (see
+   [Use bcode in your terminal](#use-bcode-in-your-terminal-optional)). It removes only a link to better-code.
 3. Delete **better-code** from Applications.
 4. Delete your data, if you do not want to keep it: `rm -rf ~/.bc`. This removes
    your session history and memories. It does not touch your repositories.
@@ -244,8 +285,8 @@ See [docs/troubleshooting.md](docs/troubleshooting.md). The short list:
 
 - `bcode: command not found`: install the command from the app, or run `which -a bcode`.
 - "is not in any project": create one with `bcode project new <name> <dir>`.
-- The app says the core is an old version: restart the core from the notice. Your
-  sessions come back.
+- The app says the core is an old version: restart the core from the notice. Claude sessions start
+  again; shells and agents are listed as interrupted. See [Data and network](docs/data-and-network.md#the-core).
 - A commit is refused: its message or its branch names better-code or an AI.
   Change it, or turn the guard off for that project with `bcode config set guard off`.
 
