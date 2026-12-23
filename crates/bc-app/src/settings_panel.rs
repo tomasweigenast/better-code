@@ -22,7 +22,9 @@ use crate::menus::{self, CommandPalette, NewProject, QuitAndStop};
 use crate::model;
 use crate::workflow_form::{self, ChecksForm};
 
+mod backends;
 mod config;
+mod prompts;
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "settings";
@@ -32,6 +34,8 @@ pub const PANEL_NAME: &str = "settings";
 pub enum Page {
     General,
     Memory,
+    Backends,
+    Prompts,
     Projects,
     Shortcuts,
     About,
@@ -45,6 +49,10 @@ pub struct SettingsPanel {
     state: Entity<SettingsState>,
     /// The checks of each project, which may be being edited.
     checks: HashMap<ProjectId, Entity<ChecksForm>>,
+    /// The prompts, with the text that is not saved yet.
+    prompts: Entity<prompts::PromptsForm>,
+    /// The backends, with the one that is being set up.
+    backends: Entity<backends::BackendsForm>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -59,7 +67,9 @@ impl SettingsPanel {
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
         ];
-        Self { core, state, checks: HashMap::new(), _subscriptions: subscriptions }
+        let prompts = cx.new(prompts::PromptsForm::new);
+        let backends = cx.new(backends::BackendsForm::new);
+        Self { core, state, checks: HashMap::new(), prompts, backends, _subscriptions: subscriptions }
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -189,6 +199,22 @@ fn projects(all: &[Project]) -> SettingPage {
     page.title_suffix(move |_, _| new()).groups(all.iter().map(project))
 }
 
+/// The backends: the ones there are, and the form to set up another.
+fn backends_page(form: Entity<backends::BackendsForm>) -> SettingPage {
+    let item = row("Programs that run agents", move |_, _| form.clone())
+        .layout(gpui_kit::Axis::Vertical)
+        .description("Values of the environment are hidden once saved.");
+    SettingPage::new("Backends").icon(IconName::SquareTerminal).group(SettingGroup::new().item(item))
+}
+
+/// The prompts: one editor, which keeps what is typed while the page is open.
+fn prompts_page(form: Entity<prompts::PromptsForm>) -> SettingPage {
+    let item = row("What agents are told", move |_, _| form.clone())
+        .layout(gpui_kit::Axis::Vertical)
+        .description("Your text replaces the default, which you can get back.");
+    SettingPage::new("Prompts").icon(IconName::MessageCircle).group(SettingGroup::new().item(item))
+}
+
 fn shortcuts() -> SettingPage {
     let groups = menus::shortcuts().into_iter().map(|(title, actions)| {
         let items = actions.into_iter().map(|(label, action)| {
@@ -258,8 +284,17 @@ impl Render for SettingsPanel {
         let running = model::running(snapshot);
         // In the order of `Page`.
         let memory = config::memory(&snapshot.settings, &core.backends);
-        let pages =
-            [general(&snapshot.settings), memory, projects(&snapshot.projects), shortcuts(), about(running)];
+        let prompts = prompts_page(self.prompts.clone());
+        let backends = backends_page(self.backends.clone());
+        let pages = [
+            general(&snapshot.settings),
+            memory,
+            backends,
+            prompts,
+            projects(&snapshot.projects),
+            shortcuts(),
+            about(running),
+        ];
         let workflows: Vec<_> = snapshot
             .projects
             .iter()

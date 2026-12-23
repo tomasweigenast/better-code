@@ -145,6 +145,21 @@ impl SessionPanel {
         Core::send(Request::Resume { session: self.session.clone(), size }, window, cx);
     }
 
+    /// What the session has used, under its terminal.
+    fn render_usage(&self, session: &Session, cx: &App) -> impl IntoElement + use<> {
+        let spent = crate::model::usage::line(&session.usage);
+        h_flex()
+            .id("session-usage")
+            .test_support()
+            .flex_shrink_0()
+            .h_6()
+            .px_3()
+            .justify_end()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(format!("Usage · {spent}"))
+    }
+
     /// The bar under the terminal of a session that is not running, or whose
     /// core is gone.
     fn render_status(&self, session: &Session, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -312,6 +327,7 @@ impl Render for SessionPanel {
                     motion::fade_in_late(note, text)
                 },
             )))
+            .children(session.as_ref().map(|s| self.render_usage(s, cx)))
             .children(session.and_then(|s| self.render_status(&s, cx)))
     }
 }

@@ -13,9 +13,9 @@ use gpui_kit::*;
 
 use crate::core::Core;
 use crate::menus::{
-    ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenMemorySettings, OpenSettings,
-    PreviousTab, QuitAndStop, ShowInbox, ShowTasks, ShowUsage, SplitDown, SplitRight, ToggleSidebar,
-    UseDarkAppearance, UseLightAppearance, UseSystemAppearance,
+    ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenBackendsSettings, OpenMemorySettings,
+    OpenPromptsSettings, OpenSettings, PreviousTab, QuitAndStop, ShowInbox, ShowTasks, ShowUsage, SplitDown,
+    SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance, UseSystemAppearance,
 };
 use crate::model;
 use crate::names;
@@ -193,6 +193,8 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         Entry::action(IconName::PanelLeft, "Toggle sidebar", ToggleSidebar, window),
         Entry::action(IconName::Settings, "Settings", OpenSettings, window),
         Entry::action(IconName::BookOpen, "Settings: memory", OpenMemorySettings, window),
+        Entry::action(IconName::MessageCircle, "Settings: prompts", OpenPromptsSettings, window),
+        Entry::action(IconName::SquareTerminal, "Settings: backends", OpenBackendsSettings, window),
         Entry::action(IconName::Monitor, "Appearance: same as the system", UseSystemAppearance, window),
         Entry::action(IconName::Sun, "Appearance: light", UseLightAppearance, window),
         Entry::action(IconName::Moon, "Appearance: dark", UseDarkAppearance, window),

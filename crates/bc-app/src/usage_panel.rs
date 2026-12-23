@@ -1,7 +1,9 @@
 //! What the work cost, in a tab: a total, the days, and what each part of the
 //! work came to. The dollars are Claude Code's estimates, not a bill.
 
-use bc_proto::{Millis, ProjectId, Reply, Request, Usage, UsageBy, UsageFilter, UsageReport, now};
+use std::collections::BTreeMap;
+
+use bc_proto::{Millis, ProjectId, Reply, Request, Usage, UsageBy, UsageFilter, UsageReport, UsageRow, now};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::chart::BarChart;
@@ -15,11 +17,14 @@ use serde_json::json;
 
 use crate::core::Core;
 use crate::model::usage as model;
+use crate::names;
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "usage";
 
 const DAY: Millis = 86_400_000;
+/// Days that have their name in the chart. The others are between them.
+const LABELS: usize = 15;
 
 /// The periods that the view offers, in days; `None` is all of it.
 const PERIODS: [(Option<i64>, &str); 4] =
@@ -51,7 +56,7 @@ pub struct UsagePanel {
     period: Option<i64>,
     project: Option<ProjectId>,
     by: UsageBy,
-    /// The days, oldest first, for the chart.
+    /// The days, for the chart.
     days: UsageReport,
     /// What the table is about.
     rows: UsageReport,
@@ -215,34 +220,28 @@ impl UsagePanel {
             )
     }
 
-    /// The days that have a cost, as bars. A day that nobody reported has no
-    /// bar at all: it is not a bar of $0.
+    /// The days as bars, in order. A day that nobody reported has no bar: the
+    /// chart does not say that it was $0.
     fn render_days(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let days: Vec<DayBar> = self
-            .days
-            .rows
-            .iter()
-            .filter_map(|row| {
-                let cost = row.usage.cost?;
-                Some(DayBar {
-                    label: short_day(row.key.as_deref()),
-                    dollars: cost.dollars(),
-                    usage: row.usage,
-                })
-            })
-            .collect();
-        if days.is_empty() {
+        let days = bars(&self.days.rows);
+        if days.iter().all(|day| day.usage.cost.is_none()) {
             return div().text_sm().text_color(muted).child("No day has a cost to show.").into_any_element();
         }
+        let ticks = days.len().div_ceil(LABELS);
         let chart = BarChart::new(days)
             .band(|day: &DayBar| day.label.clone())
             .value(|day: &DayBar| day.dollars)
+            .tick_margin(ticks)
             .label_axis(true)
             .value_axis(true)
+            .value_tick_format(|dollars| format!("${dollars}"))
             .id("usage-days")
             .tooltip_title(|day: &DayBar| day.label.clone().into())
-            .tooltip_value(|day: &DayBar, _| model::cost_text(&day.usage).into());
+            .tooltip_value(|day: &DayBar, _| match day.usage.is_empty() {
+                true => "No work".into(),
+                false => model::cost_text(&day.usage).into(),
+            });
         div().h_40().w_full().child(chart).into_any_element()
     }
 
@@ -256,6 +255,10 @@ impl UsagePanel {
                 .selected(self.by == by)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_by(by, cx)))
         });
+        let project_names: Vec<&str> = match self.by {
+            UsageBy::Project => self.rows.rows.iter().map(|row| &*row.label).collect(),
+            _ => vec![],
+        };
         let rows = self.rows.rows.iter().map(|row| {
             let tokens = model::tokens_text(&row.usage).unwrap_or_else(|| "–".into());
             h_flex()
@@ -263,7 +266,11 @@ impl UsagePanel {
                 .px_2()
                 .py_1()
                 .text_sm()
-                .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(names::stand_out(
+                    row.label.clone(),
+                    &project_names,
+                    cx,
+                )))
                 .child(div().w_56().text_right().whitespace_nowrap().child(model::cost_text(&row.usage)))
                 .child(div().w_32().text_right().text_color(muted).child(tokens))
         });
@@ -309,27 +316,48 @@ impl UsagePanel {
     }
 }
 
-/// One day with a cost, for the chart.
-#[derive(Clone)]
+/// One day of the chart.
+#[derive(Clone, Debug, PartialEq)]
 struct DayBar {
     label: String,
     dollars: f64,
     usage: Usage,
 }
 
-/// `2026-12-23` as `Dec 23`; anything else as it is.
-fn short_day(key: Option<&str>) -> String {
-    let Some(key) = key else { return "–".into() };
-    let mut parts = key.split('-');
-    let (Some(_), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
-        return key.into();
+/// Every day from the first one with work to the last one.
+fn bars(rows: &[UsageRow]) -> Vec<DayBar> {
+    let days: BTreeMap<i64, Usage> =
+        rows.iter().filter_map(|row| Some((day_number(row.key.as_deref()?)?, row.usage))).collect();
+    let (Some((first, _)), Some((last, _))) = (days.first_key_value(), days.last_key_value()) else {
+        return vec![];
     };
+    let bar = |day: i64| {
+        let usage = days.get(&day).copied().unwrap_or_default();
+        DayBar { label: day_name(day), dollars: usage.cost.map_or(0., |cost| cost.dollars()), usage }
+    };
+    (*first..=*last).map(bar).collect()
+}
+
+/// Days since 1970 of `2026-12-23`.
+fn day_number(key: &str) -> Option<i64> {
+    let mut parts = key.split('-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    // Years that start in March have the leap day at the end.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
+    Some(days + (153 * month + 2) / 5 + day - 719_469)
+}
+
+/// `Dec 23`, from the days since 1970.
+fn day_name(day: i64) -> String {
     const MONTHS: [&str; 12] =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    match (month.parse::<usize>().ok().and_then(|m| MONTHS.get(m.checked_sub(1)?)), day.parse::<u32>()) {
-        (Some(month), Ok(day)) => format!("{month} {day}"),
-        _ => key.into(),
-    }
+    let of_era = (day + 719_468).rem_euclid(146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month + 2) / 5 + 1;
+    format!("{} {day}", MONTHS[(month as usize + 2) % 12])
 }
 
 fn period_name(period: Option<i64>) -> String {
@@ -392,5 +420,37 @@ impl Render for UsagePanel {
                     .overflow_y_scrollbar()
                     .child(v_flex().p_4().gap_6().child(self.render_body(cx))),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bc_proto::{Usage, UsageRow, Usd};
+
+    use super::{bars, day_name, day_number};
+
+    #[test]
+    fn the_days_are_in_order_and_none_is_missing() {
+        let row = |key: &str, dollars| UsageRow {
+            key: Some(key.into()),
+            label: key.into(),
+            usage: Usage { cost: Usd::from_dollars(dollars), ..Usage::default() },
+        };
+        // The report has the last one first, and only those with work.
+        let bars = bars(&[row("2028-03-01", 2.), row("2028-02-27", 1.)]);
+        let days: Vec<_> = bars.iter().map(|day| (&*day.label, day.dollars)).collect();
+        assert_eq!(days, [("Feb 27", 1.), ("Feb 28", 0.), ("Feb 29", 0.), ("Mar 1", 2.)]);
+        assert!(bars[1].usage.is_empty());
+        assert_eq!(super::bars(&[]), []);
+    }
+
+    #[test]
+    fn days_have_their_names() {
+        for (key, number, name) in
+            [("1970-01-01", 0, "Jan 1"), ("2026-12-23", 20_810, "Dec 23"), ("2100-02-28", 47_540, "Feb 28")]
+        {
+            assert_eq!((day_number(key), &*day_name(number)), (Some(number), name));
+        }
+        assert_eq!(day_number("someday"), None);
     }
 }

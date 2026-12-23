@@ -699,7 +699,10 @@ impl Render for StageView {
         let doing = plan::doing(&core.snapshot, &plan, &stage);
         let end = stage.ended_at.or_else(|| stage.status.active().then(now));
         let time = stage.started_at.zip(end).map(|(start, end)| plan::took(end - start));
-        let about = [Some(doing.label()), time].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let spent =
+            crate::model::usage::line(&crate::model::usage::of_stage(&core.snapshot, &plan.id, &stage.id));
+        let about =
+            [Some(doing.label()), time, Some(spent)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let title = plan::title(&plan, &stage.id).to_owned();
         let header = detail_header(doing_icon(&doing, cx).into_any_element(), title, about, cx);
         if let Some(form) = &self.form {

@@ -3,6 +3,7 @@
 
 mod memory;
 mod plans;
+mod settings;
 mod usage;
 mod workflow;
 
@@ -13,9 +14,8 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use bc_client::Update;
 use bc_proto::{
-    Activity, Agent, AgentStatus, AgentUpdate, BackendInfo, Change, Choices, Cleaned, Entry, Event,
-    Permission, Project, Question, Reply, RepoChanges, Request, Session, SessionKind, SessionStatus,
-    Snapshot, StallReason, What,
+    Activity, Agent, AgentStatus, AgentUpdate, Change, Choices, Cleaned, Entry, Event, Permission, Project,
+    Question, Reply, RepoChanges, Request, Session, SessionKind, SessionStatus, Snapshot, StallReason, What,
 };
 use bc_term::{Emulator, GridSize, Palette};
 use gpui_kit::component::WindowExt;
@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use crate::agent_panel::AgentPanel;
 use crate::appearance::{self, Choice};
 use crate::core::{Connection, Core, Link};
-use crate::fakes::{Ledger, MemoryStore};
+use crate::fakes::{ConfigStore, Ledger, MemoryStore};
 use crate::memory_panel::MemoryPanel;
 use crate::menus::UseDarkAppearance;
 use crate::model::tests::{agent, project, question, session};
@@ -69,6 +69,8 @@ struct Fake {
     memory: Mutex<MemoryStore>,
     /// What the work cost.
     ledger: Mutex<Ledger>,
+    /// The prompts, presets and backends.
+    config: Mutex<ConfigStore>,
 }
 
 impl Link for Fake {
@@ -85,8 +87,10 @@ impl Link for Fake {
                 *self.layout.lock() = Some(value.clone());
                 return Ok(Reply::Ok);
             }
-            Request::Backends => {
-                return Ok(Reply::Backends(vec![backend("claude", &["opus"]), backend("codex", &[])]));
+            Request::Backends | Request::Prompts | Request::Presets => {
+                if let Some(reply) = self.config.lock().handle(request) {
+                    return reply;
+                }
             }
             Request::GetUi { .. } | Request::SetUi { .. } | Request::SetColors { .. } => {}
             _ => self.requests.lock().push(serde_json::to_value(request)?),
@@ -124,6 +128,9 @@ impl Link for Fake {
                     self.update(Update::Event(Event { seq: 1, change }));
                 }
                 reply
+            }
+            Request::SetPrompt { .. } | Request::SetBackend { .. } => {
+                self.config.lock().handle(request).unwrap_or(Ok(Reply::Ok))?
             }
             Request::Usage { filter, by } => {
                 Reply::Usage(self.ledger.lock().report(filter, *by, bc_proto::now()))
@@ -382,18 +389,6 @@ fn idle(id: &str, project: i64) -> Session {
 
 fn ended(id: &str) -> Session {
     Session { status: SessionStatus::Ended { code: 3 }, ..idle(id, 1) }
-}
-
-fn backend(name: &str, models: &[&str]) -> BackendInfo {
-    let models = models.iter().map(|m| m.to_string()).collect();
-    BackendInfo {
-        name: name.into(),
-        models,
-        default_model: None,
-        efforts: vec![],
-        default_effort: None,
-        spec: None,
-    }
 }
 
 fn stalled(id: &str) -> Agent {

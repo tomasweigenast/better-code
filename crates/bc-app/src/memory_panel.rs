@@ -83,6 +83,8 @@ pub struct MemoryPanel {
     scan_open: bool,
     scan_focus: Entity<InputState>,
     scan: Option<AgentId>,
+    /// Why the last scan ended without what it was asked for.
+    scan_problem: Option<String>,
     /// Until the core has the request of the scan.
     scanning: bool,
     /// Until the core has the answer of an action on a memory.
@@ -142,6 +144,7 @@ impl MemoryPanel {
             scan_open: false,
             scan_focus,
             scan: None,
+            scan_problem: None,
             scanning: false,
             busy: false,
             _subscriptions: subscriptions,
@@ -495,6 +498,7 @@ impl MemoryPanel {
         }
         let focus = self.scan_focus.read(cx).value().trim().to_owned();
         self.scanning = true;
+        self.scan_problem = None;
         cx.notify();
         self.ask(MemoryAction::Scan { focus, choice: Default::default() }, cx, |this, reply, cx| {
             this.scanning = false;
@@ -508,12 +512,20 @@ impl MemoryPanel {
     }
 
     /// The scan is over when its agent is no longer working.
+    /// Forgets the scan once its agent is over, and keeps why it ended when
+    /// it did not finish its work.
     fn scan_finished(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.scan.clone() else { return };
         let snapshot = &self.core.read(cx).snapshot;
-        if snapshot.agent(&id).is_none_or(|agent| !agent.active() && !agent.needs_user()) {
-            self.scan = None;
+        let agent = snapshot.agent(&id);
+        if agent.is_some_and(|agent| agent.active() || agent.needs_user()) {
+            return;
         }
+        self.scan_problem = agent
+            .and_then(crate::model::agent_problem)
+            .map(|problem| format!("The scan did not finish. {problem}"));
+        self.scan = None;
+        cx.notify();
     }
 
     fn stop_scan(&mut self, cx: &mut Context<Self>) {
@@ -596,29 +608,41 @@ impl MemoryPanel {
     /// is nothing to say.
     fn render_status(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let muted = cx.theme().muted_foreground;
-        let text = if self.searching {
-            "Searching with a model. This can take a few seconds.".to_owned()
-        } else {
-            let found = self.found.as_ref()?;
-            let how = match found.method {
-                bc_proto::SearchMethod::Text if found.memories.is_empty() => {
-                    "Nothing matches the words.".into()
-                }
-                bc_proto::SearchMethod::Text => format!("{} found by the words.", found.memories.len()),
-                bc_proto::SearchMethod::Model => {
-                    format!("{} chosen by a model.", found.memories.len())
-                }
-                bc_proto::SearchMethod::Recent => "The last ones.".into(),
-            };
-            match &found.note {
-                Some(note) => format!("{how} The model could not help: {note}"),
-                None => how,
-            }
+        let search = self.search_text();
+        let learning = self.learning(cx);
+        let text = match (search, learning) {
+            (None, 0) => return None,
+            (None, n) => format!("Learning from finished work: {n} running."),
+            (Some(search), 0) => search,
+            (Some(search), n) => format!("{search} Learning from finished work: {n} running."),
         };
         Some(div().px_3().py_1().text_xs().text_color(muted).child(text))
     }
 
-    fn render_scan(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    /// What the search says, while it runs or once its answer is there.
+    fn search_text(&self) -> Option<String> {
+        if self.searching {
+            return Some("Searching with a model. This can take a few seconds.".to_owned());
+        }
+        let found = self.found.as_ref()?;
+        let how = match found.method {
+            bc_proto::SearchMethod::Text if found.memories.is_empty() => "Nothing matches the words.".into(),
+            bc_proto::SearchMethod::Text => format!("{} found by the words.", found.memories.len()),
+            bc_proto::SearchMethod::Model => format!("{} chosen by a model.", found.memories.len()),
+            bc_proto::SearchMethod::Recent => "The last ones.".into(),
+        };
+        Some(match &found.note {
+            Some(note) => format!("{how} The model could not help: {note}"),
+            None => how,
+        })
+    }
+
+    /// How many agents of this project learn from the work right now.
+    fn learning(&self, cx: &App) -> usize {
+        crate::model::learning(&self.core.read(cx).snapshot, self.project)
+    }
+
+    fn render_scan(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let agent = self.scan.as_ref().and_then(|id| self.core.read(cx).snapshot.agent(id).cloned());
         if let Some(agent) = agent {
             let muted = cx.theme().muted_foreground;
@@ -650,8 +674,21 @@ impl MemoryPanel {
                     .into_any_element(),
             );
         }
+        let problem = self.scan_problem.clone().map(|problem| {
+            div()
+                .id("scan-problem")
+                .test_support()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .text_sm()
+                .text_color(cx.theme().danger)
+                .child(problem)
+                .into_any_element()
+        });
         if !self.scan_open {
-            return None;
+            return problem;
         }
         let project = self.project(cx).map(|p| p.name).unwrap_or_default();
         let start = Button::new("scan-start")
@@ -663,6 +700,7 @@ impl MemoryPanel {
             .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)));
         Some(
             v_flex()
+                .children(problem)
                 .gap_2()
                 .px_3()
                 .py_2()
@@ -694,12 +732,8 @@ impl MemoryPanel {
             return None;
         }
         let count = self.proposals_count();
-        let project = self.project(cx).map(|p| p.name).unwrap_or_default();
-        let heading = names::stand_out(
-            format!("{} to review in {project}", pluralize(count, "memory", "memories")),
-            &[&project],
-            cx,
-        );
+        // The tab says of which project.
+        let heading = format!("{} to review", pluralize(count, "memory", "memories"));
         let approve = Button::new("approve-all")
             .small()
             .outline()
@@ -744,7 +778,7 @@ impl MemoryPanel {
                         .px_2()
                         .justify_between()
                         .gap_2()
-                        .child(div().text_sm().min_w_0().truncate().child(heading))
+                        .child(div().text_sm().min_w_0().flex_1().child(heading))
                         .child(approve),
                 )
                 .children(rows)

@@ -148,6 +148,22 @@ pub fn ago(now: Millis, then: Millis) -> String {
     }
 }
 
+/// The agents that learn from the work and read the files for the memory.
+/// They are not shown in the lists of the work: they never ask for anything.
+pub fn is_memory_work(agent: &Agent) -> bool {
+    matches!(agent.role.as_str(), "memory" | "memory-scan")
+}
+
+/// How many agents of a project learn from the work right now: the ones that
+/// scan the files are not counted, they are shown in the memory panel.
+pub fn learning(snapshot: &Snapshot, project: ProjectId) -> usize {
+    snapshot
+        .agents
+        .iter()
+        .filter(|a| a.project == project && a.role == "memory" && matches!(a.status, AgentStatus::Running))
+        .count()
+}
+
 /// Whether some work is part of a plan that is there: it is shown under it.
 fn is_of_plan(snapshot: &Snapshot, plan: Option<&PlanRef>) -> bool {
     plan.is_some_and(|of| snapshot.plan(&of.plan).is_some())
@@ -167,7 +183,10 @@ pub fn project_sessions(snapshot: &Snapshot, project: i64) -> Vec<&Session> {
 pub fn agents<'a>(snapshot: &'a Snapshot, project: ProjectId, session: Option<&str>) -> Vec<&'a Agent> {
     let owner = |a: &Agent| a.session.clone().filter(|id| snapshot.session(id).is_some());
     let of = |a: &&Agent| {
-        a.project == project && !is_of_plan(snapshot, a.plan.as_ref()) && owner(a).as_deref() == session
+        a.project == project
+            && !is_memory_work(a)
+            && !is_of_plan(snapshot, a.plan.as_ref())
+            && owner(a).as_deref() == session
     };
     let mut agents: Vec<_> = snapshot.agents.iter().filter(of).collect();
     agents.sort_by_key(|a| !a.active());
@@ -359,7 +378,8 @@ pub fn waits(snapshot: &Snapshot, session: &Session) -> bool {
 pub fn inbox(snapshot: &Snapshot) -> Vec<Wait> {
     let sessions = snapshot.sessions.iter().filter(|s| waits(snapshot, s)).cloned().map(Wait::Session);
     let questions = snapshot.questions.iter().cloned().map(Wait::Question);
-    let agents = snapshot.agents.iter().filter(|a| a.needs_user()).cloned().map(Wait::Agent);
+    let agents =
+        snapshot.agents.iter().filter(|a| a.needs_user() && !is_memory_work(a)).cloned().map(Wait::Agent);
     let flows = snapshot.flows.iter().filter(|f| f.needs_user()).cloned().map(|f| Wait::Flow(f.into()));
     let plans = snapshot.plans.iter().filter(|p| plan::waits_since(p).is_some()).cloned();
     let plans = plans.map(|p| Wait::Plan(p.into()));
@@ -735,5 +755,30 @@ pub mod tests {
         assert_eq!(pruned.info.active_index(), Some(0));
         let root = PanelState { children: vec![pruned], ..PanelState::new("StackPanel") };
         assert_eq!(prune_layout(root, &|_| false).children[0].children.len(), 0);
+    }
+
+    #[test]
+    fn a_memory_agent_that_stalls_asks_for_nothing_and_is_in_no_list() {
+        let mut snapshot = Snapshot::default();
+        let mut stalled = agent(
+            "m1",
+            None,
+            AgentStatus::Stalled { reason: bc_proto::StallReason::Silent, detail: "quiet".into() },
+        );
+        stalled.role = "memory".into();
+        snapshot.agents = vec![stalled];
+        assert!(inbox(&snapshot).is_empty(), "an extraction that fails does not ask");
+        assert!(agents(&snapshot, 1, None).is_empty(), "memory work is not in the list of the work");
+    }
+
+    #[test]
+    fn only_the_agents_that_learn_from_the_work_count_as_learning() {
+        let mut snapshot = Snapshot::default();
+        let mut learn = agent("m1", None, AgentStatus::Running);
+        learn.role = "memory".into();
+        let mut scan = agent("s1", None, AgentStatus::Running);
+        scan.role = "memory-scan".into();
+        snapshot.agents = vec![learn, scan];
+        assert_eq!(learning(&snapshot, 1), 1);
     }
 }

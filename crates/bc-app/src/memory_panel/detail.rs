@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::form::Target;
 use super::{MemoryPanel, Selection};
 use crate::model::memory as model;
+use crate::names;
 use crate::prose::prose;
 
 impl MemoryPanel {
@@ -21,6 +22,28 @@ impl MemoryPanel {
         let reason = cx.new(|cx| InputState::new(window, cx).placeholder("Why not? Optional"));
         self.rejecting = Some((id, reason));
         cx.notify();
+    }
+
+    /// The title, with what it is about and whether it is pinned.
+    fn memory_head(&self, memory: &Memory, cx: &App) -> impl IntoElement + use<> {
+        let folder = memory.draft.folder.and_then(|id| {
+            let project = self.project(cx)?;
+            Some(project.folders.iter().find(|folder| folder.id == id)?.alias.clone())
+        });
+        let about: Vec<_> = memory.draft.topic.iter().chain(&folder).cloned().collect();
+        let about = names::stand_out(about.join(" · "), &[folder.as_deref().unwrap_or_default()], cx);
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(model::kind_name(memory.draft.kind))
+                    .when(memory.pinned, |row| row.child(Icon::new(IconName::Pin).xsmall()))
+                    .child(about),
+            )
+            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(memory.draft.title.clone()))
     }
 
     pub(super) fn render_memory(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -49,12 +72,12 @@ impl MemoryPanel {
                     .label("History")
                     .on_click(cx.listener(move |this, _, _, cx| this.show_history(id, cx))),
             )
-            .child(Button::new("memory-delete").small().ghost().danger().label("Delete…").on_click(
-                cx.listener(move |this, _, _, cx| {
+            .child(Button::new("memory-delete").small().ghost().label("Delete…").on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.deleting = Some(id);
                     cx.notify();
-                }),
-            ));
+                },
+            )));
         let confirm = deleting.then(|| {
             v_flex()
                 .gap_2()
@@ -93,7 +116,7 @@ impl MemoryPanel {
             .size_full()
             .min_h_0()
             .overflow_y_scrollbar()
-            .child(memory_head(memory, cx))
+            .child(self.memory_head(memory, cx))
             .child(div().text_sm().child(prose(("memory-content", id as u64), memory.draft.content.clone())))
             .child(provenance(memory, cx))
             .child(actions)
@@ -237,28 +260,6 @@ impl MemoryPanel {
     }
 }
 
-/// The title, with what it is about and whether it is pinned.
-fn memory_head(memory: &Memory, cx: &App) -> impl IntoElement + use<> {
-    let muted = cx.theme().muted_foreground;
-    let about = [memory.draft.topic.clone(), memory.draft.folder.map(|f| format!("folder {f}"))]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .text_color(muted)
-                .child(model::kind_name(memory.draft.kind))
-                .when(memory.pinned, |row| row.child(Icon::new(IconName::Pin).xsmall()))
-                .when(!about.is_empty(), |row| row.child(about)),
-        )
-        .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(memory.draft.title.clone()))
-}
-
 /// Who wrote it, from where, and when it last changed.
 fn provenance(memory: &Memory, cx: &App) -> impl IntoElement + use<> {
     definitions(provenance_rows(memory), cx)
@@ -271,7 +272,10 @@ fn provenance_rows(memory: &Memory) -> Vec<(&'static str, String)> {
     if memory.by.source != MemorySource::User {
         rows.push(("Source", model::source_name(memory.by.source).to_owned()));
     }
-    rows.push(("Changed", format!("{} ago · revision {}", crate::model::ago(now(), memory.updated_at), memory.revision)));
+    rows.push((
+        "Changed",
+        format!("{} ago · revision {}", crate::model::ago(now(), memory.updated_at), memory.revision),
+    ));
     rows
 }
 
@@ -355,6 +359,9 @@ mod tests {
     #[std::prelude::v1::test]
     fn a_memory_found_in_the_work_says_where_it_came_from() {
         let rows = provenance_rows(&memory_by(bc_proto::MemorySource::Extraction));
-        assert!(rows.iter().any(|(label, value)| *label == "Source" && value == "Found in finished work"), "{rows:?}");
+        assert!(
+            rows.iter().any(|(label, value)| *label == "Source" && value == "Found in finished work"),
+            "{rows:?}"
+        );
     }
 }

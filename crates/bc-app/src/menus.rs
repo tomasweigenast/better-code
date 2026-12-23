@@ -45,6 +45,8 @@ actions!(
         ShowTasks,
         ShowUsage,
         OpenMemorySettings,
+        OpenBackendsSettings,
+        OpenPromptsSettings,
         SplitDown,
         SplitRight,
         ToggleSidebar,
@@ -118,6 +120,12 @@ pub fn init(cx: &mut App) {
     Workspace::on_action(cx, |w, _: &ShowTasks, window, cx| w.show_current_tasks(window, cx));
     Workspace::on_action(cx, |w, _: &ShowUsage, window, cx| w.show_usage(window, cx));
     Workspace::on_action(cx, |w, _: &OpenSettings, window, cx| w.show_settings(Page::General, window, cx));
+    Workspace::on_action(cx, |w, _: &OpenBackendsSettings, window, cx| {
+        w.show_settings(Page::Backends, window, cx)
+    });
+    Workspace::on_action(cx, |w, _: &OpenPromptsSettings, window, cx| {
+        w.show_settings(Page::Prompts, window, cx)
+    });
     Workspace::on_action(cx, |w, _: &OpenMemorySettings, window, cx| {
         w.show_settings(Page::Memory, window, cx)
     });

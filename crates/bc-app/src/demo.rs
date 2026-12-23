@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::core::Link;
-use crate::fakes::{Ledger, MemoryStore};
+use crate::fakes::{ConfigStore, Ledger, MemoryStore};
 use crate::screen::{Screen, ScreenEvent};
 
 pub struct Demo {
@@ -23,6 +23,7 @@ pub struct Demo {
     updates: Mutex<Option<Sender<Update>>>,
     memory: Mutex<MemoryStore>,
     ledger: Ledger,
+    config: Mutex<ConfigStore>,
 }
 
 impl Demo {
@@ -37,6 +38,7 @@ impl Demo {
             updates: Mutex::new(None),
             memory: Mutex::new(memory),
             ledger: Ledger::sample(now()),
+            config: Mutex::new(ConfigStore::sample()),
         }
     }
 
@@ -203,12 +205,11 @@ impl Link for Demo {
                 a.backend = choice.backend.clone().unwrap_or("claude".into());
                 a.model = choice.model.clone();
             }),
-            Request::Backends => Ok(Reply::Backends(serde_json::from_value(json!([
-                { "name": "claude", "models": ["opus", "sonnet"], "default_model": "opus",
-                    "efforts": [], "default_effort": null },
-                { "name": "codex", "models": ["gpt-5"], "default_model": null,
-                    "efforts": ["low", "medium", "high"], "default_effort": "medium" },
-            ]))?)),
+            Request::Backends
+            | Request::Prompts
+            | Request::Presets
+            | Request::SetPrompt { .. }
+            | Request::SetBackend { .. } => self.config.lock().handle(request).unwrap_or(Ok(Reply::Ok)),
             Request::RemoveSession { session } => {
                 self.snapshot.lock().sessions.retain(|s| s.id != *session);
                 self.emit(Change::SessionRemoved(session.clone()));

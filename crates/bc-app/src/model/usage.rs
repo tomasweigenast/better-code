@@ -1,7 +1,7 @@
 //! What the work cost, as text. Nobody reporting a cost is not the same as a
 //! cost of nothing, so it is never written as `$0.00`.
 
-use bc_proto::{Usage, UsageBy};
+use bc_proto::{Agent, PlanRef, Session, Snapshot, Usage, UsageBy};
 
 /// The cost, or `No data` when no run of the work said what it cost.
 pub fn cost_text(usage: &Usage) -> String {
@@ -50,6 +50,41 @@ pub fn line(usage: &Usage) -> String {
     let mut parts = vec![cost_text(usage)];
     parts.extend(tokens_text(usage));
     parts.join(" · ")
+}
+
+/// What the sessions and agents that a plan asked for have used, in all.
+pub fn of_plan(snapshot: &Snapshot, plan: &str) -> Usage {
+    of_work(snapshot, |work| work.plan.as_ref().is_some_and(|r| r.plan == plan))
+}
+
+/// What the work of one stage of a plan has used.
+pub fn of_stage(snapshot: &Snapshot, plan: &str, stage: &str) -> Usage {
+    of_work(snapshot, |work| {
+        work.plan.as_ref().is_some_and(|r| r.plan == plan && r.stage.as_deref() == Some(stage))
+    })
+}
+
+/// Sessions and agents count apart: a session's usage leaves out its agents.
+fn of_work(snapshot: &Snapshot, takes: impl Fn(Work<'_>) -> bool) -> Usage {
+    let sessions = snapshot.sessions.iter().filter(|s| takes(Work::session(s))).map(|s| s.usage);
+    let agents = snapshot.agents.iter().filter(|a| takes(Work::agent(a))).map(|a| a.usage);
+    sessions.chain(agents).fold(Usage::default(), |total, usage| total + usage)
+}
+
+/// Either a session or an agent, for the sums above.
+#[derive(Clone, Copy)]
+struct Work<'a> {
+    plan: Option<&'a PlanRef>,
+}
+
+impl<'a> Work<'a> {
+    fn session(session: &'a Session) -> Self {
+        Self { plan: session.plan.as_ref() }
+    }
+
+    fn agent(agent: &'a Agent) -> Self {
+        Self { plan: agent.plan.as_ref() }
+    }
 }
 
 /// What a breakdown is called in the header of its column.
@@ -105,5 +140,37 @@ mod tests {
         };
         assert_eq!(line(&usage), "$2.00 · 1.5k tokens");
         assert_eq!(line(&Usage::default()), "No data");
+    }
+
+    #[test]
+    fn a_plan_with_no_reported_work_is_no_data_not_zero() {
+        let snapshot = Snapshot::default();
+        assert_eq!(line(&of_plan(&snapshot, "shop")), "No data");
+        assert_eq!(line(&of_stage(&snapshot, "shop", "build")), "No data");
+    }
+
+    fn spent(dollars: f64) -> Usage {
+        Usage { cost: Usd::from_dollars(dollars), ..Usage::default() }
+    }
+
+    #[test]
+    fn a_plan_adds_its_sessions_and_agents_and_a_stage_only_its_own() {
+        use crate::model::tests::{agent, session};
+        use bc_proto::{AgentStatus, PlanRef, Snapshot};
+        let mut snapshot = Snapshot::default();
+        let mut build = session("s1", 1, Default::default());
+        build.usage = spent(2.0);
+        build.plan = Some(PlanRef::stage("shop", "build"));
+        let mut review = session("s2", 1, Default::default());
+        review.usage = spent(1.0);
+        review.plan = Some(PlanRef::stage("shop", "review"));
+        let mut helper = agent("a1", Some("s1"), AgentStatus::Running);
+        helper.usage = spent(0.5);
+        helper.plan = Some(PlanRef::stage("shop", "build"));
+        snapshot.sessions = vec![build, review];
+        snapshot.agents = vec![helper];
+        assert_eq!(line(&of_plan(&snapshot, "shop")), "$3.50");
+        assert_eq!(line(&of_stage(&snapshot, "shop", "build")), "$2.50");
+        assert_eq!(line(&of_plan(&snapshot, "other")), "No data");
     }
 }

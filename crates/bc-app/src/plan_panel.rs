@@ -222,6 +222,7 @@ impl PlanPanel {
         let snapshot = &self.core.read(cx).snapshot;
         let mut facts = vec![plan::describe(snapshot, plan)];
         facts.extend(plan.started_at.map(|start| plan::took(plan.ended_at.unwrap_or_else(now) - start)));
+        facts.push(crate::model::usage::line(&crate::model::usage::of_plan(snapshot, &plan.id)));
         let icon = plan_icon(plan, snapshot, cx).into_any_element();
         let actions = self.render_action(plan, cx);
         let id = plan.id.clone();

@@ -199,7 +199,8 @@ impl Core {
         draft
     }
 
-    fn load_backends(&self, cx: &mut Context<Self>) {
+    /// Asks again for the programs that run agents, which the core does not announce.
+    pub fn load_backends(&self, cx: &mut Context<Self>) {
         let link = self.link();
         let reply = cx.background_spawn(async move { link.call(&Request::Backends) });
         cx.spawn(async move |this, cx| {

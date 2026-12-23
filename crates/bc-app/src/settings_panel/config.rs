@@ -18,7 +18,7 @@ use super::row;
 use crate::core::{Core, show_error};
 
 /// Where the settings of the app are: none is a project, so it is home.
-fn origin() -> Origin {
+pub fn origin() -> Origin {
     Origin { directory: home(), ..Origin::default() }
 }
 

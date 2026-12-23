@@ -422,7 +422,11 @@ impl Render for InboxPanel {
             let id = SharedString::from(format!("row-{id}-{since}"));
             rows.push(motion::reveal(id, progress, self.render_row(wait, leaving, cx)));
         }
-        let list = if rows.is_empty() {
+        let reviews = self.render_reviews(cx);
+        // The memories to review are something, too.
+        let list = if rows.is_empty() && !reviews.is_empty() {
+            div().into_any_element()
+        } else if rows.is_empty() {
             let empty = Empty::new().size_full().header(
                 EmptyHeader::new()
                     .media(
@@ -440,7 +444,6 @@ impl Render for InboxPanel {
         } else {
             v_flex().size_full().overflow_y_scrollbar().children(rows).into_any_element()
         };
-        let reviews = self.render_reviews(cx);
         div().size_full().track_focus(&self.focus).bg(cx.theme().background).child(
             v_flex().size_full().min_h_0().children(reviews).child(div().flex_1().min_h_0().child(list)),
         )

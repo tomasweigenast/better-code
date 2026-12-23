@@ -596,6 +596,173 @@ fn day_key(at: Millis) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The settings that are kept by the core: prompts, presets and backends. The
+/// same answers as the core gives, for the tests and the demo.
+pub struct ConfigStore {
+    pub prompts: Vec<bc_proto::PromptInfo>,
+    pub backends: Vec<bc_proto::BackendInfo>,
+    pub presets: Vec<bc_proto::Preset>,
+}
+
+impl Default for ConfigStore {
+    /// The two backends that are always there, and nothing else.
+    fn default() -> Self {
+        let built_in = |name: &str, models: &[&str]| bc_proto::BackendInfo {
+            name: name.into(),
+            models: models.iter().map(|m| (*m).to_owned()).collect(),
+            default_model: None,
+            efforts: vec![],
+            default_effort: None,
+            spec: None,
+        };
+        Self {
+            prompts: vec![],
+            backends: vec![built_in("claude", &["opus"]), built_in("codex", &[])],
+            presets: vec![],
+        }
+    }
+}
+
+impl ConfigStore {
+    /// The answer to the requests about them, or `None` for the others.
+    pub fn handle(&mut self, request: &bc_proto::Request) -> Option<Result<bc_proto::Reply>> {
+        use bc_proto::{Reply, Request};
+        Some(match request {
+            Request::Prompts => Ok(Reply::Prompts(self.prompts.clone())),
+            Request::Presets => Ok(Reply::Presets(self.presets.clone())),
+            Request::Backends => Ok(Reply::Backends(self.backends.clone())),
+            Request::SetPrompt { key, text, .. } => self.set_prompt(key, text.as_deref()).map(|()| Reply::Ok),
+            Request::SetBackend { name, spec } => self.set_backend(name, spec.as_ref()).map(|()| Reply::Ok),
+            _ => return None,
+        })
+    }
+
+    fn set_prompt(&mut self, key: &str, text: Option<&str>) -> Result<()> {
+        let Some(prompt) = self.prompts.iter_mut().find(|p| p.key == key) else {
+            bail!("There is no prompt {key}");
+        };
+        if let Some(text) = text {
+            // A name that the prompt does not have would be left as it is: refused.
+            for used in placeholders(text) {
+                if !prompt.variables.contains(&used) {
+                    bail!("{{{{ {used} }}}} is not a variable of this prompt");
+                }
+            }
+            if text.trim().is_empty() {
+                bail!("The prompt is empty");
+            }
+        }
+        prompt.text = text.map(str::to_owned);
+        prompt.problem = None;
+        Ok(())
+    }
+
+    fn set_backend(&mut self, name: &str, spec: Option<&serde_json::Value>) -> Result<()> {
+        let Some(spec) = spec else {
+            if matches!(name, "claude" | "codex") {
+                bail!("{name} is built in: it stays");
+            }
+            if name == "local" {
+                bail!("local is the backend of the review role: choose another one first");
+            }
+            self.backends.retain(|b| b.name != name);
+            return Ok(());
+        };
+        // A text is the name of a preset.
+        let spec = match spec.as_str() {
+            Some(preset) => match self.presets.iter().find(|p| p.name == preset) {
+                Some(found) => found.spec.clone(),
+                None => bail!("There is no preset {preset}"),
+            },
+            None => spec.clone(),
+        };
+        let mut info = bc_proto::BackendInfo {
+            name: name.to_owned(),
+            models: vec![],
+            default_model: None,
+            efforts: vec![],
+            default_effort: None,
+            spec: Some(spec.clone()),
+        };
+        if let Some(model) = spec.get("model").and_then(|m| m.as_str()).filter(|m| !m.is_empty()) {
+            info.models = vec![model.to_owned()];
+            info.default_model = Some(model.to_owned());
+        }
+        match self.backends.iter_mut().find(|b| b.name == name) {
+            Some(old) => *old = info,
+            None => self.backends.push(info),
+        }
+        Ok(())
+    }
+}
+
+/// The names in `{{ name }}` of a text.
+fn placeholders(text: &str) -> Vec<String> {
+    text.split("{{")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("}}"))
+        .map(|(name, _)| name.trim().to_owned())
+        .collect()
+}
+
+impl ConfigStore {
+    /// Three prompts of the core, one preset and the two usual backends.
+    pub fn sample() -> Self {
+        let prompt = |key: &str, variables: &[&str], default: &str, description: &str| bc_proto::PromptInfo {
+            key: key.into(),
+            description: description.into(),
+            default: default.into(),
+            text: None,
+            variables: variables.iter().map(|v| (*v).to_owned()).collect(),
+            problem: None,
+        };
+        let backend = |name: &str, models: &[&str]| bc_proto::BackendInfo {
+            name: name.into(),
+            models: models.iter().map(|m| (*m).to_owned()).collect(),
+            default_model: models.first().map(|m| (*m).to_owned()),
+            efforts: vec![],
+            default_effort: None,
+            spec: None,
+        };
+        Self {
+            prompts: vec![
+                prompt(
+                    "memory.extract",
+                    &["transcript", "existing", "folders", "max"],
+                    "Read the transcript of the work below and propose the memories worth keeping.\n\n{{ transcript }}\n\nAlready remembered:\n{{ existing }}\n\nFolders: {{ folders }}. At most {{ max }}.",
+                    "Brief of the memory agent, that looks for memories to propose in work that ended.",
+                ),
+                prompt(
+                    "memory.pick",
+                    &["max"],
+                    "Choose the memories relevant to the search. Answer JSON: {\"ids\": [...]}. At most {{ max }}.",
+                    "System prompt of the model that chooses the memories relevant to a search.",
+                ),
+                prompt(
+                    "hooks.deny_ask",
+                    &[],
+                    "Questions go through bc ask, not AskUserQuestion.",
+                    "Reason shown to Claude when AskUserQuestion is blocked in a session.",
+                ),
+            ],
+            backends: vec![
+                backend("claude", &["opus", "sonnet"]),
+                backend("codex", &["gpt-5"]),
+                bc_proto::BackendInfo {
+                    spec: Some(
+                        serde_json::json!({ "command": "sh", "env": { "values": { "TOKEN": "secret" } } }),
+                    ),
+                    ..backend("local", &[])
+                },
+            ],
+            presets: vec![bc_proto::Preset {
+                name: "aider".into(),
+                spec: serde_json::json!({ "command": "aider", "args": ["--message", "{prompt}"] }),
+            }],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
