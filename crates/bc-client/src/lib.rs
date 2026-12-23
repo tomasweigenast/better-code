@@ -256,7 +256,7 @@ pub fn stop_core() -> Result<()> {
 }
 
 /// The `bc` program that goes with this one: in the same directory. Another
-/// `bc` in the PATH could be of another version, or the calculator.
+/// `bc` in the PATH could be of another version, or of another program.
 ///
 /// The executable is resolved first: when this runs through the `bc` link of
 /// the command, the directory of the link is not the one of the app.

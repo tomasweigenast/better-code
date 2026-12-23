@@ -49,8 +49,7 @@ impl MemoryStore {
         Self { project, next: 1, ..Self::default() }
     }
 
-    /// What `storefront` remembers, in Spanish and in English, with the
-    /// proposals that wait and some history.
+    /// What `storefront` remembers, with the proposals that wait and some history.
     pub fn sample(project: ProjectId, now: Millis) -> Self {
         let mut store = Self::empty(project);
         let add = |store: &mut Self, draft: MemoryDraft, by: Provenance, pinned: bool, ago: Millis| {
@@ -72,9 +71,9 @@ impl MemoryStore {
         };
         let mut decision = draft(
             MemoryKind::Decision,
-            "Usamos Postgres 16 en producción",
-            "Elegimos Postgres 16 por las columnas generadas y el particionado mejorado. No se usa MySQL \
-             para nada nuevo; lo que hay en MySQL se migra cuando se toque.",
+            "We run Postgres 16 in production",
+            "We chose Postgres 16 for its generated columns and better partitioning. MySQL is not used \
+             for anything new; what is still in MySQL moves when someone touches it.",
             Some("db/engine"),
         );
         decision.folder = Some(10);
@@ -109,9 +108,9 @@ impl MemoryStore {
             &mut store,
             draft(
                 MemoryKind::Gotcha,
-                "El webhook de pagos reintenta tres veces",
-                "Si respondemos lento, el proveedor reenvía el evento hasta tres veces. Las rutas de pago \
-                 tienen que ser idempotentes: la clave del pedido evita cobrar dos veces.",
+                "The payments webhook retries three times",
+                "If we respond slowly, the provider resends the event up to three times. Payment routes \
+                 must be idempotent: the order key prevents charging twice.",
                 Some("payments/webhooks"),
             ),
             by("session k3f9", MemorySource::Extraction, None),
@@ -134,9 +133,9 @@ impl MemoryStore {
             &mut store,
             draft(
                 MemoryKind::Fact,
-                "El job nocturno corre a las 03:00 UTC",
-                "Recalcula los totales de los pedidos del día anterior. Si falla, no reintenta: hay que \
-                 relanzarlo a mano desde el panel de operaciones.",
+                "The nightly job runs at 03:00 UTC",
+                "It recalculates the totals of the previous day's orders. If it fails, it does not retry: it has to be \
+                 started again by hand from the operations panel.",
                 None,
             ),
             by("scan", MemorySource::Scan, None),
@@ -178,8 +177,8 @@ impl MemoryStore {
             ),
             (
                 MemoryKind::Convention,
-                "Los nombres de las rutas van en kebab-case",
-                "Por ejemplo `/pedidos/en-curso`, nunca `/pedidosEnCurso`.",
+                "Route names use kebab-case",
+                "For example `/orders/in-progress`, never `/ordersInProgress`.",
                 "review (codex)",
                 MemorySource::Proposal,
                 90,
@@ -194,8 +193,8 @@ impl MemoryStore {
             ),
             (
                 MemoryKind::Decision,
-                "Se descartó GraphQL para el panel interno",
-                "Demasiado para un panel de cuatro pantallas. Se queda REST con un cliente tipado.",
+                "GraphQL was dropped for the internal panel",
+                "Too much for a four-screen panel. REST stays, with a typed client.",
                 "plan shop-redesign",
                 MemorySource::Proposal,
                 240,
