@@ -135,6 +135,8 @@ pub(crate) struct Process {
     /// Whether any hook ran.
     pub hooked: bool,
     pub permissions: Queue,
+    /// Whether the user or a plan asked it to end.
+    pub told_to_end: bool,
 }
 
 /// Counts as a client while it exists.

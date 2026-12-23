@@ -198,6 +198,7 @@ impl Core {
             prompts: 0,
             hooked: false,
             permissions: Queue::default(),
+            told_to_end: false,
         };
         state.processes.insert(session.id.clone(), process);
         if session.kind == SessionKind::Claude {
@@ -232,8 +233,13 @@ impl Core {
         if state.closing || state.processes.get(id).is_none_or(|p| p.run != run) {
             return;
         }
+        let mut code = code;
         if let Some(process) = state.processes.get_mut(id) {
             process.permissions.clear();
+            // It did what it was told: the code of the signal says nothing.
+            if process.told_to_end {
+                code = 0;
+            }
         }
         self.update(&mut state, id, |s| {
             s.status = SessionStatus::Ended { code };
@@ -329,6 +335,9 @@ impl Core {
 
     pub(crate) fn kill_session(&self, id: &str) -> Result<()> {
         let terminal = self.running_terminal(id)?;
+        if let Some(process) = self.state().processes.get_mut(id) {
+            process.told_to_end = true;
+        }
         terminal.kill();
         thread::spawn(move || {
             thread::sleep(KILL_AFTER);

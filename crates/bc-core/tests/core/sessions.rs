@@ -77,7 +77,8 @@ fn sessions_are_ended_even_if_they_refuse() {
         c.error(Request::Resume { session: s.id.clone(), size: Size::default() }).contains("already running")
     );
     c.ok(Request::Kill { session: s.id.clone() });
-    c.wait_session(&s.id, |s| !s.running());
+    let ended = c.wait_session(&s.id, |s| !s.running());
+    assert_eq!(ended.status, SessionStatus::Ended { code: 0 }, "it did not fail");
     c.ok(Request::DeleteProject { project });
     let after = c.snapshot();
     assert_eq!((after.projects.len(), after.sessions.len()), (0, 0));
