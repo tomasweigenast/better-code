@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::paths::absolute;
+
 /// Files that are not read as lines.
 const BINARY: [&str; 15] = [
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "pdf", "zip", "gz", "tar", "woff", "woff2", "ttf",
@@ -20,8 +22,8 @@ pub fn files(tool: &str, input: &Value, cwd: &Path, roots: &[&Path], max: usize)
         "Bash" => input["command"].as_str().map(|command| shown(command, max)).unwrap_or_default(),
         _ => vec![],
     };
-    let files = files.into_iter().filter(|file| !file.is_empty()).map(|file| cwd.join(file));
-    files.filter(|file| roots.iter().any(|root| inside(root, file)) && !is_binary(file)).collect()
+    let files = files.into_iter().filter(|file| !file.is_empty()).map(|file| absolute(cwd, &file));
+    files.filter(|file| roots.iter().any(|root| file.starts_with(root)) && !is_binary(file)).collect()
 }
 
 /// Whether there are more than `max` lines.
@@ -41,14 +43,9 @@ pub fn is_long(mut text: impl BufRead, max: usize) -> bool {
 }
 
 fn lines(limit: &Value) -> Option<usize> {
-    let limit = limit.as_f64().or_else(|| limit.as_str()?.trim().parse().ok())?;
+    let whole = |text: &str| text.parse::<i64>().ok().map(|limit| limit as f64);
+    let limit = limit.as_f64().or_else(|| whole(limit.as_str()?))?;
     Some(limit.max(0.) as usize)
-}
-
-fn inside(root: &Path, file: &Path) -> bool {
-    // It may be a way out of the directory.
-    let climbs = file.components().any(|part| part == std::path::Component::ParentDir);
-    !climbs && file.starts_with(root)
 }
 
 fn is_binary(file: &Path) -> bool {
@@ -84,7 +81,10 @@ fn head(arguments: &[String], max: usize) -> Option<Vec<String>> {
         } else if let Some(text) = argument.strip_prefix("--lines=").or(argument.strip_prefix("-n")) {
             limit = count(text);
         } else if let Some(text) = argument.strip_prefix('-') {
-            limit = Some(text.parse().ok()?);
+            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            limit = count(text);
         } else {
             files.push(argument.clone());
         }
@@ -130,6 +130,10 @@ mod tests {
         assert_eq!(read(json!({"file_path": "/w/api/a.rs"})), ["/w/api/a.rs"]);
         assert_eq!(read(json!({"file_path": "/w/web/a.ts", "limit": 101})), ["/w/web/a.ts"]);
         assert_eq!(read(json!({"file_path": "a.rs", "limit": null})), ["/w/api/a.rs"]);
+        assert_eq!(read(json!({"file_path": "/w/api/src/../a.rs"})), ["/w/api/a.rs"]);
+        for odd in ["NaN", "1.5", " 50", "", "all"] {
+            assert_eq!(read(json!({"file_path": "a.rs", "limit": odd})), ["/w/api/a.rs"], "{odd:?}");
+        }
         for fine in [
             json!({"file_path": "/w/api/a.rs", "limit": 100}),
             json!({"file_path": "/w/api/a.rs", "limit": "50"}),
@@ -152,6 +156,12 @@ mod tests {
         assert_eq!(bash("/bin/cat -n 'a b.rs' c.rs"), ["/w/api/a b.rs", "/w/api/c.rs"]);
         assert_eq!(bash("less \"/w/web/x.ts\""), ["/w/web/x.ts"]);
         for all in [
+            "cat a.rs",
+            "cat src/../a.rs",
+            "less a.rs",
+            "more a.rs",
+            "head -n 1000 a.rs",
+            "head -99999999999999999999 a.rs",
             "head -n 500 a.rs",
             "head -500 a.rs",
             "tail --lines=500 a.rs",

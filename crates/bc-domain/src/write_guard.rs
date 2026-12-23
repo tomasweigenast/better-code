@@ -1,8 +1,10 @@
 //! Which files Claude Code is about to change, and which ones it cannot.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+
+use crate::paths::absolute;
 
 /// The file that a tool is about to change, absolute and without `.` or `..`.
 /// None for other tools.
@@ -13,17 +15,7 @@ pub fn target(tool: &str, input: &Value, cwd: &Path) -> Option<PathBuf> {
         _ => return None,
     };
     let file = input[key].as_str().filter(|file| !file.is_empty())?;
-    let mut clean = PathBuf::new();
-    for part in cwd.join(file).components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                clean.pop();
-            }
-            _ => clean.push(part),
-        }
-    }
-    Some(clean)
+    Some(absolute(cwd, file))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

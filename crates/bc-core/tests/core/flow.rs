@@ -906,7 +906,15 @@ fn tells_claude_how_to_do_some_things() {
     let reason = before("Read", json!({"file_path": long})).unwrap();
     assert!(reason.contains("web/long.txt, more than 350 lines"), "{reason}");
     assert_eq!(before("Read", json!({"file_path": long, "limit": 100})), None);
-    assert!(before("Bash", json!({"command": "cat ../web/../web/long.txt"})).is_none(), "in doubt, it may");
+    for command in ["cat", "less", "more", "head -n 1000", "tail -n +1"] {
+        let command = format!("{command} {}", long.display());
+        assert!(before("Bash", json!({"command": command})).is_some(), "{command}");
+    }
+    for command in ["head", "head -n 50"] {
+        let command = format!("{command} {}", long.display());
+        assert_eq!(before("Bash", json!({"command": command})), None, "{command}");
+    }
+    assert!(before("Bash", json!({"command": "cat ../web/../web/long.txt"})).is_some());
     assert_eq!(before("Read", json!({"file_path": w.core.path("api/short.txt")})), None);
     assert_eq!(before("Read", json!({"file_path": w.core.path("missing")})), None);
     w.config(ProjectConfig { read_guard: None, ..Default::default() });
@@ -914,6 +922,26 @@ fn tells_claude_how_to_do_some_things() {
     let request =
         Request::Hook { session: w.session.clone(), run: None, event: "PreToolUse".into(), payload };
     assert!(matches!(w.c.ask(request), Reply::Hook(HookOutput { stdout: None })));
+}
+
+#[test]
+fn a_long_file_is_known_by_its_real_path_too() {
+    use std::os::unix::fs::symlink;
+    let mut w = Work::new();
+    let mut refused = |file: std::path::PathBuf| {
+        let payload =
+            json!({"tool_name": "Read", "tool_input": {"file_path": file}, "cwd": w.core.path("api")});
+        let request =
+            Request::Hook { session: w.session.clone(), run: None, event: "PreToolUse".into(), payload };
+        let Reply::Hook(output) = w.c.ask(request) else { panic!("no answer") };
+        output.stdout.is_some()
+    };
+    // The folder of the project moves, and a link stays in its place.
+    std::fs::write(w.core.path("api/long.txt"), "x\n".repeat(351)).unwrap();
+    std::fs::rename(w.core.path("api"), w.core.path("moved")).unwrap();
+    symlink(w.core.path("moved"), w.core.path("api")).unwrap();
+    assert!(refused(w.core.path("api/long.txt")));
+    assert!(refused(w.core.path("moved/long.txt")));
 }
 
 #[test]

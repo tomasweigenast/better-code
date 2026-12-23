@@ -8,6 +8,7 @@ pub mod guard;
 mod machine;
 pub mod memory;
 pub mod otel;
+mod paths;
 pub mod plan;
 pub mod read_guard;
 pub mod redact;

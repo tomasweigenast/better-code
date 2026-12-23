@@ -575,14 +575,16 @@ impl Core {
             return Some(reason);
         }
         let max = project.config.read_guard?;
-        let cwd = Path::new(payload["cwd"].as_str()?);
+        let cwd = Path::new(payload["cwd"].as_str().unwrap_or_default());
         let folders = session.plan.as_ref().and_then(|of| self.state().folders(of, &project).ok());
-        let roots: Vec<_> = match &folders {
-            Some(folders) => {
-                folders.own.iter().chain(&folders.others).map(|(_, path)| path.as_path()).collect()
-            }
-            None => project.folders.iter().map(|folder| folder.path.as_path()).collect(),
+        let mut roots: Vec<_> = match folders {
+            Some(folders) => folders.own.into_iter().chain(folders.others).map(|(_, path)| path).collect(),
+            None => project.folders.into_iter().map(|folder| folder.path).collect(),
         };
+        // Claude names them by their real path, although we know them by a link.
+        let real: Vec<_> = roots.iter().filter_map(|root| root.canonicalize().ok()).collect();
+        roots.extend(real);
+        let roots: Vec<_> = roots.iter().map(PathBuf::as_path).collect();
         let files = read_guard::files(tool, &payload["tool_input"], cwd, &roots, max);
         let is_long = |file: &PathBuf| {
             let is_file = file.metadata().is_ok_and(|file| file.is_file());
