@@ -16,6 +16,7 @@ mod projects;
 mod queue;
 mod sessions;
 mod statusline;
+mod workflow;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -56,6 +57,9 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Agents(command) => return agents::run(command),
         Command::Backends(command) => backends::run(command)?,
         Command::Queue(args) => queue::run(args)?,
+        Command::Workflow(args) => workflow::run(args)?,
+        Command::Ready { summary } => workflow::ready(&summary)?,
+        Command::Propose { repo, message } => workflow::propose(repo, &message)?,
         Command::Config(args) => config::run(args)?,
         Command::Project(command) => projects::run(command)?,
         Command::Core { command } => core::run(command)?,

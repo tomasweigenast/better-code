@@ -102,7 +102,7 @@ fn matches(filter: Filter, kind: NoteKind) -> bool {
     }
 }
 
-fn kind_name(kind: NoteKind) -> &'static str {
+pub fn kind_name(kind: NoteKind) -> &'static str {
     match kind {
         NoteKind::Info => "info",
         NoteKind::Risk => "risk",

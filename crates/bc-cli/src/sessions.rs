@@ -170,6 +170,11 @@ fn find_session(wanted: &str) -> Result<(Client, String)> {
     Ok((client, id))
 }
 
+/// What to call a session in a message.
+pub fn title(session: &Session) -> String {
+    format!("{} ({})", session.id, session.label())
+}
+
 /// By id, exact name (of a running session first: names are reused), or the
 /// start of an id.
 pub fn find<'a>(sessions: &'a [Session], wanted: &str) -> Result<&'a Session> {

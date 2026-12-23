@@ -1,0 +1,271 @@
+//! `bc workflow`: the way of the tasks to their commits, and what sessions and
+//! agents say in it.
+
+mod commit;
+mod report;
+
+use std::io::{self, IsTerminal};
+
+use anyhow::{Context, Result, bail, ensure};
+use bc_client::{Client, call};
+use bc_proto::{Flow, FlowStart, Project, Reply, Request, Session, SessionKind, Snapshot, Stage};
+
+use crate::args::{self, WorkflowCommand};
+use crate::input::{origin, required, stdin, value};
+use crate::output::{print, print_json, print_text};
+use crate::projects::{current, snapshot};
+use crate::sessions;
+
+pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
+    match command {
+        WorkflowCommand::Start { session, task, text, checks } => {
+            let start = match (task, text) {
+                (Some(task), _) => FlowStart::Task(task),
+                (None, Some(text)) => FlowStart::Text(value(text)?.trim().into()),
+                (None, None) if checks => FlowStart::Checks,
+                (None, None) => FlowStart::Next,
+            };
+            begin(session, start, project)
+        }
+        WorkflowCommand::Status { session, json } => status(session, json, project),
+        WorkflowCommand::Diff { session, repo } => diff(session, repo, project),
+        WorkflowCommand::Check { session } => decide(session, true, project),
+        WorkflowCommand::Skip { session } => decide(session, false, project),
+        WorkflowCommand::Approve(args) => commit::approve(args, project),
+        WorkflowCommand::Reject { words } => reject(&words, project),
+        WorkflowCommand::Stop { session } => {
+            let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Any)?;
+            client.request(&Request::StopFlow { session: flow.session })?;
+            print(&format!("{name} has no task any more; its files stay as they are\n"))
+        }
+    }
+}
+
+pub fn ready(summary: &[String]) -> Result<()> {
+    let summary = required(summary, "what did you do? Say it in a few lines")?;
+    call(&Request::Ready { origin: origin(None)?, summary })?;
+    print("Noted. The checks start when your turn ends: end it now, without doing anything else.\n")
+}
+
+pub fn propose(repo: Option<String>, message: &[String]) -> Result<()> {
+    let message = required(message, "the commit message is empty")?;
+    call(&Request::Propose { origin: origin(None)?, repo, message })?;
+    print(
+        "Noted. Don't commit: that happens when the user approves. Propose one for each repository with changes, and end.\n",
+    )
+}
+
+fn begin(session: Option<String>, start: FlowStart, project: Option<String>) -> Result<()> {
+    let mut client = Client::connect_or_start()?;
+    let snapshot = snapshot(&mut client)?;
+    let session = match session {
+        Some(wanted) => sessions::find(&snapshot.sessions, &wanted)?,
+        None => {
+            let project = current(&mut client, &snapshot, project)?;
+            free_session(&snapshot, &project, crate::hook::session().as_deref())?
+        }
+    };
+    let request = Request::StartFlow { session: session.id.clone(), start };
+    let Reply::Flow(flow) = client.request(&request)? else { bail!("unexpected reply") };
+    print_text(&report::head(&snapshot, &flow))
+}
+
+/// `own` is the session that asks, or the only one that there is.
+fn free_session<'a>(snapshot: &'a Snapshot, project: &Project, own: Option<&str>) -> Result<&'a Session> {
+    let takes = |s: &&Session| s.project == project.id && s.kind == SessionKind::Claude && s.running();
+    let found: Vec<_> = snapshot.sessions.iter().filter(takes).collect();
+    if let Some(own) = found.iter().find(|s| Some(&*s.id) == own) {
+        return Ok(own);
+    }
+    match found[..] {
+        [] => bail!("no session of \"{}\" runs claude; start one with `bc run`", project.name),
+        [session] => Ok(session),
+        _ => {
+            let names: Vec<_> = found.iter().map(|s| sessions::title(s)).collect();
+            bail!("which session? Give one with --session: {}", names.join(", "))
+        }
+    }
+}
+
+fn status(session: Option<String>, json: bool, project: Option<String>) -> Result<()> {
+    let mut client = Client::connect_or_start()?;
+    let snapshot = snapshot(&mut client)?;
+    let flows = match session {
+        Some(wanted) => vec![flow_of(&snapshot, &wanted)?],
+        None => {
+            let project = current(&mut client, &snapshot, project)?;
+            snapshot.flows.iter().filter(|f| f.project == project.id).collect()
+        }
+    };
+    if json {
+        return print_json(&flows);
+    }
+    if flows.is_empty() {
+        return print("no session has a task\n");
+    }
+    let reports: Vec<_> = flows.iter().map(|flow| report::whole(&snapshot, flow)).collect();
+    print_text(&reports.join("\n"))
+}
+
+fn diff(session: Option<String>, repo: Option<String>, project: Option<String>) -> Result<()> {
+    let Chosen { mut client, flow, .. } = choose(session, project, Wanted::Changes)?;
+    let names: Vec<_> = repo.into_iter().collect();
+    let repos = commit::select(&flow, &names)?;
+    for repo in &repos {
+        let request = Request::Diff { session: flow.session.clone(), root: repo.root.clone(), path: None };
+        let Reply::Text(patch) = client.request(&request)? else { bail!("unexpected reply") };
+        if repos.len() > 1 {
+            print_text(&format!("# {}", repo.name))?;
+        }
+        // Exact for a program, which may want to apply it.
+        if io::stdout().is_terminal() { print_text(&patch)? } else { print(&patch)? }
+    }
+    Ok(())
+}
+
+fn decide(session: Option<String>, run: bool, project: Option<String>) -> Result<()> {
+    let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Stopped)?;
+    let Flow { session, revision, .. } = flow;
+    client.request(&Request::DecideChecks { origin: origin(None)?, session, revision, run })?;
+    print(&if run { format!("checking {name}\n") } else { format!("{name} goes on without checks\n") })
+}
+
+fn reject(words: &[String], project: Option<String>) -> Result<()> {
+    let snapshot = snapshot(&mut Client::connect_or_start()?)?;
+    let (session, feedback) =
+        split_feedback(words, |word| sessions::find(&snapshot.sessions, word).map(drop))?;
+    let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Approval)?;
+    let feedback = if feedback == "-" { stdin()? } else { feedback };
+    let Flow { session, revision, .. } = flow;
+    client.request(&Request::Reject { session, revision, feedback: feedback.trim().into() })?;
+    print(&format!("sent back to {name}\n"))
+}
+
+/// The session, if it is there, and what to say to it. A lone word that is not
+/// a session is a mistake rather than feedback.
+fn split_feedback(words: &[String], find: impl Fn(&str) -> Result<()>) -> Result<(Option<String>, String)> {
+    let Some((first, rest)) = words.split_first() else { return Ok((None, String::new())) };
+    match find(first) {
+        Ok(()) => Ok((Some(first.clone()), rest.join(" "))),
+        Err(_) if rest.is_empty() && (first == "-" || first.trim().contains(char::is_whitespace)) => {
+            Ok((None, first.clone()))
+        }
+        Err(e) => Err(e.context("quote the feedback, and give the session before it")),
+    }
+}
+
+/// The flow that a command is about.
+struct Chosen {
+    client: Client,
+    snapshot: Snapshot,
+    flow: Flow,
+    /// Of its session.
+    name: String,
+}
+
+/// What a flow must be waiting for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    Stopped,
+    Approval,
+    Changes,
+    Any,
+}
+
+impl Wanted {
+    fn fits(self, flow: &Flow) -> bool {
+        match self {
+            Self::Stopped => flow.stage == Stage::Stopped,
+            Self::Approval => flow.stage == Stage::Approval,
+            Self::Changes => !flow.repos.is_empty(),
+            Self::Any => true,
+        }
+    }
+
+    /// What to say of a flow that does not fit.
+    fn refusal(self) -> &'static str {
+        match self {
+            Self::Stopped => "is not stopped",
+            Self::Approval => "does not wait for approval",
+            Self::Changes => "has no changes to show yet",
+            Self::Any => "has no task",
+        }
+    }
+
+    /// What to say of the ones that fit.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stopped => "is stopped without having finished",
+            Self::Approval => "waits for approval",
+            Self::Changes => "has changes to show",
+            Self::Any => "has a task",
+        }
+    }
+}
+
+/// The flow of a session, or the only one of the project that fits.
+fn choose(session: Option<String>, project: Option<String>, wanted: Wanted) -> Result<Chosen> {
+    let mut client = Client::connect_or_start()?;
+    let snapshot = snapshot(&mut client)?;
+    let flow = match session {
+        Some(session) => {
+            let flow = flow_of(&snapshot, &session)?;
+            let (name, stage) = (report::name(&snapshot, flow), report::stage(flow.stage));
+            ensure!(wanted.fits(flow), "{name} {}; it is {stage}", wanted.refusal());
+            flow
+        }
+        None => {
+            let project = current(&mut client, &snapshot, project)?;
+            only(&snapshot, &project, wanted)?
+        }
+    };
+    let (flow, name) = (flow.clone(), report::name(&snapshot, flow));
+    Ok(Chosen { client, snapshot, flow, name })
+}
+
+fn only<'a>(snapshot: &'a Snapshot, project: &Project, wanted: Wanted) -> Result<&'a Flow> {
+    let fits = |flow: &&Flow| flow.project == project.id && wanted.fits(flow);
+    let found: Vec<_> = snapshot.flows.iter().filter(fits).collect();
+    match found[..] {
+        [] => bail!("no session of \"{}\" {}; see `bc workflow status`", project.name, wanted.name()),
+        [flow] => Ok(flow),
+        _ => {
+            let names: Vec<_> = found.iter().map(|flow| report::name(snapshot, flow)).collect();
+            bail!("which session? More than one {}: {}", wanted.name(), names.join(", "))
+        }
+    }
+}
+
+fn flow_of<'a>(snapshot: &'a Snapshot, session: &str) -> Result<&'a Flow> {
+    let session = sessions::find(&snapshot.sessions, session)?;
+    snapshot.flow(&session.id).with_context(|| {
+        format!("{} has no task; give it one with `bc workflow start`", sessions::title(session))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_feedback_from_a_session() {
+        let split = |words: &[&str]| {
+            let words: Vec<_> = words.iter().map(|w| w.to_string()).collect();
+            split_feedback(&words, |word| {
+                ensure!(["k3f9", "fix login"].contains(&word), "there is no session \"{word}\"");
+                Ok(())
+            })
+        };
+        let session = |name: &str, feedback: &str| (Some(name.to_owned()), feedback.to_owned());
+        assert_eq!(split(&[]).unwrap(), (None, "".into()));
+        assert_eq!(split(&["k3f9"]).unwrap(), session("k3f9", ""));
+        assert_eq!(split(&["fix login", "use", "a", "map"]).unwrap(), session("fix login", "use a map"));
+        assert_eq!(split(&["k3f9", "-"]).unwrap(), session("k3f9", "-"));
+        assert_eq!(split(&["use a map"]).unwrap(), (None, "use a map".into()));
+        assert_eq!(split(&["-"]).unwrap(), (None, "-".into()));
+        for wrong in [&["k3f0"][..], &["use", "a", "map"]] {
+            let error = format!("{:#}", split(wrong).unwrap_err());
+            assert!(error.starts_with("quote the feedback") && error.contains("no session"), "{error}");
+        }
+    }
+}

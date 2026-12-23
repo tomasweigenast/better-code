@@ -16,7 +16,7 @@ use crate::fake::{Core, home, write};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-struct Terminal {
+pub struct Terminal {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     keys: Box<dyn Write + Send>,
@@ -41,7 +41,7 @@ fn modes(terminal: &File) -> Modes {
 }
 
 impl Terminal {
-    fn run(core: &Core, args: &[&str]) -> Self {
+    pub fn run(core: &Core, args: &[&str]) -> Self {
         Self::run_in(core, Path::new("/"), args, &[])
     }
 
@@ -76,7 +76,7 @@ impl Terminal {
 
     /// Waits until this is printed; returns everything up to it.
     #[track_caller]
-    fn wait_for(&mut self, text: &str) -> String {
+    pub fn wait_for(&mut self, text: &str) -> String {
         let end = Instant::now() + LIMIT;
         loop {
             if let Some(i) = self.seen.find(text) {
@@ -90,7 +90,7 @@ impl Terminal {
         }
     }
 
-    fn press(&mut self, keys: &str) {
+    pub fn press(&mut self, keys: &str) {
         self.keys.write_all(keys.as_bytes()).unwrap();
         self.keys.flush().unwrap();
     }
@@ -106,7 +106,7 @@ impl Terminal {
     /// The exit code and the rest of the output. The terminal must be as it
     /// was at first.
     #[track_caller]
-    fn finish(mut self) -> (u32, String) {
+    pub fn finish(mut self) -> (u32, String) {
         let end = Instant::now() + LIMIT;
         let code = loop {
             // Read meanwhile, or its last writes could block it.

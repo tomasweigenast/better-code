@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Folder, Frame, Hello, HookOutput, Live, Note,
-    NoteKind, Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, Task,
-    UnixListener, UnixStream, now, receive, send,
+    Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Flow, Folder, Frame, Hello, HookOutput, Live,
+    Note, NoteKind, Project, Question, Reply, Request, Session, SessionKind, SessionStatus, Snapshot, Stage,
+    Task, UnixListener, UnixStream, now, receive, send,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -205,9 +205,11 @@ fn default_answer(request: &Request) -> Reply {
         }]),
         Request::Resolve { .. } => Reply::Resolved { project: snapshot().projects.remove(0), folder: 1 },
         Request::AddTask { .. } | Request::UpdateTask { .. } => Reply::Task(task(14, None)),
+        Request::StartFlow { .. } | Request::Ready { .. } => Reply::Flow(flow("k3f9", Stage::Working).into()),
         Request::SetConfig { config, .. } => {
             Reply::Project(Project { config: config.clone(), ..snapshot().projects.remove(0) })
         }
+        Request::Diff { root, .. } => Reply::Text(format!("diff of {}\r\n", root.display())),
         _ => Reply::Ok,
     }
 }
@@ -219,6 +221,23 @@ fn task(id: i64, session: Option<&str>) -> Task {
         session: session.map(Into::into),
         text: format!("Task {id}\nwith details"),
         created_at: now() - 3 * 60_000 - 500,
+    }
+}
+
+pub fn flow(session: &str, stage: Stage) -> Flow {
+    Flow {
+        session: session.into(),
+        project: 1,
+        task: Some("Fix the login".into()),
+        stage,
+        revision: 5,
+        since: now() - 3 * 60_000 - 500,
+        summary: None,
+        round: 0,
+        max_rounds: 2,
+        checks: vec![],
+        reason: None,
+        repos: vec![],
     }
 }
 

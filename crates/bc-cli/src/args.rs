@@ -118,6 +118,23 @@ pub enum Command {
     Backends(Backends),
     /// See and change the tasks that wait for a session
     Queue(Queue),
+    /// Follow tasks from their start to their commits, and decide about them
+    #[command(visible_alias = "wf")]
+    Workflow(Workflow),
+    /// Say that the task of this session is done; the checks start when its turn ends
+    Ready {
+        /// What was done, in a few lines; without it or with -, the standard input
+        #[arg(allow_hyphen_values = true)]
+        summary: Vec<String>,
+    },
+    /// Propose the message of a commit, which the user approves
+    Propose {
+        /// The repository; it can be missing if only one has changes
+        #[arg(long, value_name = "NAME")]
+        repo: Option<String>,
+        /// The whole message; without it or with -, the standard input
+        message: Vec<String>,
+    },
     /// See and change how a project wants its work: checks, commits, limits
     Config(Config),
     /// Manage projects and their folders
@@ -418,6 +435,86 @@ pub enum QueueCommand {
 }
 
 #[derive(clap::Args)]
+pub struct Workflow {
+    #[command(subcommand)]
+    pub command: WorkflowCommand,
+    /// Project (name or id) where to look if no session is given; by default, the one of the session or the directory
+    #[arg(short, long, global = true)]
+    pub project: Option<String>,
+}
+
+/// Without a session, it is the only one of the project that waits for that.
+#[derive(Subcommand)]
+pub enum WorkflowCommand {
+    /// Give a session some work; by default, the next task of the queue
+    Start {
+        /// By default this one, or the only one that runs claude in the project
+        #[arg(short, long)]
+        session: Option<String>,
+        /// A task of the queue, e.g. t12
+        #[arg(short, long, value_parser = task_id, group = "work")]
+        task: Option<i64>,
+        /// A task that is not in the queue, or - to read it from the standard input
+        #[arg(long, group = "work", allow_hyphen_values = true)]
+        text: Option<String>,
+        /// Only check what already changed
+        #[arg(long, group = "work")]
+        checks: bool,
+    },
+    /// Show how the tasks go; by default, all the ones of the project
+    Status {
+        session: Option<String>,
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the changes that wait for approval, as a patch
+    Diff {
+        session: Option<String>,
+        /// Only the ones of this repository
+        #[arg(long, value_name = "NAME")]
+        repo: Option<String>,
+    },
+    /// Run the checks for a session that stopped without saying that it finished
+    Check { session: Option<String> },
+    /// Go on without the checks for a session that stopped
+    Skip { session: Option<String> },
+    /// Commit the changes and go on with the next task
+    ///
+    /// Shows what it is going to commit and asks before. Files that already had
+    /// the same changes before the task are left out.
+    Approve(Approve),
+    /// Send the work back to the session
+    Reject {
+        /// The session, what it has to correct, or both; - reads the last one from the standard input
+        #[arg(value_name = "SESSION|FEEDBACK")]
+        words: Vec<String>,
+    },
+    /// Forget the task of a session; the session and the files stay as they are
+    Stop { session: Option<String> },
+}
+
+#[derive(clap::Args)]
+pub struct Approve {
+    pub session: Option<String>,
+    /// Use this message, in all the repositories, instead of the proposed ones; - reads the standard input
+    #[arg(short, long, allow_hyphen_values = true)]
+    pub message: Option<String>,
+    /// Commit only in this repository; give it once for each
+    #[arg(long = "repo", value_name = "NAME")]
+    pub repos: Vec<String>,
+    /// Don't commit this file, given as `bc workflow status` shows it; give it once for each
+    #[arg(long, value_name = "PATH")]
+    pub leave_out: Vec<String>,
+    /// Commit also the files that are as they were before the task
+    #[arg(long)]
+    pub include_before: bool,
+    /// Don't ask for confirmation
+    #[arg(short, long)]
+    pub yes: bool,
+}
+
+#[derive(clap::Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct Config {
     #[command(subcommand)]
@@ -654,6 +751,7 @@ mod tests {
             &["queue", "edit", "t1", "--session", "a", "--any"],
             &["queue", "rm"],
             &["queue", "--json", "add", "x"],
+            &["workflow", "start", "--task", "t1", "--checks"],
             &["config", "set", "nope", "1"],
             &["config", "checks", "add", "x", "--with", "a", "--before", "b"],
             &["config", "checks", "edit", "x"],
@@ -684,6 +782,16 @@ mod tests {
             let args = Args::try_parse_from([&["bc"], args].concat()).unwrap();
             assert!(matches!(args.command, Command::Config(c) if c.project.as_deref() == Some("x")));
         }
+        let args = Args::try_parse_from(["bc", "wf", "status", "--project", "x"]).unwrap();
+        assert!(matches!(args.command, Command::Workflow(w) if w.project.as_deref() == Some("x")));
+    }
+
+    #[test]
+    fn a_summary_can_be_a_list() {
+        let args = Args::try_parse_from(["bc", "ready", "- one\n- two"]).unwrap();
+        assert!(matches!(args.command, Command::Ready { summary } if summary == ["- one\n- two"]));
+        let help = Args::try_parse_from(["bc", "ready", "--help"]).err().unwrap();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
     }
 
     #[test]
