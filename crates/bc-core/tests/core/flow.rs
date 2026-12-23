@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::harness::{Client, Core};
 
 /// Every agent waits until the test says that it ended.
-const AGENT: &str = r#"cat > "$BC_HOME/brief-$BC_AGENT_ID"; echo >> "$BC_HOME/brief-$BC_AGENT_ID"
+const AGENT: &str = r#"(cat; echo) > "$BC_HOME/tmp-$BC_AGENT_ID"; mv "$BC_HOME/tmp-$BC_AGENT_ID" "$BC_HOME/brief-$BC_AGENT_ID"
 wait_for "go-$BC_AGENT_ID"; answer done"#;
 
 /// A project with two repositories, another folder of the first one and one
@@ -755,7 +755,7 @@ fn every_check_runs_as_the_project_says() {
     let mut w = Work::new();
     let spec = w.core.script(
         "codex",
-        r#"cat > "$BC_HOME/brief-$BC_AGENT_ID"; echo >> "$BC_HOME/brief-$BC_AGENT_ID"
+        r#"(cat; echo) > "$BC_HOME/tmp-$BC_AGENT_ID"; mv "$BC_HOME/tmp-$BC_AGENT_ID" "$BC_HOME/brief-$BC_AGENT_ID"
 wait_for "go-$BC_AGENT_ID"; echo done"#,
     );
     let backend = Request::SetBackend { name: "codex".into(), spec: Some(spec) };

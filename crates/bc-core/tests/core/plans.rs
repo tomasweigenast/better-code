@@ -18,7 +18,7 @@ use bc_proto::*;
 use crate::harness::{Client, Core, WAIT};
 
 /// Every agent waits until the test says that it ended.
-const AGENT: &str = r#"cat > "$BC_HOME/brief-$BC_AGENT_ID"; echo >> "$BC_HOME/brief-$BC_AGENT_ID"
+const AGENT: &str = r#"(cat; echo) > "$BC_HOME/tmp-$BC_AGENT_ID"; mv "$BC_HOME/tmp-$BC_AGENT_ID" "$BC_HOME/brief-$BC_AGENT_ID"
 wait_for "go-$BC_AGENT_ID"; answer done"#;
 
 /// How the plans of the tests begin. Their agents are scripts.

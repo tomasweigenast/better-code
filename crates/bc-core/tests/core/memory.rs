@@ -21,7 +21,8 @@ case "$*" in
   . "$BC_HOME/$file"; exit ;;
 esac
 brief=$(cat)
-printf '%s\n%s\n' "$*" "$brief" > "$BC_HOME/brief-$BC_ROLE-$BC_AGENT_ID"
+printf '%s\n%s\n' "$*" "$brief" > "$BC_HOME/tmp-$BC_AGENT_ID"
+mv "$BC_HOME/tmp-$BC_AGENT_ID" "$BC_HOME/brief-$BC_ROLE-$BC_AGENT_ID"
 case "$BC_ROLE" in memory*) . "$BC_HOME/extractor" ;; *) cat "$BC_HOME/answer" ;; esac
 "#;
 
