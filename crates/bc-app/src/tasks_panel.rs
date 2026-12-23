@@ -350,6 +350,7 @@ impl TasksPanel {
                 row.child(
                     h_flex()
                         .flex_shrink_0()
+                        .h_6()
                         .gap_1()
                         .child(
                             Button::new(name("taker"))
@@ -395,6 +396,7 @@ impl TasksPanel {
     fn render_text(&self, task: &Task, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let id = task.id;
+        let (title, rest) = model::flow::title_and_rest(&task.text);
         div()
             .id(SharedString::from(format!("task-{id}")))
             .test_support()
@@ -409,8 +411,8 @@ impl TasksPanel {
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(theme.ring))
             .text_sm()
-            .line_clamp(4)
-            .child(task.text.clone())
+            .child(div().line_clamp(3).child(title))
+            .children(rest.map(|rest| div().line_clamp(2).text_color(theme.muted_foreground).child(rest)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.is_keyboard() || event.click_count() == 2 {
                     this.edit(id, window, cx);

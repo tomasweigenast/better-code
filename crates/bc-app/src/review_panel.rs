@@ -2,8 +2,10 @@
 
 mod diff;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bc_proto::{
     Before, ChangedFile, Check, FileChange, Flow, Note, NoteKind, Origin, RepoChanges, Request, SessionId,
@@ -42,6 +44,17 @@ pub fn shows(flow: &Flow) -> bool {
     matches!(flow.stage, Stage::Approval | Stage::Committing)
 }
 
+/// The row of the file whose diff was opened last. It stays in its place when
+/// the column changes its width, and with it the height of what is above.
+struct Anchor {
+    root: PathBuf,
+    path: String,
+    /// Its middle, in the window.
+    at: Rc<Cell<Pixels>>,
+    /// Whether the width just changed.
+    moved: Rc<Cell<bool>>,
+}
+
 pub struct ReviewPanel {
     session: SessionId,
     core: Entity<Core>,
@@ -56,6 +69,8 @@ pub struct ReviewPanel {
     /// The findings that show everything they have, by the id of their note.
     open: HashSet<i64>,
     diff: Option<Entity<DiffPane>>,
+    scroll: ScrollHandle,
+    anchor: Option<Anchor>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -94,6 +109,8 @@ impl ReviewPanel {
             error: None,
             open: HashSet::new(),
             diff: None,
+            scroll: ScrollHandle::new(),
+            anchor: None,
             _subscriptions: subscriptions,
         };
         this.follow(window, cx);
@@ -216,8 +233,14 @@ impl ReviewPanel {
         cx.notify();
     }
 
-    fn show_diff(&mut self, root: &Path, path: &str, cx: &mut Context<Self>) {
+    fn show_diff(&mut self, root: &Path, path: &str, at: Pixels, cx: &mut Context<Self>) {
         let Some(flow) = self.flow(cx) else { return };
+        self.anchor = Some(Anchor {
+            root: root.into(),
+            path: path.into(),
+            at: Rc::new(Cell::new(at)),
+            moved: Rc::new(Cell::new(true)),
+        });
         let same = self.diff.as_ref().is_some_and(|diff| diff.read(cx).is_of(root, path));
         self.diff = (!same).then(|| {
             let panel = cx.entity().downgrade();
@@ -228,6 +251,9 @@ impl ReviewPanel {
 
     fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.diff = None;
+        if let Some(anchor) = &self.anchor {
+            anchor.moved.set(true);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -558,7 +584,7 @@ impl ReviewPanel {
         };
         let id = format!("{}-{path}", repo.name);
         let traces: Vec<_> =
-            review::file_traces(repo, &file.path).map(|text| trace("It", text, cx)).collect();
+            review::file_traces(repo, &file.path).map(|text| trace("The file", text, cx)).collect();
         let checkbox = editable.then(|| {
             let (repo_, path) = (repo.clone(), path.clone());
             Checkbox::new(SharedString::from(format!("commit-{id}")))
@@ -571,13 +597,13 @@ impl ReviewPanel {
         });
         let partly = (file.before == Before::Partly)
             .then(|| div().flex_shrink_0().text_xs().text_color(theme.warning).child("Partly from before"));
-        let lines = flow::lines(file.lines).map(|(added, removed)| {
+        let lines = file.lines.map(flow::lines).map(|(added, removed)| {
             h_flex()
                 .flex_shrink_0()
                 .gap_1()
                 .text_xs()
-                .child(div().text_color(theme.success).child(added))
-                .child(div().text_color(theme.danger).child(removed))
+                .children(added.map(|n| div().text_color(theme.success).child(n)))
+                .children(removed.map(|n| div().text_color(theme.danger).child(n)))
         });
         let row = h_flex()
             .id(SharedString::from(format!("file-{id}")))
@@ -586,6 +612,7 @@ impl ReviewPanel {
             .aria_label(format!("{path}, {change}"))
             .aria_selected(shown)
             .tab_index(0)
+            .relative()
             .flex_1()
             .min_w_0()
             .h_7()
@@ -596,7 +623,7 @@ impl ReviewPanel {
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(theme.ring))
             .map(|row| match shown {
-                true => row.bg(theme.list_active),
+                true => row.bg(theme.accent),
                 false => row.hover(|s| s.bg(theme.list_hover)),
             })
             .text_sm()
@@ -610,12 +637,31 @@ impl ReviewPanel {
             )
             .children(partly)
             .children(lines)
-            .on_click(cx.listener(move |this, _, _, cx| this.show_diff(&root, &path, cx)));
+            .children(self.hold(&repo.root, &file.path))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.show_diff(&root, &path, event.position().y, cx);
+            }));
         v_flex()
             .child(h_flex().pl_3().pr_1().gap_1().children(checkbox).child(row))
             .when(!traces.is_empty(), |view| {
                 view.child(v_flex().gap_1().pl_12().pr_3().pb_1().children(traces))
             })
+    }
+
+    /// Measures the row that has to stay where it was, and moves it back.
+    fn hold(&self, root: &Path, path: &str) -> Option<impl IntoElement + use<>> {
+        let anchor = self.anchor.as_ref().filter(|anchor| anchor.root == root && anchor.path == path)?;
+        let (at, moved, scroll) = (anchor.at.clone(), anchor.moved.clone(), self.scroll.clone());
+        let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            let (now, off) = (bounds.center().y, bounds.center().y - at.get());
+            if moved.take() && off.abs() > bounds.size.height {
+                scroll.set_offset(scroll.offset() - point(px(0.), off));
+                window.on_next_frame(|window, _| window.refresh());
+            } else {
+                at.set(now);
+            }
+        };
+        Some(canvas(measure, |_, _, _, _| {}).absolute().inset_0())
     }
 
     fn render_body(&self, flow: &Flow, draft: &Draft, cx: &mut Context<Self>) -> AnyElement {
@@ -666,7 +712,19 @@ impl ReviewPanel {
             .children(summary)
             .children(checks)
             .child(changes);
-        v_flex().id("review-body").size_full().overflow_y_scrollbar().child(column).into_any_element()
+        div()
+            .relative()
+            .size_full()
+            .child(
+                v_flex()
+                    .id("review-body")
+                    .size_full()
+                    .track_scroll(&self.scroll)
+                    .overflow_y_scroll()
+                    .child(column.flex_shrink_0()),
+            )
+            .vertical_scrollbar(&self.scroll)
+            .into_any_element()
     }
 
     fn render_footer(&self, flow: &Flow, draft: &Draft, cx: &mut Context<Self>) -> impl IntoElement + use<> {

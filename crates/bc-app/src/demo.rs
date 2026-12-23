@@ -254,7 +254,7 @@ fn diff(path: &str) -> String {
     }
     let mut patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n");
     patch.push_str(
-        "@@ -12,9 +12,14 @@ pub async fn login(user: &User) -> Result<Session> {
+        "@@ -12,8 +12,15 @@ pub async fn login(user: &User) -> Result<Session> {
      let store = Store::open()?;
      let known = store.find(user.id)?;
  
@@ -272,7 +272,7 @@ fn diff(path: &str) -> String {
      Ok(session)
  }
  
-@@ -48,6 +53,7 @@ impl Store {
+@@ -48,6 +55,7 @@ impl Store {
      fn save(&self, session: &Session) -> Result<()> {
          let mut file = File::create(&self.path)?;
          file.write_all(&session.encode())?;
@@ -284,7 +284,7 @@ fn diff(path: &str) -> String {
     );
     for line in 0..60 {
         if line == 0 {
-            patch.push_str("@@ -90,0 +96,60 @@ mod tests {\n");
+            patch.push_str("@@ -90,0 +98,60 @@ mod tests {\n");
         }
         patch.push_str(&format!("+    assert_eq!(retries({line}), {}, \"attempt {line}\");\n", line % 3));
     }

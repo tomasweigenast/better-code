@@ -79,6 +79,15 @@ pub fn task_title(task: &Task) -> String {
     first_line(&plain(&task.text)).to_owned()
 }
 
+/// The first line of a task and, for the places with room for it, what comes
+/// after it without its blank lines.
+pub fn title_and_rest(text: &str) -> (String, Option<String>) {
+    let mut lines = text.lines().map(str::trim_end).filter(|line| !line.is_empty());
+    let title = lines.next().unwrap_or_default().to_owned();
+    let rest = lines.collect::<Vec<_>>().join("\n");
+    (title, Some(rest).filter(|rest| !rest.is_empty()))
+}
+
 /// Claude sessions that a task can wait for.
 pub fn takers(snapshot: &Snapshot, project: ProjectId) -> impl Iterator<Item = &Session> {
     let takes = move |s: &&Session| s.project == project && s.kind == SessionKind::Claude && s.running();
@@ -192,8 +201,10 @@ pub fn files_by_age(repo: &RepoChanges) -> (Vec<&ChangedFile>, Vec<&ChangedFile>
     repo.files.iter().partition(|file| file.before != Before::Yes)
 }
 
-pub fn lines(lines: Option<LineCount>) -> Option<(String, String)> {
-    lines.map(|l| (format!("+{}", l.added), format!("−{}", l.removed)))
+/// How many lines were added and removed, without the zeros.
+pub fn lines(lines: LineCount) -> (Option<String>, Option<String>) {
+    let shown = |sign: &str, n: usize| (n > 0).then(|| format!("{sign}{n}"));
+    (shown("+", lines.added), shown("−", lines.removed))
 }
 
 #[cfg(test)]
@@ -267,6 +278,13 @@ pub mod tests {
         assert_eq!(title(&flow), "Fix the login");
         flow.task = None;
         assert_eq!(title(&flow), "Changes that were already there");
+    }
+
+    #[test]
+    fn the_rest_of_a_task_has_no_blank_lines() {
+        let (title, rest) = title_and_rest("\nFix it\n\n- one\n\n- two\n");
+        assert_eq!((title.as_str(), rest.as_deref()), ("Fix it", Some("- one\n- two")));
+        assert_eq!(title_and_rest("Fix it"), ("Fix it".into(), None));
     }
 
     #[test]
