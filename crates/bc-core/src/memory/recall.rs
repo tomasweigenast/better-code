@@ -167,11 +167,17 @@ impl Core {
     ) -> Result<Vec<Memory>> {
         let system = self.prompts().render("memory.rewrite", &[])?;
         let keywords = parse_keywords(&self.ask_model(project, &system, query, until, usage)?)?;
+        // Both lists take turns, so that the words of the question cannot crowd
+        // out what the keywords found.
+        let lists = [query, &keywords.join(" ")]
+            .map(|text| self.store.find_memories(project, text, kind, CANDIDATE_MAX));
+        let [words, keys] = lists;
+        let (words, keys) = (words?, keys?);
         let mut found: Vec<Memory> = vec![];
-        for text in [query, &keywords.join(" ")] {
-            for memory in self.store.find_memories(project, text, kind, CANDIDATE_MAX)? {
+        for i in 0..CANDIDATE_MAX {
+            for memory in [words.get(i), keys.get(i)].into_iter().flatten() {
                 if found.len() < CANDIDATE_MAX && !found.iter().any(|known| known.id == memory.id) {
-                    found.push(memory);
+                    found.push(memory.clone());
                 }
             }
         }

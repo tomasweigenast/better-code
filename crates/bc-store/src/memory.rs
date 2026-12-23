@@ -61,6 +61,19 @@ impl Store {
         })
     }
 
+    /// Saves many memories in one transaction, as [`Store::add_memory`] does
+    /// each. For seeding a store, such as in tests, and for large imports.
+    pub fn add_memories(&self, project: ProjectId, drafts: &[MemoryDraft], by: &Provenance) -> Result<()> {
+        self.write(|db| {
+            check_project(db, project)?;
+            for draft in drafts {
+                check_folder(db, project, draft.folder)?;
+                save(db, project, draft, false, by)?;
+            }
+            bump(db, project)
+        })
+    }
+
     /// Changes the draft of a memory: the next revision. Same as before, nothing
     /// changes. `author` is who made the change.
     pub fn edit_memory(

@@ -4,6 +4,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
+use bc_domain::memory::CANDIDATE_MAX;
 use bc_proto::*;
 use bc_store::Store;
 use serde_json::{Value, json};
@@ -557,4 +558,77 @@ fn one_scan_at_a_time_looks_at_all_the_folders() {
     assert_eq!(w.ended(&agent.id).status, AgentStatus::Done);
     let Reply::Agent(again) = w.act(scan()) else { panic!() };
     w.ended(&again.id);
+}
+
+/// Saves thousands of memories at once, in one transaction, the way a big
+/// project has them.
+fn seed(w: &Work, count: usize) -> Memory {
+    let store = Store::open(&w.core.path("bc.db")).unwrap();
+    let mut drafts: Vec<MemoryDraft> = (0..count)
+        .map(|i| {
+            let title = format!("Nota {i} del equipo de cobros");
+            let content = format!("Detalle {i}: reintentos, colas y cierres de caja.");
+            draft(&title, &content)
+        })
+        .collect();
+    drafts.push(draft("Migraciones con sqlx", "Las migraciones viven en db/migrations."));
+    let by = Provenance { author: "you".into(), ..Provenance::default() };
+    store.add_memories(w.project.id, &drafts, &by).unwrap();
+    let saved = store.memories(w.project.id, None).unwrap();
+    saved.into_iter().find(|memory| memory.draft.title == "Migraciones con sqlx").unwrap()
+}
+
+/// The lines of a question that list memories: `N | title | ...`.
+fn listed(asked: &str) -> usize {
+    asked.lines().filter(|line| line.split(" | ").next().is_some_and(|n| n.parse::<usize>().is_ok())).count()
+}
+
+#[test]
+fn above_the_index_limit_the_model_reads_only_the_candidates() {
+    let mut w = Work::new(json!({"model_search": true}));
+    let target = seed(&w, 2600);
+    // The keywords of the question, as the model answers them.
+    w.write(
+        "rewrite",
+        r#"cat <<'JSON'
+{"result": "{\"keywords\": [\"sqlx\", \"migraciones\"]}", "total_cost_usd": 0.001}
+JSON
+"#,
+    );
+    w.write("model", &picks(&target.draft.title));
+
+    // Words say little about this question: the model is asked.
+    let found = w.found("cobros del esquema");
+    assert_eq!((found.method, found.note.as_deref()), (SearchMethod::Model, None));
+    assert_eq!(titles(&found.memories), ["Migraciones con sqlx"]);
+
+    // The first question makes the keywords; the second picks among the candidates.
+    let (rewrite, pick) = (w.core.read("asked-0"), w.core.read("asked-1"));
+    assert!(rewrite.contains("keywords") && !rewrite.contains("Nota 1 "), "{rewrite}");
+    let shown = listed(&pick);
+    assert!(shown > 0 && shown <= CANDIDATE_MAX, "{shown} candidates");
+    assert!(pick.contains("| Migraciones con sqlx"), "the right one is among them");
+    assert_eq!(shown, CANDIDATE_MAX, "full, and the rest of the 2600 are not read");
+}
+
+#[test]
+fn above_the_index_limit_a_failing_model_leaves_the_words_results() {
+    let mut w = Work::new(json!({"model_search": true}));
+    seed(&w, 2600);
+    w.write(
+        "rewrite",
+        r#"cat <<'JSON'
+{"result": "{\"keywords\": [\"sqlx\"]}", "total_cost_usd": 0.001}
+JSON
+"#,
+    );
+    w.write("model", "echo 'not logged in' >&2; exit 1\n");
+    let found = w.found("como versionamos el esquema");
+    assert_eq!(found.method, SearchMethod::Text);
+    assert!(found.note.is_some(), "the failure is said");
+
+    // The same when the keywords cannot be made either: nothing is invented.
+    w.write("rewrite", "echo 'not logged in' >&2; exit 1\n");
+    let found = w.found("otra pregunta sobre el esquema");
+    assert_eq!((found.method, found.note.is_some()), (SearchMethod::Text, true));
 }
