@@ -425,7 +425,7 @@ mod tests {
         assert!(mentioned("stages: [").is_err());
     }
 
-    /// TestValidate of the Go version, each case with what it has to say. The
+    /// TestValidate, each case with what it has to say. The
     /// files of a commit are refused for another reason: they don't exist now.
     #[test]
     fn bad_plans_say_why() {
@@ -553,7 +553,7 @@ mod tests {
         fails(with("prompt_file: e.md"), "it needs a prompt");
     }
 
-    /// TestFinishSteps of the Go version.
+    /// TestFinishSteps.
     #[test]
     fn the_end_has_everything_that_it_needs() {
         use FinishKind::*;

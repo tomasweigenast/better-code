@@ -166,7 +166,7 @@ mod tests {
         }
     }
 
-    /// The cases of TestPositionsAcceptNumbersAndNumericStrings in the Go version.
+    /// The cases of TestPositionsAcceptNumbersAndNumericStrings.
     #[test]
     fn numbers_and_numeric_strings_are_positions() {
         let picks = parse_picks(r#"{"ids": [2, "3", " 4 ", "x", null, 2.5]}"#, 5, 0).unwrap();
@@ -209,7 +209,7 @@ mod tests {
         assert!(parse_keywords("sin json").is_err());
     }
 
-    /// Cases of TestLLMFullVersusIndexBudget in the Go version.
+    /// Cases of TestLLMFullVersusIndexBudget.
     #[test]
     fn the_view_depends_on_the_size() {
         let small = vec![memory(1, "a", "corto")];

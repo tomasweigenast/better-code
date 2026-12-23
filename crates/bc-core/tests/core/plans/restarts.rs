@@ -13,7 +13,7 @@ stages:
 ";
 
 /// TestStatePersistence, TestEngineHeadlessRetryUsesUnconfirmedWork and
-/// TestEngineRetryAfterRestartRechecksConfirmedWork of the Go version.
+/// TestEngineRetryAfterRestartRechecksConfirmedWork.
 #[test]
 fn a_plan_goes_on_wherever_the_core_stopped() {
     let mut w = Work::new();

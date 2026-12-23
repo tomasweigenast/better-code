@@ -124,7 +124,7 @@ stages:
     assert!(w.diff("both", "api", None).contains("+better"));
 }
 
-/// TestEngineSessionRetryResumesClaude of the Go version.
+/// TestEngineSessionRetryResumesClaude.
 #[test]
 fn a_session_that_ended_comes_back_with_its_conversation() {
     let mut w = Work::new();
@@ -150,7 +150,7 @@ fn a_session_that_ended_comes_back_with_its_conversation() {
     assert_eq!(w.log("api", "wip/orders-endpoint"), ["feat: endpoint", "first"]);
 }
 
-/// TestEngineHeadlessPlan of the Go version.
+/// TestEngineHeadlessPlan.
 #[test]
 fn an_agent_corrects_what_the_checks_find() {
     let mut w = Work::new();
@@ -299,7 +299,7 @@ stages:
     assert_eq!(w.log("api", "wip/orders-endpoint"), ["feat: endpoint", "first"]);
 }
 
-/// The handovers of TestEngineSwitch... of the Go version.
+/// The handovers of TestEngineSwitch....
 #[test]
 fn another_agent_goes_on_with_a_stage() {
     let mut w = Work::new();

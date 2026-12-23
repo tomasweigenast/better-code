@@ -101,7 +101,7 @@ fn secret_like(value: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The cases of TestRedactCombinations in the Go version.
+    /// The cases of TestRedactCombinations.
     #[test]
     fn redacts_each_combination_of_key_and_value() {
         let cases = [
@@ -138,7 +138,7 @@ mod tests {
         }
     }
 
-    /// The cases of TestRedactKeepsProse in the Go version.
+    /// The cases of TestRedactKeepsProse.
     #[test]
     fn keeps_prose_that_only_names_a_credential() {
         for text in [
@@ -152,7 +152,7 @@ mod tests {
         }
     }
 
-    /// The cases of TestRedactIsIdempotent in the Go version.
+    /// The cases of TestRedactIsIdempotent.
     #[test]
     fn redacting_twice_is_redacting_once() {
         for text in
@@ -163,7 +163,7 @@ mod tests {
         }
     }
 
-    /// Cases of TestRedactionBeforeStore in the Go version.
+    /// Cases of TestRedactionBeforeStore.
     #[test]
     fn redacts_aws_bearer_and_password_in_one_text() {
         let got = redact(concat!(

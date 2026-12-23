@@ -109,7 +109,7 @@ mod tests {
         MemoryDraft { title: title.into(), content: content.into(), ..Default::default() }
     }
 
-    /// The cases of TestNormalizeTopic in the Go version.
+    /// The cases of TestNormalizeTopic.
     #[test]
     fn topics_are_normalized_as_before() {
         for (input, want) in
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(normalize_topic(&"a".repeat(300)).chars().count(), MAX_TOPIC);
     }
 
-    /// The cases of TestDraftValidation in the Go version.
+    /// The cases of TestDraftValidation.
     #[test]
     fn refuses_what_the_store_cannot_keep() {
         assert!(clean_draft(draft("   ", "c")).unwrap_err().to_string().contains("title is required"));
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!((clean.title.as_str(), clean.content.as_str()), ("Usar SQLite con WAL", "texto"));
     }
 
-    /// Cases of TestRedactionBeforeStore and TestTopicKeyUpserts in the Go version.
+    /// Cases of TestRedactionBeforeStore and TestTopicKeyUpserts.
     #[test]
     fn nothing_dirty_gets_through() {
         let dirty = clean_draft(MemoryDraft {
@@ -206,7 +206,7 @@ mod tests {
         assert!(apply(&before, &MemoryEdit { content: Some(String::new()), ..Default::default() }).is_err());
     }
 
-    /// The kinds of the Go version: empty is a fact, anything else is refused.
+    /// The kinds: empty is a fact, anything else is refused.
     #[test]
     fn parses_kinds_with_a_clear_error() {
         assert_eq!(parse_kind("").unwrap(), MemoryKind::Fact);

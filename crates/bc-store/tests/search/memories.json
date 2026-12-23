@@ -1,6 +1,6 @@
 [
 {"key":"t01","project":"tienda","kind":"decision","title":"Usar PostgreSQL 16 como base de datos","content":"Elegimos PostgreSQL 16 por particiones y JSONB. No usar MySQL para pedidos."},
-{"key":"t02","project":"tienda","kind":"convention","title":"Migraciones con golang-migrate","content":"Las migraciones viven en db/migrations, numeradas con marca de tiempo. Nunca editar una migración ya aplicada."},
+{"key":"t02","project":"tienda","kind":"convention","title":"Migraciones con sqlx","content":"Las migraciones viven en db/migrations, numeradas con marca de tiempo. Nunca editar una migración ya aplicada."},
 {"key":"t03","project":"tienda","kind":"gotcha","title":"Facturación en centavos","content":"Los montos se guardan como int64 en centavos. Con float los impuestos redondean mal y las facturas no cuadran."},
 {"key":"t04","project":"tienda","kind":"decision","title":"Despliegue canary del 5 por ciento","content":"Cada release pasa primero por un canary con el 5 por ciento del tráfico durante 30 minutos."},
 {"key":"t05","project":"tienda","kind":"fact","title":"Sesiones en Redis","content":"Las sesiones de usuario viven en Redis con TTL de 24 horas. El cache de catálogo usa otra instancia."},

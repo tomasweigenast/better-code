@@ -60,7 +60,7 @@ fn titles(ms: &[Memory]) -> Vec<&str> {
     ms.iter().map(|m| m.draft.title.as_str()).collect()
 }
 
-/// Cases of TestSaveSearchGetRoundTrip and of the provenance test in the Go version.
+/// Cases of TestSaveSearchGetRoundTrip and of the provenance test.
 #[test]
 fn a_memory_comes_back_with_its_provenance() {
     let (_dir, s) = store();
@@ -82,7 +82,7 @@ fn a_memory_comes_back_with_its_provenance() {
     assert_eq!(found, [m]);
 }
 
-/// Cases of TestProjectsAreIsolated in the Go version.
+/// Cases of TestProjectsAreIsolated.
 #[test]
 fn another_project_never_sees_or_changes_a_memory() {
     let (_dir, s) = store();
@@ -103,7 +103,7 @@ fn another_project_never_sees_or_changes_a_memory() {
     assert_eq!(s.memory(a, ma.id).unwrap().unwrap().draft.title, "Secreto de alpha", "alpha keeps it");
 }
 
-/// Cases of TestUnknownProjectReadsAreEmpty in the Go version.
+/// Cases of TestUnknownProjectReadsAreEmpty.
 #[test]
 fn reads_of_an_unknown_project_are_empty() {
     let (_dir, s) = store();
@@ -114,7 +114,7 @@ fn reads_of_an_unknown_project_are_empty() {
     fails(s.add_memory(99, &draft("a", "b"), false, &by("you")), "there is no project with id 99");
 }
 
-/// Cases of TestTopicKeyUpserts in the Go version, and the pin it keeps.
+/// Cases of TestTopicKeyUpserts, and the pin it keeps.
 #[test]
 fn a_topic_that_is_saved_again_is_its_next_revision() {
     let (_dir, s) = store();
@@ -158,7 +158,7 @@ fn an_edit_is_a_revision_and_nothing_else_changes_nothing() {
     assert_eq!(s.memory_revisions(p, m.id).unwrap().len(), 2);
 }
 
-/// Cases of TestUpdatePinDeleteAndHistory in the Go version.
+/// Cases of TestUpdatePinDeleteAndHistory.
 #[test]
 fn pin_remove_and_history_keep_their_meaning() {
     let (_dir, s) = store();
@@ -325,7 +325,7 @@ fn empty_lists_mean_all_that_wait() {
     assert_eq!(s.approve(p, &[]).unwrap(), [], "nothing waits, nothing is saved");
 }
 
-/// Cases of TestSearchFillsWithStopwordFreeAny in the Go version.
+/// Cases of TestSearchFillsWithStopwordFreeAny.
 #[test]
 fn the_search_fills_with_the_keywords_that_are_not_stopwords() {
     let (_dir, s) = store();

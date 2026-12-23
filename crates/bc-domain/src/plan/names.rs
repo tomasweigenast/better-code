@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(pr_title(&spec), "m9.1");
     }
 
-    /// The end of TestEngineHeadlessPlan of the Go version: a second plan with
+    /// The end of TestEngineHeadlessPlan: a second plan with
     /// the same name.
     #[test]
     fn plans_with_the_same_name_have_a_number() {

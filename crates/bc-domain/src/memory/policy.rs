@@ -1,5 +1,5 @@
 //! Every tunable of recall, extraction and context in one place. The values
-//! are the defaults of the Go version; a measured change goes here only.
+//! are the defaults; a measured change goes here only.
 
 use std::time::Duration;
 

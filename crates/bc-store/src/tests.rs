@@ -584,7 +584,7 @@ fn queue(s: &Store) -> Vec<String> {
     s.tasks().unwrap().into_iter().map(|t| t.text).collect()
 }
 
-/// The cases of TestQueue in the Go version, and what this one adds.
+/// The cases of TestQueue, and what this one adds.
 #[test]
 fn tasks() {
     let (_dir, s, p) = working();
@@ -746,7 +746,7 @@ fn the_flows_of_the_third_version() {
     assert_eq!(s.flows().unwrap(), []);
 }
 
-/// The cases of TestStore in the Go version that are not about its files.
+/// The cases of TestStore that are not about its files.
 #[test]
 fn project_config() {
     let (_dir, s) = store();

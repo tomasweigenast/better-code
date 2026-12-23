@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(items.count, 2);
     }
 
-    /// Cases of TestContextFramingAndBudget in the Go version: the budget holds
+    /// Cases of TestContextFramingAndBudget: the budget holds
     /// and the content is cut.
     #[test]
     fn the_budget_holds_and_content_is_cut() {

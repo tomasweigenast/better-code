@@ -292,7 +292,7 @@ mod tests {
         assert!(text.contains("nunca menciones better-code, bc, planes, etapas, agentes ni IA"));
     }
 
-    /// TestTestsBrief of the Go version.
+    /// TestTestsBrief.
     #[test]
     fn the_brief_of_the_tests_says_who_writes_them() {
         for (who, text) in [

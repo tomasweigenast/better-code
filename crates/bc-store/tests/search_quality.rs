@@ -1,6 +1,6 @@
 //! How well the memory search finds what was asked, on a small labelled set
-//! written for this test: not comparable with the numbers of engram, whose
-//! corpus and queries are different.
+//! written for this test: the numbers are only comparable with runs on the
+//! same corpus.
 //!
 //! Run it with `cargo test -p bc-store search_quality -- --nocapture` to see the table.
 
@@ -200,7 +200,6 @@ fn search_quality() {
     assert_eq!(cross_project, 0, "nothing of another project appears");
 
     println!("\nmemory search, {} memories in 3 projects, top {TOP}", entries.len());
-    println!("not comparable with engram: another corpus, other queries\n");
     println!(
         "{:<12} {:>3}  {:>8} {:>8}  {:>8} {:>8}  {:>6}",
         "category", "n", "ours R@5", "ours MRR", "plain R@5", "plain MRR", "weak"

@@ -24,7 +24,7 @@ pub fn transcript_tail(transcript: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Cases of TestExtractionSkipsTrivialRuns in the Go version (the size rule).
+    /// Cases of TestExtractionSkipsTrivialRuns (the size rule).
     #[test]
     fn short_runs_are_not_worth_reading() {
         assert!(!worth_extracting("corto"));

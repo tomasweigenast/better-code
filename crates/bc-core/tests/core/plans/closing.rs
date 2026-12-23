@@ -287,7 +287,7 @@ fn without_changes_nothing_happens() {
     w.no_traces();
 }
 
-/// TestEngineNoCommit of the Go version, and what `clean` must not lose.
+/// TestEngineNoCommit, and what `clean` must not lose.
 #[test]
 fn clean_keeps_what_is_nowhere_else() {
     let mut w = done("[commit]");

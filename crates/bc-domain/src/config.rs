@@ -91,7 +91,7 @@ mod tests {
         assert!(error.contains(with), "{error:?} does not say {with:?}");
     }
 
-    /// TestConfigDefaultsAndOverride of the Go version.
+    /// TestConfigDefaultsAndOverride.
     #[test]
     fn defaults_and_overrides() {
         let config = checked(json!({})).unwrap();
@@ -113,7 +113,7 @@ mod tests {
         fails(json!({"read_guard": 0}), "at least one line");
     }
 
-    /// TestGroupYAMLShorthand of the Go version, without the YAML.
+    /// TestGroupYAMLShorthand, without the YAML.
     #[test]
     fn groups_of_checks() {
         let config = checked(json!({"checks": [

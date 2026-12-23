@@ -1,4 +1,4 @@
-//! The cases of workflow_test.go and steps_test.go of the Go version, one by
+//! The cases of workflow_test.go and steps_test.go, one by
 //! one, and the ones that are new here. The ones about the engine, with
 //! sessions and agents, are in bc-core.
 
@@ -555,7 +555,7 @@ fn a_checkpoint_only_checks() {
 }
 
 /// TestHeadlessRetryUsesUnconfirmedWork and TestRetryAfterRestartRechecksConfirmedWork
-/// of the Go version, without what is about the engine.
+///, without what is about the engine.
 #[test]
 fn stopped_work_goes_on_where_it_was() {
     let config = only(StepKind::Tests);
