@@ -28,8 +28,9 @@ pub const SESSION_TIMEOUT: Duration = Duration::from_secs(3);
 pub const CONTEXT_BUDGET: usize = 6000;
 /// The most memories that a search injects.
 pub const CONTEXT_RESULTS: usize = 8;
-/// The shortest run worth extracting from, in characters.
-pub const MIN_TRANSCRIPT: usize = 1500;
+/// The shortest run worth extracting from, in characters. A small change by a
+/// real agent, with the reason for it, takes about 1200.
+pub const MIN_TRANSCRIPT: usize = 800;
 /// How much of the end of a run the extractor reads, in characters.
 pub const EXTRACT_CHARS: usize = 12_000;
 /// Extractions that run at once.
