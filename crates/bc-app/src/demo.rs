@@ -6,7 +6,8 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use bc_client::Update;
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, Change, Event, Reply, Request, Session, SessionStatus, Snapshot, now,
+    Agent, AgentStatus, AgentUpdate, Change, Event, Flow, FlowStart, Project, ProjectId, Reply, Request,
+    Session, SessionStatus, Snapshot, Stage, Task, now,
 };
 use bc_term::GridSize;
 use parking_lot::Mutex;
@@ -45,6 +46,59 @@ impl Demo {
         change(agent);
         self.emit(Change::Agent(Box::new(agent.clone())));
         Ok(Reply::Ok)
+    }
+
+    fn change_flow(&self, id: &str, change: impl FnOnce(&mut Flow)) -> Result<Reply> {
+        let mut snapshot = self.snapshot.lock();
+        let Some(flow) = snapshot.flows.iter_mut().find(|f| f.session == id) else {
+            bail!("The session has no flow")
+        };
+        change(flow);
+        (flow.revision, flow.since) = (flow.revision + 1, now());
+        let flow = Box::new(flow.clone());
+        self.emit(Change::Flow(flow.clone()));
+        Ok(Reply::Flow(flow))
+    }
+
+    /// Changes the queue of a project.
+    fn queue<R>(&self, project: ProjectId, change: impl FnOnce(&mut Vec<Task>) -> R) -> R {
+        let mut snapshot = self.snapshot.lock();
+        let (mut tasks, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut snapshot.tasks).into_iter().partition(|t| t.project == project);
+        let result = change(&mut tasks);
+        self.emit(Change::Queue { project, tasks: tasks.clone() });
+        snapshot.tasks = others.into_iter().chain(tasks).collect();
+        result
+    }
+
+    fn project_of(&self, task: i64) -> Result<ProjectId> {
+        let snapshot = self.snapshot.lock();
+        let Some(task) = snapshot.tasks.iter().find(|t| t.id == task) else { bail!("There is no such task") };
+        Ok(task.project)
+    }
+
+    fn start_flow(&self, id: &str, start: &FlowStart) -> Result<Reply> {
+        let Some(project) = self.snapshot.lock().session(id).map(|s| s.project) else {
+            bail!("There is no session {id}")
+        };
+        let task = match start {
+            FlowStart::Checks => None,
+            FlowStart::Text(text) => Some(text.clone()),
+            FlowStart::Next | FlowStart::Task(_) => self.queue(project, |tasks| {
+                let ix = tasks.iter().position(|t| match start {
+                    FlowStart::Task(task) => t.id == *task,
+                    _ => t.session.as_ref().is_none_or(|s| s == id),
+                })?;
+                Some(tasks.remove(ix).text)
+            }),
+        };
+        let stage = if task.is_some() { "working" } else { "checking" };
+        let flow = json!({
+            "session": id, "project": project, "task": task, "stage": stage, "revision": 1, "since": now(),
+            "summary": null, "round": 0, "max_rounds": 2, "checks": [], "reason": null, "repos": [],
+        });
+        self.snapshot.lock().flows.push(serde_json::from_value(flow)?);
+        self.change_flow(id, |_| {})
     }
 
     fn emit(&self, change: Change) {
@@ -105,12 +159,63 @@ impl Link for Demo {
             Request::Backends => Ok(Reply::Backends(serde_json::from_value(json!([
                 { "name": "claude", "models": ["opus", "sonnet"], "default_model": "opus",
                     "efforts": [], "default_effort": null },
-                { "name": "codex", "models": [], "default_model": null, "efforts": [], "default_effort": null },
+                { "name": "codex", "models": ["gpt-5"], "default_model": null,
+                    "efforts": ["low", "medium", "high"], "default_effort": "medium" },
             ]))?)),
             Request::RemoveSession { session } => {
                 self.snapshot.lock().sessions.retain(|s| s.id != *session);
                 self.emit(Change::SessionRemoved(session.clone()));
                 Ok(Reply::Ok)
+            }
+            Request::AddTask { project, text, session } => Ok(Reply::Task(self.queue(*project, |tasks| {
+                let (text, session) = (text.clone(), session.clone());
+                let task = Task { id: now(), project: *project, session, text, created_at: now() };
+                tasks.push(task.clone());
+                task
+            }))),
+            Request::UpdateTask { task, text, session } => self.queue(self.project_of(*task)?, |tasks| {
+                let Some(old) = tasks.iter_mut().find(|t| t.id == *task) else { bail!("It is gone") };
+                (old.text, old.session) = (text.clone(), session.clone());
+                Ok(Reply::Task(old.clone()))
+            }),
+            Request::MoveTask { task, to } => self.queue(self.project_of(*task)?, |tasks| {
+                let Some(from) = tasks.iter().position(|t| t.id == *task) else { bail!("It is gone") };
+                let moved = tasks.remove(from);
+                tasks.insert((*to).min(tasks.len()), moved);
+                Ok(Reply::Ok)
+            }),
+            Request::RemoveTask { task } => {
+                self.queue(self.project_of(*task)?, |tasks| tasks.retain(|t| t.id != *task));
+                Ok(Reply::Ok)
+            }
+            Request::StartFlow { session, start } => self.start_flow(session, start),
+            Request::StopFlow { session } => {
+                self.snapshot.lock().flows.retain(|f| f.session != *session);
+                self.emit(Change::FlowClosed(session.clone()));
+                Ok(Reply::Ok)
+            }
+            Request::DecideChecks { session, run, .. } => self.change_flow(session, |flow| {
+                flow.stage = if *run { Stage::Checking } else { Stage::Approval };
+                flow.reason = (!run).then(|| "The checks were skipped".into());
+            }),
+            Request::Approve { commits, .. } if commits.iter().any(|c| c.message.contains("Claude")) => {
+                bail!("The message of api says “Claude”: change it, or turn the guard off in the settings")
+            }
+            Request::Approve { session, .. } => self.change_flow(session, |f| f.stage = Stage::Committing),
+            Request::Reject { session, .. } => self.change_flow(session, |f| f.stage = Stage::Fixing),
+            Request::Diff { path, .. } => Ok(Reply::Text(diff(path.as_deref().unwrap_or_default()))),
+            Request::SetConfig { project, config, .. } => {
+                if config.checks.iter().flatten().any(|step| step.name == "bad") {
+                    bail!("A check can not be called \"bad\"");
+                }
+                let mut snapshot = self.snapshot.lock();
+                let Some(old) = snapshot.projects.iter_mut().find(|p| p.id == *project) else {
+                    bail!("There is no such project")
+                };
+                old.config = config.clone();
+                let project: Project = old.clone();
+                self.emit(Change::Project(project.clone()));
+                Ok(Reply::Project(project))
             }
             _ => bail!("Not in the demo"),
         }
@@ -141,6 +246,135 @@ impl Link for Demo {
         };
         Screen::local(vec!["/bin/sh".into(), "-c".into(), script.into()], size, events)
     }
+}
+
+fn diff(path: &str) -> String {
+    if path.ends_with(".png") {
+        return format!("diff --git a/{path} b/{path}\nBinary files a/{path} and b/{path} differ\n");
+    }
+    let mut patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n");
+    patch.push_str(
+        "@@ -12,9 +12,14 @@ pub async fn login(user: &User) -> Result<Session> {
+     let store = Store::open()?;
+     let known = store.find(user.id)?;
+ 
+-    let session = connect(user).await?;
+-    store.save(&session)?;
++    // The first attempt after a deploy often finds a cold cache.
++    let mut attempt = 0;
++    let session = loop {
++        match connect(user).await {
++            Ok(session) => break session,
++            Err(e) if attempt < MAX_RETRIES && e.is_timeout() => attempt += 1,
++            Err(e) => return Err(e.into()),
++        }
++    };
+     Ok(session)
+ }
+ 
+@@ -48,6 +53,7 @@ impl Store {
+     fn save(&self, session: &Session) -> Result<()> {
+         let mut file = File::create(&self.path)?;
+         file.write_all(&session.encode())?;
++        file.sync_all()?;
+         Ok(())
+     }
+ }
+",
+    );
+    for line in 0..60 {
+        if line == 0 {
+            patch.push_str("@@ -90,0 +96,60 @@ mod tests {\n");
+        }
+        patch.push_str(&format!("+    assert_eq!(retries({line}), {}, \"attempt {line}\");\n", line % 3));
+    }
+    patch
+}
+
+fn flows() -> serde_json::Value {
+    let ago = |minutes: i64| now() - minutes * 60_000;
+    let note = |id: i64, kind: &str, title: &str, body: &str| {
+        json!({
+            "id": id, "project": 1, "session": null, "agent": null, "author": "review", "kind": kind,
+            "title": title, "body": body, "at": ago(5),
+        })
+    };
+    let check = |name: &str, group: usize, agent, state: &str, summary, findings| {
+        json!({ "name": name, "group": group, "agent": agent, "state": state, "summary": summary,
+            "findings": findings })
+    };
+    let file = |path: &str, change: &str, added: usize, removed: usize, before: &str| {
+        json!({ "path": path, "change": change, "lines": { "added": added, "removed": removed },
+            "before": before })
+    };
+    json!([
+        {
+            "session": "checking", "project": 1, "stage": "checking", "revision": 4, "since": ago(1),
+            "task": "Paginate the list of orders\n\nThe API already takes `cursor`.", "summary": "Done.",
+            "round": 1, "max_rounds": 2, "reason": null, "repos": [],
+            "checks": [
+                check("review", 0, json!("a1"), "passed", json!("Nothing to say"), json!([])),
+                check("security", 0, json!("a2"), "running", json!(null), json!([])),
+                check("tests", 1, json!(null), "pending", json!(null), json!([])),
+            ],
+        },
+        {
+            "session": "waiting", "project": 1, "stage": "stopped", "revision": 2, "since": ago(12),
+            "task": "Split the network plan into two applies", "summary": null, "round": 0, "max_rounds": 2,
+            "reason": null, "repos": [], "checks": [],
+        },
+        {
+            "session": "approval", "project": 1, "stage": "approval", "revision": 9, "since": ago(3),
+            "task": "Retry the login when the connection times out\n\n- At most **three** attempts\n\
+                     - Say in `web` that it is trying again",
+            "summary": "The login retries up to three times, only after a timeout. `web` shows *Trying \
+                        again…* meanwhile. I also made the store **sync** its file, which was what made \
+                        the test flaky.",
+            "round": 2, "max_rounds": 2,
+            "reason": "The review still finds a risk after 2 rounds",
+            "checks": [
+                check("review", 0, json!("a1"), "failed", json!("One risk is still there."), json!([
+                    note(1, "nit", "`MAX_RETRIES` could be in the config", ""),
+                    note(2, "risk", "A retry can create two sessions",
+                        "If the server answers *after* the timeout, the first session stays open:\n\n\
+                         ```rust\nErr(e) if e.is_timeout() => attempt += 1,\n```\n\n\
+                         Send the same idempotency key in every attempt."),
+                    note(3, "info", "The store is written twice", "Once per attempt. It does no harm."),
+                ])),
+                check("tests", 1, json!("a3"), "passed", json!("Added 2 tests; all 214 pass."), json!([])),
+            ],
+            "repos": [
+                {
+                    "root": "/work/storefront/api", "name": "api", "branch": "fix/login-retries",
+                    "message": "fix(login): retry when the connection times out\n\n\
+                                Up to three times. Reviewed by Claude.",
+                    "files": [
+                        file("src/login.rs", "modified", 12, 3, "no"),
+                        file("src/session/store.rs", "modified", 1, 0, "partly"),
+                        file("tests/login_retries.rs", "added", 61, 0, "no"),
+                        file("src/legacy/connect_once.rs", "deleted", 0, 38, "no"),
+                        file("Cargo.lock", "modified", 4, 4, "yes"),
+                        file("notes/todo.md", "added", 9, 0, "yes"),
+                    ],
+                    "more_files": 0, "made": ["3f1c2aa test(login): show the flaky case"],
+                    "traces": [
+                        { "place": "message", "text": "Claude" },
+                        { "place": { "file": "tests/login_retries.rs" }, "text": "Generated with AI" },
+                    ],
+                    "commit": null,
+                },
+                {
+                    "root": "/work/storefront/web", "name": "web", "branch": "main",
+                    "message": "feat(login): say that it is trying again",
+                    "files": [
+                        file("src/components/checkout/forms/login/LoginForm.tsx", "modified", 9, 2, "no"),
+                        { "path": "public/spinner.png", "change": "added", "lines": null, "before": "no" },
+                    ],
+                    "more_files": 0, "made": [], "traces": [], "commit": null,
+                },
+            ],
+        },
+    ])
 }
 
 fn transcript() -> serde_json::Value {
@@ -188,8 +422,19 @@ fn snapshot() -> serde_json::Value {
         })
     };
     let running = || json!("running");
+    let task = |id: i64, session, text: &str| json!({ "id": id, "project": 1, "session": session, "text": text, "created_at": ago(50) });
     json!({
         "seq": 1,
+        "tasks": [
+            task(1, json!(null), "Show the shipping cost before the payment\n\nIt comes in `quote.shipping`, \
+                in cents. Without a quote, say “Calculated at the next step”."),
+            task(2, json!("working"), "Remove the old login page"),
+            task(3, json!(null), "Cache the product images for a day"),
+            task(4, json!(null), "Update the README of infra with the new subnets, the load balancer and how \
+                to apply the plan in two steps without downtime, including what to look at in the dashboard \
+                while it runs and whom to call if something goes wrong"),
+        ],
+        "flows": flows(),
         "projects": [
             { "id": 1, "name": "storefront", "created_at": 0, "folders": [
                 folder(10, "api", "/work/storefront/api", true),
@@ -231,6 +476,10 @@ fn snapshot() -> serde_json::Value {
                     "The plan adds two subnets and replaces the load balancer. Replacing it means about \
                      a minute of downtime. Should I split it into two applies so that the new one is \
                      healthy before the old one goes away?" })),
+            session("checking", 1, 11, "✳ Paginate the orders", "claude", running(),
+                json!({ "state": "waiting", "since": ago(1), "message": "Done." })),
+            session("approval", 1, 10, "✳ Retry the login", "claude", running(),
+                json!({ "state": "waiting", "since": ago(9), "message": "Finished." })),
             session("shell", 1, 10, "~/storefront/api", "shell", running(), json!({ "state": "idle", "since": ago(30) })),
             session("ended", 1, 10, "✳ Update dependencies", "claude", json!({ "ended": { "code": 0 } }),
                 json!({ "state": "idle", "since": ago(60) })),
