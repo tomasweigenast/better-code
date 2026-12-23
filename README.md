@@ -1,178 +1,237 @@
 # better-code
 
-Native app that runs and orchestrates Claude Code: projects with one or more
-folders, the terminals where `claude` runs, agents, workflows and plans.
+better-code runs Claude Code for you. It keeps your sessions alive in the
+background, lets several of them work on one project, and splits big work into
+stages. It runs on macOS and is made with Rust.
 
-This branch is a rewrite in Rust and is not usable yet. The current version
-(Go) is on `main`.
+You still use Claude Code. better-code adds a window to watch and drive your
+sessions, a queue of tasks, delegated agents that do small jobs for a session,
+plans that span several repositories, and a memory of decisions for each project.
 
-## How it works
+<!-- Screenshots: docs/images, from the demo. -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img alt="better-code main window with a project, its sessions and its task queue" src="docs/images/overview-light.png">
+</picture>
 
+## Status
+
+This is version 1.0.0. It is for macOS only. Linux and Windows are not supported,
+and the old version 0.25.1 (written in Go) is the last one for Linux. See
+[CHANGELOG.md](CHANGELOG.md) for what changed from it.
+
+## Requirements
+
+- macOS 13 or newer, Apple silicon or Intel.
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in.
+  Check it in Terminal with `claude --version`.
+- `git`. Tasks and plans work in git repositories.
+- An account for Claude Code. better-code does not sign you in and has no account of its own.
+
+## Install
+
+1. Download `better-code-<version>-macos-universal.dmg` from the
+   [Releases page](https://github.com/tomasweigenast/better-code/releases).
+2. Open the `.dmg` and drag **better-code** to **Applications**.
+3. Open it from Applications.
+
+The app is not notarized yet. The first time, macOS may say that it cannot be
+checked for malware. To open it:
+
+1. Try to open the app once, and close the message.
+2. Open **System Settings > Privacy & Security**.
+3. Scroll down to the message about better-code and click **Open Anyway**.
+4. Confirm with your password or Touch ID.
+
+Then install the `bc` command. It is the same program the app uses, and you need
+it to run things from a terminal. Open the menu **better-code > Install bc command**
+or go to **Settings**. If there is already a `bc` on your PATH, the app shows which
+one it is and asks before it changes anything. It never touches `/usr/bin/bc`, which
+is the macOS calculator.
+
+Check it:
+
+```sh
+bc --version
+which -a bc        # the first line should be /usr/local/bin/bc
 ```
-better-code (app) ─┐
-                   ├─ Unix socket ─► bc core ─► terminals (claude, shells) and agents
-bc (CLI, hooks) ───┘                    └─────► bc.db (SQLite)
-```
 
-The core is a background process that the app or the CLI starts when needed.
-Closing the app leaves everything running.
+## Your first five minutes
 
-| Crate | Contents |
+Start from a project folder that is a git repository. This example uses a folder
+called `api`.
+
+1. **Create a project.** In the app, click **New project…**, or run:
+
+   ```sh
+   bc project new demo ~/work/api
+   ```
+
+   A project has one or more folders. The first one is the primary folder.
+
+2. **Start a session.** In the app, click **New session** in the project. Or run:
+
+   ```sh
+   cd ~/work/api
+   bc run -n first
+   ```
+
+   Claude Code opens in the window. Press **Ctrl-]** in a terminal to leave it
+   running and go back to your shell. `bc attach first` returns to it.
+
+3. **Give a task.** Put a task in the queue and start it:
+
+   ```sh
+   bc queue add "Add a hello function to README.md"
+   bc workflow start
+   ```
+
+   The session takes the task, works, and says it is ready with `bc ready`. bc then runs the
+   checks (a review and the tests), asks you to approve the changes in the **Inbox**,
+   and commits them when you approve.
+
+4. **Delegate a small job.** A session can send a job to a separate agent. It
+   runs on its own and returns an answer:
+
+   ```sh
+   bc delegate review --brief "Review the uncommitted changes for bugs"
+   ```
+
+5. **Look at the cost.** When the work is done:
+
+   ```sh
+   bc usage --by session
+   ```
+
+Nothing is written inside your repository. better-code does not add files, hooks or
+branches to it.
+
+## Concepts
+
+- **Core.** A background process that owns the sessions, agents and plans. The app
+  and the `bc` command are clients of it. It starts when you need it and keeps
+  running when you close the app. Closing the app does not stop your sessions.
+- **Project.** A named group of folders that belong to the same work.
+- **Folder.** A directory of a project, usually a git repository.
+- **Session.** One Claude Code process that bc runs in a terminal. It keeps its
+  conversation. You can close it and resume it later.
+- **Agent.** A headless process that does one job for a session or a plan, and
+  then ends. It runs on Claude Code or on another program (a backend).
+- **Task.** Something to do, in the queue of a project. A session takes it, and
+  the checks and the approval come after.
+- **Plan.** Big work split into stages. Stages can run at the same time and can
+  change several folders. Each stage works on its own branch. Nothing reaches your
+  branches until every stage is done and tested. See [docs/plans.md](docs/plans.md).
+- **Memory.** Decisions, conventions, gotchas and facts about a project, kept so
+  that the next session does not learn them again. It is off until you turn it on.
+  See [docs/memory.md](docs/memory.md).
+- **Inbox.** Where bc waits for you: approvals of changes, questions from agents,
+  memories that agents proposed, and plan stages that need a decision.
+
+## Command line
+
+Run `bc <command> --help` for every option. Wherever a command takes a session,
+give its id, the start of its id, or its name.
+
+| Command | What it does |
 |---|---|
-| `bc-proto` | messages between the core and its clients |
-| `bc-term` | PTY and terminal emulator, without UI |
-| `bc-store` | the database |
-| `bc-domain` | the rules of the workflow and its guards, without I/O |
-| `bc-agents` | the programs that run agents, their roles and prompts |
-| `bc-core` | sessions, hooks and engines |
-| `bc-client` | connection to the core, remote terminals |
-| `bc-cli` | the `bc` command |
-| `bc-app` | the app (gpui) |
+| `bc run [dir] [-n name]` | Start a session in a folder and attach to it. `-d` does not attach. |
+| `bc ls` | List the running sessions. `-a` also shows the ones that ended. |
+| `bc attach <session>` | Show a session here. Ctrl-] leaves it running. |
+| `bc send <session> <text>` | Type text into a session and press Enter. |
+| `bc kill <session>` | End a session's process. You can resume it later. |
+| `bc resume <session>` | Run an ended session again. Claude continues its conversation. |
+| `bc queue add \| ls \| move \| rm` | Manage the tasks of a project. |
+| `bc workflow start \| status \| approve \| reject` | Follow tasks from start to commit. |
+| `bc delegate <role>` | Send a job to a headless agent and print its answer. Roles: `review`, `tests`, `explore`, `read`, `analyze`, `implement`. |
+| `bc agents ls \| log \| stop \| switch` | Follow and control agents. |
+| `bc ask "question"` / `bc answer <q> <text>` | An agent asks you; you answer. |
+| `bc plan validate \| submit \| start \| status` | Check, hand over and follow a plan. |
+| `bc memory status \| enable \| search \| add \| pending` | Use the memory of a project. |
+| `bc config show \| set \| checks` | Settings of a project. |
+| `bc config general` | Settings for all projects. |
+| `bc backends ls \| presets \| add \| rm` | Programs that run agents besides Claude. |
+| `bc project ls \| new \| add \| remove` | Projects and their folders. |
+| `bc usage [--by day\|project\|plan\|...]` | What the work cost, as an estimate. |
+| `bc core status \| stop` | The background process. |
+| `bc --version` | The version of `bc`. |
 
-## From a task to its commits
+## Where your data is
 
-Tasks wait in a queue for each project (Tasks in the app, `bc queue`). A session
-of Claude takes one and says that it finished with `bc ready`. Then bc:
+Everything is in one folder: `~/.bc`. It holds the database (projects, sessions,
+tasks, plans, memories and the activity log), the worktrees of plans, and the
+backend settings.
 
-1. Runs the checks: a review, tests, and any others that the project has. Groups
-   run one after the other, the checks of a group at the same time.
-2. Sends what they find back to the session, for two rounds by default.
-3. Asks for approval in the Inbox with the diff and a commit message for each
-   repository. What had changed before the task is marked and left out.
-4. Commits, clears the conversation and starts the next task.
-
-Agents see the changes with `bc diff`: the list of files of every repository, and
-then each file, in parts if it is long. The approval shows which files the review
-did not open and what a check was not allowed to do, and then nothing is approved
-by itself. The commit messages come from an agent of their own, from the session
-that did the work, or from you: `bc config set messages agent|session|user`.
-
-A risk that is still there after the last round always waits for the user, and
-a task never pushes, tags or merges. Before each commit, a guard refuses
-messages, branches and files that mention better-code or an AI. Each project
-changes all this in Settings > Workflow or with `bc config`.
-
-Every step is saved: after a crash, it goes on where it was.
-
-## Plans
-
-A plan splits a big piece of work in stages. Ask Claude for one (it has a skill for
-it) or write its `plan.yml`:
-
-```yaml
-name: orders
-title: Order history
-stages:
-  - id: contract
-    prompt: Add the types of the order history to both sides.
-    folders: [api, web]
-    commit: {message: "feat(orders): add the types of the history"}
-  - id: endpoint
-    prompt: Serve GET /customers/:id/orders with those types.
-    folders: [api]
-    depends_on: [contract]
-    commit: {message: "feat(orders): list the orders of a customer"}
-  - id: page
-    prompt: Show the orders in the page of the customer.
-    folders: [web]
-    depends_on: [contract]
-    commit: {message: "feat(orders): show the history"}
-```
+To use another folder, set `BC_HOME`. It always wins:
 
 ```sh
-bc plan validate plan.yml       # what would run, when, and who does it
-bc plan submit plan.yml --start
-bc plan status orders
+BC_HOME=/tmp/bc-test bc run -d
 ```
 
-`api` and `web` are folders of the project, each one a repository here. The contract
-goes first; then the endpoint and the page run at the same time. Each stage works in
-worktrees of its own, on `wip/` branches, done by Claude in a terminal or by an agent
-of any backend, with the same checks as a task.
+## What leaves your machine
 
-When all are done, bc merges them apart in every repository and runs the tests. Your
-branches move only if every repository is fine: all of them, or none. If you have
-changes in the way it stops, and goes on with `bc plan retry orders`. Conflicts go to
-an agent that asks you when in doubt. It pushes and opens PRs only if the plan says so
-(`push` or `pr` in its `finish`), and work that is nowhere else is never removed without `--force`.
+- **Claude Code** sends what a session or an agent reads and writes to Anthropic,
+  as it does when you use it alone. That includes your prompts and the code it reads.
+- **Backends** (opencode, codex, gemini, or any command you add) send what they
+  are given to their own services. Which ones depends on the program.
+- **Memory** search and scans can ask a model. With the default setting, that is Claude
+  (`haiku`). It sees only what it is asked to search, after bc removes secrets.
+- **GitHub.** bc runs `gh` only when you ask for a pull request. bc also checks once
+  a day, with one request to the GitHub API, whether there is a newer version. It sends
+  nothing about you. Turn it off with `bc config general set check-updates off`, or in
+  **Settings**. bc never downloads or installs an update by itself.
+- **Nothing else.** bc has no telemetry of its own. The cost numbers come from
+  Claude Code, which sends them to a listener on `127.0.0.1` on your machine
+  (`telemetry` setting). Turn it off with `bc config general set telemetry off`.
 
-In the app a plan is a graph. Click a stage to see its prompt, its checks, who worked
-on it and what it changed in each repository, or to edit it, hand it over to another
-agent, try it again or cancel it. The last card shows the end, one repository at a
-time. What a plan needs from you is in the Inbox.
+See [docs/data-and-network.md](docs/data-and-network.md) for the details.
 
-## Memory
+## Settings, costs and plans in detail
 
-Each project can remember decisions, conventions, gotchas and facts, so that nobody finds
-them out twice. It is off until you turn it on:
+- [Plans](docs/plans.md): stages, checks, merges, and what the Inbox asks.
+- [Memory](docs/memory.md): what it saves, how it finds things, what it removes.
+- [Costs](docs/costs.md): what the numbers mean, and why they are estimates.
+- [Settings and backends](docs/settings.md): projects, checks, prompts, backends.
+- [Command line](docs/cli.md): the full list of commands.
+- [Architecture](docs/architecture.md): how the parts fit together.
+- [Troubleshooting](docs/troubleshooting.md): common problems.
 
-```sh
-bc memory enable                        # for all projects; `disable` keeps what is saved
-bc memory add --title "Amounts are int64 cents" --type decision --topic billing/amounts < why.txt
-bc memory search "cómo se guardan los montos"
-bc memory pending                       # what agents propose
-bc memory approve --all
-```
+## Uninstall
 
-It is in the same database as the rest: nothing else runs and nothing is downloaded. A
-memory belongs to a project, and can be about only one of its folders.
+1. Stop the background process. It refuses while sessions run, so end them first, or
+   use `--force` to stop it anyway:
 
-- **Only you save.** Agents propose; you approve in the Inbox, in the Memory of the project,
-  or here. Every memory keeps what it said before (`bc memory get m12 --history`).
-- **Where they come from.** Claude proposes while it works. When a task, a stage, a session
-  or an agent ends, a cheap agent reads what was asked, said and done and proposes too (`--no-extract` stops
-  that). `bc memory scan --focus auth` sends one to read the project.
-- **Who gets them.** New sessions and agents, also those of plans, start with the pinned ones
-  and those that look relevant, as notes that can be out of date.
-- **Search** looks for the words, in Spanish and English, with or without accents. If they say
-  little, it asks a small model to choose, which costs a fraction of a cent. If that fails or
-  takes long, the words decide. `--text`, or `--no-model-search` for all, never asks.
-- **Secrets** (tokens, keys, passwords in URLs) are removed before anything is saved, looked for
-  or sent to a model, and from what is kept of the agents: what they were asked, their
-  transcripts and answers. The agent itself gets what you wrote. It goes by their shape: don't
-  write them there. The `plan.yml` of a plan is saved as you wrote it.
+   ```sh
+   bc core stop
+   ```
 
-If the memory fails or is slow, the work goes on without it. `bc memory log` says what it did.
+2. Remove the `bc` command. In the app, use **Settings > Install bc command > Uninstall**.
+   It removes only the link that points to better-code, and gives back the one it replaced.
+3. Delete **better-code** from Applications.
+4. Delete your data, if you do not want to keep it: `rm -rf ~/.bc`. This removes
+   your sessions history and memories. It does not touch your repositories.
+5. Notifications: remove them in **System Settings > Notifications** if you do not want
+   the entry there.
 
-## Costs
+better-code installs no background service or login item. Nothing runs after you quit it.
 
-`bc usage`, and Usage in the app, show what the work cost by day, project, plan, stage, task,
-session, agent, role or model:
+## Common problems
 
-```sh
-bc usage --by plan --since 7d
-```
+See [docs/troubleshooting.md](docs/troubleshooting.md). The short list:
 
-Dollars are an **estimate** of Claude Code, not what you are billed. Agents say what they used
-when they end. Sessions of Claude tell the core with OpenTelemetry, which only listens on
-`127.0.0.1`; if you already have OpenTelemetry configured, bc leaves it alone and reads the cost
-from the status line. What a backend does not say is shown as "no data", never as zero.
-`bc config general set telemetry off` turns it off.
-
-## Settings
-
-Everything is in Settings in the app, and the same with `bc config`:
-
-```sh
-bc config general                       # memory, telemetry, how long things are kept
-bc config                               # what the project does with tasks
-bc config prompts                       # what agents are told; set, reset
-bc backends ls                          # what runs agents; `presets` has ready ones
-bc config export bc.yml                 # all of it in a file, for another computer
-bc config import bc.yml
-```
-
-The file has the environment of your backends as you wrote it, also a key if there is one.
-
-A prompt that would not work is not saved, and bc says why. The activity log is kept for 90 days
-and what agents did for 30, unless you change it.
+- `bc` runs the macOS calculator, or runs an old version: run `which -a bc`, then
+  **Install bc command** again.
+- "is not in any project": create one with `bc project new <name> <dir>`.
+- The app says the core is an old version: restart the core from the notice. Your
+  sessions come back.
+- A commit is refused: its message or branch names better-code or an AI. Change it,
+  or turn the guard off for that project with `bc config set guard off`.
 
 ## Development
 
-```sh
-cargo test --workspace
-cargo run -p bc-app
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The toolchain is pinned in `rust-toolchain.toml`. Data goes to
-`~/.better-code-next`, or to `$BC_HOME`.
+## License
+
+MIT. See [LICENSE](LICENSE). The licenses of the libraries that the app ships are in the
+app, in `Contents/Resources/THIRD-PARTY-NOTICES.html`.
