@@ -49,6 +49,9 @@ fn run(question: &Question) -> Result<Vec<u8>> {
     let mut command = Command::new(program);
     command.args(first).args(["-p", "--model", question.model, "--output-format", "json"]);
     command.args(["--tools", "", "--no-session-persistence", "--max-budget-usd", MAX_BUDGET]);
+    // `--tools` says nothing of the MCP servers of the user, and their tools
+    // are most of what the question would cost. Their hooks are not for it either.
+    command.args(["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#]);
     command.args(["--system-prompt", question.system]);
     command.current_dir(question.cwd).env_clear();
     // Not one of ours: it must not pass for the session that asks.
@@ -129,14 +132,16 @@ mod tests {
 
     #[test]
     fn asks_without_tools_or_our_variables() {
-        let script = r#"printf '{"result": "%s", "total_cost_usd": 0.5}' "$(cat)|${BC_SESSION-none}|$*""#;
+        let script = r#"printf '{"result": "%s", "total_cost_usd": 0.5}' "$(cat)|${BC_SESSION-none}|$(echo "$*" | tr -d '"')""#;
         let asked = asked(script, TIME);
         let answer = asked.answer.unwrap();
         assert!(
             answer.starts_with("Q|none|-p --model haiku --output-format json --tools  --no-session"),
             "{answer}"
         );
-        assert!(answer.ends_with("--max-budget-usd 0.10 --system-prompt S"), "{answer}");
+        let own =
+            "--max-budget-usd 0.10 --strict-mcp-config --settings {disableAllHooks:true} --system-prompt S";
+        assert!(answer.ends_with(own), "{answer}");
         assert_eq!(asked.usage.cost, Usd::from_dollars(0.5));
     }
 
