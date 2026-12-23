@@ -197,12 +197,14 @@ mod tests {
         std::fs::create_dir_all(&previous).unwrap();
         let first = claim(user.path(), Some(&previous)).unwrap().unwrap();
         // The core answers on its socket, so the one that starts now leaves.
-        let _listener = UnixListener::bind(previous.join("core.sock")).unwrap();
+        let listener = UnixListener::bind(previous.join("core.sock")).unwrap();
         assert!(super::claim(user.path(), None).unwrap().is_none());
         assert!(previous.is_dir());
         assert!(!user.path().join(HOME_DIR).exists());
+        // As a core that ends: the socket goes first, then the lock.
+        std::fs::remove_file(previous.join("core.sock")).unwrap();
+        drop(listener);
         drop(first);
-        drop(_listener);
         assert!(super::claim(user.path(), None).unwrap().is_some());
     }
 

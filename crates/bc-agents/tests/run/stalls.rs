@@ -5,6 +5,8 @@ use serde_json::json;
 
 use crate::fake::{Done, Fake, alive};
 
+/// How long the ones that hang have. Whoever goes on has all the time it needs:
+/// a busy computer starts it slowly.
 const IDLE: Duration = Duration::from_millis(300);
 
 fn unavailable(done: &Done) -> (Reason, &str, &str) {
@@ -81,7 +83,7 @@ fn the_time_of_a_backend() {
 fn who_decides_when_it_stalls() {
     let mut fake = Fake::new()
         .backend("hang", "echo 'touching files'; exec sleep 60", json!({"fallback": ["next"]}))
-        .backend("next", "cat", json!({}));
+        .backend("next", "cat", json!({"idle_timeout": "1m"}));
     fake.request.idle_timeout = Some(IDLE);
     fake.request.context = "CONTEXT".into();
     for policy in [OnStall::Ask, OnStall::Fail] {
@@ -106,7 +108,8 @@ echo '{"type":"item.started","item":{"id":"1","type":"command_execution","comman
 echo '{"type":"item.completed","item":{"id":"2","type":"agent_message","text":"It builds"}}'
 exec sleep 60"#;
     let codex = json!({"response": {"format": "jsonl", "pointer": "/item/text"}, "fallback": ["last"]});
-    let mut fake = Fake::new().backend("codex", script, codex).backend("last", "cat", json!({}));
+    let mut fake =
+        Fake::new().backend("codex", script, codex).backend("last", "cat", json!({"idle_timeout": "1m"}));
     fake.request.idle_timeout = Some(IDLE);
     let done = fake.run();
     assert!(done.text().contains("- Bash: go build") && done.text().contains("It builds"), "{}", done.text());
