@@ -76,7 +76,8 @@ async fn a_core_whose_state_cannot_be_read_still_restarts_on_request(cx: &mut Te
 }
 
 #[test]
-fn the_summary_says_what_comes_back_and_what_is_lost() {
+fn the_notes_list_what_comes_back_and_what_is_lost() {
+    use crate::core::{Note, restart_notes};
     use bc_client::Impact;
     let impact = Impact {
         claude: vec!["api".into()],
@@ -85,11 +86,36 @@ fn the_summary_says_what_comes_back_and_what_is_lost() {
         stages: 1,
         readable: true,
     };
-    let text = crate::core::restart_summary(&impact);
-    assert!(text.contains("come back and resume their conversation: api"), "{text}");
-    assert!(text.contains("end and are not started again: logs"), "{text}");
-    assert!(text.contains("2 agent(s) at work are interrupted"), "{text}");
-    assert!(text.contains("1 stage(s)"), "{text}");
-    let unknown = crate::core::restart_summary(&Impact::default());
-    assert!(unknown.contains("could not be read"), "{unknown}");
+    let notes = restart_notes(&impact);
+    assert_eq!(notes[0], Note::Heading("Comes back"));
+    assert_eq!(notes[1], Note::Item("api".into()));
+    assert!(notes.contains(&Note::Heading("Is lost")));
+    assert!(notes.contains(&Note::Item("logs".into())));
+    assert!(notes.contains(&Note::Text("2 agents at work are interrupted.".into())));
+    assert!(
+        notes.iter().any(|n| matches!(n, Note::Text(t) if t.starts_with("1 plan stage that was running")))
+    );
+}
+
+#[test]
+fn many_names_are_capped_and_counted_and_singulars_are_singular() {
+    use crate::core::{Note, restart_notes};
+    use bc_client::Impact;
+    let shells: Vec<String> = (1..=7).map(|n| format!("shell {n}")).collect();
+    let impact = Impact { shells, agents: 1, readable: true, ..Impact::default() };
+    let notes = restart_notes(&impact);
+    assert_eq!(notes.iter().filter(|n| matches!(n, Note::Item(_))).count(), 5);
+    assert!(notes.contains(&Note::More(2)));
+    assert!(notes.contains(&Note::Text("1 agent at work is interrupted.".into())));
+    assert!(!notes.iter().any(|n| matches!(n, Note::Text(t) if t.contains("agent(s)"))));
+}
+
+#[test]
+fn an_unreadable_state_says_so_and_nothing_is_called_nothing() {
+    use crate::core::{Note, restart_notes};
+    use bc_client::Impact;
+    let notes = restart_notes(&Impact::default());
+    assert!(matches!(&notes[..], [Note::Text(t)] if t.contains("could not be read")));
+    let idle = restart_notes(&Impact { readable: true, ..Impact::default() });
+    assert_eq!(idle, [Note::Text("Nothing is running, so nothing is lost.".into())]);
 }

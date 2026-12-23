@@ -820,7 +820,7 @@ impl Render for Workspace {
         let (title, project) = self.title(cx);
         window.set_window_title(&title);
         let center = if self.area.read(cx).is_empty(DockPlacement::Center, cx) {
-            let (state, view) = empty::render(self.core.read(cx), self.current_project(cx));
+            let (state, view) = empty::render(self.core.read(cx), self.current_project(cx), cx);
             motion::fade_in(state, view, cx).into_any_element()
         } else {
             self.area.clone().into_any_element()

@@ -71,6 +71,7 @@ fn setup(root: &Path, elevate: Arc<dyn Elevate>) -> (Installer, PathBuf) {
         program: Ok(program(&root.join("apps"))),
         shell: "/bin/sh".into(),
         path: None,
+        fake: None,
     };
     (setup, bin)
 }

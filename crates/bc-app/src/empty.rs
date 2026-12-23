@@ -10,29 +10,28 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::core::{Connection, Core, restart_summary};
+use crate::core::{Connection, Core};
 use crate::menus::{NewClaudeSession, NewProject, NewShell};
 
 /// With a name for what it says, which changes when that does.
-pub fn render(core: &Core, project: Option<ProjectId>) -> (ElementId, Empty) {
+pub fn render(core: &Core, project: Option<ProjectId>, cx: &App) -> (ElementId, Empty) {
     if !core.is_loaded() {
         return match &core.connection {
             Connection::OtherVersion => {
-                let about = restart_summary(&core.impact());
-                let hint = format!(
-                    "The background process that runs your sessions is of another version. \
-                     Restart it to go on. {about}"
-                );
-                let view = message(IconName::RefreshCw, "better-code was updated", hint);
+                let intro = "The background process that runs your sessions is of another version. \
+                             Restart it to go on.";
+                let notes = crate::core::restart_view(&core.impact(), cx);
+                let hint = div().child(intro).child(notes);
+                let view = message(IconName::RefreshCw, "better-code was updated", div().child(hint));
                 ("other-version".into(), view.content(EmptyContent::new().child(restart_button().primary())))
             }
             Connection::Lost(reason) => {
                 let hint = format!("{reason}. Trying again…");
-                ("lost".into(), message(IconName::Unplug, "Can not reach the core", hint))
+                ("lost".into(), message(IconName::Unplug, "Can not reach the core", div().child(hint)))
             }
             _ => {
-                let hint = "Starting the better-code core.".into();
-                ("connecting".into(), message(IconName::Unplug, "Connecting…", hint))
+                let hint: SharedString = "Starting the better-code core.".into();
+                ("connecting".into(), message(IconName::Unplug, "Connecting…", div().child(hint)))
             }
         };
     }
@@ -43,7 +42,7 @@ pub fn render(core: &Core, project: Option<ProjectId>) -> (ElementId, Empty) {
             Button::new("empty-new-project").primary().label("New project…").on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(NewProject), cx);
             });
-        let view = message(IconName::FolderPlus, "No projects yet", hint.into());
+        let view = message(IconName::FolderPlus, "No projects yet", div().child(hint));
         return ("no-projects".into(), view.content(EmptyContent::new().child(new)));
     };
     let has_sessions = core.snapshot.sessions.iter().any(|s| s.project == project.id);
@@ -51,7 +50,7 @@ pub fn render(core: &Core, project: Option<ProjectId>) -> (ElementId, Empty) {
         true => "Choose a session in the sidebar, or start another one.",
         false => "This project has no sessions yet.",
     };
-    let view = message(IconName::SquareTerminal, project.name.clone(), hint.into()).content(
+    let view = message(IconName::SquareTerminal, project.name.clone(), div().child(hint)).content(
         EmptyContent::new().child(
             h_flex()
                 .gap_2()
@@ -71,7 +70,7 @@ fn action(id: &'static str, label: &'static str, action: &dyn Action) -> Button 
     Button::new(id).label(label).on_click(move |_, window, cx| window.dispatch_action(run.boxed_clone(), cx))
 }
 
-fn message(icon: IconName, title: impl Into<SharedString>, description: String) -> Empty {
+fn message(icon: IconName, title: impl Into<SharedString>, description: impl IntoElement) -> Empty {
     Empty::new().size_full().header(
         EmptyHeader::new()
             .media(EmptyMedia::new().with_variant(EmptyMediaVariant::Icon).child(Icon::new(icon)))

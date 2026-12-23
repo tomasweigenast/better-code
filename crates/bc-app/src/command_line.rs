@@ -29,6 +29,8 @@ pub struct Installer {
     pub shell: String,
     /// A PATH to use instead of the one of the shell (the demo's).
     pub path: Option<String>,
+    /// What the command looks like, instead of reading the disk (the demo's).
+    pub fake: Option<Read>,
 }
 
 impl Installer {
@@ -40,6 +42,7 @@ impl Installer {
             program: bc_client::bc_program().map_err(|e| format!("{e:#}")),
             shell: std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into()),
             path: None,
+            fake: None,
         }
     }
 }
@@ -47,7 +50,9 @@ impl Installer {
 #[cfg(feature = "driver")]
 impl Installer {
     /// The demo: nothing exists at the fake paths, nothing is ever run, and the
-    /// PATH is fixed. Never the real `bc`, never a real path of this machine.
+    /// PATH is fixed. `BC_DEMO_COMMAND` picks the state shown: `missing`
+    /// (default), `other` (somebody else's bc at the link), `first` (another
+    /// bc comes first in the PATH) or `installed`.
     pub fn demo() -> Self {
         struct Refuse;
         impl Elevate for Refuse {
@@ -55,12 +60,27 @@ impl Installer {
                 command::Elevated::Failed("the demo changes nothing".into())
             }
         }
+        let place = Place::at("/demo/bin/bc");
+        let program = PathBuf::from("/demo/better-code.app/Contents/MacOS/bc");
+        let other = PathBuf::from("/demo/npm/lib/bc");
+        let (status, shadow) = match std::env::var("BC_DEMO_COMMAND").as_deref() {
+            Ok("other") => (Status::Other { target: Some(other.clone()) }, Shadow::Other(other)),
+            Ok("first") => (Status::Missing, Shadow::Other(PathBuf::from("/demo/npm/bin/bc"))),
+            Ok("installed") => {
+                let status = Status::Ours { target: program.clone(), this_copy: true };
+                (status, Shadow::Ours(place.link.clone()))
+            }
+            _ => (Status::Missing, Shadow::Other(PathBuf::from("/usr/bin/bc"))),
+        };
+        let fake =
+            Read { program: Ok(program.clone()), status: Ok(status), shadow: Some(shadow), kept: false };
         Self {
-            place: Place::at("/demo/bin/bc"),
+            place,
             elevate: Arc::new(Refuse),
-            program: Ok(PathBuf::from("/demo/better-code.app/Contents/MacOS/bc")),
+            program: Ok(program),
             shell: "/bin/sh".into(),
             path: Some("/demo/bin:/usr/bin:/bin".into()),
+            fake: Some(fake),
         }
     }
 }
@@ -127,6 +147,9 @@ pub fn refresh(cx: &mut App) {
 }
 
 fn read(setup: &Installer) -> Read {
+    if let Some(fake) = &setup.fake {
+        return fake.clone();
+    }
     let program = setup.program.clone();
     let status = match &program {
         Ok(program) => command::status(&setup.place, program).map_err(|e| format!("{e:#}")),
@@ -161,6 +184,9 @@ pub fn change(install: bool, window: &mut Window, cx: &mut App) {
     if entity.read(cx).busy {
         return;
     }
+    if setup.fake.is_some() {
+        return demo_change(install, &setup, window, cx);
+    }
     let planning = setup.clone();
     let planned = cx.background_spawn(async move { plan(&planning, install) });
     window
@@ -177,6 +203,22 @@ pub fn change(install: bool, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
+/// The title and the text of the question before a `bc` is replaced.
+fn replace_texts(place: &Place, other: &Status) -> (String, String) {
+    let link = place.link.display();
+    let backup = place.backup.display();
+    let what = match other {
+        Status::Other { target: Some(target) } => format!("a link to {}", target.display()),
+        _ => "a file".into(),
+    };
+    let text = format!(
+        "It is {what}. It is kept as {backup} and put back when you uninstall the command. The \
+         calculator of macOS, /usr/bin/bc, is not touched: better-code's bc comes first in your PATH. \
+         If the folder needs it, macOS asks for the administrator password."
+    );
+    (format!("Replace the bc at {link}?"), text)
+}
+
 /// The question before a `bc` that is somebody else's is replaced.
 fn ask(
     plan: Plan,
@@ -186,30 +228,44 @@ fn ask(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let link = setup.place.link.display().to_string();
-    let backup = setup.place.backup.display().to_string();
-    let what = match other {
-        Status::Other { target: Some(target) } => format!("a link to {}", target.display()),
-        _ => "a file".into(),
-    };
-    let description = format!(
-        "It is {what}. It is kept as {backup} and put back when you uninstall the command. The \
-         calculator of macOS, /usr/bin/bc, is not touched: better-code's bc comes first in your PATH. \
-         If the folder needs it, macOS asks for the administrator password."
-    );
+    let (title, description) = replace_texts(&setup.place, &other);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (plan, setup, entity) = (plan.clone(), setup.clone(), entity.clone());
-        alert
-            .confirm()
-            .title(format!("Replace the bc at {link}?"))
-            .description(description.clone())
-            .ok_text("Replace")
-            .on_ok(move |_, window, cx| {
+        alert.confirm().title(title.clone()).description(description.clone()).ok_text("Replace").on_ok(
+            move |_, window, cx| {
                 run(plan.clone(), true, setup.clone(), entity.clone(), window, cx);
                 true
-            })
+            },
+        )
     });
 }
+
+/// The demo changes nothing. It shows the question that a change asks first.
+#[cfg(feature = "driver")]
+fn demo_change(install: bool, setup: &Installer, window: &mut Window, cx: &mut App) {
+    let other = setup
+        .fake
+        .as_ref()
+        .and_then(|read| read.status.clone().ok())
+        .filter(|s| matches!(s, Status::Other { .. }));
+    match (install, other) {
+        (true, Some(other)) => {
+            let (title, text) = replace_texts(&setup.place, &other);
+            window.open_alert_dialog(cx, move |alert, _, _| {
+                alert.confirm().title(title.clone()).description(text.clone()).ok_text("Replace").on_ok(
+                    |_, window, cx| {
+                        window.push_notification(Notification::success("The demo changes nothing."), cx);
+                        true
+                    },
+                )
+            });
+        }
+        _ => window.push_notification(Notification::success("The demo changes nothing."), cx),
+    }
+}
+
+#[cfg(not(feature = "driver"))]
+fn demo_change(_: bool, _: &Installer, _: &mut Window, _: &mut App) {}
 
 /// Runs the plan in the background and says how it went.
 fn run(

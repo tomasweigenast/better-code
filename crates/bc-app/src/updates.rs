@@ -142,10 +142,12 @@ pub fn fetch() -> Result<String> {
 /// asks for it with BC_DEMO_UPDATE.
 #[cfg(feature = "driver")]
 pub fn demo_fetch() -> Result<String> {
-    if std::env::var_os("BC_DEMO_UPDATE").is_none() {
-        bail!("the demo has no network");
-    }
-    Ok(r#"{"tag_name":"v1.0.0","html_url":"https://github.com/tomasweigenast/better-code/releases/tag/v1.0.0","draft":false}"#.into())
+    // BC_DEMO_UPDATE names the version of the release; "1" is 1.0.0.
+    let Some(version) = std::env::var("BC_DEMO_UPDATE").ok() else { bail!("the demo has no network") };
+    let version = if version == "1" { "1.0.0".to_owned() } else { version };
+    let tag = format!("v{version}");
+    let page = format!("{RELEASES}tag/{tag}");
+    Ok(serde_json::json!({ "tag_name": tag, "html_url": page, "draft": false }).to_string())
 }
 
 /// How the release is asked for. The app uses [`fetch`]; tests put their own.

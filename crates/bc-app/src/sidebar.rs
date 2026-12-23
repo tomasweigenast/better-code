@@ -610,14 +610,8 @@ impl Render for Sidebar {
                     .border_color(theme.sidebar_border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("better-code {} is out.", release.version)),
-                    )
-                    .child(Button::new("update-open").ghost().xsmall().label("Release notes").on_click(
+                    .child(div().flex_1().min_w_0().truncate().child(format!("{} is out", release.version)))
+                    .child(Button::new("update-open").ghost().xsmall().label("Notes").on_click(
                         move |_, _, cx| {
                             if crate::updates::is_release_page(&url) {
                                 cx.open_url(&url);

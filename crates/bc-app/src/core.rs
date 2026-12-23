@@ -12,12 +12,13 @@ use bc_proto::{
     SessionId, Snapshot, Stage,
 };
 use bc_term::GridSize;
-use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{ActiveTheme, WindowExt, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::model::review::Draft;
+use crate::names;
 use crate::screen::{Screen, ScreenEvent};
 
 /// How the UI reaches the core. Every method may block, except the ones that
@@ -519,12 +520,11 @@ impl Core {
         if !impact.loses_work() {
             return Self::restart(window, cx);
         }
-        let about = restart_summary(&impact);
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             alert
                 .confirm()
                 .title("Restart the core?")
-                .description(about.clone())
+                .description(restart_view(&impact, cx))
                 .ok_text("Restart")
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(|_, window, cx| {
@@ -542,36 +542,85 @@ impl Core {
 /// The key of the UI state with the update check.
 const UPDATES: &str = "updates";
 
-/// What a restart does to what runs, in sentences for the user.
-pub fn restart_summary(impact: &bc_client::Impact) -> String {
+/// What a restart does to what runs, as the window shows it: short lines, and
+/// the names of what is listed in a list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Note {
+    /// A small label that starts a list.
+    Heading(&'static str),
+    /// A name in a list.
+    Item(String),
+    /// What is not listed, counted.
+    More(usize),
+    /// A sentence.
+    Text(String),
+}
+
+/// Most names that are listed; the rest are counted.
+const LISTED: usize = 5;
+
+/// What a restart takes away and brings back, as notes.
+pub fn restart_notes(impact: &bc_client::Impact) -> Vec<Note> {
     if !impact.readable {
-        return "What the core runs could not be read, so it is not listed. Claude sessions come back and \
-                resume their conversation; shells end, and so does any work of agents."
-            .into();
+        return vec![Note::Text(
+            "What the core runs could not be read, so nothing is listed. A restart may end shells and \
+             interrupt agents."
+                .into(),
+        )];
     }
-    let mut parts = vec![];
+    let mut notes = vec![];
+    let list = |notes: &mut Vec<Note>, names: &[String]| {
+        notes.extend(names.iter().take(LISTED).cloned().map(Note::Item));
+        if names.len() > LISTED {
+            notes.push(Note::More(names.len() - LISTED));
+        }
+    };
     if !impact.claude.is_empty() {
-        parts.push(format!(
-            "These Claude sessions come back and resume their conversation: {}.",
-            impact.claude.join(", ")
-        ));
+        notes.push(Note::Heading("Comes back"));
+        list(&mut notes, &impact.claude);
     }
-    if !impact.shells.is_empty() {
-        parts.push(format!("These shells end and are not started again: {}.", impact.shells.join(", ")));
+    if !impact.shells.is_empty() || impact.agents > 0 || impact.stages > 0 {
+        notes.push(Note::Heading("Is lost"));
+        list(&mut notes, &impact.shells);
     }
     if impact.agents > 0 {
-        parts.push(format!("{} agent(s) at work are interrupted.", impact.agents));
+        let n = impact.agents;
+        let sentence = match n {
+            1 => "1 agent at work is interrupted.".to_owned(),
+            _ => format!("{n} agents at work are interrupted."),
+        };
+        notes.push(Note::Text(sentence));
     }
     if impact.stages > 0 {
-        parts.push(format!(
-            "{} stage(s) of plans that were running are marked as interrupted: retry them from the plan.",
-            impact.stages
-        ));
+        let n = impact.stages;
+        let sentence = match n {
+            1 => "1 plan stage that was running is marked as interrupted: retry it from the plan.".to_owned(),
+            _ => format!(
+                "{n} plan stages that were running are marked as interrupted: retry them from the plan."
+            ),
+        };
+        notes.push(Note::Text(sentence));
     }
-    match parts.is_empty() {
-        true => "Nothing is running, so nothing is lost.".into(),
-        false => parts.join(" "),
+    if notes.is_empty() {
+        notes.push(Note::Text("Nothing is running, so nothing is lost.".into()));
     }
+    notes
+}
+
+/// The notes of a restart, as the window shows them. The names are in bold.
+pub fn restart_view(impact: &bc_client::Impact, cx: &App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let rows = restart_notes(impact).into_iter().map(|note| match note {
+        Note::Heading(label) => div().pt_1().text_xs().text_color(muted).child(label).into_any_element(),
+        Note::Item(name) => h_flex()
+            .gap_2()
+            .child(div().text_color(muted).child("•"))
+            .child(names::stand_out(name.clone(), &[name.as_str()], cx))
+            .into_any_element(),
+        Note::More(n) => div().pl_4().text_color(muted).child(format!("and {n} more")).into_any_element(),
+        Note::Text(text) => div().child(text).into_any_element(),
+    });
+    v_flex().gap_1().text_sm().text_left().items_start().w_full().children(rows).into_any_element()
 }
 
 pub fn show_error(error: &anyhow::Error, window: &mut Window, cx: &mut App) {
