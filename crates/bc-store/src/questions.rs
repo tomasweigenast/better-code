@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use bc_proto::{Note, NoteKind, ProjectId, Question, QuestionId, now};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Params, params};
 
 use crate::{Store, json, removed};
 
@@ -106,25 +106,35 @@ impl Store {
     /// The last ones of a project, oldest first: `limit`, or fewer if they are
     /// very long.
     pub fn notes(&self, project: ProjectId, limit: usize) -> Result<Vec<Note>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.read_notes("project = ?1 ORDER BY id DESC LIMIT ?2", params![project, limit])
+    }
+
+    /// All the ones of an agent, oldest first.
+    pub fn agent_notes(&self, agent: &str) -> Result<Vec<Note>> {
+        self.read_notes("agent = ?1 ORDER BY id DESC", params![agent])
+    }
+
+    /// Newest first in the query, so that the oldest are the ones left out.
+    fn read_notes(&self, which: &str, params: impl Params) -> Result<Vec<Note>> {
         let conn = self.conn.lock();
-        let mut query = conn.prepare_cached(
-            "SELECT id, session, agent, author, kind, title, body, at FROM notes
-             WHERE project = ?1 ORDER BY id DESC LIMIT ?2",
-        )?;
-        let mut rows = query.query(params![project, i64::try_from(limit).unwrap_or(i64::MAX)])?;
+        let mut query = conn.prepare_cached(&format!(
+            "SELECT id, project, session, agent, author, kind, title, body, at FROM notes WHERE {which}"
+        ))?;
+        let mut rows = query.query(params)?;
         let (mut notes, mut size) = (vec![], 0);
         while let Some(r) = rows.next()? {
-            let (id, kind): (_, String) = (r.get(0)?, r.get(4)?);
+            let (id, kind): (_, String) = (r.get(0)?, r.get(5)?);
             let note = Note {
                 id,
-                project,
-                session: r.get(1)?,
-                agent: r.get(2)?,
-                author: r.get(3)?,
+                project: r.get(1)?,
+                session: r.get(2)?,
+                agent: r.get(3)?,
+                author: r.get(4)?,
                 kind: read_kind(&kind).with_context(|| format!("note n{id} has an unknown kind: {kind}"))?,
-                title: r.get(5)?,
-                body: r.get(6)?,
-                at: r.get(7)?,
+                title: r.get(6)?,
+                body: r.get(7)?,
+                at: r.get(8)?,
             };
             size += note.body.len();
             if size > NOTES_MAX && !notes.is_empty() {

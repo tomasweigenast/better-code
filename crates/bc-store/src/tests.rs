@@ -629,3 +629,13 @@ fn project_config() {
     s.set_project_setting(p.id, "config", Some(&json!({"max_rounds": "many"}))).unwrap();
     assert_eq!(s.project(p.id).unwrap().config, ProjectConfig::default());
 }
+
+#[test]
+fn the_notes_of_an_agent() {
+    let (_dir, s, p) = working();
+    s.add_note(Note { agent: None, ..note(&p, "of nobody") }).unwrap();
+    let of_run = |title| Note { agent: Some("run".into()), ..note(&p, title) };
+    let mine = ["one", "two"].map(|title| s.add_note(of_run(title)).unwrap());
+    assert_eq!(s.agent_notes("run").unwrap(), mine);
+    assert_eq!(s.agent_notes("other").unwrap(), []);
+}
