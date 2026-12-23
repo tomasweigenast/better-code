@@ -1,6 +1,6 @@
 ---
 name: bc
-description: How to ask the user, delegate work and leave notes with the `bc` command in a better-code session. Use it whenever a decision is the user's, before launching a subagent (Agent/Task tool), before reading many or big files, for an independent review or separate tests, and before any commit, branch or PR.
+description: How to ask the user, delegate work and leave notes with the `bc` command in a better-code session. Use it whenever a decision is the user's, before launching a subagent (Agent/Task tool), before reading many or big files, for an independent review or separate tests, when a task says to finish with `bc ready`, and before any commit, branch or PR.
 ---
 
 # Working in better-code
@@ -91,3 +91,21 @@ bc result fail "2 tests of login fail"
   how to go on with unfinished work (`handoff`). Not what the diff already says.
 - The title is one line with the place and the reason. The details go in `--body`.
 - `bc result ok|fail` is for the verdict when your job was to check something.
+
+## Tasks: `bc ready`
+
+better-code can give you a task, check what you did, and commit it once the user approves. Only
+when the task says so, or the user asks for it, tell that you finished:
+
+```sh
+bc ready "The login rejects expired tokens. New test for it; the rest pass."
+```
+
+- It is the very last thing: when everything is done, say what changed in a few lines, and
+  end your turn without doing anything else. The checks start then.
+- Don't run it if something is missing or you wait for an answer.
+- Don't commit, push, tag or merge meanwhile: better-code commits what the user approves.
+- What has to be corrected arrives as a message. Correct it and end with `bc ready` again.
+- `bc workflow status` shows how it goes, and `bc queue ls` the tasks that wait. Use
+  `bc queue add "<task>"` only if the user asks for it.
+- Never run `bc workflow approve`, `bc workflow skip` or `bc config set`: they are the user's.
