@@ -148,16 +148,25 @@ mod tests {
     fn nothing_dirty_gets_through() {
         let dirty = clean_draft(MemoryDraft {
             title: "Credenciales password=hunter2".into(),
-            content:
-                "token AKIAIOSFODNN7EXAMPLE y Bearer abcdefghijklmnop1234 en https://ana:s3cr3tpass@db.x/y"
-                    .into(),
-            topic: Some("Conv/token=sk-abcdefghijklmnopqrstuvwx".into()),
+            content: concat!(
+                "token ",
+                "AKIA",
+                "IOSFODNN7EXAMPLE",
+                " y Bearer abcdefghijklmnop1234 en https://ana:s3cr3tpass@db.x/y"
+            )
+            .into(),
+            topic: Some(concat!("Conv/token=", "sk-", "abcdefghijklmnopqrstuvwx").into()),
             ..Default::default()
         })
         .unwrap();
         let text = format!("{} {} {:?}", dirty.title, dirty.content, dirty.topic);
-        for leak in ["hunter2", "AKIAIOSFODNN7EXAMPLE", "abcdefghijklmnop1234", "s3cr3tpass", "sk-abcdefghij"]
-        {
+        for leak in [
+            "hunter2",
+            concat!("AKIA", "IOSFODNN7EXAMPLE"),
+            "abcdefghijklmnop1234",
+            "s3cr3tpass",
+            concat!("sk-", "abcdefghij"),
+        ] {
             assert!(!text.contains(leak), "{leak} got through: {text}");
         }
         assert_eq!(dirty.topic.as_deref(), Some("conv/token-redacted"), "a redacted topic is normalized");

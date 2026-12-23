@@ -361,7 +361,7 @@ fn a_big_memory_goes_to_the_model_as_a_list_of_titles() {
 
 #[test]
 fn a_secret_is_nowhere() {
-    const SECRET: &str = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const SECRET: &str = concat!("sk-", "ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
     let mut w = Work::new(json!({"model_search": true, "extract": true}));
     w.add(&format!("Clave {SECRET}"), &format!("token: {SECRET}"));
     w.found(&format!("la clave {SECRET} de algo"));

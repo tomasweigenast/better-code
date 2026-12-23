@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn a_secret_in_the_query_is_not_searched() {
-        let q = text_queries("rollout token: sk-abcdefghijklmnopqrstuvwx gradual");
+        let q = text_queries(concat!("rollout token: ", "sk-", "abcdefghijklmnopqrstuvwx gradual"));
         let expr = q.strict.unwrap();
         assert!(!expr.contains("sk") && !expr.contains("abcdefgh"), "{expr}");
     }

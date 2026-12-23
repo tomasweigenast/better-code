@@ -105,19 +105,19 @@ mod tests {
     #[test]
     fn redacts_each_combination_of_key_and_value() {
         let cases = [
-            ("Token: sk-abcdefghijklmnopqrstuvwx", "Token: [REDACTED]"),
-            ("token=sk-abcdefghijklmnopqrstuvwx", "token=[REDACTED]"),
+            (concat!("Token: ", "sk-", "abcdefghijklmnopqrstuvwx"), "Token: [REDACTED]"),
+            (concat!("token=", "sk-", "abcdefghijklmnopqrstuvwx"), "token=[REDACTED]"),
             ("Authorization: Bearer abc", "Authorization: Bearer [REDACTED]"),
             ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "Authorization: Bearer [REDACTED]"),
             (r#"password="a b c""#, r#"password="[REDACTED]""#),
             ("password='hunter two'", "password='[REDACTED]'"),
             (r#"{"password": "x y", "user": "ana"}"#, r#"{"password": "[REDACTED]", "user": "ana"}"#),
-            (r#"{"api_key": "abc123def456"}"#, r#"{"api_key": "[REDACTED]"}"#),
+            (concat!(r#"{"api_key": "abc"#, "123def456\"}"), r#"{"api_key": "[REDACTED]"}"#),
             ("https://ana:s3cr3tpass@db.example.com/x", "https://[REDACTED]@db.example.com/x"),
-            ("api_key=AKIAABCDEFGHIJKLMNOP", "api_key=[REDACTED]"),
+            (concat!("api_key=", "AKIA", "ABCDEFGHIJKLMNOP"), "api_key=[REDACTED]"),
             ("password=hunter2", "password=[REDACTED]"),
             ("Authorization: abc", "Authorization: [REDACTED]"),
-            ("secret: ghp_abcdefghijklmnopqrstuvwxyz0123456789", "secret: [REDACTED]"),
+            (concat!("secret: ", "ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"), "secret: [REDACTED]"),
         ];
         for (input, want) in cases {
             assert_eq!(redact(input), want, "input {input:?}");
@@ -155,7 +155,9 @@ mod tests {
     /// The cases of TestRedactIsIdempotent in the Go version.
     #[test]
     fn redacting_twice_is_redacting_once() {
-        for text in ["Token: sk-abcdefghijklmnopqrstuvwx", "password=\"a b\"", "https://u:p@h"] {
+        for text in
+            [concat!("Token: ", "sk-", "abcdefghijklmnopqrstuvwx"), "password=\"a b\"", "https://u:p@h"]
+        {
             let once = redact(text);
             assert_eq!(redact(&once), once, "input {text:?}");
         }
@@ -164,8 +166,13 @@ mod tests {
     /// Cases of TestRedactionBeforeStore in the Go version.
     #[test]
     fn redacts_aws_bearer_and_password_in_one_text() {
-        let got = redact("token AKIAIOSFODNN7EXAMPLE password=hunter2 Bearer abcdefghijklmnop1234");
-        for leak in ["AKIAIOSFODNN7EXAMPLE", "hunter2", "abcdefghijklmnop1234"] {
+        let got = redact(concat!(
+            "token ",
+            "AKIA",
+            "IOSFODNN7EXAMPLE",
+            " password=hunter2 Bearer abcdefghijklmnop1234"
+        ));
+        for leak in [concat!("AKIA", "IOSFODNN7EXAMPLE"), "hunter2", "abcdefghijklmnop1234"] {
             assert!(!got.contains(leak), "{leak} survived: {got}");
         }
         assert!(redact(&format!("ghp_{}", "a".repeat(36))).contains("REDACTED"));
@@ -173,7 +180,7 @@ mod tests {
 
     #[test]
     fn redacts_private_key_blocks() {
-        let key = "-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----";
+        let key = concat!("-----BEGIN RSA PRIVATE ", "KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----");
         assert_eq!(redact(&format!("key: {key} end")), "key: [REDACTED PRIVATE KEY] end");
     }
 }

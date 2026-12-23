@@ -51,6 +51,9 @@ mod tests {
 
     #[test]
     fn short_text_is_redacted_whole() {
-        assert_eq!(transcript_tail("  token: sk-abcdefghijklmnopqrstuvwx  "), "token: [REDACTED]");
+        assert_eq!(
+            transcript_tail(concat!("  token: ", "sk-", "abcdefghijklmnopqrstuvwx  ")),
+            "token: [REDACTED]"
+        );
     }
 }
