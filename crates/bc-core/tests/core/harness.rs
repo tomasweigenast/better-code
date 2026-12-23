@@ -47,9 +47,12 @@ impl Core {
         for sub in ["api/src", "web", "claude/projects/x", "bin"] {
             std::fs::create_dir_all(dir.path().join(sub)).unwrap();
         }
-        let claude = dir.path().join("bin/claude");
-        std::fs::write(&claude, CLAUDE).unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // No test talks to GitHub, not even by mistake.
+        for (name, script) in [("claude", CLAUDE), ("gh", "#!/bin/sh\nexit 1\n")] {
+            let path = dir.path().join("bin").join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let mut core =
             Self { dir, idle_timeout: Duration::from_secs(60), clear_timeout: WAIT * 2, thread: None };
         core.start(Duration::from_secs(3600));
@@ -63,13 +66,17 @@ impl Core {
             claude_dir: self.path("claude"),
             shell: "/bin/sh".into(),
             bc: self.path("bin/bc"),
-            env: Some(vec![("FROM_SHELL".into(), "sí".into())]),
+            env: Some(vec![("FROM_SHELL".into(), "sí".into()), ("PATH".into(), self.search_path())]),
             silent_start: Duration::from_millis(1000),
             idle_timeout: self.idle_timeout,
             settle: Duration::ZERO,
             clear_timeout: self.clear_timeout,
         };
         self.thread = Some(thread::spawn(move || bc_core::serve(config, idle_exit)));
+    }
+
+    fn search_path(&self) -> String {
+        format!("{}:{}", self.path("bin").display(), std::env::var("PATH").unwrap())
     }
 
     /// As when the user quits everything, or updates.

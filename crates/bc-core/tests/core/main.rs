@@ -5,5 +5,6 @@
 mod agents;
 mod flow;
 mod harness;
+mod plans;
 mod questions;
 mod sessions;
