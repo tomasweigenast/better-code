@@ -7,5 +7,6 @@ pub mod guard;
 mod machine;
 pub mod plan;
 pub mod read_guard;
+pub mod write_guard;
 
 pub use machine::{Action, Machine, Message, Outcome, judge, wants_compaction};
