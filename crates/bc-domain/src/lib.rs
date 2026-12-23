@@ -6,8 +6,10 @@ pub mod config;
 pub mod diff;
 pub mod guard;
 mod machine;
+pub mod memory;
 pub mod plan;
 pub mod read_guard;
+pub mod redact;
 pub mod write_guard;
 
 pub use machine::{Action, Machine, Message, Outcome, judge, wants_compaction};

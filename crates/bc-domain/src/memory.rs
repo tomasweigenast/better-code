@@ -1,0 +1,18 @@
+//! What a project remembers, and how it is found: the rules, without I/O.
+//! `bc-store` keeps it, `bc-core` asks models and calls these functions.
+
+mod context;
+mod draft;
+mod extract;
+mod model;
+mod policy;
+mod text;
+
+pub use context::{ContextItems, context_items};
+pub use draft::{
+    MAX_CONTENT, MAX_TITLE, MAX_TOPIC, apply, clean_draft, kind_name, normalize_topic, parse_kind, title_key,
+};
+pub use extract::{transcript_tail, worth_extracting};
+pub use model::{Mode, choose_mode, lines, parse_keywords, parse_picks, permutation};
+pub use policy::*;
+pub use text::{TextQueries, index_words, is_weak, text_queries};
