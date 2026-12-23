@@ -253,7 +253,9 @@ impl Core {
             if changes.has_any(&commit.leave_out) {
                 ensure!(!commit.message.trim().is_empty(), "{} needs a commit message", repo.name);
                 self.refuse_traces(&project.config, &changes, commit).with_context(|| repo.name.clone())?;
-                ensure!(!hides_old(repo), "{}: {TOO_MANY_OLD}", repo.name);
+                // With nothing left out, the user wants all of them.
+                let unseen = hides_old(repo) && !commit.leave_out.is_empty();
+                ensure!(!unseen, "{}: {TOO_MANY_OLD}", repo.name);
                 made.push(commit.clone());
             }
         }

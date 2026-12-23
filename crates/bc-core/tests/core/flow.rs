@@ -899,4 +899,9 @@ fn does_not_commit_old_files_that_it_cannot_show() {
     let request = w.approval(&flow, Work::commits(&flow));
     assert!(w.c.error(request).contains("api: too many files"));
     assert_eq!(w.log("api").len(), 1);
+    let all = Work::commits(&flow).into_iter().map(|c| RepoCommit { leave_out: vec![], ..c }).collect();
+    let request = w.approval(&flow, all);
+    w.c.ok(request);
+    w.at(Stage::Clearing);
+    assert_eq!(git(&w.core, "api", &["status", "--porcelain"]), "");
 }
