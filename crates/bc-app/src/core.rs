@@ -576,11 +576,11 @@ pub fn restart_notes(impact: &bc_client::Impact) -> Vec<Note> {
         }
     };
     if !impact.claude.is_empty() {
-        notes.push(Note::Heading("Comes back"));
+        notes.push(Note::Heading("These Claude sessions come back:"));
         list(&mut notes, &impact.claude);
     }
-    if !impact.shells.is_empty() || impact.agents > 0 || impact.stages > 0 {
-        notes.push(Note::Heading("Is lost"));
+    if !impact.shells.is_empty() {
+        notes.push(Note::Heading("These shells end:"));
         list(&mut notes, &impact.shells);
     }
     if impact.agents > 0 {
@@ -607,11 +607,12 @@ pub fn restart_notes(impact: &bc_client::Impact) -> Vec<Note> {
     notes
 }
 
-/// The notes of a restart, as the window shows them. The names are in bold.
+/// The notes of a restart, as the window shows them: one quiet bordered group
+/// with one left edge. The names are in bold.
 pub fn restart_view(impact: &bc_client::Impact, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let rows = restart_notes(impact).into_iter().map(|note| match note {
-        Note::Heading(label) => div().pt_1().text_xs().text_color(muted).child(label).into_any_element(),
+        Note::Heading(label) => div().pt_2().text_xs().text_color(muted).child(label).into_any_element(),
         Note::Item(name) => h_flex()
             .gap_2()
             .child(div().text_color(muted).child("•"))
@@ -620,7 +621,14 @@ pub fn restart_view(impact: &bc_client::Impact, cx: &App) -> AnyElement {
         Note::More(n) => div().pl_4().text_color(muted).child(format!("and {n} more")).into_any_element(),
         Note::Text(text) => div().child(text).into_any_element(),
     });
-    v_flex().gap_1().text_sm().text_left().items_start().w_full().children(rows).into_any_element()
+    div()
+        .w_full()
+        .p_3()
+        .rounded_md()
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(v_flex().gap_1().text_sm().text_left().items_start().w_full().children(rows))
+        .into_any_element()
 }
 
 pub fn show_error(error: &anyhow::Error, window: &mut Window, cx: &mut App) {

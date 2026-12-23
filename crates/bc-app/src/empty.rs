@@ -21,7 +21,7 @@ pub fn render(core: &Core, project: Option<ProjectId>, cx: &App) -> (ElementId, 
                 let intro = "The background process that runs your sessions is of another version. \
                              Restart it to go on.";
                 let notes = crate::core::restart_view(&core.impact(), cx);
-                let hint = div().child(intro).child(notes);
+                let hint = div().child(intro).child(div().mt_3().child(notes));
                 let view = message(IconName::RefreshCw, "better-code was updated", div().child(hint));
                 ("other-version".into(), view.content(EmptyContent::new().child(restart_button().primary())))
             }

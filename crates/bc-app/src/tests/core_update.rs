@@ -87,9 +87,9 @@ fn the_notes_list_what_comes_back_and_what_is_lost() {
         readable: true,
     };
     let notes = restart_notes(&impact);
-    assert_eq!(notes[0], Note::Heading("Comes back"));
+    assert_eq!(notes[0], Note::Heading("These Claude sessions come back:"));
     assert_eq!(notes[1], Note::Item("api".into()));
-    assert!(notes.contains(&Note::Heading("Is lost")));
+    assert!(notes.contains(&Note::Heading("These shells end:")));
     assert!(notes.contains(&Note::Item("logs".into())));
     assert!(notes.contains(&Note::Text("2 agents at work are interrupted.".into())));
     assert!(
