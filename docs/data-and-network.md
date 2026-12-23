@@ -13,15 +13,15 @@
 BC_HOME=$(mktemp -d /tmp/bc-test.XXXX) bcode project ls
 ```
 
-bcode never reads or changes `~/.better-code`, the data of earlier versions.
+better-code never reads or changes `~/.better-code`, the data of earlier versions.
 
-## What bcode writes into your repositories
+## What better-code writes into your repositories
 
 Nothing that names better-code ends up in your repositories, their branches, commits or pull requests.
 The guard refuses commit messages and branch names that do, and it can be turned off per project only with
 `bcode config set guard off`.
 
-Git objects are the only thing bcode adds, and only while a plan runs:
+Git objects are the only thing better-code adds, and only while a plan runs:
 
 - **Worktrees** of the stages, in `~/.bc/worktrees/<plan>/`. They are outside your repository. Git records
   them in the repository's `.git` folder until they are removed.
@@ -30,12 +30,12 @@ Git objects are the only thing bcode adds, and only while a plan runs:
   every repository is fine.
 
 When a plan ends, its `clean` step removes the worktrees and the `wip/` branches. A branch that holds work that
-exists nowhere else, or a pull request, stays, and bcode says where. `bcode plan clean <plan>` does the same at any time.
+exists nowhere else, or a pull request, stays, and better-code says where. `bcode plan clean <plan>` does the same at any time.
 
 Claude gets its settings and its skills without a file in your repository: hooks are passed on the command line
 (`--settings`), and the skills are a plugin folder in `~/.bc/plugin` (`--plugin-dir`).
 
-bcode reads the conversations that Claude Code keeps in `~/.claude/projects`, to resume a session and to find
+better-code reads the conversations that Claude Code keeps in `~/.claude/projects`, to resume a session and to find
 memories. It does not write there.
 
 ## What leaves your machine
@@ -46,7 +46,7 @@ memories. It does not write there.
 | A backend (opencode, codex, gemini, or your own command) | What it is given: the brief, the files, the answer. | When an agent uses that backend. Each backend sends to its own service. |
 | Memory model (Claude `haiku` by default) | A search, or a short list of memories. Secrets are removed first. | For a search that finds little, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
 | `gh` (GitHub CLI) | The branch and the text of a pull request. | Only when a plan asks for a pull request (`pr` in its `finish`). Its branch is pushed first, when the plan asks for `push` or `pr`. |
-| GitHub API | One request a day to read the latest release, so bcode can say that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in Settings. Nothing is downloaded or installed. |
+| GitHub API | One request a day to read the latest release, so better-code can say that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in Settings. Nothing is downloaded or installed. |
 
 Things that stay on your machine:
 
@@ -69,5 +69,5 @@ command starts the core again and lists them.
 
 ## Secrets
 
-Before text reaches the database, a memory search, a memory model or an extraction, bcode removes what looks
+Before text reaches the database, a memory search, a memory model or an extraction, better-code removes what looks
 like a secret: tokens, keys, passwords, and passwords in URLs. The agent itself gets what you wrote.

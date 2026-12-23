@@ -60,7 +60,7 @@ The default is a review, then the tests.
 
 ## Prompts
 
-Every prompt that bcode sends to an agent can be changed. A prompt uses `{{ name }}`
+Every prompt that better-code sends to an agent can be changed. A prompt uses `{{ name }}`
 for the values bcode fills in. The list is in `bcode config prompts`:
 
 ```sh
@@ -68,7 +68,7 @@ bcode config prompts                 # every prompt, what it is for, and whether
 bcode config prompts reset workflow.fix
 ```
 
-A prompt that would not work is not saved, and bcode says why. Prompts are also in
+A prompt that would not work is not saved, and better-code says why. Prompts are also in
 **Settings > Prompts**.
 
 ## Backends

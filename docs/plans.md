@@ -1,7 +1,7 @@
 # Plans
 
 A plan splits big work into stages. Each stage works on a branch of its own,
-and several stages can run at the same time. When every stage is done, bcode puts
+and several stages can run at the same time. When every stage is done, better-code puts
 the work together in every repository, or in none.
 
 ## Write a plan
@@ -85,7 +85,7 @@ When all stages are done, `finish` decides what happens. The steps, in order:
 - `integrate`: your branches get the work, in every repository, or in none. Automatic.
 - `push` and `pr`: only if the plan asks for them.
 - `clean`: removes the worktrees and the `wip/` branches. A branch with work that exists nowhere else, or a
-  pull request, stays, and bcode says where.
+  pull request, stays, and better-code says where.
 
 The default is `commit`, `merge`, `tests`, `integrate`, `clean`. A plan never pushes,
 tags or merges a pull request unless its `finish` says so.

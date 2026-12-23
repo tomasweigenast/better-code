@@ -85,7 +85,7 @@ takes the README screenshots from the demo.
 - `crates/bc-client`: connection to the core.
 - `crates/bc-cli`: the command line.
 - `crates/bc-app`: the app.
-- `skills/`: the skills that bcode gives to Claude sessions.
+- `skills/`: the skills that better-code gives to Claude sessions.
 - `scripts/`: packaging, signing, the icon and the isolated tests.
 
 See [docs/architecture.md](docs/architecture.md).

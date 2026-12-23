@@ -60,8 +60,8 @@ is slow, the words decide.
 
 ## Secrets
 
-Before anything is saved, searched or sent to a model, bcode removes secrets: tokens, keys,
-passwords and passwords inside URLs. The same happens to what bcode keeps of agents, such as
+Before anything is saved, searched or sent to a model, better-code removes secrets: tokens, keys,
+passwords and passwords inside URLs. The same happens to what better-code keeps of agents, such as
 what they were asked, their transcripts and their answers.
 
 The agent itself gets what you wrote. Removal works by the shape of the text, so do not

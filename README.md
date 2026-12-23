@@ -82,8 +82,8 @@ Start from a folder that is a git repository. This example uses a folder called 
    ```
 
    The session takes the task and works on it. When it says it is ready with
-   `bcode ready`, bcode runs the checks (a review and the tests) and asks you to
-   approve the changes in the **Inbox**. When you approve, bcode commits them.
+   `bcode ready`, better-code runs the checks (a review and the tests) and asks you to
+   approve the changes in the **Inbox**. When you approve, better-code commits them.
 
 4. **Delegate a small job.** A session can send a job to a separate agent. The
    agent runs on its own and returns an answer:
@@ -105,7 +105,7 @@ Start from a folder that is a git repository. This example uses a folder called 
   See [When the core runs](#when-the-core-runs).
 - **Project.** A named group of folders that belong to the same work.
 - **Folder.** A directory of a project, usually a git repository.
-- **Session.** One Claude Code process that bcode runs in a terminal. It keeps its
+- **Session.** One Claude Code process that better-code runs in a terminal. It keeps its
   conversation, so you can close it and resume it later.
 - **Agent.** A headless process that does one job for a session or a plan, and
   then ends. It runs on Claude Code or on another program (a backend).
@@ -117,7 +117,7 @@ Start from a folder that is a git repository. This example uses a folder called 
 - **Memory.** Decisions, conventions, gotchas and facts about a project, kept so
   that the next session does not learn them again. It is off until you turn it on.
   See [docs/memory.md](docs/memory.md).
-- **Inbox.** Where bcode waits for you: approvals of changes, questions from agents,
+- **Inbox.** Where better-code waits for you: approvals of changes, questions from agents,
   memories that agents proposed, and plan stages that need a decision.
 
 ## Command line
@@ -160,20 +160,20 @@ To use another folder, set `BC_HOME`. It always wins:
 BC_HOME=/tmp/bc-test bcode project ls
 ```
 
-bcode does not read or change `~/.better-code`, the data of earlier versions.
+better-code does not read or change `~/.better-code`, the data of earlier versions.
 
-## What bcode writes in your repositories
+## What better-code writes in your repositories
 
 Nothing that names better-code ends up in your repositories, their branches,
 their commits or their pull requests. The guard refuses commit messages and
 branch names that do.
 
-What bcode does add, and what happens to it:
+What better-code does add, and what happens to it:
 
 - **Plans** make worktrees, and a branch per stage, while they run. Both are
   temporary. `bcode plan clean` removes them, and a plan's `clean` step does it
   when the plan ends. A branch that holds work nowhere else, or a pull request,
-  stays and bcode says so.
+  stays and better-code says so.
 - **Plan worktrees** live in `~/.bc/worktrees`, not inside your repository.
 - **Git metadata** is the only trace in the repository: git keeps a list of
   worktrees in `.git`, until the worktrees are removed.
@@ -187,13 +187,13 @@ See [docs/data-and-network.md](docs/data-and-network.md).
 - **Backends** (opencode, codex, gemini, or a command you add) send what they are
   given to their own services. This depends on the program.
 - **Memory** search and scans can ask a model. By default that is Claude (`haiku`).
-  It sees only what is searched, after bcode removes secrets.
-- **GitHub.** bcode runs `gh` only when a plan asks for a pull request. bcode also
+  It sees only what is searched, after better-code removes secrets.
+- **GitHub.** better-code runs `gh` only when a plan asks for a pull request. better-code also
   checks once a day, with one request to the GitHub API, whether a newer version
   exists. It sends nothing about you. Turn it off with
-  `bcode config general set check-updates off`, or in **Settings**. bcode never
+  `bcode config general set check-updates off`, or in **Settings**. better-code never
   downloads or installs an update by itself.
-- **Nothing else.** bcode has no telemetry of its own. Cost numbers come from Claude
+- **Nothing else.** better-code has no telemetry of its own. Cost numbers come from Claude
   Code, which sends them to a listener on `127.0.0.1`. Turn that off with
   `bcode config general set telemetry off`.
 

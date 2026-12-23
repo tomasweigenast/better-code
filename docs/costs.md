@@ -14,8 +14,8 @@ bcode usage --by session --json
 The dollar amounts are an estimate made by Claude Code. They are not your bill.
 Check your account for the real charges.
 
-A session tells bcode its numbers through OpenTelemetry. The listener only accepts
-connections from `127.0.0.1`. If you already have OpenTelemetry configured, bcode leaves it
+A session tells better-code its numbers through OpenTelemetry. The listener only accepts
+connections from `127.0.0.1`. If you already have OpenTelemetry configured, better-code leaves it
 alone and reads the cost from the status line instead.
 
 Agents report what they used when they end.
