@@ -833,6 +833,7 @@ dependencies = [
  "bc-proto",
  "regex",
  "serde",
+ "serde-saphyr",
  "serde_json",
 ]
 

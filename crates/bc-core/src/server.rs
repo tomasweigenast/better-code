@@ -249,6 +249,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::PutPlanFile { .. }
         | Request::PlanFile { .. }
         | Request::PlanFiles { .. }
+        | Request::PlanDir { .. }
         | Request::CheckPlan { .. }
         | Request::SubmitPlan { .. }
         | Request::StartPlan { .. }

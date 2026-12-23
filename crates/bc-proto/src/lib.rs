@@ -443,6 +443,11 @@ pub enum Request {
         origin: Origin,
         plan: String,
     },
+    /// The directory with the files of a plan. → [`Reply::Text`]
+    PlanDir {
+        origin: Origin,
+        plan: String,
+    },
     /// → [`Reply::PlanCheck`]
     CheckPlan {
         origin: Origin,

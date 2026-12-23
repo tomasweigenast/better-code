@@ -11,6 +11,7 @@ anyhow.workspace = true
 bc-proto.workspace = true
 regex.workspace = true
 serde.workspace = true
+serde-saphyr.workspace = true
 serde_json.workspace = true
 
 [lints]
