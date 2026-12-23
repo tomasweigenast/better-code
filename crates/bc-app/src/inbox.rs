@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use bc_proto::{Agent, PermissionAnswer, QuestionId, Request, Session, SessionId, now};
+use bc_proto::{Agent, Flow, PermissionAnswer, QuestionId, Request, Session, Stage, now};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
@@ -17,12 +17,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::core::{Core, show_error};
-use crate::menus::hand_over_menu;
+use crate::flow_view::{button, checks_row, go_to, review_button, stopped_buttons};
+use crate::menus::{flow_menu, hand_over_menu};
 use crate::model::{self, Wait, WaitKey};
 use crate::motion::{self, Rows};
 use crate::prose::prose;
 use crate::question_form::QuestionForm;
-use crate::state_icon::{agent_icon, state_icon};
+use crate::state_icon::{agent_icon, stage_icon, state_icon};
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "inbox";
@@ -162,6 +163,71 @@ impl InboxPanel {
         v_flex().gap_3().child(div().text_sm().child(problem)).child(actions)
     }
 
+    /// A task whose session stopped, or whose changes wait for approval: the
+    /// approval itself has its own tab.
+    fn render_flow(&self, flow: &Flow, id: &str, leaving: bool, cx: &App) -> Div {
+        let core = self.core.read(cx);
+        let muted = cx.theme().muted_foreground;
+        let session = core.snapshot.session(&flow.session);
+        let approval = flow.stage == Stage::Approval;
+        let mut facts = vec![];
+        if approval {
+            facts.push(model::flow::changes(&flow.repos));
+            facts.push(model::flow::checks_result(&flow.checks));
+            facts.extend(
+                Some(model::flow::risks(flow)).filter(|n| *n > 0).map(|n| model::flow::count(n, "risk")),
+            );
+        }
+        let said = match approval {
+            true => flow.summary.clone(),
+            false => session.and_then(|s| s.live.message.clone()),
+        };
+        let what = match approval {
+            true => flow.reason.clone(),
+            false => Some(format!("{}.", model::flow::stage_sentence(flow))),
+        };
+        let what = what.map(|what| {
+            let color = cx.theme().warning;
+            h_flex()
+                .items_start()
+                .gap_2()
+                .text_sm()
+                .child(Icon::new(IconName::TriangleAlert).small().text_color(color).mt(rems(0.2)))
+                .child(div().flex_1().min_w_0().child(what))
+        });
+        let said = said.filter(|text| !text.trim().is_empty()).map(|text| {
+            let name = SharedString::from(format!("said-{id}"));
+            div().text_sm().child(prose(name, text).max_lines(6))
+        });
+        let mut actions = h_flex().gap_2();
+        if approval {
+            actions = actions.child(review_button(flow, id).disabled(leaving));
+        } else {
+            actions = actions
+                .children(stopped_buttons(flow, id, cx).map(|b| if leaving { b.disabled(true) } else { b }));
+        }
+        let menu_id = flow.session.clone();
+        let actions = actions
+            .child(button("open", id, "Go to session").ghost().on_click(go_to(flow.session.clone())))
+            .child(
+                Button::new(SharedString::from(format!("flow-menu-{id}")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::Ellipsis)
+                    .tooltip("More")
+                    .dropdown_menu(move |menu, _, cx| flow_menu(menu, &menu_id, cx)),
+            );
+        let facts = (!facts.is_empty()).then(|| div().text_xs().text_color(muted).child(facts.join(" · ")));
+        v_flex()
+            .gap_3()
+            .children(what)
+            .children(said)
+            .child(
+                v_flex().gap_1().children(facts).children(checks_row(flow, id, cx).map(|row| row.ml_neg_1())),
+            )
+            .child(actions)
+    }
+
     fn render_row(&self, wait: &Wait, leaving: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let (id, since) = wait.key();
@@ -180,8 +246,9 @@ impl InboxPanel {
             }
         });
         let icon = match wait {
-            Wait::Session(session) => state_icon(session, cx).into_any_element(),
+            Wait::Session(session) => state_icon(session, snapshot.flow(&session.id), cx),
             Wait::Agent(agent) => agent_icon(agent, cx).into_any_element(),
+            Wait::Flow(flow) => stage_icon(flow.stage, cx).into_any_element(),
             Wait::Question(_) => Icon::new(IconName::CircleQuestionMark)
                 .small()
                 .text_color(cx.theme().warning)
@@ -194,6 +261,7 @@ impl InboxPanel {
         let body = match wait {
             Wait::Session(session) => self.render_session(session, &id, leaving, cx).into_any_element(),
             Wait::Agent(agent) => self.render_agent(agent, &id, leaving).into_any_element(),
+            Wait::Flow(flow) => self.render_flow(flow, &id, leaving, cx).into_any_element(),
             Wait::Question(question) => {
                 let form = self.forms.get(&question.id).cloned();
                 let cover = leaving.then(|| div().absolute().inset_0().occlude());
@@ -237,17 +305,6 @@ impl InboxPanel {
                     )
                     .child(body),
             )
-    }
-}
-
-fn button(name: &str, id: &str, label: &'static str) -> Button {
-    Button::new(SharedString::from(format!("{name}-{id}"))).small().label(label)
-}
-
-fn go_to(session: SessionId) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
-    move |_, window, cx| {
-        let id = session.clone();
-        Workspace::defer(window, cx, move |w, window, cx| w.open(&id, None, window, cx));
     }
 }
 
@@ -318,7 +375,7 @@ impl Render for InboxPanel {
                     .title(EmptyTitle::new().child("Nothing waits for you"))
                     .description(
                         EmptyDescription::new()
-                            .child("Questions, permissions and sessions that end their turn show up here."),
+                            .child("Questions, permissions, changes to approve and sessions that end their turn show up here."),
                     ),
             );
             motion::fade_in("empty", empty, cx).into_any_element()

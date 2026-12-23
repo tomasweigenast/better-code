@@ -1,18 +1,22 @@
 //! Commands: their shortcuts, the application menu and the context menus.
 
 use bc_proto::{
-    Agent, AgentChoice, AgentId, Folder, FolderId, NewFolder, ProjectId, Request, SessionId, SessionKind,
+    Agent, AgentChoice, AgentId, FlowStart, Folder, FolderId, NewFolder, ProjectId, Request, SessionId,
+    SessionKind, Stage, TaskId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::appearance::{self, Choice};
 use crate::core::Core;
 use crate::dialogs;
+use crate::model;
 use crate::settings_panel::Page;
 use crate::state_icon::kind_icon;
+use crate::tasks_panel::TasksPanel;
 use crate::workspace::Workspace;
 
 actions!(
@@ -25,6 +29,8 @@ actions!(
         Hide,
         HideOthers,
         Minimize,
+        MoveTaskDown,
+        MoveTaskUp,
         NewClaudeSession,
         NewProject,
         NewShell,
@@ -33,8 +39,10 @@ actions!(
         PreviousTab,
         Quit,
         QuitAndStop,
+        RemoveTask,
         ShowAll,
         ShowInbox,
+        ShowTasks,
         SplitDown,
         SplitRight,
         ToggleSidebar,
@@ -50,7 +58,16 @@ actions!(
 #[action(namespace = better_code, no_json)]
 pub struct SelectTab(pub usize);
 
+/// Where the keys of a task work: while it has the focus.
+pub const TASK_CONTEXT: &str = "Task";
+
 pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("alt-up", MoveTaskUp, Some(TASK_CONTEXT)),
+        KeyBinding::new("alt-down", MoveTaskDown, Some(TASK_CONTEXT)),
+        KeyBinding::new("backspace", RemoveTask, Some(TASK_CONTEXT)),
+        KeyBinding::new("delete", RemoveTask, Some(TASK_CONTEXT)),
+    ]);
     // Without a context, so that they work wherever the focus is.
     cx.bind_keys([
         KeyBinding::new("cmd-t", NewClaudeSession, None),
@@ -67,6 +84,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new("cmd-i", ShowInbox, None),
+        KeyBinding::new("cmd-j", ShowTasks, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),
@@ -94,6 +112,7 @@ pub fn init(cx: &mut App) {
         w.split(gpui_kit::component::Placement::Bottom, window, cx)
     });
     Workspace::on_action(cx, |w, _: &ShowInbox, window, cx| w.show_inbox(window, cx));
+    Workspace::on_action(cx, |w, _: &ShowTasks, window, cx| w.show_current_tasks(window, cx));
     Workspace::on_action(cx, |w, _: &OpenSettings, window, cx| w.show_settings(Page::General, window, cx));
     Workspace::on_action(cx, |w, _: &ToggleSidebar, _, cx| w.toggle_sidebar(cx));
     Workspace::on_action(cx, |_, _: &CommandPalette, window, cx| crate::palette::open_commands(window, cx));
@@ -167,6 +186,7 @@ pub fn shortcuts() -> Vec<(&'static str, Vec<Command>)> {
             vec![
                 ("Command palette", Box::new(CommandPalette)),
                 ("Inbox", Box::new(ShowInbox)),
+                ("Tasks of the project", Box::new(ShowTasks)),
                 ("Toggle sidebar", Box::new(ToggleSidebar)),
                 ("Settings", Box::new(OpenSettings)),
             ],
@@ -198,7 +218,7 @@ fn request(label: impl Into<SharedString>, request: Request) -> PopupMenuItem {
 pub fn session_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
     let core = Core::global(cx);
     let Some(session) = core.read(cx).snapshot.session(id) else { return menu };
-    let (id, name) = (id.clone(), crate::model::label(session));
+    let (id, name) = (id.clone(), model::label(session));
     let menu = menu.item(item("Rename…", {
         let (id, name) = (id.clone(), session.name.clone().unwrap_or_default());
         move |window, cx| {
@@ -210,6 +230,7 @@ pub fn session_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
         }
     }));
     if session.running() {
+        let menu = session_work(menu, &id, cx);
         let kill = item("Stop…", move |window, cx| {
             dialogs::confirm(
                 format!("Stop “{name}”?"),
@@ -249,8 +270,156 @@ pub fn session_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
     menu.item(resume).separator().item(remove.danger())
 }
 
-/// The sessions that can be started in a project: one item for each kind or,
-/// with several folders, for each kind and folder.
+/// What a session of Claude can start, or stop, of the workflow.
+fn session_work(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
+    let core = Core::global(cx);
+    let snapshot = &core.read(cx).snapshot;
+    let Some(session) = snapshot.session(id).filter(|s| s.kind == SessionKind::Claude) else { return menu };
+    if snapshot.flow(id).is_some() {
+        return flow_menu(menu.separator(), id, cx);
+    }
+    let free = model::flow::is_free(snapshot, session);
+    let next = model::flow::next_task(snapshot, session).is_some();
+    let start = |label: &'static str, start| {
+        request(label, Request::StartFlow { session: id.clone(), start }).disabled(!free)
+    };
+    menu.separator()
+        .item(start("Take the next task", FlowStart::Next).disabled(!free || !next))
+        .item(start("Run checks", FlowStart::Checks))
+}
+
+/// What can be done with the work of a session on a task.
+pub fn flow_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
+    let core = Core::global(cx);
+    let Some(flow) = core.read(cx).snapshot.flow(id) else { return menu };
+    let (id, title) = (id.clone(), model::flow::title(flow));
+    let review = item("Review its changes", {
+        let id = id.clone();
+        move |window, cx| {
+            let id = id.clone();
+            Workspace::defer(window, cx, move |w, window, cx| w.open_review(&id, window, cx));
+        }
+    });
+    let stop = item("Stop following…", move |window, cx| {
+        dialogs::confirm(
+            format!("Stop following “{title}”?"),
+            "The session and its changes stay as they are, but nobody checks or commits them.",
+            "Stop following",
+            Request::StopFlow { session: id.clone() },
+            window,
+            cx,
+        )
+    });
+    menu.when(flow.stage == Stage::Approval, |menu| menu.item(review)).item(stop.danger())
+}
+
+/// Who can take a task: any session, or one of the project.
+pub fn taker_menu(
+    menu: PopupMenu,
+    project: ProjectId,
+    chosen: Option<SessionId>,
+    cx: &App,
+    choose: impl Fn(Option<SessionId>, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
+    let core = Core::global(cx);
+    let option = |label: String, session: Option<SessionId>| {
+        let (choose, checked) = (choose.clone(), session == chosen);
+        item(label, move |window, cx| choose(session.clone(), window, cx)).checked(checked)
+    };
+    let menu = menu.item(option("Any session".into(), None));
+    let mut sessions = model::flow::takers(&core.read(cx).snapshot, project).peekable();
+    let menu = if sessions.peek().is_some() { menu.separator() } else { menu };
+    sessions.fold(menu, |menu, s| menu.item(option(model::label(s), Some(s.id.clone()))))
+}
+
+/// Where work can start: in the sessions that are free, or in a new one. For
+/// the first task of the queue, or for one of them.
+pub fn start_menu(menu: PopupMenu, project: ProjectId, task: Option<TaskId>, cx: &App) -> PopupMenu {
+    let core = Core::global(cx);
+    let snapshot = &core.read(cx).snapshot;
+    let Some(project) = snapshot.project(project) else { return menu };
+    let assigned = task.and_then(|id| snapshot.tasks.iter().find(|t| t.id == id)?.session.clone());
+    let start = task.map_or(FlowStart::Next, FlowStart::Task);
+    let can = |session: &&bc_proto::Session| match (task, &assigned) {
+        (None, _) => model::flow::next_task(snapshot, session).is_some(),
+        (Some(_), assigned) => assigned.as_ref().is_none_or(|id| *id == session.id),
+    };
+    let free: Vec<_> = model::flow::takers(snapshot, project.id)
+        .filter(|session| model::flow::is_free(snapshot, session))
+        .filter(can)
+        .collect();
+    let menu = match (free.is_empty(), assigned.is_some()) {
+        (true, true) => return menu.label("Its session is not free"),
+        (true, false) => menu.label("No session is free"),
+        (false, _) => menu.label("Start in"),
+    };
+    let menu = free.into_iter().fold(menu, |menu, session| {
+        let request_ = Request::StartFlow { session: session.id.clone(), start: start.clone() };
+        menu.item(request(model::label(session), request_).icon(kind_icon(SessionKind::Claude)))
+    });
+    // One that waits for a session can't start in another.
+    let for_new = snapshot.tasks(project.id).any(|t| t.session.is_none());
+    if assigned.is_some() || !for_new {
+        return menu;
+    }
+    let only = project.folders.len() == 1;
+    project.folders.iter().fold(menu.separator(), |menu, folder| {
+        let (start, folder_id) = (start.clone(), folder.id);
+        let label = match only {
+            true => "A new session".into(),
+            false => format!("A new session in {}", folder.alias),
+        };
+        let run = item(label, move |window, cx| {
+            let start = start.clone();
+            Workspace::defer(window, cx, move |w, window, cx| w.start_work(folder_id, start, window, cx));
+        });
+        menu.item(run.icon(IconName::Plus))
+    })
+}
+
+pub fn task_menu(
+    menu: PopupMenu,
+    id: TaskId,
+    panel: WeakEntity<TasksPanel>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let core = Core::global(cx);
+    let snapshot = &core.read(cx).snapshot;
+    let Some(task) = snapshot.tasks.iter().find(|t| t.id == id).cloned() else { return menu };
+    let queue: Vec<_> = snapshot.tasks(task.project).map(|t| t.id).collect();
+    let (at, last) = (queue.iter().position(|t| *t == id).unwrap_or(0), queue.len().saturating_sub(1));
+    let to = |label: &'static str, to: usize, off: bool| {
+        request(label, Request::MoveTask { task: id, to }).disabled(off)
+    };
+    let edit = item("Edit", move |window, cx| {
+        // Fails when the tab was closed.
+        let _ = panel.update(cx, |panel, cx| panel.edit(id, window, cx));
+    });
+    menu.submenu("Start", window, cx, move |menu, _, cx| start_menu(menu, task.project, Some(id), cx))
+        .item(edit)
+        .separator()
+        .item(to("Move to the top", 0, at == 0))
+        .item(to("Move up", at.saturating_sub(1), at == 0).action(Box::new(MoveTaskUp)))
+        .item(to("Move down", at + 1, at == last).action(Box::new(MoveTaskDown)))
+        .item(to("Move to the end", last, at == last))
+        .separator()
+        .item(item("Delete…", move |window, cx| delete_task(id, window, cx)).danger())
+}
+
+pub fn delete_task(id: TaskId, window: &mut Window, cx: &mut App) {
+    let core = Core::global(cx);
+    let Some(task) = core.read(cx).snapshot.tasks.iter().find(|t| t.id == id) else { return };
+    dialogs::confirm(
+        format!("Delete “{}”?", model::flow::task_title(task)),
+        "It leaves the queue. No session has started it.",
+        "Delete",
+        Request::RemoveTask { task: id },
+        window,
+        cx,
+    );
+}
+
 /// Who can take over the work of an agent.
 pub fn hand_over_menu(
     menu: PopupMenu,
@@ -287,8 +456,7 @@ pub fn hand_over_menu(
 
 pub fn open_agent_item(agent: &Agent) -> PopupMenuItem {
     let id = agent.id.clone();
-    let label =
-        format!("{}: {} ({})", agent.role, agent.title, crate::model::agent_state(agent).to_lowercase());
+    let label = format!("{}: {} ({})", agent.role, agent.title, model::agent_state(agent).to_lowercase());
     item(label, move |window, cx| {
         let id = id.clone();
         Workspace::defer(window, cx, move |w, window, cx| w.open_agent(&id, window, cx));
@@ -321,6 +489,8 @@ pub fn end_agent_item(agent: &Agent) -> PopupMenuItem {
     }
 }
 
+/// The sessions that can be started in a project: one item for each kind or,
+/// with several folders, for each kind and folder.
 pub fn new_session_menu(menu: PopupMenu, project: ProjectId, cx: &App) -> PopupMenu {
     let core = Core::global(cx);
     let Some(project) = core.read(cx).snapshot.project(project) else { return menu };
@@ -350,7 +520,14 @@ pub fn project_menu(
 ) -> PopupMenu {
     let core = Core::global(cx);
     let Some(project) = core.read(cx).snapshot.project(id).cloned() else { return menu };
-    let mut menu = new_session_menu(menu, id, cx).separator().label("Folders");
+    let tasks = item("Tasks", move |window, cx| {
+        Workspace::defer(window, cx, move |w, window, cx| w.show_tasks(id, window, cx));
+    });
+    let workflow = item("Workflow settings", move |window, cx| {
+        Workspace::defer(window, cx, move |w, window, cx| w.show_workflow(id, window, cx));
+    });
+    let menu = new_session_menu(menu, id, cx).separator().item(tasks.icon(IconName::ListTodo));
+    let mut menu = menu.item(workflow.icon(IconName::Workflow)).separator().label("Folders");
     let only = project.folders.len() == 1;
     for folder in project.folders {
         let label = if folder.primary { format!("{} (primary)", folder.alias) } else { folder.alias.clone() };

@@ -3,12 +3,12 @@
 
 use std::time::Duration;
 
-use bc_proto::{Agent, AgentStatus, Session, SessionKind};
+use bc_proto::{Agent, AgentStatus, Check, CheckState, Flow, Session, SessionKind, Stage};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::*;
 
-use crate::model::{State, state};
+use crate::model::{self, State, state};
 
 /// Turns or beats at most this often: enough for something this small.
 const FPS: f32 = 30.;
@@ -27,9 +27,19 @@ fn look(session: &Session, cx: &App) -> (IconName, Hsla) {
     }
 }
 
+fn stage_look(stage: Stage, cx: &App) -> (IconName, Hsla) {
+    let theme = cx.theme();
+    match stage {
+        Stage::Stopped => (IconName::CirclePause, theme.warning),
+        Stage::Approval => (IconName::GitCommitHorizontal, theme.warning),
+        _ => (IconName::LoaderCircle, theme.info),
+    }
+}
+
 /// For lists that are only open for a moment.
-pub fn still_state_icon(session: &Session, cx: &App) -> Icon {
-    let (name, color) = look(session, cx);
+pub fn still_state_icon(session: &Session, flow: Option<&Flow>, cx: &App) -> Icon {
+    let stage = model::flow::shown_stage(session, flow);
+    let (name, color) = stage.map_or_else(|| look(session, cx), |stage| stage_look(stage, cx));
     Icon::new(name).small().text_color(color)
 }
 
@@ -55,10 +65,35 @@ fn motion(state: State) -> Option<TimedTransformation> {
 }
 
 /// The icon, which also pops up when the state changes.
-pub fn state_icon(session: &Session, cx: &App) -> impl IntoElement + use<> {
+pub fn state_icon(session: &Session, flow: Option<&Flow>, cx: &App) -> AnyElement {
+    if let Some(stage) = model::flow::shown_stage(session, flow) {
+        return stage_icon(stage, cx).into_any_element();
+    }
     let (name, color) = look(session, cx);
     let state = state(session);
-    moving_icon(format!("{state:?}"), name, color, motion(state), cx)
+    moving_icon(format!("{state:?}"), name, color, motion(state), cx).into_any_element()
+}
+
+pub fn stage_icon(stage: Stage, cx: &App) -> impl IntoElement + use<> {
+    let (name, color) = stage_look(stage, cx);
+    let motion = match stage {
+        Stage::Stopped | Stage::Approval => None,
+        _ => motion(State::Working),
+    };
+    moving_icon(format!("{stage:?}"), name, color, motion, cx)
+}
+
+pub fn check_icon(check: &Check, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (name, color) = match check.state {
+        CheckState::Pending => (IconName::CircleDashed, theme.muted_foreground),
+        CheckState::Running => (IconName::LoaderCircle, theme.info),
+        CheckState::Passed => (IconName::CircleCheck, theme.success),
+        CheckState::Failed => (IconName::CircleX, theme.danger),
+        CheckState::Error => (IconName::TriangleAlert, theme.warning),
+    };
+    let motion = motion(State::Working).filter(|_| check.state == CheckState::Running);
+    moving_icon(format!("{:?}", check.state), name, color, motion, cx)
 }
 
 fn agent_look(agent: &Agent, cx: &App) -> (IconName, Hsla) {

@@ -1,17 +1,22 @@
 //! The state of the core as the UI sees it, and the way to ask it for things.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
-use async_channel::Sender;
+use async_channel::{Receiver, Sender};
 use bc_client::Update;
-use bc_proto::{AgentUpdate, BackendInfo, Reply, Request, Session, Snapshot};
+use bc_proto::{
+    AgentUpdate, BackendInfo, Flow, Origin, Project, ProjectConfig, ProjectId, Reply, Request, Session,
+    SessionId, Snapshot,
+};
 use bc_term::GridSize;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
+use crate::model::review::Draft;
 use crate::screen::{Screen, ScreenEvent};
 
 /// How the UI reaches the core. Every method may block, except the ones that
@@ -95,8 +100,24 @@ pub struct Core {
     pub epoch: usize,
     /// What can run agents. Asked with every connection.
     pub backends: Vec<BackendInfo>,
+    /// The revisions of flows on which the user decided, until they change or
+    /// the core refuses it.
+    decided: HashSet<(SessionId, u64)>,
+    /// What the user changed in the approval of each session. Here, and not in
+    /// a tab, so that closing it loses nothing.
+    drafts: HashMap<SessionId, Draft>,
+    /// The settings of projects that are being saved.
+    saving: HashMap<ProjectId, Saving>,
     link: Arc<dyn Link>,
     _updates: Task<()>,
+}
+
+/// Changes of the settings of a project that the core does not have yet. They
+/// are sent one after the other, because each one brings all the settings.
+struct Saving {
+    config: ProjectConfig,
+    /// Who wants to know how it went.
+    asked: Vec<Sender<Result<(), String>>>,
 }
 
 struct GlobalCore(Entity<Core>);
@@ -113,6 +134,9 @@ impl Core {
             connection: Connection::Connecting,
             epoch: 0,
             backends: vec![],
+            decided: HashSet::new(),
+            drafts: HashMap::new(),
+            saving: HashMap::new(),
             link,
             _updates: cx.spawn(async move |this: WeakEntity<Self>, cx| {
                 while let Ok(update) = updates.recv().await {
@@ -122,6 +146,7 @@ impl Core {
                     let applied = this.update(cx, |this, cx| {
                         let epoch = this.epoch;
                         all.into_iter().for_each(|update| this.apply(update));
+                        this.follow_flows();
                         if this.epoch != epoch {
                             this.load_backends(cx);
                         }
@@ -152,6 +177,20 @@ impl Core {
             Update::OtherVersion => self.connection = Connection::OtherVersion,
             Update::Disconnected(reason) => self.connection = Connection::Lost(reason.into()),
         }
+    }
+
+    /// Forgets what was about flows that went on.
+    fn follow_flows(&mut self) {
+        let snapshot = &self.snapshot;
+        self.decided.retain(|(id, revision)| snapshot.flow(id).is_some_and(|f| f.revision == *revision));
+        self.drafts.retain(|id, _| snapshot.flow(id).is_some_and(|flow| !Draft::is_over(flow)));
+    }
+
+    /// What the user changed in an approval, up to date with it.
+    pub fn draft(&mut self, flow: &Flow) -> &mut Draft {
+        let draft = self.drafts.entry(flow.session.clone()).or_default();
+        draft.update(flow);
+        draft
     }
 
     fn load_backends(&self, cx: &mut Context<Self>) {
@@ -188,6 +227,126 @@ impl Core {
             self.snapshot.sessions.push(session);
             cx.notify();
         }
+    }
+
+    /// Changes a project that a reply brought before its event did.
+    fn put(&mut self, project: Project, cx: &mut Context<Self>) {
+        if let Some(old) = self.snapshot.projects.iter_mut().find(|p| p.id == project.id) {
+            *old = project;
+            cx.notify();
+        }
+    }
+
+    /// The settings of a project, with the changes that are being saved.
+    pub fn config(&self, project: ProjectId) -> Option<&ProjectConfig> {
+        let saved = || self.snapshot.project(project).map(|project| &project.config);
+        self.saving.get(&project).map(|saving| &saving.config).or_else(saved)
+    }
+
+    /// Changes the settings of a project, and says when the core has them. If
+    /// it refuses them, all the changes that it does not have are lost.
+    pub fn configure(
+        project: ProjectId,
+        change: impl FnOnce(&mut ProjectConfig),
+        cx: &mut App,
+    ) -> Receiver<Result<(), String>> {
+        let (asked, reply) = async_channel::bounded(1);
+        Self::global(cx).update(cx, |core, cx| {
+            let Some(mut config) = core.config(project).cloned() else { return };
+            change(&mut config);
+            cx.notify();
+            if let Some(saving) = core.saving.get_mut(&project) {
+                saving.config = config;
+                saving.asked.push(asked);
+                return;
+            }
+            core.saving.insert(project, Saving { config, asked: vec![asked] });
+            cx.spawn(async move |this, cx| {
+                while let Ok(Some(save)) = this.update(cx, |core, cx| core.save(project, cx)) {
+                    let (sent, reply) = save.await;
+                    // Fails when the app ends.
+                    let _ = this.update(cx, |core, cx| core.saved(project, &sent, reply, cx));
+                }
+            })
+            .detach();
+        });
+        reply
+    }
+
+    fn save(
+        &self,
+        project: ProjectId,
+        cx: &Context<Self>,
+    ) -> Option<impl Future<Output = (ProjectConfig, Result<Reply>)> + use<>> {
+        let config = self.saving.get(&project)?.config.clone();
+        let (link, sent) = (self.link(), config.clone());
+        let request = Request::SetConfig { origin: Origin::default(), project, config };
+        let reply = cx.background_spawn(async move { link.call(&request) });
+        Some(async move { (sent, reply.await) })
+    }
+
+    fn saved(
+        &mut self,
+        project: ProjectId,
+        sent: &ProjectConfig,
+        reply: Result<Reply>,
+        cx: &mut Context<Self>,
+    ) {
+        let result = match reply {
+            Ok(Reply::Project(saved)) => {
+                self.put(saved, cx);
+                Ok(())
+            }
+            Ok(_) => Ok(()),
+            Err(e) => Err(format!("{e:#}")),
+        };
+        // It changed again meanwhile: what comes next says how it went.
+        if result.is_ok() && self.saving.get(&project).is_some_and(|saving| saving.config != *sent) {
+            return;
+        }
+        for asked in self.saving.remove(&project).into_iter().flat_map(|saving| saving.asked) {
+            // Fails when nobody waits for it.
+            let _ = asked.try_send(result.clone());
+        }
+        cx.notify();
+    }
+
+    pub fn is_decided(&self, flow: &Flow) -> bool {
+        self.decided.contains(&(flow.session.clone(), flow.revision))
+    }
+
+    /// Sends what the user decided about a flow: once for each revision,
+    /// unless it fails.
+    pub fn decide(
+        flow: &Flow,
+        request: Request,
+        window: &mut Window,
+        cx: &mut App,
+        failed: impl FnOnce(anyhow::Error, &mut Window, &mut App) + 'static,
+    ) {
+        let decision = (flow.session.clone(), flow.revision);
+        let core = Self::global(cx);
+        let first = core.update(cx, |core, cx| {
+            cx.notify();
+            core.decided.insert(decision.clone())
+        });
+        if !first {
+            return;
+        }
+        let reply = Self::request(request, cx);
+        window
+            .spawn(cx, async move |cx| {
+                let Err(e) = reply.await else { return };
+                // Fails when the window was closed: nobody is waiting.
+                let _ = cx.update(|window, cx| {
+                    core.update(cx, |core, cx| {
+                        core.decided.remove(&decision);
+                        cx.notify();
+                    });
+                    failed(e, window, cx);
+                });
+            })
+            .detach();
     }
 
     /// Sends a request from a background thread.

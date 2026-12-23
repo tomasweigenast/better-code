@@ -1,13 +1,16 @@
 //! What can be changed about the app, in a tab.
 
-use bc_proto::{Folder, Project};
+use std::collections::HashMap;
+
+use bc_proto::{Folder, Project, ProjectId};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::setting::{
-    SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
+    SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, SettingSection, Settings,
+    SettingsState,
 };
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex};
 use gpui_kit::prelude::*;
@@ -17,6 +20,7 @@ use crate::appearance::{self, Choice};
 use crate::core::Core;
 use crate::menus::{self, CommandPalette, NewProject, QuitAndStop};
 use crate::model;
+use crate::workflow_form::{self, ChecksForm};
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "settings";
@@ -30,9 +34,14 @@ pub enum Page {
     About,
 }
 
+/// How many there are before the ones of the workflow of each project.
+const PAGES: usize = Page::About as usize + 1;
+
 pub struct SettingsPanel {
     core: Entity<Core>,
     state: Entity<SettingsState>,
+    /// The checks of each project, which may be being edited.
+    checks: HashMap<ProjectId, Entity<ChecksForm>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -47,17 +56,28 @@ impl SettingsPanel {
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
         ];
-        Self { core, state, _subscriptions: subscriptions }
+        Self { core, state, checks: HashMap::new(), _subscriptions: subscriptions }
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
-        let index = SelectIndex { page_ix: page as usize, group_ix: None };
+        self.show_index(page as usize, cx);
+    }
+
+    pub fn show_workflow(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let place = self.core.read(cx).snapshot.projects.iter().position(|p| p.id == project);
+        if let Some(ix) = place {
+            self.show_index(PAGES + ix, cx);
+        }
+    }
+
+    fn show_index(&self, page_ix: usize, cx: &mut Context<Self>) {
+        let index = SelectIndex { page_ix, group_ix: None };
         self.state.update(cx, |state, cx| state.set_selected_index(index, cx));
     }
 }
 
 /// A row with controls on its right.
-fn row<E: IntoElement + 'static>(
+pub fn row<E: IntoElement + 'static>(
     title: impl Into<SharedString>,
     render: impl Fn(&mut Window, &mut App) -> E + 'static,
 ) -> SettingItem {
@@ -132,9 +152,15 @@ fn project(project: &Project) -> SettingGroup {
                     .on_click(move |_, window, cx| menus::delete_project(id, &delete, window, cx)),
             )
     };
+    let workflow = row("Workflow", move |_, _| {
+        Button::new(("workflow", id as u64)).small().label("Change…").on_click(move |_, window, cx| {
+            Workspace::defer(window, cx, move |w, window, cx| w.show_workflow(id, window, cx));
+        })
+    });
     SettingGroup::new()
         .title(project.name.clone())
         .items(project.folders.iter().map(folder))
+        .item(workflow.description(model::checks::summary(&project.config)))
         .footer(move |_, _| buttons())
 }
 
@@ -216,16 +242,33 @@ impl Focusable for SettingsPanel {
 
 impl Render for SettingsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshot = &self.core.read(cx).snapshot;
+        let ids: Vec<_> = self.core.read(cx).snapshot.projects.iter().map(|p| p.id).collect();
+        self.checks.retain(|id, _| ids.contains(id));
+        for id in ids {
+            self.checks.entry(id).or_insert_with(|| cx.new(|cx| ChecksForm::new(id, cx)));
+        }
+        let core = self.core.read(cx);
+        let snapshot = &core.snapshot;
         let running = model::running(snapshot);
         // In the order of `Page`.
         let pages = [general(), projects(&snapshot.projects), shortcuts(), about(running)];
-        div().size_full().bg(cx.theme().background).child(
-            Settings::new("settings")
-                .state(&self.state)
-                .sidebar_width(px(200.))
-                .pages(pages.map(|page| page.resettable(false))),
-        )
+        let workflows: Vec<_> = snapshot
+            .projects
+            .iter()
+            .filter_map(|p| Some(workflow_form::page(p, core.config(p.id)?, self.checks.get(&p.id)?.clone())))
+            .collect();
+        let settings = Settings::new("settings")
+            .state(&self.state)
+            .sidebar_width(px(200.))
+            .pages(pages.map(|page| page.resettable(false)));
+        let settings = match workflows.is_empty() {
+            true => settings,
+            false => settings.section(
+                SettingSection::new("Workflow")
+                    .pages(workflows.into_iter().map(|page| page.resettable(false))),
+            ),
+        };
+        div().size_full().bg(cx.theme().background).child(settings)
     }
 }
 

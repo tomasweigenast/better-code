@@ -35,6 +35,7 @@ const HINT_DELAY: Duration = Duration::from_millis(1200);
 pub enum Selected {
     Session(SessionId),
     Agent(AgentId),
+    Tasks(ProjectId),
     Inbox,
     Settings,
 }
@@ -42,6 +43,8 @@ pub enum Selected {
 /// A line under a project.
 #[derive(Clone)]
 enum Line {
+    /// The tasks of the project, always there.
+    Tasks,
     Session(Box<Session>),
     /// It works, under the session that started it.
     Agent(Box<Agent>),
@@ -55,6 +58,7 @@ enum Line {
 impl Line {
     fn id(&self) -> SharedString {
         match self {
+            Line::Tasks => "tasks".into(),
             Line::Session(session) => format!("session-{}", session.id),
             Line::Agent(agent) => format!("agent-{}", agent.id),
             Line::Finished { session: Some(session), .. } => format!("finished-{session}"),
@@ -74,7 +78,7 @@ impl Line {
         let with_agents = sessions
             .into_iter()
             .flat_map(|s| std::iter::once(Self::Session(s.clone().into())).chain(agents(Some(&s.id))));
-        with_agents.chain(agents(None)).collect()
+        std::iter::once(Self::Tasks).chain(with_agents).chain(agents(None)).collect()
     }
 }
 
@@ -272,6 +276,7 @@ impl Sidebar {
         let mut rows = vec![];
         for (line, progress, leaving) in self.lines.get(&id).iter().flat_map(|r| r.iter(now, duration)) {
             let row = match line {
+                Line::Tasks => self.render_tasks(id, window, cx),
                 Line::Session(session) => self.render_session(session, project, window, cx),
                 Line::Agent(agent) => self.render_agent(agent, window, cx),
                 Line::Finished { agents, .. } => self.render_finished(line.id(), agents, cx),
@@ -283,13 +288,34 @@ impl Sidebar {
                 .when(leaving, |row| row.child(div().absolute().inset_0().occlude()));
             rows.push(motion::reveal(SharedString::from(format!("row-{}", line.id())), progress, row));
         }
-        if rows.is_empty() {
+        if rows.len() == 1 {
             let none = div().pl_8().py_1().text_xs().text_color(muted).child("No sessions");
             rows.push(motion::reveal("none", 1., none));
         }
         let list =
             (shown > 0.).then(|| motion::reveal(("sessions", id as u64), shown, v_flex().children(rows)));
         v_flex().child(header).children(list)
+    }
+
+    fn render_tasks(&self, project: ProjectId, window: &mut Window, cx: &mut App) -> AnyElement {
+        let count = self.core.read(cx).snapshot.tasks(project).count();
+        let selected = self.selected == Some(Selected::Tasks(project));
+        let row = self.row(("tasks", project as u64), selected, window, cx);
+        let muted = cx.theme().muted_foreground;
+        row.test_support()
+            .aria_label(format!("Tasks, {count} in the queue"))
+            .h_7()
+            .text_sm()
+            .child(Icon::new(IconName::ListTodo).small().text_color(muted))
+            .child(div().flex_1().child("Tasks"))
+            .when(count > 0, |row| {
+                let count_ = div().text_xs().text_color(muted).child(count.to_string());
+                row.child(motion::fade_in(("queued", count), count_, cx))
+            })
+            .on_click(move |_, window, cx| {
+                Workspace::defer(window, cx, move |w, window, cx| w.show_tasks(project, window, cx));
+            })
+            .into_any_element()
     }
 
     fn render_session(
@@ -302,7 +328,10 @@ impl Sidebar {
         let muted = cx.theme().muted_foreground;
         let (id, menu_id) = (session.id.clone(), session.id.clone());
         let selected = self.selected == Some(Selected::Session(session.id.clone()));
-        let (label, state) = (model::label(session), model::state(session).describe());
+        let core = self.core.read(cx);
+        let flow = core.snapshot.flow(&session.id);
+        let (label, state) = (model::label(session), model::describe(session, flow));
+        let (icon, detail) = (state_icon(session, flow, cx), model::detail(session, Some(project), flow));
         let hint = format!("{label}\n{state} · {}", model::short_path(&session.cwd));
         self.row(SharedString::from(format!("session-{id}")), selected, window, cx)
             .test_support()
@@ -311,7 +340,7 @@ impl Sidebar {
             .items_start()
             .line_height(relative(1.4))
             .when(!session.running(), |row| row.text_color(muted))
-            .child(div().mt(rems(0.2)).flex_shrink_0().child(state_icon(session, cx)))
+            .child(div().mt(rems(0.2)).flex_shrink_0().child(icon))
             .child(
                 v_flex()
                     .flex_1()
@@ -328,13 +357,7 @@ impl Sidebar {
                                     .child(model::ago(now(), model::changed_at(session))),
                             ),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(model::detail(session, Some(project))),
-                    ),
+                    .child(div().truncate().text_xs().text_color(muted).child(detail)),
             )
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             .tooltip_show_delay(HINT_DELAY)

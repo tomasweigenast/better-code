@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::{Restore, SIDEBAR_RANGE, Workspace};
 use crate::core::Core;
 use crate::model::{self, Subject};
+use crate::review_panel;
 
 const LAYOUT: &str = "layout";
 const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -45,6 +46,8 @@ impl Workspace {
         state.center = model::prune_layout(state.center, &|subject| match subject {
             Subject::Session(id) => snapshot.session(id).is_some(),
             Subject::Agent(id) => snapshot.agent(id).is_some(),
+            Subject::Tasks(id) => snapshot.project(id).is_some(),
+            Subject::Review(id) => snapshot.flow(id).is_some_and(review_panel::shows),
         });
         // Tabs opened while it was being read win.
         if self.panels(cx).is_empty() {

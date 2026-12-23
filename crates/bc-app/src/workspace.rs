@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use bc_proto::{
-    Agent, AgentId, FolderId, Place, ProjectId, Reply, Request, Session, SessionId, SessionKind, StartSession,
+    Agent, AgentId, FlowStart, FolderId, Place, ProjectId, Reply, Request, Session, SessionId, SessionKind,
+    Stage, StartSession,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -30,9 +31,11 @@ use crate::model::{self, WaitKey};
 use crate::motion;
 use crate::palette;
 use crate::project_dialog;
+use crate::review_panel::{self, ReviewPanel};
 use crate::session_panel::{self, SessionPanel};
 use crate::settings_panel::{self, Page, SettingsPanel};
 use crate::sidebar::{Selected, Sidebar};
+use crate::tasks_panel::{self, TasksPanel};
 
 /// Window dimensions, so in pixels.
 const SIDEBAR: Pixels = px(270.);
@@ -82,6 +85,17 @@ pub fn register_panels(cx: &mut App) {
     register_panel(cx, agent_panel::PANEL_NAME, move |context, window, cx| {
         let id = id(context.info(), "agent");
         panel_handle(cx.new(|cx| AgentPanel::new(id, window, cx)))
+    });
+    register_panel(cx, review_panel::PANEL_NAME, move |context, window, cx| {
+        let id = id(context.info(), "review");
+        panel_handle(cx.new(|cx| ReviewPanel::new(id, window, cx)))
+    });
+    register_panel(cx, tasks_panel::PANEL_NAME, |context, window, cx| {
+        let project = match context.info() {
+            PanelInfo::Panel(info) => info["tasks"].as_i64().unwrap_or_default(),
+            _ => 0,
+        };
+        panel_handle(cx.new(|cx| TasksPanel::new(project, window, cx)))
     });
     register_panel(cx, inbox::PANEL_NAME, |_, window, cx| {
         panel_handle(cx.new(|cx| InboxPanel::new(window, cx)))
@@ -183,8 +197,12 @@ impl Workspace {
             window.activate_window();
             let _ = workspace.update(cx, |w, cx| {
                 let snapshot = &w.core.read(cx).snapshot;
+                let review = snapshot.flows.iter().find(|f| model::flow_key(&f.session) == tag);
+                let review = review.filter(|f| f.stage == Stage::Approval).map(|f| f.session.clone());
                 if snapshot.session(&tag).is_some() {
                     w.open(&tag, None, window, cx);
+                } else if let Some(session) = review {
+                    w.open_review(&session, window, cx);
                 } else if model::inbox(snapshot).iter().any(|wait| wait.key().0 == tag) {
                     w.show_inbox(window, cx);
                 }
@@ -203,11 +221,8 @@ impl Workspace {
         self.area.read(cx).panel(id)?.view().downcast().ok()
     }
 
-    fn session_panels(&self, cx: &App) -> Vec<Entity<SessionPanel>> {
-        self.panels(cx).into_iter().filter_map(|id| self.panel(id, cx)).collect()
-    }
-
-    fn agent_panels(&self, cx: &App) -> Vec<Entity<AgentPanel>> {
+    /// The tabs of a kind.
+    fn all<P: 'static>(&self, cx: &App) -> Vec<Entity<P>> {
         self.panels(cx).into_iter().filter_map(|id| self.panel(id, cx)).collect()
     }
 
@@ -235,6 +250,12 @@ impl Workspace {
         self.core.read(cx).snapshot.session(panel.read(cx).session_id())
     }
 
+    /// The session whose changes are being reviewed.
+    fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Session> {
+        let panel = self.panel::<ReviewPanel>(self.current(cx)?, cx)?;
+        self.core.read(cx).snapshot.session(panel.read(cx).session_id())
+    }
+
     fn current_agent<'a>(&self, cx: &'a App) -> Option<&'a Agent> {
         let panel = self.panel::<AgentPanel>(self.current(cx)?, cx)?;
         self.core.read(cx).snapshot.agent(panel.read(cx).agent_id())
@@ -247,7 +268,7 @@ impl Workspace {
 
     fn current_changed(&mut self, cx: &mut Context<Self>) {
         let mut selected = None;
-        if let Some(session) = self.current_session(cx) {
+        if let Some(session) = self.current_session(cx).or_else(|| self.current_review(cx)) {
             self.project = Some(session.project);
             selected = Some(Selected::Session(session.id.clone()));
         } else if let Some(agent) = self.current_agent(cx) {
@@ -258,6 +279,10 @@ impl Workspace {
                 selected = Some(Selected::Inbox);
             } else if self.panel::<SettingsPanel>(current, cx).is_some() {
                 selected = Some(Selected::Settings);
+            } else if let Some(tasks) = self.panel::<TasksPanel>(current, cx) {
+                let project = tasks.read(cx).project_id();
+                self.project = Some(project);
+                selected = Some(Selected::Tasks(project));
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(selected, cx));
@@ -312,7 +337,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let open = self.session_panels(cx).into_iter().find(|p| p.read(cx).session_id() == id);
+        let open = self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id);
         match open {
             Some(panel) => self.select(panel.entity_id().into(), window, cx),
             None => {
@@ -324,7 +349,7 @@ impl Workspace {
 
     /// Goes to the tab of an agent, opening it if needed.
     pub fn open_agent(&mut self, id: &AgentId, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.agent_panels(cx).into_iter().find(|p| p.read(cx).agent_id() == id);
+        let open = self.all::<AgentPanel>(cx).into_iter().find(|p| p.read(cx).agent_id() == id);
         match open {
             Some(panel) => self.select(panel.entity_id().into(), window, cx),
             None => {
@@ -332,6 +357,46 @@ impl Workspace {
                 self.add(panel, None, window, cx);
             }
         }
+    }
+
+    /// Goes to the tab with the changes of a session that wait for approval.
+    pub fn open_review(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        // It may have been decided meanwhile.
+        if !self.core.read(cx).snapshot.flow(id).is_some_and(review_panel::shows) {
+            return;
+        }
+        let open = self.all::<ReviewPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id);
+        match open {
+            Some(panel) => self.select(panel.entity_id().into(), window, cx),
+            None => {
+                let panel = cx.new(|cx| ReviewPanel::new(id.clone(), window, cx));
+                self.add(panel, None, window, cx);
+            }
+        }
+    }
+
+    pub fn show_tasks(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.all::<TasksPanel>(cx).into_iter().find(|p| p.read(cx).project_id() == project);
+        match open {
+            Some(panel) => self.select(panel.entity_id().into(), window, cx),
+            None => {
+                let panel = cx.new(|cx| TasksPanel::new(project, window, cx));
+                self.add(panel, None, window, cx);
+            }
+        }
+    }
+
+    pub fn show_current_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current_project(cx) {
+            Some(project) => self.show_tasks(project, window, cx),
+            None => project_dialog::open(vec![], window, cx),
+        }
+    }
+
+    /// Goes to the settings of what happens with the work in a project.
+    pub fn show_workflow(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(SettingsPanel::new, window, cx)
+            .update(cx, |settings, cx| settings.show_workflow(project, cx));
     }
 
     /// Goes to the only tab of its kind, opening it if needed.
@@ -372,6 +437,10 @@ impl Workspace {
             self.area.update(cx, |area, cx| area.remove_panel(inbox, window, cx));
         } else if let Some(settings) = self.panel::<SettingsPanel>(panel, cx) {
             self.area.update(cx, |area, cx| area.remove_panel(settings, window, cx));
+        } else if let Some(tasks) = self.panel::<TasksPanel>(panel, cx) {
+            self.area.update(cx, |area, cx| area.remove_panel(tasks, window, cx));
+        } else if let Some(review) = self.panel::<ReviewPanel>(panel, cx) {
+            self.area.update(cx, |area, cx| area.remove_panel(review, window, cx));
         }
         if was_current {
             match neighbour.or_else(|| self.current(cx)) {
@@ -452,6 +521,24 @@ impl Workspace {
         });
     }
 
+    /// Starts a session that works on something of the queue.
+    pub fn start_work(
+        &mut self,
+        folder: FolderId,
+        start: FlowStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (place, kind) = (Place::Folder(folder), SessionKind::Claude);
+        let session = StartSession { place, kind, name: None, args: vec![], size: Default::default() };
+        Core::perform(Request::StartSession(session), window, cx, move |reply, window, cx| {
+            let Reply::Session(session) = reply else { return };
+            let flow = Request::StartFlow { session: session.id.clone(), start };
+            Core::global(cx).update(cx, |core, cx| core.add(*session, cx));
+            Core::send(flow, window, cx);
+        });
+    }
+
     /// Starts a shell beside the current session, in its folder.
     pub fn split(&mut self, side: Placement, window: &mut Window, cx: &mut Context<Self>) {
         match self.current_session(cx).map(|s| s.folder) {
@@ -463,7 +550,8 @@ impl Workspace {
     /// Runs an ended session again, in its tab.
     pub fn resume(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
         self.open(id, None, window, cx);
-        if let Some(panel) = self.session_panels(cx).into_iter().find(|p| p.read(cx).session_id() == id) {
+        if let Some(panel) = self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id)
+        {
             panel.update(cx, |panel, cx| panel.resume(window, cx));
         }
     }
@@ -484,16 +572,34 @@ impl Workspace {
     }
 
     fn close_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for panel in self.session_panels(cx) {
+        for panel in self.all::<SessionPanel>(cx) {
             if self.core.read(cx).snapshot.session(panel.read(cx).session_id()).is_none() {
                 self.close(panel.entity_id().into(), window, cx);
             }
         }
-        for panel in self.agent_panels(cx) {
+        for panel in self.all::<AgentPanel>(cx) {
             if self.core.read(cx).snapshot.agent(panel.read(cx).agent_id()).is_none() {
                 self.close(panel.entity_id().into(), window, cx);
             }
         }
+        for panel in self.all::<TasksPanel>(cx) {
+            if self.core.read(cx).snapshot.project(panel.read(cx).project_id()).is_none() {
+                self.close(panel.entity_id().into(), window, cx);
+            }
+        }
+        for panel in self.all::<ReviewPanel>(cx) {
+            let flow = self.core.read(cx).snapshot.flow(panel.read(cx).session_id());
+            if !flow.is_some_and(review_panel::shows) {
+                self.close(panel.entity_id().into(), window, cx);
+            }
+        }
+    }
+
+    /// The waits that the current tab shows by itself.
+    fn seen(&self, cx: &App) -> Vec<String> {
+        let review = self.current_review(cx).map(|s| model::flow_key(&s.id));
+        let session = self.current_session(cx).map(|s| [s.id.clone(), model::flow_key(&s.id)]);
+        session.into_iter().flatten().chain(review).collect()
     }
 
     fn notify_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -504,12 +610,12 @@ impl Workspace {
         let before = self.waits.replace(waits.clone()).unwrap_or_else(|| waits.clone());
         // What the user is looking at says it by itself.
         let active = window.is_window_active();
-        let seen = active.then(|| self.current_session(cx)).flatten().map(|s| s.id.clone());
+        let seen = if active { self.seen(cx) } else { vec![] };
         let in_inbox =
             active && self.current(cx).is_some_and(|id| self.panel::<InboxPanel>(id, cx).is_some());
         let new: Vec<_> = inbox
             .iter()
-            .filter(|wait| !in_inbox && !before.contains(&wait.key()) && Some(wait.key().0) != seen)
+            .filter(|wait| !in_inbox && !before.contains(&wait.key()) && !seen.contains(&wait.key().0))
             .map(|wait| SystemNotification {
                 tag: wait.key().0.into(),
                 title: wait.title(snapshot).into(),
@@ -532,10 +638,10 @@ impl Workspace {
 
     /// Takes back the notification of the session that is being looked at.
     fn dismiss_seen(&self, cx: &mut Context<Self>) {
-        if let Some(id) = self.current_session(cx).map(|s| s.id.clone())
-            && cx.active_window().is_some()
-        {
-            cx.dismiss_system_notification(&id).detach();
+        if cx.active_window().is_some() {
+            for id in self.seen(cx) {
+                cx.dismiss_system_notification(&id).detach();
+            }
         }
     }
 
@@ -586,11 +692,17 @@ impl Workspace {
     }
 
     fn title(&self, cx: &App) -> String {
-        let session = self.current_session(cx);
-        let project = session.and_then(|s| self.core.read(cx).snapshot.project(s.project));
-        match (session, project) {
-            (Some(session), Some(project)) => format!("{} — {}", model::label(session), project.name),
-            _ => "better-code".into(),
+        let snapshot = &self.core.read(cx).snapshot;
+        let session = self.current_session(cx).or_else(|| self.current_review(cx));
+        let tasks = self.current(cx).and_then(|id| self.panel::<TasksPanel>(id, cx));
+        let (label, project) = match (session, tasks) {
+            (Some(session), _) => (model::label(session), session.project),
+            (_, Some(tasks)) => ("Tasks".into(), tasks.read(cx).project_id()),
+            _ => return "better-code".into(),
+        };
+        match snapshot.project(project) {
+            Some(project) => format!("{label} — {}", project.name),
+            None => "better-code".into(),
         }
     }
 }

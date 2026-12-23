@@ -13,7 +13,7 @@ use gpui_kit::*;
 use crate::core::Core;
 use crate::menus::{
     ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenSettings, PreviousTab, QuitAndStop,
-    ShowInbox, SplitDown, SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance,
+    ShowInbox, ShowTasks, SplitDown, SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance,
     UseSystemAppearance,
 };
 use crate::model;
@@ -96,10 +96,11 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         .into_iter()
         .map(|session| {
             let project = snapshot.project(session.project);
-            let detail = model::detail(session, project);
+            let flow = snapshot.flow(&session.id);
+            let detail = model::detail(session, project, flow);
             let id = session.id.clone();
             Entry {
-                icon: still_state_icon(session, cx),
+                icon: still_state_icon(session, flow, cx),
                 label: model::label(session).into(),
                 detail: project.map_or(detail.clone(), |p| format!("{} · {detail}", p.name)).into(),
                 key: None,
@@ -110,11 +111,29 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
             }
         })
         .collect();
+    let tasks = snapshot
+        .projects
+        .iter()
+        .map(|project| {
+            let id = project.id;
+            let waiting = snapshot.tasks(id).count();
+            Entry {
+                icon: Icon::new(IconName::ListTodo),
+                label: format!("Tasks of {}", project.name).into(),
+                detail: if waiting == 0 { "".into() } else { format!("{waiting} in the queue").into() },
+                key: None,
+                run: Box::new(move |window, cx| {
+                    Workspace::defer(window, cx, move |w, window, cx| w.show_tasks(id, window, cx));
+                }),
+            }
+        })
+        .collect();
     let actions = vec![
         Entry::action(IconName::Bot, "New Claude session", NewClaudeSession, window),
         Entry::action(IconName::SquareTerminal, "New shell", NewShell, window),
         Entry::action(IconName::FolderPlus, "New project…", NewProject, window),
         Entry::action(IconName::Inbox, "Show inbox", ShowInbox, window),
+        Entry::action(IconName::ListTodo, "Show tasks", ShowTasks, window),
         Entry::action(IconName::PanelRight, "New shell on the right", SplitRight, window),
         Entry::action(IconName::PanelBottom, "New shell below", SplitDown, window),
         Entry::action(IconName::Close, "Close tab", ClosePanel, window),
@@ -127,7 +146,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         Entry::action(IconName::Moon, "Appearance: dark", UseDarkAppearance, window),
         Entry::action(IconName::CircleX, "Quit and stop everything…", QuitAndStop, window),
     ];
-    let groups = vec![("Sessions", sessions), ("Agents", agents), ("Commands", actions)];
+    let groups = vec![("Sessions", sessions), ("Agents", agents), ("Tasks", tasks), ("Commands", actions)];
     open("Search sessions and commands", groups, window, cx);
 }
 

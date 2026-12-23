@@ -1,11 +1,15 @@
 //! What the UI shows about the state, as plain functions.
 
+pub mod checks;
+pub mod flow;
+pub mod review;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use bc_proto::{
-    Activity, Agent, AgentStatus, Millis, Project, ProjectId, Question, Session, SessionId, SessionKind,
-    SessionStatus, Snapshot, StallReason,
+    Activity, Agent, AgentStatus, Flow, Millis, Project, ProjectId, Question, Session, SessionId,
+    SessionKind, SessionStatus, Snapshot, Stage, StallReason,
 };
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 
@@ -74,18 +78,34 @@ pub fn label(session: &Session) -> String {
     }
 }
 
+/// What a session does, or the stage of its flow if that says more.
+pub fn describe(session: &Session, flow: Option<&Flow>) -> String {
+    match flow::shown_stage(session, flow) {
+        Some(stage) => flow::stage(stage).into(),
+        None => state(session).describe(),
+    }
+}
+
 /// The second line of a session in a list: what it does and, when the project
 /// has several folders, where.
-pub fn detail(session: &Session, project: Option<&Project>) -> String {
+pub fn detail(session: &Session, project: Option<&Project>, flow: Option<&Flow>) -> String {
     let live = &session.live;
     let doing = match state(session) {
+        _ if flow::shown_stage(session, flow).is_some() => describe(session, flow),
         State::Permission => match &live.permission {
             Some(p) if !p.summary.trim().is_empty() => format!("{}: {}", p.tool, first_line(&p.summary)),
             Some(p) => p.tool.clone(),
             None => State::Permission.describe(),
         },
         State::Working => {
-            live.tool.as_deref().map_or_else(|| "Working".into(), |tool| first_line(tool).to_owned())
+            let tool = live.tool.as_deref().map(first_line);
+            match flow.map(|flow| flow.stage) {
+                Some(stage @ Stage::Fixing) => {
+                    let fixing = flow::stage(stage);
+                    tool.map_or_else(|| fixing.into(), |tool| format!("{fixing}: {tool}"))
+                }
+                _ => tool.unwrap_or("Working").to_owned(),
+            }
         }
         other => other.describe(),
     };
@@ -198,6 +218,8 @@ pub enum Wait {
     Session(Session),
     Question(Question),
     Agent(Agent),
+    /// The work of a session on a task.
+    Flow(Box<Flow>),
 }
 
 /// Who waits, and since when: a second wait is not the first one.
@@ -209,6 +231,7 @@ impl Wait {
             Wait::Session(s) => (s.id.clone(), s.live.since),
             Wait::Question(q) => (format!("question-{}", q.id), q.asked_at),
             Wait::Agent(a) => (format!("agent-{}", a.id), a.started_at),
+            Wait::Flow(f) => (flow_key(&f.session), f.since),
         }
     }
 
@@ -217,6 +240,7 @@ impl Wait {
             Wait::Session(s) => s.project,
             Wait::Question(q) => q.project,
             Wait::Agent(a) => a.project,
+            Wait::Flow(f) => f.project,
         }
     }
 
@@ -226,6 +250,7 @@ impl Wait {
             Wait::Session(s) => Some(&s.id),
             Wait::Question(q) => q.session.as_ref(),
             Wait::Agent(a) => a.session.as_ref(),
+            Wait::Flow(f) => Some(&f.session),
         }
     }
 
@@ -234,6 +259,7 @@ impl Wait {
         match self {
             Wait::Session(s) => label(s),
             Wait::Agent(a) => format!("{}: {}", a.role, a.title),
+            Wait::Flow(f) => flow::title(f),
             Wait::Question(q) => match q.agent.as_ref().and_then(|id| snapshot.agent(id)) {
                 Some(agent) => format!("{}: {}", agent.role, agent.title),
                 None => {
@@ -254,17 +280,30 @@ impl Wait {
             },
             Wait::Question(q) => q.text.trim().to_owned(),
             Wait::Agent(a) => agent_problem(a).unwrap_or_default(),
+            Wait::Flow(f) => f.reason.clone().unwrap_or_else(|| flow::stage_sentence(f)),
         }
     }
+}
+
+/// What the wait of a flow is called.
+pub fn flow_key(session: &str) -> String {
+    format!("flow-{session}")
+}
+
+/// Whether a session waits by itself, and not as a part of its flow.
+fn waits(snapshot: &Snapshot, session: &Session) -> bool {
+    let flow = snapshot.flow(&session.id);
+    session.needs_user() && flow::shown_stage(session, flow).is_none()
 }
 
 /// What waits for the user. First what blocks work that is half done, then
 /// the sessions that ended their turn; the longest wait first.
 pub fn inbox(snapshot: &Snapshot) -> Vec<Wait> {
-    let sessions = snapshot.sessions.iter().filter(|s| s.needs_user()).cloned().map(Wait::Session);
+    let sessions = snapshot.sessions.iter().filter(|s| waits(snapshot, s)).cloned().map(Wait::Session);
     let questions = snapshot.questions.iter().cloned().map(Wait::Question);
     let agents = snapshot.agents.iter().filter(|a| a.needs_user()).cloned().map(Wait::Agent);
-    let mut waits: Vec<_> = sessions.chain(questions).chain(agents).collect();
+    let flows = snapshot.flows.iter().filter(|f| f.needs_user()).cloned().map(|f| Wait::Flow(f.into()));
+    let mut waits: Vec<_> = sessions.chain(questions).chain(agents).chain(flows).collect();
     waits.sort_by_key(|wait| {
         let turn = matches!(wait, Wait::Session(s) if state(s) != State::Permission);
         (turn, wait.key().1)
@@ -303,11 +342,18 @@ pub fn add_folders(folders: &mut Vec<PathBuf>, new: impl IntoIterator<Item = Pat
 pub enum Subject<'a> {
     Session(&'a str),
     Agent(&'a str),
+    Tasks(ProjectId),
+    Review(&'a str),
 }
 
 fn subject(info: &serde_json::Value) -> Option<Subject<'_>> {
     let id = |key| info.get(key).and_then(|v| v.as_str());
-    id("session").map(Subject::Session).or_else(|| id("agent").map(Subject::Agent))
+    let tasks = || info.get("tasks").and_then(|v| v.as_i64()).map(Subject::Tasks);
+    id("session")
+        .map(Subject::Session)
+        .or_else(|| id("agent").map(Subject::Agent))
+        .or_else(|| id("review").map(Subject::Review))
+        .or_else(tasks)
 }
 
 /// Removes from a saved layout the tabs whose subject `keep` rejects. Groups
@@ -334,6 +380,7 @@ pub mod tests {
     use bc_proto::{Folder, Live, Permission};
     use serde_json::json;
 
+    use super::flow::tests::flow;
     use super::*;
 
     pub fn project(id: i64, name: &str, folders: &[&str]) -> Project {
@@ -425,19 +472,19 @@ pub mod tests {
     fn detail_names_the_folder_only_when_there_are_several() {
         let mut s = session("a", 1, Activity::Working);
         s.live.tool = Some("Bash: cargo test\n--all".into());
-        assert_eq!(detail(&s, Some(&project(1, "p", &["api"]))), "Bash: cargo test");
-        assert_eq!(detail(&s, Some(&project(1, "p", &["api", "web"]))), "api · Bash: cargo test");
+        assert_eq!(detail(&s, Some(&project(1, "p", &["api"])), None), "Bash: cargo test");
+        assert_eq!(detail(&s, Some(&project(1, "p", &["api", "web"])), None), "api · Bash: cargo test");
         s.status = SessionStatus::Ended { code: 1 };
-        assert_eq!(detail(&s, None), "Ended with code 1");
+        assert_eq!(detail(&s, None, None), "Ended with code 1");
     }
 
     #[test]
     fn detail_of_a_permission_is_what_it_asks() {
         let mut s = session("a", 1, Activity::Permission);
-        assert_eq!(detail(&s, None), "Needs permission");
+        assert_eq!(detail(&s, None, None), "Needs permission");
         s.live.permission =
             Some(Permission { tool: "Bash".into(), summary: "rm -r x".into(), can_remember: true });
-        assert_eq!(detail(&s, None), "Bash: rm -r x");
+        assert_eq!(detail(&s, None, None), "Bash: rm -r x");
     }
 
     #[test]
@@ -473,6 +520,48 @@ pub mod tests {
         };
         let ids: Vec<_> = inbox(&snapshot).iter().map(|wait| wait.key().0).collect();
         assert_eq!(ids, ["agent-y", "question-7", "b", "a"]);
+    }
+
+    #[test]
+    fn detail_tells_the_stage_of_a_flow() {
+        let mut s = session("a", 1, Activity::Waiting);
+        let told = |s: &Session, stage| detail(s, None, Some(&flow(&s.id, stage)));
+        assert_eq!(told(&s, Stage::Checking), "Checking");
+        assert_eq!(told(&s, Stage::Continuing), "Waiting for you");
+        s.live.state = Activity::Working;
+        s.live.tool = Some("Bash: ls".into());
+        assert_eq!(told(&s, Stage::Working), "Bash: ls");
+        assert_eq!(told(&s, Stage::Fixing), "Fixing: Bash: ls");
+        s.live.state = Activity::Permission;
+        assert_eq!(told(&s, Stage::Checking), "Needs permission");
+    }
+
+    #[test]
+    fn a_session_with_a_flow_waits_once() {
+        let ids = |activity, stage| -> Vec<_> {
+            let sessions = vec![session("a", 1, activity)];
+            let snapshot = Snapshot { sessions, flows: vec![flow("a", stage)], ..Snapshot::default() };
+            inbox(&snapshot).iter().map(|wait| wait.key().0).collect()
+        };
+        for stage in [Stage::Stopped, Stage::Approval] {
+            assert_eq!(ids(Activity::Waiting, stage), ["flow-a"], "{stage:?}");
+        }
+        assert!(ids(Activity::Waiting, Stage::Checking).is_empty());
+        assert_eq!(ids(Activity::Waiting, Stage::Working), ["a"]);
+        // A permission blocks whatever comes next.
+        assert_eq!(ids(Activity::Permission, Stage::Checking), ["a"]);
+        assert_eq!(ids(Activity::Permission, Stage::Approval), ["a", "flow-a"]);
+    }
+
+    #[test]
+    fn a_flow_waits_with_its_task_and_its_reason() {
+        let mut approval = flow("a", Stage::Approval);
+        let wait = Wait::Flow(approval.clone().into());
+        assert_eq!(wait.title(&Snapshot::default()), "Fix the login");
+        assert_eq!(wait.message(), "Its changes wait for your approval");
+        assert_eq!(wait.session().map(String::as_str), Some("a"));
+        approval.reason = Some("The checks were skipped".into());
+        assert_eq!(Wait::Flow(approval.into()).message(), "The checks were skipped");
     }
 
     #[test]
@@ -568,6 +657,8 @@ pub mod tests {
         };
         let agent =
             PanelState { info: PanelInfo::panel(json!({ "agent": "a" })), ..PanelState::new("agent") };
+        assert_eq!(subject(&json!({ "tasks": 3 })), Some(Subject::Tasks(3)));
+        assert_eq!(subject(&json!({ "review": "a" })), Some(Subject::Review("a")));
         // An agent is not the session of the same name.
         let keep = |subject: Subject| subject == Subject::Session("a");
         let children = vec![panel("gone"), panel("a"), inbox, panel("gone"), agent];

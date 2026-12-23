@@ -7,6 +7,7 @@ mod core;
 mod demo;
 mod dialogs;
 mod empty;
+mod flow_view;
 mod inbox;
 mod menus;
 mod model;
@@ -15,16 +16,19 @@ mod palette;
 mod project_dialog;
 mod prose;
 mod question_form;
+mod review_panel;
 mod screen;
 mod session_panel;
 mod settings_panel;
 mod sidebar;
 mod state_icon;
+mod tasks_panel;
 mod terminal_element;
 mod terminal_view;
 #[cfg(test)]
 mod tests;
 mod transcript;
+mod workflow_form;
 mod workspace;
 
 use std::sync::Arc;

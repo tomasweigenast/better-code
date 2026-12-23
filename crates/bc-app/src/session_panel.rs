@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use bc_proto::{Millis, Request, Session, SessionId, SessionKind, Size};
+use bc_proto::{Millis, Request, Session, SessionId, SessionKind, Size, Stage};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState};
@@ -13,10 +13,11 @@ use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::{Connection, Core};
+use crate::flow_view::{review_button, stopped_buttons};
 use crate::menus::{ShowInbox, SplitRight, session_menu};
 use crate::model;
 use crate::motion;
-use crate::state_icon::state_icon;
+use crate::state_icon::{stage_icon, state_icon};
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::workspace::Workspace;
 
@@ -173,6 +174,21 @@ impl SessionPanel {
                 );
             return Some(motion::fade_in("asked", bar, cx).into_any_element());
         }
+        let flow = self.core.read(cx).snapshot.flow(&session.id);
+        let flow = flow.filter(|f| f.needs_user() && session.running() && self.core.read(cx).is_connected());
+        if let Some(flow) = flow {
+            let actions = match flow.stage {
+                Stage::Approval => vec![review_button(flow, "bar")],
+                _ => stopped_buttons(flow, "bar", cx).into(),
+            };
+            let text = model::flow::stage_sentence(flow);
+            let bar = bar
+                .child(stage_icon(flow.stage, cx))
+                .child(div().flex_1().min_w_0().truncate().text_color(cx.theme().foreground).child(text))
+                .children(actions);
+            let name = SharedString::from(format!("{:?}", flow.stage));
+            return Some(motion::fade_in(name, bar, cx).into_any_element());
+        }
         if session.running() {
             let Connection::Lost(_) = &self.core.read(cx).connection else { return None };
             let bar = bar.child("Disconnected. Reconnecting…");
@@ -183,7 +199,7 @@ impl SessionPanel {
             SessionKind::Shell => "Run again",
         };
         let bar = bar
-            .child(state_icon(session, cx))
+            .child(state_icon(session, None, cx))
             .child(div().flex_1().min_w_0().truncate().child(model::state(session).describe()))
             .child(Button::new("close").ghost().small().label("Close").on_click(cx.listener(
                 |_, _, window, cx| {
@@ -219,12 +235,22 @@ impl Panel for SessionPanel {
         let session = self.session(cx).cloned();
         let id = self.session.clone();
         let label = session.as_ref().map_or_else(String::new, model::label);
+        let core = self.core.read(cx);
+        let stage = session
+            .as_ref()
+            .zip(core.snapshot.flow(&self.session))
+            .and_then(|(session, flow)| model::flow::shown_stage(session, Some(flow)))
+            .map(model::flow::stage);
+        let icon = session.as_ref().map(|s| state_icon(s, core.snapshot.flow(&s.id), cx));
         h_flex()
             .id(SharedString::from(format!("tab-{}", self.session)))
             .gap_2()
             .max_w_56()
-            .children(session.as_ref().map(|s| state_icon(s, cx)))
+            .children(icon)
             .child(div().min_w_0().truncate().text_sm().child(label))
+            .children(stage.map(|stage| {
+                div().flex_shrink_0().text_xs().text_color(cx.theme().muted_foreground).child(stage)
+            }))
             .context_menu(move |menu, _, cx| session_menu(menu, &id, cx))
     }
 
