@@ -48,11 +48,53 @@ by itself. The commit messages come from an agent of their own, from the session
 that did the work, or from you: `bc config set messages agent|session|user`.
 
 A risk that is still there after the last round always waits for the user, and
-nothing is ever pushed, tagged or merged. Before each commit, a guard refuses
+a task never pushes, tags or merges. Before each commit, a guard refuses
 messages, branches and files that mention better-code or an AI. Each project
 changes all this in Settings > Workflow or with `bc config`.
 
 Every step is saved: after a crash, it goes on where it was.
+
+## Plans
+
+A plan splits a big piece of work in stages. Ask Claude for one (it has a skill for
+it) or write its `plan.yml`:
+
+```yaml
+name: orders
+title: Order history
+stages:
+  - id: contract
+    prompt: Add the types of the order history to both sides.
+    folders: [api, web]
+    commit: {message: "feat(orders): add the types of the history"}
+  - id: endpoint
+    prompt: Serve GET /customers/:id/orders with those types.
+    folders: [api]
+    depends_on: [contract]
+    commit: {message: "feat(orders): list the orders of a customer"}
+  - id: page
+    prompt: Show the orders in the page of the customer.
+    folders: [web]
+    depends_on: [contract]
+    commit: {message: "feat(orders): show the history"}
+```
+
+```sh
+bc plan validate plan.yml       # what would run, when, and who does it
+bc plan submit plan.yml --start
+bc plan status orders
+```
+
+`api` and `web` are folders of the project, each one a repository here. The contract
+goes first; then the endpoint and the page run at the same time. Each stage works in
+worktrees of its own, on `wip/` branches, done by Claude in a terminal or by an agent
+of any backend, with the same checks as a task.
+
+When all are done, bc merges them apart in every repository and runs the tests. Your
+branches move only if every repository is fine: all of them, or none. If you have
+changes in the way it stops, and goes on with `bc plan retry orders`. Conflicts go to
+an agent that asks you when in doubt. It pushes and opens PRs only if the plan says so
+(`push` or `pr` in its `finish`), and work that is nowhere else is never removed without `--force`.
 
 ## Development
 
