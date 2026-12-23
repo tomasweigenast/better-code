@@ -12,6 +12,7 @@ mod notes;
 mod permission;
 mod projects;
 mod questions;
+mod queue;
 mod server;
 mod sessions;
 

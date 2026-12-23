@@ -156,7 +156,7 @@ mod tests {
         };
         let mut folders = vec![folder(1, "api"), folder(2, "web"), folder(3, "docs")];
         folders.push(Folder { path: dir.join("missing"), ..folders[0].clone() });
-        let project = Project { id: 1, name: "p".into(), folders, created_at: 0 };
+        let project = Project { id: 1, name: "p".into(), folders, config: Default::default(), created_at: 0 };
         let session = Session {
             id: "a".into(),
             project: 1,

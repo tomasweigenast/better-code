@@ -43,7 +43,13 @@ fn run_starts_a_session_in_a_directory() {
 #[test]
 fn run_in_a_given_project() {
     let resolved = |folder| Reply::Resolved {
-        project: bc_proto::Project { id: 1, name: "Shop".into(), folders: vec![], created_at: 0 },
+        project: bc_proto::Project {
+            id: 1,
+            name: "Shop".into(),
+            folders: vec![],
+            config: Default::default(),
+            created_at: 0,
+        },
         folder,
     };
     // What the core says of the directory alone, and where the session starts.

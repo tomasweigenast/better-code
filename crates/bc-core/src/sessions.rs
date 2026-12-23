@@ -325,6 +325,13 @@ impl Core {
         for question in questions.cloned().collect::<Vec<_>>() {
             self.publish(state, Change::Question(Question { session: None, ..question }));
         }
+        // Any other can take the tasks that were for it.
+        let task = state.snapshot.tasks.iter().find(|t| t.session.as_deref() == Some(id));
+        if let Some(project) = task.map(|t| t.project)
+            && let Err(e) = self.publish_queue(state, project)
+        {
+            log!("reading the queue: {e:#}");
+        }
     }
 
     /// An id that no session or agent has.

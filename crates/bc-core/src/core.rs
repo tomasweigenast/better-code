@@ -133,6 +133,8 @@ impl Core {
             sessions: store.sessions()?,
             agents: store.agents(KEPT_AGENTS)?,
             questions: store.pending_questions()?,
+            tasks: store.tasks()?,
+            flows: vec![],
         };
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
         let core = Arc::new(Self {

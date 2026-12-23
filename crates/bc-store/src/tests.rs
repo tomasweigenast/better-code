@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use bc_proto::{
-    Activity, Agent, AgentStatus, Choices, Entry, Note, NoteKind, Project, Question, StallReason, What,
+    Activity, Agent, AgentStatus, Choices, Entry, Note, NoteKind, Project, ProjectConfig, Question,
+    StallReason, Step, StepKind, What,
 };
 use serde_json::json;
 
@@ -535,4 +536,96 @@ fn a_database_of_the_first_version() {
     assert!(s.agents(9).unwrap().is_empty() && s.backends().unwrap().is_empty());
     s.add_agent(&agent("run", &p, AgentStatus::Running, None), "").unwrap();
     assert_eq!(s.agents(9).unwrap()[0].session.as_deref(), Some("s1"));
+}
+
+fn queue(s: &Store) -> Vec<String> {
+    s.tasks().unwrap().into_iter().map(|t| t.text).collect()
+}
+
+/// The cases of TestQueue in the Go version, and what this one adds.
+#[test]
+fn tasks() {
+    let (_dir, s, p) = working();
+    assert_eq!(s.tasks().unwrap(), []);
+    let first = s.add_task(p.id, "first\nbody\n", None).unwrap();
+    assert_eq!((first.project, first.text.as_str(), &first.session), (p.id, "first\nbody", &None));
+    let second = s.add_task(p.id, "second", Some("s1")).unwrap();
+    let third = s.add_task(p.id, "third", None).unwrap();
+    fails(s.add_task(p.id, "  ", None), "the task is empty");
+    fails(s.add_task(99, "x", None), "no project with id 99");
+    fails(s.add_task(p.id, "x", Some("nope")), "no Claude session nope");
+    assert_eq!(s.tasks().unwrap(), [first.clone(), second.clone(), third.clone()]);
+
+    s.move_task(third.id, 0).unwrap();
+    assert_eq!(queue(&s), ["third", "first\nbody", "second"]);
+    s.move_task(third.id, 1).unwrap();
+    assert_eq!(queue(&s), ["first\nbody", "third", "second"]);
+    s.move_task(first.id, 99).unwrap();
+    assert_eq!(queue(&s), ["third", "second", "first\nbody"]);
+    s.add_task(p.id, "fourth", None).unwrap();
+    assert_eq!(queue(&s).last().unwrap(), "fourth");
+
+    let changed = s.update_task(second.id, " 2nd ", None).unwrap();
+    assert_eq!((changed.text.as_str(), changed.session), ("2nd", None));
+    fails(s.update_task(second.id, "", None), "the task is empty");
+    assert_eq!(s.remove_task(third.id).unwrap().text, "third");
+    fails(s.remove_task(third.id), "no task t");
+    assert_eq!(queue(&s), ["2nd", "first\nbody", "fourth"]);
+
+    // Every project has its own.
+    let other = s.create_project("Other", &[dir("/o")]).unwrap();
+    fails(s.add_task(other.id, "x", Some("s1")), "no Claude session s1");
+    s.add_task(other.id, "x", None).unwrap();
+    s.move_task(first.id, 0).unwrap();
+    assert_eq!(queue(&s), ["first\nbody", "2nd", "fourth", "x"]);
+    // Whoever is left takes the task of a session that is gone.
+    s.update_task(first.id, "first", Some("s1")).unwrap();
+    s.delete_session("s1").unwrap();
+    assert_eq!(s.tasks().unwrap()[0].session, None);
+    s.delete_project(p.id).unwrap();
+    assert_eq!(queue(&s), ["x"]);
+}
+
+#[test]
+fn flows() {
+    let (_dir, s, p) = working();
+    let task = s.add_task(p.id, "do it", None).unwrap();
+    s.save_flow("s1", &json!({"stage": "working"}), Some(task.id)).unwrap();
+    assert_eq!((s.tasks().unwrap(), s.flows().unwrap().len()), (vec![], 1));
+    s.save_flow("s1", &json!({"stage": "checking"}), None).unwrap();
+    let saved = vec![("s1".to_owned(), json!({"stage": "checking"}))];
+    assert_eq!(s.flows().unwrap(), saved);
+    // A task is taken once, and nothing changes if it was already.
+    fails(s.save_flow("s1", &json!({}), Some(task.id)), "no task t");
+    assert_eq!(s.flows().unwrap(), saved);
+    fails(s.save_flow("nope", &json!({}), None), "session nope was removed");
+    s.delete_flow("s1").unwrap();
+    s.delete_flow("s1").unwrap();
+    assert_eq!(s.flows().unwrap(), []);
+    s.save_flow("s1", &json!({}), None).unwrap();
+    s.delete_session("s1").unwrap();
+    assert_eq!(s.flows().unwrap(), [], "they go with their session");
+}
+
+/// The cases of TestStore in the Go version that are not about its files.
+#[test]
+fn project_config() {
+    let (_dir, s) = store();
+    let p = s.create_project("Shop", &[dir("/w/api")]).unwrap();
+    assert_eq!(p.config, ProjectConfig::default());
+    let config = ProjectConfig {
+        checks: vec![vec![Step::new(StepKind::Tests)]],
+        auto_approve: true,
+        read_guard: None,
+        ..ProjectConfig::default()
+    };
+    s.set_config(p.id, &config).unwrap();
+    assert_eq!(s.project(p.id).unwrap().config, config);
+    assert_eq!(s.projects().unwrap()[0].config, config);
+    let other = s.create_project("Other", &[dir("/o")]).unwrap();
+    assert_eq!(other.config, ProjectConfig::default(), "each project has its own");
+    fails(s.set_config(99, &config), "no project with id 99");
+    // One that cannot be read must not hide the project.
+    s.set_project_setting(p.id, "config", Some(&json!({"max_rounds": "many"}))).unwrap();
+    assert_eq!(s.project(p.id).unwrap().config, ProjectConfig::default());
 }

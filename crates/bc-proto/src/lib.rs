@@ -11,6 +11,7 @@ mod question;
 mod state;
 mod transcript;
 mod wire;
+mod workflow;
 
 use std::path::PathBuf;
 
@@ -22,9 +23,10 @@ pub use question::*;
 pub use state::*;
 pub use transcript::*;
 pub use wire::*;
+pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// Where all better-code data lives.
 pub fn home() -> PathBuf {
@@ -322,6 +324,91 @@ pub enum Request {
         origin: Origin,
     },
 
+    /// Puts a task at the end of the queue. → [`Reply::Task`]
+    AddTask {
+        project: ProjectId,
+        text: String,
+        #[serde(default)]
+        session: Option<SessionId>,
+    },
+    /// → [`Reply::Task`]
+    UpdateTask {
+        task: TaskId,
+        text: String,
+        session: Option<SessionId>,
+    },
+    /// Puts a task before the one that is `to`, from 0, in the queue without
+    /// it.
+    MoveTask {
+        task: TaskId,
+        to: usize,
+    },
+    RemoveTask {
+        task: TaskId,
+    },
+
+    /// Refused if the session has one, or is busy. → [`Reply::Flow`]
+    StartFlow {
+        session: SessionId,
+        start: FlowStart,
+    },
+    /// Forgets the flow. The session and the files stay as they are.
+    StopFlow {
+        session: SessionId,
+    },
+    /// The session finished: what it did, in a few lines. The checks begin
+    /// when its turn ends. → [`Reply::Flow`]
+    Ready {
+        origin: Origin,
+        summary: String,
+    },
+    /// A message for the commit of a repository, by its name or root. It can
+    /// be missing if there is only one.
+    Propose {
+        origin: Origin,
+        repo: Option<String>,
+        message: String,
+    },
+    /// Runs or skips the checks in [`Stage::Stopped`]. Only the user skips
+    /// them.
+    DecideChecks {
+        origin: Origin,
+        session: SessionId,
+        revision: u64,
+        run: bool,
+    },
+    /// Only for the user. The repositories that are missing in `commits` stay
+    /// as they are. Refused, with the approval up to date, if the files are not
+    /// the ones that were shown.
+    Approve {
+        origin: Origin,
+        session: SessionId,
+        revision: u64,
+        #[serde(default)]
+        commits: Vec<RepoCommit>,
+    },
+    /// Sends the work back to the session.
+    Reject {
+        session: SessionId,
+        revision: u64,
+        #[serde(default)]
+        feedback: String,
+    },
+    /// The uncommitted changes of a repository that a flow has, as a patch:
+    /// all, or the ones of a file. → [`Reply::Text`]
+    Diff {
+        session: SessionId,
+        root: PathBuf,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// Only for the user. → [`Reply::Project`]
+    SetConfig {
+        origin: Origin,
+        project: ProjectId,
+        config: ProjectConfig,
+    },
+
     /// The colors that terminals have from now on, also the ones that run.
     SetColors {
         dark: bool,
@@ -356,6 +443,8 @@ pub enum Reply {
     Agent(Box<Agent>),
     Backends(Vec<BackendInfo>),
     Notes(Vec<Note>),
+    Task(Task),
+    Flow(Box<Flow>),
     Hook(HookOutput),
     Value(Option<Value>),
 }

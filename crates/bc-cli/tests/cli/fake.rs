@@ -302,10 +302,18 @@ fn snapshot() -> Snapshot {
     };
     Snapshot {
         seq: 1,
-        projects: vec![Project { id: 1, name: "Shop".into(), folders, created_at: 0 }],
+        projects: vec![Project {
+            id: 1,
+            name: "Shop".into(),
+            folders,
+            config: Default::default(),
+            created_at: 0,
+        }],
         sessions: vec![ended, running],
         agents: vec![failed, agent("a1b2")],
         questions: vec![question, of_agent],
+        tasks: vec![],
+        flows: vec![],
     }
 }
 

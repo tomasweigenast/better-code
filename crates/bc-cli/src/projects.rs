@@ -149,7 +149,13 @@ mod tests {
             repo: None,
             primary: id == 1,
         };
-        Project { id, name: name.into(), folders: vec![folder(1, "Api"), folder(2, "web")], created_at: 0 }
+        Project {
+            id,
+            name: name.into(),
+            folders: vec![folder(1, "Api"), folder(2, "web")],
+            config: Default::default(),
+            created_at: 0,
+        }
     }
 
     #[test]

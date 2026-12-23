@@ -348,6 +348,7 @@ pub mod tests {
             id,
             name: name.into(),
             folders: folders.iter().enumerate().map(folder).collect(),
+            config: Default::default(),
             created_at: 0,
         }
     }

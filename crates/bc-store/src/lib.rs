@@ -9,6 +9,7 @@ mod projects;
 mod questions;
 #[cfg(test)]
 mod tests;
+mod workflow;
 
 use std::path::Path;
 

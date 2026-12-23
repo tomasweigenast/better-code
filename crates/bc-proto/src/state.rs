@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, AgentId, Question, QuestionId};
+use crate::{Agent, AgentId, Flow, ProjectConfig, Question, QuestionId, Task};
 
 pub type ProjectId = i64;
 pub type FolderId = i64;
@@ -23,6 +23,8 @@ pub struct Project {
     pub name: String,
     /// In the user's order; exactly one is primary.
     pub folders: Vec<Folder>,
+    #[serde(default)]
+    pub config: ProjectConfig,
     pub created_at: Millis,
 }
 
@@ -150,6 +152,12 @@ pub struct Snapshot {
     pub agents: Vec<Agent>,
     /// The ones without an answer, oldest first.
     pub questions: Vec<Question>,
+    /// The ones of a project are together and in order.
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+    /// At most one for each session.
+    #[serde(default)]
+    pub flows: Vec<Flow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,6 +182,15 @@ pub enum Change {
     Question(Question),
     /// Answered, or not needed any more.
     QuestionClosed(QuestionId),
+    /// The whole queue of a project.
+    Queue {
+        project: ProjectId,
+        tasks: Vec<Task>,
+    },
+    /// Started or changed.
+    Flow(Box<Flow>),
+    /// Its work is over.
+    FlowClosed(SessionId),
 }
 
 impl Snapshot {
@@ -193,6 +210,15 @@ impl Snapshot {
         self.questions.iter().find(|q| q.id == id)
     }
 
+    /// The queue of a project.
+    pub fn tasks(&self, project: ProjectId) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().filter(move |t| t.project == project)
+    }
+
+    pub fn flow(&self, session: &str) -> Option<&Flow> {
+        self.flows.iter().find(|f| f.session == session)
+    }
+
     pub fn apply(&mut self, event: Event) {
         self.seq = event.seq;
         match event.change {
@@ -202,13 +228,24 @@ impl Snapshot {
                 self.sessions.retain(|s| s.project != id);
                 self.agents.retain(|a| a.project != id);
                 self.questions.retain(|q| q.project != id);
+                self.tasks.retain(|t| t.project != id);
+                self.flows.retain(|f| f.project != id);
             }
             Change::Session(s) => upsert(&mut self.sessions, *s, |a, b| a.id == b.id),
-            Change::SessionRemoved(id) => self.sessions.retain(|s| s.id != id),
+            Change::SessionRemoved(id) => {
+                self.sessions.retain(|s| s.id != id);
+                self.flows.retain(|f| f.session != id);
+            }
             Change::Agent(a) => upsert(&mut self.agents, *a, |a, b| a.id == b.id),
             Change::AgentRemoved(id) => self.agents.retain(|a| a.id != id),
             Change::Question(q) => upsert(&mut self.questions, q, |a, b| a.id == b.id),
             Change::QuestionClosed(id) => self.questions.retain(|q| q.id != id),
+            Change::Queue { project, tasks } => {
+                self.tasks.retain(|t| t.project != project);
+                self.tasks.extend(tasks);
+            }
+            Change::Flow(f) => upsert(&mut self.flows, *f, |a, b| a.session == b.session),
+            Change::FlowClosed(id) => self.flows.retain(|f| f.session != id),
         }
     }
 }

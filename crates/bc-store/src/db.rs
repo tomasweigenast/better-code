@@ -11,7 +11,11 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// Migration N takes the database from version N to N + 1. Released ones never
 /// change: add another.
-pub const MIGRATIONS: &[&str] = &[include_str!("../migrations/1.sql"), include_str!("../migrations/2.sql")];
+pub const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/1.sql"),
+    include_str!("../migrations/2.sql"),
+    include_str!("../migrations/3.sql"),
+];
 
 pub fn open(path: &Path, migrations: &[&str]) -> Result<Connection> {
     let open = || -> Result<Connection> {

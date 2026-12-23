@@ -195,6 +195,29 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         }
         Request::AddNote { origin, note } => Reply::Notes(vec![core.add_note(&origin, note)?]),
         Request::Notes { origin } => Reply::Notes(core.notes(&origin)?),
+        Request::AddTask { project, text, session } => {
+            Reply::Task(core.add_task(project, &text, session.as_deref())?)
+        }
+        Request::UpdateTask { task, text, session } => {
+            Reply::Task(core.update_task(task, &text, session.as_deref())?)
+        }
+        Request::MoveTask { task, to } => {
+            core.move_task(task, to)?;
+            Reply::Ok
+        }
+        Request::RemoveTask { task } => {
+            core.remove_task(task)?;
+            Reply::Ok
+        }
+        Request::StartFlow { .. }
+        | Request::StopFlow { .. }
+        | Request::Ready { .. }
+        | Request::Propose { .. }
+        | Request::DecideChecks { .. }
+        | Request::Approve { .. }
+        | Request::Reject { .. }
+        | Request::Diff { .. }
+        | Request::SetConfig { .. } => anyhow::bail!("the workflow does not run yet"),
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

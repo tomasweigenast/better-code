@@ -200,9 +200,12 @@ fn key(name: &str) -> String {
     name.to_lowercase()
 }
 
+const SELECT: &str = "SELECT id, name, created_at,
+    (SELECT value FROM project_settings WHERE project = projects.id AND key = 'config') FROM projects";
+
 fn load_all(db: &Connection) -> Result<Vec<Project>> {
     let mut projects = db
-        .prepare_cached("SELECT id, name, created_at FROM projects ORDER BY id")?
+        .prepare_cached(&format!("{SELECT} ORDER BY id"))?
         .query_map([], read_project)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for project in &mut projects {
@@ -212,10 +215,8 @@ fn load_all(db: &Connection) -> Result<Vec<Project>> {
 }
 
 fn load(db: &Connection, id: ProjectId) -> Result<Project> {
-    let project = db
-        .prepare_cached("SELECT id, name, created_at FROM projects WHERE id = ?1")?
-        .query_row([id], read_project)
-        .optional()?;
+    let project =
+        db.prepare_cached(&format!("{SELECT} WHERE id = ?1"))?.query_row([id], read_project).optional()?;
     let mut project = project.with_context(|| no_project(id))?;
     project.folders = load_folders(db, id)?;
     Ok(project)
@@ -228,7 +229,11 @@ fn load_by_folder(db: &Connection, id: FolderId) -> Result<Project> {
 }
 
 fn read_project(row: &Row) -> rusqlite::Result<Project> {
-    Ok(Project { id: row.get(0)?, name: row.get(1)?, folders: vec![], created_at: row.get(2)? })
+    let config: Option<String> = row.get(3)?;
+    // One that is damaged must not hide the project, and the usual one asks
+    // for everything.
+    let config = config.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    Ok(Project { id: row.get(0)?, name: row.get(1)?, folders: vec![], config, created_at: row.get(2)? })
 }
 
 fn load_folders(db: &Connection, project: ProjectId) -> Result<Vec<Folder>> {
