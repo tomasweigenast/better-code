@@ -6,6 +6,7 @@ mod ask;
 #[cfg(unix)]
 mod attach;
 mod backends;
+mod config;
 mod core;
 mod hook;
 mod input;
@@ -55,6 +56,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Agents(command) => return agents::run(command),
         Command::Backends(command) => backends::run(command)?,
         Command::Queue(args) => queue::run(args)?,
+        Command::Config(args) => config::run(args)?,
         Command::Project(command) => projects::run(command)?,
         Command::Core { command } => core::run(command)?,
         Command::Hook { event } => hook::run(event),

@@ -205,6 +205,9 @@ fn default_answer(request: &Request) -> Reply {
         }]),
         Request::Resolve { .. } => Reply::Resolved { project: snapshot().projects.remove(0), folder: 1 },
         Request::AddTask { .. } | Request::UpdateTask { .. } => Reply::Task(task(14, None)),
+        Request::SetConfig { config, .. } => {
+            Reply::Project(Project { config: config.clone(), ..snapshot().projects.remove(0) })
+        }
         _ => Reply::Ok,
     }
 }
@@ -273,7 +276,7 @@ fn note(id: i64, kind: NoteKind) -> Note {
 /// session "k3f9" named "fix login", and an ended one, "b2c4"; a working
 /// agent, "a1b2", and one that failed, "c3d4"; the question 12 of the session
 /// and 13 of the agent; the tasks 12 for any session, and 13 for the running one.
-fn snapshot() -> Snapshot {
+pub fn snapshot() -> Snapshot {
     let folder = |id, alias: &str| Folder {
         id,
         alias: alias.into(),

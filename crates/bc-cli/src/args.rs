@@ -118,6 +118,8 @@ pub enum Command {
     Backends(Backends),
     /// See and change the tasks that wait for a session
     Queue(Queue),
+    /// See and change how a project wants its work: checks, commits, limits
+    Config(Config),
     /// Manage projects and their folders
     #[command(subcommand)]
     Project(Project),
@@ -415,6 +417,148 @@ pub enum QueueCommand {
     },
 }
 
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Config {
+    #[command(subcommand)]
+    pub command: Option<ConfigCommand>,
+    /// Print it as JSON
+    #[arg(long)]
+    pub json: bool,
+    /// Project (name or id); by default, the one of the session or the directory
+    #[arg(short, long, global = true)]
+    pub project: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCommand {
+    /// Show the settings (the default)
+    Show {
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change a setting
+    Set {
+        key: Key,
+        /// on or off, a number, or JSON for the checks; - reads the standard input
+        value: String,
+    },
+    /// Put a setting, or all of them, back to its default
+    Reset {
+        key: Option<Key>,
+        /// Don't ask for confirmation to reset all
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// See and change the agents that check the work of a session
+    Checks {
+        #[command(subcommand)]
+        command: Option<Checks>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Key {
+    /// Times that the checks can send the work back
+    MaxRounds,
+    /// Go on without asking if nothing was found
+    AutoApprove,
+    /// Commit after the approval
+    Commit,
+    /// Clear the conversation after the commit
+    Clear,
+    /// Take the next task of the queue
+    Next,
+    /// Refuse commits that name better-code or an AI
+    Guard,
+    /// Files with more lines are not read whole, or off
+    ReadGuard,
+    /// Compact the session above this percentage of its context, or off
+    CompactAbove,
+    /// The checks, as JSON; `bc config checks` is easier
+    Checks,
+}
+
+/// Groups run one after the other; the checks of a group, at the same time.
+#[derive(Subcommand)]
+pub enum Checks {
+    /// List the checks and their groups (the default)
+    Ls,
+    /// Add a check; by default, in a group of its own at the end
+    Add {
+        name: String,
+        /// By default, the one with that name, or custom
+        #[arg(short, long, value_enum)]
+        kind: Option<CheckKind>,
+        /// What a custom check does, or - to read it from the standard input
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: Option<String>,
+        /// A custom check can change files
+        #[arg(long)]
+        edits: bool,
+        #[command(flatten)]
+        spot: Spot,
+        #[command(flatten)]
+        choice: Choice,
+    },
+    /// Change a check; what is not given stays as it is
+    ///
+    /// An empty --backend, --model or --effort goes back to the default.
+    #[command(group = clap::ArgGroup::new("change")
+        .args(["rename", "kind", "prompt", "edits", "no_edits", "backend", "model", "effort"])
+        .multiple(true)
+        .required(true))]
+    Edit {
+        name: String,
+        /// Its new name
+        #[arg(long, value_name = "NAME")]
+        rename: Option<String>,
+        #[arg(short, long, value_enum)]
+        kind: Option<CheckKind>,
+        /// What a custom check does, or - to read it from the standard input
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: Option<String>,
+        /// A custom check can change files
+        #[arg(long)]
+        edits: bool,
+        /// It can't change files
+        #[arg(long, conflicts_with = "edits")]
+        no_edits: bool,
+        #[command(flatten)]
+        choice: Choice,
+    },
+    /// Put a check in another place; by default, in a group of its own at the end
+    Move {
+        name: String,
+        #[command(flatten)]
+        spot: Spot,
+    },
+    /// Remove a check
+    Rm { name: String },
+}
+
+/// Where a check goes.
+#[derive(clap::Args)]
+pub struct Spot {
+    /// In the group of this check
+    #[arg(long, value_name = "CHECK", conflicts_with = "before")]
+    pub with: Option<String>,
+    /// In a group of its own, before the one of this check
+    #[arg(long, value_name = "CHECK")]
+    pub before: Option<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum CheckKind {
+    /// Reviews the changes
+    Review,
+    /// Writes and runs tests
+    Tests,
+    /// Does what its prompt says
+    Custom,
+}
+
 /// Projects are given by name or id, folders by alias or path.
 #[derive(Subcommand)]
 pub enum Project {
@@ -510,6 +654,9 @@ mod tests {
             &["queue", "edit", "t1", "--session", "a", "--any"],
             &["queue", "rm"],
             &["queue", "--json", "add", "x"],
+            &["config", "set", "nope", "1"],
+            &["config", "checks", "add", "x", "--with", "a", "--before", "b"],
+            &["config", "checks", "edit", "x"],
         ] {
             assert!(Args::try_parse_from([&["bc"], args].concat()).is_err(), "{args:?}");
         }
@@ -524,6 +671,18 @@ mod tests {
         let names: Vec<_> = help.split(|c: char| !c.is_alphanumeric()).collect();
         for role in bc_agents::Role::all().iter().filter(|role| !role.internal) {
             assert!(names.contains(&&*role.name), "{}", role.name);
+        }
+    }
+
+    #[test]
+    fn a_project_can_go_anywhere() {
+        for args in [
+            &["config", "-p", "x"][..],
+            &["config", "set", "commit", "off", "-p", "x"],
+            &["config", "checks", "rm", "a", "-p", "x"],
+        ] {
+            let args = Args::try_parse_from([&["bc"], args].concat()).unwrap();
+            assert!(matches!(args.command, Command::Config(c) if c.project.as_deref() == Some("x")));
         }
     }
 

@@ -38,6 +38,11 @@ pub fn required(words: &[String], missing: &'static str) -> Result<String> {
     Ok(text.into())
 }
 
+/// The value of an option, which a lone `-` takes from the standard input.
+pub fn value(text: String) -> Result<String> {
+    if text == "-" { stdin() } else { Ok(text) }
+}
+
 /// The standard input until its end.
 pub fn stdin() -> Result<String> {
     let mut bytes = Vec::new();

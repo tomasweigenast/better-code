@@ -6,6 +6,7 @@ mod ask;
 mod attach;
 mod backends;
 mod commands;
+mod config;
 mod fake;
 mod hook;
 mod notes;
