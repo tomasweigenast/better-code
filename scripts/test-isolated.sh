@@ -57,7 +57,7 @@ env -i \
   LANG=C \
   LC_ALL=C \
   TMPDIR="$WORK/tmp" \
-  "$CARGO" test --workspace --locked "$@"
+  "$CARGO" test --workspace --locked --no-fail-fast "$@"
 status=$?
 set -e
 
