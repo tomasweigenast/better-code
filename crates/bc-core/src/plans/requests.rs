@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail, ensure};
 use bc_agents::CLAUDE;
 use bc_domain::plan::{self, Place};
+use bc_domain::waits;
 use bc_proto::{
     Agent, AgentChoice, Change, ChangedFile, CheckAgents, FinishKind, Origin, Plan, PlanCheck, PlanRef,
     PlanRepo, PlanSettings, PlanSource, PlanSpec, PlanStatus, Project, Reply, RepoChanges, Stage, StageRepo,
@@ -227,7 +228,7 @@ impl Core {
         if !start {
             return Ok(plan);
         }
-        self.start_plan(origin, &id)?;
+        self.start_plan(origin, &id, None)?;
         Ok(self.state().plan(&id)?.plan.clone())
     }
 
@@ -248,7 +249,8 @@ impl Core {
         plan::ids(&spec.name).find(is_free).context("there is no free name for the plan")
     }
 
-    pub(crate) fn start_plan(self: &Arc<Self>, origin: &Origin, id: &str) -> Result<()> {
+    /// With a `mark`, only if the plan is the one that the user was shown.
+    pub(crate) fn start_plan(self: &Arc<Self>, origin: &Origin, id: &str, mark: Option<u64>) -> Result<()> {
         self.not_an_agent(origin)?;
         let plan = self.state().plan(id)?.plan.clone();
         let project = self.store.project(plan.project)?;
@@ -259,6 +261,7 @@ impl Core {
             self.check_spec(&plan.spec, &project)?;
         }
         self.change_plan(&mut self.state(), id, |state| {
+            is_shown(&state.plan, mark)?;
             plan::start(&mut state.plan, now())?;
             if first {
                 state.plan.repos = repos;
@@ -301,9 +304,17 @@ impl Core {
         Ok(())
     }
 
-    pub(crate) fn retry_plan(self: &Arc<Self>, origin: &Origin, id: &str, stage: Option<&str>) -> Result<()> {
+    /// With a `mark`, only if what failed is what the user was shown.
+    pub(crate) fn retry_plan(
+        self: &Arc<Self>,
+        origin: &Origin,
+        id: &str,
+        stage: Option<&str>,
+        mark: Option<u64>,
+    ) -> Result<()> {
         self.not_an_agent(origin)?;
         let mut state = self.state();
+        is_shown(&state.plan(id)?.plan, mark)?;
         match stage {
             Some(stage) => self.change_plan(&mut state, id, |plan| plan::retry(&mut plan.plan, stage, now())),
             None => {
@@ -490,4 +501,10 @@ impl Core {
                 || !busy_agents(state, &end).is_empty()
         })
     }
+}
+
+fn is_shown(plan: &Plan, mark: Option<u64>) -> Result<()> {
+    let same = mark.is_none_or(|mark| waits::plan::mark(plan) == mark);
+    ensure!(same, "\"{}\" changed since you saw it: look at it again", plan.label());
+    Ok(())
 }

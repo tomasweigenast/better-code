@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_proto::{
-    Change, Millis, Origin, PermissionAnswer, Reply, Secret, TelegramAction, TelegramPairing, TelegramState,
-    TelegramStatus, now,
+    AgentChoice, Change, Millis, Origin, PermissionAnswer, Reply, Secret, TelegramAction, TelegramPairing,
+    TelegramState, TelegramStatus, now,
 };
-use bc_telegram::{Action, Config, Handle, Host, Input, Turn};
+use bc_telegram::{Action, Config, Got, Handle, Host, Input, Turn};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -72,21 +72,9 @@ impl Link {
 }
 
 impl Host for Link {
-    fn act(&self, action: &Action) -> Result<(), String> {
+    fn act(&self, action: &Action) -> Result<Got, String> {
         self.live()?;
-        let core = self.core()?;
-        // Each one is checked again by the core, as if the app had asked.
-        let result = match action {
-            Action::Say { session, text } => core.remote_say(session, text),
-            Action::AnswerPermission { session, permission, allow } => {
-                // Never "always": the bot can only say yes once.
-                let answer = if *allow { PermissionAnswer::Allow } else { PermissionAnswer::Deny };
-                core.answer_permission(session, *permission, answer)
-            }
-            Action::AnswerQuestion { question, answer } => core.answer(*question, answer),
-            Action::Interrupt { session } => core.interrupt(session),
-        };
-        result.map_err(|e| format!("{e:#}"))
+        self.core()?.remote_act(action).map_err(|e| format!("{e:#}"))
     }
 
     fn save(&self, saved: &Value) -> Result<(), String> {
@@ -111,6 +99,59 @@ impl Host for Link {
 }
 
 impl Core {
+    /// Does what the user asks from Telegram, with the same checks as for the
+    /// app: each one is looked at again, against what there is now.
+    ///
+    /// The origin is the one of the app, a user outside of any session: the bot
+    /// has already checked that the linked account wrote it, in its private
+    /// chat. It is made here, so that nothing that comes from Telegram can say
+    /// who it is; and it does not name the session that the work is of, because
+    /// that is how Claude is told apart from the user.
+    fn remote_act(self: &Arc<Self>, action: &Action) -> Result<Got> {
+        let user = Origin::default();
+        match action {
+            Action::Say { session, text } => self.remote_say(session, text)?,
+            Action::AnswerPermission { session, permission, allow } => {
+                // Never "always": the bot can only say yes once.
+                let answer = if *allow { PermissionAnswer::Allow } else { PermissionAnswer::Deny };
+                self.answer_permission(session, *permission, answer)?;
+            }
+            Action::AnswerQuestion { question, answer } => self.answer(*question, answer)?,
+            Action::Interrupt { session, since } => self.interrupt(session, *since)?,
+            Action::ReadScreen { session } => return Ok(Got::Screen(self.remote_screen(session)?)),
+            Action::Command { session, conversation, command } => {
+                self.remote_command(session, conversation.as_deref(), command)?;
+            }
+            Action::DecideChecks { flow, revision, run } => {
+                self.decide_checks(&user, flow, *revision, *run)?;
+            }
+            Action::ReadDiff { flow, revision } => {
+                return Ok(Got::Diff(self.approval_diff(flow, *revision)?));
+            }
+            Action::Approve { flow, revision, commits } => {
+                self.approve_flow(&user, flow, *revision, commits.clone())?;
+            }
+            Action::Reject { flow, revision, feedback } => {
+                self.only_user(&user)?;
+                self.reject(flow, *revision, feedback)?;
+            }
+            Action::StartPlan { plan, mark } => self.start_plan(&user, plan, Some(*mark))?,
+            Action::RetryPlan { plan, stage, mark } => {
+                self.retry_plan(&user, plan, stage.as_deref(), Some(*mark))?;
+            }
+            Action::StopAgent { agent, stalled_at } => self.stop_stalled(agent, *stalled_at)?,
+            Action::SwitchAgent { agent, stalled_at, backend } => {
+                let choice = AgentChoice { backend: Some(backend.clone()), ..AgentChoice::default() };
+                self.switch_agent(agent, choice, Some(*stalled_at))?;
+            }
+            Action::Backends => {
+                let names = self.backends()?.into_iter().map(|backend| backend.name);
+                return Ok(Got::Backends(names.collect()));
+            }
+        }
+        Ok(Got::Ok)
+    }
+
     /// At start: if there is a token, the bot runs. Without one, nothing does.
     pub(crate) fn start_telegram(self: &Arc<Self>) {
         let _request = self.telegram.requests.lock();

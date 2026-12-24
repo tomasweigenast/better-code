@@ -293,3 +293,31 @@ fn the_plain_text_of_html_drops_tags_and_decodes_entities() {
     );
     assert_eq!(plain_text("<a href=\"https://x.y\">link</a>"), "link");
 }
+
+#[test]
+fn a_file_is_sent_whole_and_its_name_can_only_be_a_name() {
+    let fake = Fake::start(TOKEN);
+    let (api, _stop) = client(&fake);
+    // More than what curl asks a permission for, with what forms and configs use.
+    let text = format!("@/etc/passwd;type=x \"q\" \\ é\n{}END", "+line\n".repeat(300_000));
+    let call =
+        Call::Document { topic: Some(5), name: "a\";type=text/html/../b c.diff".into(), text: text.clone() };
+    assert!(matches!(api.perform(42, &call), Ok(Outcome::Message(_))));
+    let sent = fake.calls("sendDocument").remove(0).body;
+    let sent = sent.as_str().expect("a form");
+    assert!(sent.contains(&text));
+    assert!(sent.contains("filename=\"a--type-text-html-..-b-c.diff\""), "{}", &sent[..600]);
+    for field in ["name=\"chat_id\"\r\n\r\n42", "name=\"message_thread_id\"\r\n\r\n5"] {
+        assert!(sent.contains(field), "no {field:?} in {}", &sent[..600]);
+    }
+}
+
+#[test]
+fn a_file_whose_answer_was_lost_is_not_sent_again() {
+    let fake = Fake::start(TOKEN);
+    fake.script("sendDocument", Reply::Drop);
+    let (api, _stop) = client(&fake);
+    let call = Call::Document { topic: None, name: "a.diff".into(), text: "+a".into() };
+    assert!(matches!(api.perform(42, &call), Err(CallError::Unknown(_))));
+    assert_eq!(fake.count("sendDocument"), 1);
+}

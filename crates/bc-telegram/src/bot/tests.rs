@@ -2,6 +2,8 @@
 //! `Tg` is the chat: it assigns ids and answers each call, `Driver` feeds the
 //! bot and answers its effects in order.
 
+mod work;
+
 use std::collections::{BTreeMap, VecDeque};
 
 use bc_proto::{
@@ -12,7 +14,8 @@ use serde_json::Value;
 
 use super::{Bot, CardMem, Slot, data};
 use crate::{
-    Action, BotInfo, Buttons, Call, CallError, Effect, Icon, Incoming, Input, Outcome, Press, Sender, Turn,
+    Action, BotInfo, Buttons, Call, CallError, Effect, Got, Icon, Incoming, Input, Outcome, Press, Sender,
+    Turn,
 };
 
 const USER: i64 = 7;
@@ -63,6 +66,9 @@ pub(super) struct Tg {
     fail_pins: u32,
     pin_attempts: u32,
     attempts: u32,
+    /// The files that were sent: topic, name and text.
+    files: Vec<(Option<i64>, String, String)>,
+    refuse_files: bool,
 }
 
 impl Tg {
@@ -133,6 +139,13 @@ impl Tg {
                 msg.buttons = buttons.clone();
                 Ok(Outcome::Ok)
             }
+            Call::Document { topic, name, text } => {
+                if self.refuse_files {
+                    return Err(CallError::Refused("too big".into()));
+                }
+                self.files.push((*topic, name.clone(), text.clone()));
+                Ok(Outcome::Message(self.id()))
+            }
             Call::Delete { message } => {
                 self.messages.remove(message).ok_or(CallError::Gone)?;
                 Ok(Outcome::Ok)
@@ -192,7 +205,9 @@ pub(super) struct Driver {
     pub hold: bool,
     held: VecDeque<(u64, Call)>,
     queue: VecDeque<(u64, Call)>,
-    act_queue: VecDeque<u64>,
+    act_queue: VecDeque<(u64, Got)>,
+    /// When set, actions get no answer until [`Driver::settle`] after it is unset.
+    pub hold_acts: bool,
     pub acts: Vec<Action>,
     pub act_error: Option<String>,
     /// The wait key of each loud message that Telegram took, and each card message sent.
@@ -223,6 +238,7 @@ impl Driver {
             held: VecDeque::new(),
             queue: VecDeque::new(),
             act_queue: VecDeque::new(),
+            hold_acts: false,
             acts: vec![],
             act_error: None,
             loud_keys: vec![],
@@ -268,7 +284,7 @@ impl Driver {
                 }
                 Effect::Act { tag, action } => {
                     self.acts.push(action.clone());
-                    self.act_queue.push_back(*tag);
+                    self.act_queue.push_back((*tag, got(action)));
                 }
                 Effect::Save(value) => self.saves.push(value.clone()),
                 Effect::Status(status) => self.statuses.push(status.clone()),
@@ -295,8 +311,10 @@ impl Driver {
                     _ => {}
                 }
                 self.feed(Input::Done { tag, result });
-            } else if let Some(tag) = self.act_queue.pop_front() {
-                let result = self.act_error.clone().map_or(Ok(()), Err);
+            } else if !self.hold_acts
+                && let Some((tag, got)) = self.act_queue.pop_front()
+            {
+                let result = self.act_error.clone().map_or(Ok(got), Err);
                 self.feed(Input::Acted { tag, result });
             } else {
                 break;
@@ -376,6 +394,16 @@ impl Driver {
 
     pub fn alerts(&self) -> Vec<String> {
         self.tg.answers.iter().filter(|(_, alert)| *alert).filter_map(|(text, _)| text.clone()).collect()
+    }
+}
+
+/// What the core gives back for an action that works.
+fn got(action: &Action) -> Got {
+    match action {
+        Action::ReadScreen { .. } => Got::Screen("╭────╮\n│ <b>done</b> │\n\n> ".into()),
+        Action::ReadDiff { .. } => Got::Diff(vec![("api".into(), "+one\n-two <x>".into())]),
+        Action::Backends => Got::Backends(vec!["claude".into(), "codex".into()]),
+        _ => Got::Ok,
     }
 }
 
@@ -868,7 +896,7 @@ fn a_stop_button_only_stops_the_turn_it_was_made_for() {
     d.press(user(), &data::stop("aaa1", since + 1));
     assert!(d.acts.iter().all(|a| !matches!(a, Action::Interrupt { .. })), "an old turn is not stopped");
     d.press(user(), &data::stop("aaa1", since));
-    assert!(matches!(d.acts.last(), Some(Action::Interrupt { session }) if session == "aaa1"));
+    assert!(matches!(d.acts.last(), Some(Action::Interrupt { session, .. }) if session == "aaa1"));
 }
 
 #[test]
@@ -1304,7 +1332,8 @@ fn user_text_cannot_break_the_notice() {
 
 #[test]
 fn work_that_ends_on_the_mac_is_solved_not_answered() {
-    let work = CardMem { work: true, session: Some("aaa1".into()), ..CardMem::default() };
+    let plan = super::Subject::Plan { id: "login".into(), mark: 1 };
+    let work = CardMem { about: Some(plan), session: Some("aaa1".into()), ..CardMem::default() };
     let snap = Snapshot::default();
     assert_eq!(Bot::settled_how(&work, &snap), "Solved on the Mac");
     let question = CardMem { session: None, ..CardMem::default() };

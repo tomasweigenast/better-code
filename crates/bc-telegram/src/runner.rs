@@ -1,10 +1,12 @@
 //! The threads of the bot.
 //!
 //! - The bot thread owns the machine (`Bot`), takes the [`Input`]s from one
-//!   channel and performs its [`Effect`]s in order. `Act` and `Save` run
-//!   there; calls go to the workers, so that waiting for Telegram never holds
+//!   channel and performs its [`Effect`]s in order. `Save`, and the `Act`s
+//!   that are quick, run there; calls go to the workers, so that waiting for Telegram never holds
 //!   up an answer to a permission.
 //! - The poller keeps the bot connected and long-polls for updates.
+//! - What takes a while in the core, such as reading a repository or
+//!   committing, has a thread of its own, one at a time.
 //! - Two workers do the calls: one for the answers to buttons, which do not
 //!   wait, and one for the rest, one at a time.
 
@@ -20,7 +22,7 @@ use bc_proto::{Millis, Secret, now};
 
 use crate::api::{Api, Failure, describe};
 use crate::bot::Bot;
-use crate::{BotInfo, Call, CallError, Config, Effect, Host, Input, Outcome};
+use crate::{Action, BotInfo, Call, CallError, Config, Effect, Host, Input, Outcome};
 
 /// What the bot thread drives: `Bot` in the app, a script in the tests.
 trait Machine: Send + 'static {
@@ -120,6 +122,21 @@ fn spawn<M: Machine>(token: &Secret, base: &str, machine: M, host: Arc<dyn Host>
             .with_context(|| format!("could not start {name}"))?;
         handle.threads.push(worker);
     }
+    let (slow_tx, slow_rx) = mpsc::channel::<(u64, Action)>();
+    {
+        let (api, inbox, host) = (api.clone(), inbox.clone(), host.clone());
+        let slow = thread::Builder::new()
+            .name("bc-telegram-act".into())
+            .spawn(move || {
+                while let Some((tag, action)) = wait_for(&api, &slow_rx) {
+                    if inbox.send(Input::Acted { tag, result: host.act(&action) }).is_err() {
+                        return;
+                    }
+                }
+            })
+            .context("could not start bc-telegram-act")?;
+        handle.threads.push(slow);
+    }
     let core = Core {
         machine,
         host,
@@ -129,6 +146,7 @@ fn spawn<M: Machine>(token: &Secret, base: &str, machine: M, host: Arc<dyn Host>
         queue: Queue::default(),
         send_tx,
         answer_tx,
+        slow_tx,
         sending: None,
         answering: None,
     };
@@ -229,6 +247,8 @@ struct Core<M> {
     queue: Queue,
     send_tx: Sender<Job>,
     answer_tx: Sender<Job>,
+    /// The acts that take a while.
+    slow_tx: Sender<(u64, Action)>,
     /// The tag of the call that each worker does now.
     sending: Option<u64>,
     answering: Option<u64>,
@@ -283,6 +303,12 @@ impl<M: Machine> Core<M> {
                     if let Some(replaced) = self.queue.push(Job { tag, chat, call }) {
                         // Only the last edit of a message counts: the replaced one is done.
                         let _ = self.inbox.send(Input::Done { tag: replaced, result: Ok(Outcome::Ok) });
+                    }
+                }
+                Effect::Act { tag, action } if saved && action.is_slow() => {
+                    if let Err(mpsc::SendError((tag, _))) = self.slow_tx.send((tag, action)) {
+                        let result = Err("not done: the bot is stopping".to_owned());
+                        let _ = self.inbox.send(Input::Acted { tag, result });
                     }
                 }
                 Effect::Act { tag, action } => {
@@ -522,7 +548,7 @@ impl Backoff {
 mod tests {
     use super::*;
     use crate::fake::{Fake, Reply, text_update};
-    use crate::{Action, Button, Buttons, Icon, Look, Press};
+    use crate::{Button, Buttons, Got, Icon, Look, Press};
     use bc_proto::TelegramStatus;
     use serde_json::Value;
     use serde_json::json;
@@ -537,12 +563,17 @@ mod tests {
         saves: Mutex<Vec<Value>>,
         logs: Mutex<Vec<String>>,
         save_fails: AtomicBool,
+        /// While set, what is slow in the core does not end.
+        stuck: AtomicBool,
     }
 
     impl Host for Recorder {
-        fn act(&self, action: &Action) -> Result<(), String> {
+        fn act(&self, action: &Action) -> Result<Got, String> {
+            while action.is_slow() && self.stuck.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
             self.acts.lock().expect("acts").push(action.clone());
-            Ok(())
+            Ok(Got::Ok)
         }
 
         fn save(&self, saved: &Value) -> Result<(), String> {
@@ -673,7 +704,7 @@ mod tests {
         let fake = Fake::start(TOKEN);
         let host = Arc::new(Recorder::default());
         host.save_fails.store(true, Ordering::SeqCst);
-        let action = Action::Interrupt { session: "s1".to_owned() };
+        let action = Action::Interrupt { session: "s1".to_owned(), since: 1 };
         let react_action = action.clone();
         let (handle, seen) = run(&fake, host.clone(), move |input| match input {
             Input::Incoming { next, .. } => vec![
@@ -691,6 +722,27 @@ mod tests {
         drop(handle);
         assert!(host.acts.lock().expect("acts").is_empty(), "the act must not run");
         assert_eq!(fake.calls("getUpdates")[1].body["offset"], 6);
+    }
+
+    #[test]
+    fn a_slow_act_does_not_hold_back_the_others() {
+        let fake = Fake::start(TOKEN);
+        let host = Arc::new(Recorder::default());
+        host.stuck.store(true, Ordering::SeqCst);
+        let (handle, seen) = run(&fake, host.clone(), |input| match input {
+            Input::Incoming { .. } => vec![
+                Effect::Act { tag: 1, action: Action::ReadDiff { flow: "a".into(), revision: 1 } },
+                Effect::Act { tag: 2, action: Action::Backends },
+            ],
+            _ => vec![],
+        });
+        fake.push_update(text_update(5, 1, "go"));
+        let acted = |tag: u64| move |i: &Input| matches!(i, Input::Acted { tag: t, .. } if *t == tag);
+        assert!(seen_within(&seen, Duration::from_secs(5), acted(2)));
+        assert!(!seen.lock().expect("seen").iter().any(acted(1)));
+        host.stuck.store(false, Ordering::SeqCst);
+        assert!(seen_within(&seen, Duration::from_secs(5), acted(1)));
+        drop(handle);
     }
 
     #[test]

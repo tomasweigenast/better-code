@@ -21,6 +21,8 @@ pub const POLL_SECS: u64 = 50;
 /// The most curl waits for a `getUpdates`: the poll, and some margin.
 const POLL_MAX_SECS: u64 = POLL_SECS + 20;
 const CALL_MAX_SECS: u64 = 30;
+/// Files are bigger than messages.
+const UPLOAD_MAX_SECS: u64 = 120;
 const CONNECT_SECS: u64 = 10;
 /// Tries after the first, for what is safe to try again.
 const RETRIES: u32 = 3;
@@ -240,6 +242,11 @@ impl Api {
                 );
                 self.request("editMessageText", &body, CALL_MAX_SECS).map(|_| Outcome::Ok)
             }
+            Call::Document { topic, name, text } => {
+                let value = self.send_document(chat, *topic, name, text)?;
+                let id = value.get("message_id").and_then(Value::as_i64);
+                id.map(Outcome::Message).ok_or_else(|| Failure::Bad("sendDocument gave no message".into()))
+            }
             Call::Delete { message } => {
                 let body = json!({ "chat_id": chat, "message_id": message });
                 self.request("deleteMessage", &body, CALL_MAX_SECS).map(|_| Outcome::Ok)
@@ -257,6 +264,28 @@ impl Api {
                 self.request("answerCallbackQuery", &body, CALL_MAX_SECS).map(|_| Outcome::Ok)
             }
         }
+    }
+
+    /// Curl reads the file by itself, so it is in one that only this user can
+    /// read, and that is gone when this returns.
+    fn send_document(&self, chat: i64, topic: Option<i64>, name: &str, text: &str) -> Result<Value, Failure> {
+        let unsent = |_| Failure::Network { before_send: true, reason: "no temporary file".into() };
+        let mut file = tempfile::NamedTempFile::new().map_err(unsent)?;
+        file.write_all(text.as_bytes()).and_then(|()| file.flush()).map_err(unsent)?;
+        let mut body = vec![
+            format!("form-string = {}", quote(&format!("chat_id={chat}"))),
+            format!("form-string = {}", quote("disable_notification=true")),
+            // Without it curl waits for a permission to send what is big.
+            format!("header = {}", quote("Expect:")),
+        ];
+        if let Some(topic) = topic {
+            body.push(format!("form-string = {}", quote(&format!("message_thread_id={topic}"))));
+        }
+        // In `form` the values are quoted once more, by the rules of curl.
+        let path = file.path().to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        let form = format!("document=@\"{path}\";filename=\"{}\";type=text/plain", file_name(name));
+        body.push(format!("form = {}", quote(&form)));
+        self.ask("sendDocument", &body, UPLOAD_MAX_SECS)
     }
 
     /// Sets the custom emoji of the icon, if Telegram offers one for it.
@@ -302,8 +331,19 @@ impl Api {
         cache.clone()
     }
 
-    /// Calls one method and gives its `result`. Only a 200 with `ok` is one.
+    /// Calls one method with a JSON body.
     fn request(&self, method: &str, body: &Value, max_secs: u64) -> Result<Value, Failure> {
+        let body = [
+            format!("header = {}", quote("Content-Type: application/json")),
+            // The body starts with `{`: curl reads a value that starts with `@` as a file.
+            format!("data-binary = {}", quote(&body.to_string())),
+        ];
+        self.ask(method, &body, max_secs)
+    }
+
+    /// Calls one method and gives its `result`. Only a 200 with `ok` is one.
+    /// `body` are the lines of the curl config that make it.
+    fn ask(&self, method: &str, body: &[String], max_secs: u64) -> Result<Value, Failure> {
         let config = self.config(method, body, max_secs);
         let text = self.run(&config, max_secs)?;
         // curl prints the body, then a newline and the status (`write-out`).
@@ -325,9 +365,8 @@ impl Api {
     }
 
     /// The curl config of one request. Its values are quoted with [`quote`].
-    fn config(&self, method: &str, body: &Value, max_secs: u64) -> String {
+    fn config(&self, method: &str, body: &[String], max_secs: u64) -> String {
         let url = format!("{}/bot{}/{method}", self.inner.base, self.inner.token);
-        let json = body.to_string();
         let local = self.inner.base.starts_with(LOCAL);
         let mut lines = vec![
             format!("url = {}", quote(&url)),
@@ -336,11 +375,9 @@ impl Api {
             format!("max-time = {max_secs}"),
             format!("connect-timeout = {CONNECT_SECS}"),
             format!("user-agent = {}", quote("better-code")),
-            format!("header = {}", quote("Content-Type: application/json")),
-            // The body starts with `{`: curl reads a value that starts with `@` as a file.
-            format!("data-binary = {}", quote(&json)),
             format!("write-out = {}", quote("\n%{http_code}")),
         ];
+        lines.extend_from_slice(body);
         if local {
             lines.push(format!("proto = {}", quote("=http,https")));
             // A proxy from the environment must not take the test server away.
@@ -474,6 +511,12 @@ fn quote(text: &str) -> String {
     out
 }
 
+/// The name of a file for the user: only what no program reads in another way.
+fn file_name(name: &str) -> String {
+    let safe = |c: char| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' };
+    name.chars().map(safe).take(100).collect()
+}
+
 /// What a failure says, for the user and the log. Already redacted.
 pub(crate) fn describe(failure: &Failure) -> String {
     match failure {
@@ -486,7 +529,7 @@ pub(crate) fn describe(failure: &Failure) -> String {
 
 /// Whether a retry cannot send a message twice.
 fn is_repeatable(call: &Call) -> bool {
-    !matches!(call, Call::Send { .. } | Call::CreateTopic { .. })
+    !matches!(call, Call::Send { .. } | Call::Document { .. } | Call::CreateTopic { .. })
 }
 
 fn is_not_modified(description: &str) -> bool {

@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_domain::read_guard;
+use bc_domain::remote::{self, Line};
 use bc_proto::{
-    Activity, Agent, Change, FolderId, HookOutput, Live, Permission, PermissionAnswer, Place, PlanRef,
-    Project, Question, Session, SessionKind, SessionStatus, Size, StartSession, Usage, now,
+    Activity, Agent, Change, FolderId, HookOutput, Live, Millis, Permission, PermissionAnswer, Place,
+    PlanRef, Project, Question, Session, SessionKind, SessionStatus, Size, StartSession, Usage, now,
 };
+use bc_telegram::Command;
 use bc_term::{Event as TermEvent, GridSize, Spawn, Terminal};
 use parking_lot::MutexGuard;
 use serde_json::{Value, json};
@@ -36,6 +38,10 @@ const SUBMIT_TRIES: usize = 4;
 
 /// What Claude Code gets when the user presses Escape.
 const ESCAPE: &[u8] = b"\x1b";
+/// Characters of what the user wants kept when a conversation is compacted.
+const COMPACT_MAX: usize = 1000;
+/// How long Claude Code can take to say that there is nothing to compact.
+const COMPACT_WATCH: Duration = Duration::from_secs(10);
 
 pub(crate) fn grid(s: Size) -> GridSize {
     let ok = Size::default();
@@ -217,6 +223,7 @@ impl Core {
             terminal: Arc::new(terminal),
             run,
             prompts: 0,
+            taken: 0,
             hooked: false,
             permissions: Queue::default(),
             remembered: BTreeSet::new(),
@@ -461,9 +468,93 @@ impl Core {
         self.submit(state, id, text.len())
     }
 
+    /// Types a command of Claude Code for the remote control. Only for a
+    /// session that does nothing, so that it runs now and not after a turn that
+    /// the user did not think of. No hook says that a turn ended for these.
+    pub(crate) fn remote_command(
+        self: &Arc<Self>,
+        id: &str,
+        conversation: Option<&str>,
+        command: &Command,
+    ) -> Result<()> {
+        let state = self.state();
+        let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
+        ensure!(session.running(), "session {id} is not running");
+        ensure!(session.kind == SessionKind::Claude, "session {id} is a shell: it takes no commands");
+        ensure!(
+            !dialog_open(&state, id),
+            "session {id} is asking for permission: answer it in the app first"
+        );
+        let process = state.processes.get(id).context("the session has no terminal")?;
+        ensure!(
+            process.hooked,
+            "session {id} has not started yet: answer what Claude Code asks in the app first"
+        );
+        ensure!(
+            matches!(session.live.state, Activity::Idle | Activity::Waiting),
+            "session {id} is working: wait until it ends, or stop it first"
+        );
+        ensure!(
+            session.claude_id.as_deref() == conversation,
+            "the conversation of session {id} is another one now: nothing was done"
+        );
+        let text = match command {
+            Command::Clear => {
+                ensure!(
+                    state.session_flow(id).is_none(),
+                    "session {id} has work that is not finished: its conversation is needed for it"
+                );
+                "/clear".to_owned()
+            }
+            Command::Compact { instructions } => {
+                // One line without control characters: it can't be anything but the rest of the command.
+                let words: Vec<_> = instructions.split(remote::unseen).filter(|w| !w.is_empty()).collect();
+                format!("/compact {}", live::clip(&words.join(" "), COMPACT_MAX)).trim_end().to_owned()
+            }
+        };
+        let terminal = Arc::clone(&process.terminal);
+        let run = process.run;
+        let refusals = compact_refusals(&terminal);
+        let paste = terminal.lock().paste(&text);
+        terminal.write(paste);
+        self.submit(state, id, text.len())?;
+        if matches!(command, Command::Compact { .. }) {
+            let (core, id) = (Arc::clone(self), id.to_owned());
+            thread::spawn(move || core.watch_compact(&id, run, &terminal, refusals));
+        }
+        Ok(())
+    }
+
+    /// Claude Code says that it begins to compact, and nothing else if there is
+    /// nothing to compact: only its screen says so. Without this the session
+    /// would look as if it compacted for ever.
+    fn watch_compact(&self, id: &str, run: u64, terminal: &Terminal, before: usize) {
+        let end = Instant::now() + COMPACT_WATCH;
+        while Instant::now() < end {
+            thread::sleep(Duration::from_millis(200));
+            if compact_refusals(terminal) <= before {
+                continue;
+            }
+            let mut state = self.state();
+            let compacting = state.snapshot.session(id).is_some_and(|s| s.live.state == Activity::Compacting);
+            if state.processes.get(id).is_some_and(|p| p.run == run) && compacting {
+                self.update(&mut state, id, |s| live::interrupted(&mut s.live, now()));
+                return;
+            }
+        }
+    }
+
+    /// The screen of a Claude session, for the remote control. Not of a shell.
+    pub(crate) fn remote_screen(&self, id: &str) -> Result<String> {
+        let is_claude = find(&self.state(), id)?.kind == SessionKind::Claude;
+        ensure!(is_claude, "session {id} is a shell: only the screen of a Claude session can be read");
+        let terminal = self.running_terminal(id)?;
+        Ok(terminal.lock().text(0))
+    }
+
     /// Stops the turn of a Claude session that works. Claude Code runs no hook
     /// for it, so the session is idle from here.
-    pub(crate) fn interrupt(&self, id: &str) -> Result<()> {
+    pub(crate) fn interrupt(&self, id: &str, since: Millis) -> Result<()> {
         let mut state = self.state();
         let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
         ensure!(session.running(), "session {id} is not running");
@@ -479,6 +570,7 @@ impl Core {
             matches!(session.live.state, Activity::Working | Activity::Compacting),
             "session {id} is not working, so there is nothing to interrupt"
         );
+        ensure!(session.live.since == since, "that turn of session {id} already ended");
         let terminal = state.processes.get(id).map(|p| Arc::clone(&p.terminal));
         let terminal = terminal.context("the session has no terminal")?;
         // One Escape: two open something else in Claude Code.
@@ -497,7 +589,7 @@ impl Core {
             Some(Activity::Idle | Activity::Waiting)
         );
         let process = state.processes.get(id).context("the session has no terminal")?;
-        let (run, prompts) = (process.run, process.prompts);
+        let (run, taken) = (process.run, process.taken);
         let retry = is_claude && waiting;
         drop(state);
         let (core, id) = (Arc::clone(self), id.to_owned());
@@ -510,7 +602,7 @@ impl Core {
             }
             for _ in 1..SUBMIT_TRIES {
                 thread::sleep(SUBMIT_RETRY);
-                if !core.press(&id, run, Some(prompts)) {
+                if !core.press(&id, run, Some(taken)) {
                     return;
                 }
             }
@@ -522,10 +614,10 @@ impl Core {
     /// `prompts`, only while Claude Code has taken none since. The check and
     /// the key are under the state lock, so nothing comes in between. False if
     /// Enter was not pressed.
-    fn press(&self, id: &str, run: u64, prompts: Option<u64>) -> bool {
+    fn press(&self, id: &str, run: u64, taken: Option<u64>) -> bool {
         let state = self.state();
         let Some(process) = state.processes.get(id).filter(|p| p.run == run) else { return false };
-        if prompts.is_some_and(|prompts| prompts != process.prompts) {
+        if taken.is_some_and(|taken| taken != process.taken) {
             return false;
         }
         if dialog_open(&state, id) {
@@ -626,6 +718,8 @@ impl Core {
                 // Nothing else may change, and someone may wait for this.
                 self.changed.notify_all();
             }
+            // What says that Claude Code took a `/compact` or a `/clear`: they are no prompts.
+            process.taken += u64::from(matches!(event, "PreCompact" | "SessionEnd"));
             let queue = &mut process.permissions;
             match event {
                 "PermissionRequest" if payload["tool_name"] != "AskUserQuestion" => {
@@ -634,6 +728,7 @@ impl Core {
                 "PostToolUse" => queue.tool_ran(payload),
                 "UserPromptSubmit" => {
                     process.prompts += 1;
+                    process.taken += 1;
                     process.prompt = payload["prompt"].as_str().map(str::to_owned);
                     queue.clear();
                 }
@@ -756,24 +851,22 @@ fn dialog_open(state: &State, id: &str) -> bool {
 }
 
 /// What the remote control types. Control characters are dropped, so that no
-/// escape sequence reaches the terminal, and nothing that runs a command or
-/// ends the session is let through.
+/// escape sequence reaches the terminal, and nothing that Claude Code would
+/// take as a command is let through.
 fn message(text: &str) -> Result<String> {
     let clean: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
-    let text = clean.trim();
-    ensure!(!text.is_empty(), "the message is empty");
-    // What can't be seen does not hide the first character.
-    let unseen = |c: char| {
-        c.is_whitespace()
-            || matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
-    };
-    let seen = text.trim_start_matches(unseen);
-    ensure!(!seen.is_empty(), "the message is empty");
-    ensure!(
-        !seen.starts_with(['!', '/']),
-        "a message that starts with ! or / would run a command or end the session: write it in the app"
-    );
-    Ok(text.to_owned())
+    match remote::read(&clean) {
+        Line::Empty => bail!("the message is empty"),
+        Line::Shell | Line::Slash { .. } => {
+            bail!("a message that starts with ! or / would run a command: write it in the app")
+        }
+        Line::Text => Ok(clean.trim().to_owned()),
+    }
+}
+
+/// How many times the screen says that there was nothing to compact.
+fn compact_refusals(terminal: &Terminal) -> usize {
+    terminal.lock().text(0).matches("Not enough messages to compact").count()
 }
 
 fn find(state: &State, id: &str) -> Result<Session> {
@@ -1035,25 +1128,84 @@ mod remote_tests {
         let f = Fixture::new();
         let s = f.claude();
         let shell = f.start(SessionKind::Shell, &["cat"]);
-        let error = f.core.interrupt(&s.id).unwrap_err().to_string();
+        let error = f.core.interrupt(&s.id, f.live(&s.id).since).unwrap_err().to_string();
         assert!(error.contains("nothing to interrupt"), "{error}");
-        let error = f.core.interrupt(&shell.id).unwrap_err().to_string();
+        let error = f.core.interrupt(&shell.id, 0).unwrap_err().to_string();
         assert!(error.contains("is a shell"), "{error}");
 
         f.hook(&s.id, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "sleep 9"}}));
         f.dialog(&s.id);
-        let error = f.core.interrupt(&s.id).unwrap_err().to_string();
+        let error = f.core.interrupt(&s.id, f.live(&s.id).since).unwrap_err().to_string();
         assert!(error.contains("asking for permission"), "{error}");
         assert_eq!(f.input(), "");
 
         f.hook(&s.id, "PostToolUse", json!({"tool_name": "Bash", "tool_input": {}}));
         f.hook(&s.id, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "sleep 9"}}));
-        f.core.interrupt(&s.id).unwrap();
+        f.core.interrupt(&s.id, f.live(&s.id).since).unwrap();
         wait_for(|| f.input() == "\x1b");
         thread::sleep(Duration::from_millis(200));
         assert_eq!(f.input(), "\x1b");
         assert_eq!(f.live(&s.id).state, Activity::Idle);
-        assert!(f.core.interrupt(&s.id).is_err());
+        assert!(f.core.interrupt(&s.id, f.live(&s.id).since).is_err());
+    }
+
+    #[test]
+    fn a_turn_that_is_another_one_is_not_interrupted() {
+        let f = Fixture::new();
+        let s = f.claude();
+        f.hook(&s.id, "UserPromptSubmit", json!({"prompt": "a"}));
+        let error = f.core.interrupt(&s.id, f.live(&s.id).since - 1).unwrap_err().to_string();
+        assert!(error.contains("already ended"), "{error}");
+        assert_eq!(f.input(), "");
+    }
+
+    #[test]
+    fn a_command_is_typed_only_in_a_session_that_does_nothing_and_in_its_conversation() {
+        let f = Fixture::new();
+        let shell = f.start(SessionKind::Shell, &["cat"]);
+        let s = f.claude();
+        let clear = |id: &str, conversation| {
+            f.core.remote_command(id, conversation, &Command::Clear).unwrap_err().to_string()
+        };
+        assert!(clear(&shell.id, None).contains("is a shell"));
+        assert!(clear(&s.id, Some("other")).contains("another one"));
+        f.hook(&s.id, "UserPromptSubmit", json!({"prompt": "a"}));
+        assert!(clear(&s.id, Some("c")).contains("is working"));
+        f.dialog(&s.id);
+        assert!(clear(&s.id, Some("c")).contains("asking for permission"));
+        assert_eq!(f.input(), "");
+    }
+
+    #[test]
+    fn a_command_is_one_line_and_enter_stops_once_claude_took_it() {
+        let f = Fixture::new();
+        let s = f.claude();
+        let command = Command::Compact { instructions: "the plan\r\n/exit\x1b[31m".into() };
+        f.core.remote_command(&s.id, Some("c"), &command).unwrap();
+        wait_for(|| enters(&f.input()) == 1);
+        assert_eq!(f.input(), "\x1b[200~/compact the plan /exit [31m\x1b[201~\r");
+        f.hook(&s.id, "PreCompact", json!({"trigger": "manual"}));
+        thread::sleep(SUBMIT_RETRY + Duration::from_millis(400));
+        assert_eq!(enters(&f.input()), 1);
+        assert_eq!(f.live(&s.id).state, Activity::Compacting);
+    }
+
+    #[test]
+    fn no_enter_for_a_command_when_a_dialog_comes_after_the_paste() {
+        let f = Fixture::new();
+        let s = f.claude();
+        f.core.remote_command(&s.id, Some("c"), &Command::Clear).unwrap();
+        f.dialog(&s.id);
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(f.input(), "\x1b[200~/clear\x1b[201~");
+    }
+
+    #[test]
+    fn only_the_screen_of_claude_can_be_read() {
+        let f = Fixture::new();
+        let shell = f.start(SessionKind::Shell, &["cat"]);
+        assert!(f.core.remote_screen(&shell.id).unwrap_err().to_string().contains("is a shell"));
+        assert!(f.core.remote_screen(&f.claude().id).unwrap().contains("ready"));
     }
 
     #[test]

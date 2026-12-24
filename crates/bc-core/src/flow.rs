@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bc_agents::Role;
+use bc_domain::approval::Draft;
 use bc_domain::memory::SESSION_TIMEOUT;
 use bc_domain::{Action, Machine, Message, Outcome, config, guard, judge, wants_compaction};
 use bc_proto::{
@@ -45,6 +46,8 @@ const REASON_MAX: usize = 2000;
 const NO_TASK: &str = "the session has no task";
 const TOO_MANY_OLD: &str = "too many files had changed before the task to show them all: \
     commit them, or have git ignore them, first";
+
+const CHANGED: &str = "The files changed since you saw them.";
 
 /// A flow, and what clients don't see of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -423,8 +426,7 @@ impl Core {
         for repo in flow.flow().repos.iter().filter(|repo| repo.commit.is_none()) {
             let changes = git.changes(&repo.root).with_context(|| repo.name.clone())?;
             if flow.shown.get(&repo.root) != Some(&changes.fingerprint()) {
-                let reason = "The files changed since you saw them.";
-                self.show_again(session, revision, &commits, reason.to_owned());
+                self.show_again(session, revision, &commits, CHANGED.to_owned());
                 bail!("the files changed since you saw them: look at them again");
             }
             let Some(commit) = commits.iter().find(|commit| commit.root == repo.root) else { continue };
@@ -464,6 +466,27 @@ impl Core {
         let repo = self.site(&flow)?.committing().repos.into_iter().find(|repo| repo.root == root);
         let repo = repo.with_context(|| format!("{} is not a repository of the project", root.display()))?;
         self.git().changes(&repo.root)?.patch(path)
+    }
+
+    /// What would be committed in each repository if the user approved it as it
+    /// was shown. If the files changed since, the user is asked again instead.
+    pub(crate) fn approval_diff(self: &Arc<Self>, id: &str, revision: u64) -> Result<Vec<(String, String)>> {
+        let flow = self.state().flows.get(id).cloned().context(NO_TASK)?;
+        flow.machine.check_approval(revision)?;
+        let mut draft = Draft::default();
+        draft.update(flow.flow());
+        let git = self.git();
+        let mut patches = vec![];
+        for commit in draft.commits(flow.flow()) {
+            let Some(repo) = flow.flow().repos.iter().find(|repo| repo.root == commit.root) else { continue };
+            let changes = git.changes(&repo.root).with_context(|| repo.name.clone())?;
+            if flow.shown.get(&repo.root) != Some(&changes.fingerprint()) {
+                self.show_again(id, revision, &[], CHANGED.to_owned());
+                bail!("the files changed since you saw them: look at them again");
+            }
+            patches.push((repo.name.clone(), changes.patch_without(&commit.leave_out)?));
+        }
+        Ok(patches)
     }
 
     pub(crate) fn set_config(

@@ -2,6 +2,8 @@
 //! the core's bot talking to the fake Telegram of this process. Nothing
 //! reaches the real Telegram, and no test waits for the 30 seconds of a ring.
 
+mod work;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
@@ -21,6 +23,10 @@ const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
 const BOT: &str = "bcode_test_bot";
 /// The user that the fake's messages come from.
 const USER: i64 = 42;
+
+/// The bot sends one message a second after the first ones, so what comes after
+/// many of them takes a while.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
 
@@ -104,7 +110,7 @@ fn created(fake: &Fake) -> Vec<(i64, String, Value)> {
     let mut id = 1000;
     let mut out = vec![];
     for request in fake.requests() {
-        if matches!(request.method.as_str(), "sendMessage" | "createForumTopic") {
+        if matches!(request.method.as_str(), "sendMessage" | "sendDocument" | "createForumTopic") {
             id += 1;
             out.push((id, request.method, request.body));
         }
@@ -130,13 +136,13 @@ fn topic_of(fake: &Fake) -> i64 {
 /// the data. A message that was edited has the buttons it has now. It waits for
 /// the bot to show it.
 fn wait_button(fake: &Fake, data: &str) -> (i64, String, String) {
-    let end = Instant::now() + WAIT;
+    let end = Instant::now() + PATIENCE;
     loop {
         let mut ids = 1000;
         let mut cards = vec![];
         for request in fake.requests() {
             let id = match request.method.as_str() {
-                "sendMessage" | "createForumTopic" => {
+                "sendMessage" | "sendDocument" | "createForumTopic" => {
                     ids += 1;
                     ids
                 }
@@ -170,7 +176,7 @@ fn press(fake: &Fake, data: &str) {
 }
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let end = Instant::now() + WAIT;
+    let end = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < end, "{what}");
         thread::sleep(Duration::from_millis(10));
@@ -179,7 +185,7 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 
 /// Waits until the fake has sent a message with `needle` in its text.
 fn wait_sent(fake: &Fake, needle: &str) {
-    let end = Instant::now() + WAIT;
+    let end = Instant::now() + PATIENCE;
     loop {
         let sent = fake
             .calls("sendMessage")

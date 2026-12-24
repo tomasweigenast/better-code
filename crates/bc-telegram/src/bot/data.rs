@@ -39,6 +39,84 @@ pub enum Cmd {
         id: u32,
         send: bool,
     },
+    /// Of a card: `id` is the number of what it shows.
+    Shown {
+        id: u64,
+        verb: Verb,
+    },
+    /// Of something that the bot asked.
+    Ask {
+        id: u64,
+        choice: Choice,
+    },
+    /// The screen of a session: in a new message, or in the one of the button.
+    Screen {
+        session: String,
+        again: bool,
+    },
+}
+
+/// What a card can be asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Diff,
+    Approve,
+    Reject,
+    RunChecks,
+    SkipChecks,
+    StartPlan,
+    /// The stage that failed, by its place among them.
+    Retry(usize),
+    StopAgent,
+    HandOver,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Yes,
+    No,
+    Pick(usize),
+}
+
+pub fn shown(id: u64, verb: Verb) -> String {
+    let verb = match verb {
+        Verb::Diff => "diff".to_owned(),
+        Verb::Approve => "approve".to_owned(),
+        Verb::Reject => "reject".to_owned(),
+        Verb::RunChecks => "check".to_owned(),
+        Verb::SkipChecks => "skip".to_owned(),
+        Verb::StartPlan => "start".to_owned(),
+        Verb::Retry(index) => format!("retry{index}"),
+        Verb::StopAgent => "stop".to_owned(),
+        Verb::HandOver => "hand".to_owned(),
+    };
+    format!("w:{id}:{verb}")
+}
+
+fn verb(text: &str) -> Option<Verb> {
+    Some(match text {
+        "diff" => Verb::Diff,
+        "approve" => Verb::Approve,
+        "reject" => Verb::Reject,
+        "check" => Verb::RunChecks,
+        "skip" => Verb::SkipChecks,
+        "start" => Verb::StartPlan,
+        "stop" => Verb::StopAgent,
+        "hand" => Verb::HandOver,
+        _ => Verb::Retry(text.strip_prefix("retry")?.parse().ok()?),
+    })
+}
+
+pub fn ask(id: u64, choice: Choice) -> String {
+    match choice {
+        Choice::Yes => format!("k:{id}:y"),
+        Choice::No => format!("k:{id}:n"),
+        Choice::Pick(index) => format!("k:{id}:{index}"),
+    }
+}
+
+pub fn screen(session: &str, again: bool) -> String {
+    format!("v:{session}:{}", yes_no(again))
 }
 
 pub fn permission(session: &str, permission: u64, allow: bool) -> String {
@@ -102,6 +180,16 @@ pub fn parse(data: &str) -> Option<Cmd> {
             Cmd::Select { project: project.parse().ok()?, session: session_id(session)? }
         }
         ["c", id, send] => Cmd::Stale { id: id.parse().ok()?, send: flag(send)? },
+        ["w", id, what] => Cmd::Shown { id: id.parse().ok()?, verb: verb(what)? },
+        ["k", id, choice] => {
+            let choice = match flag(choice) {
+                Some(true) => Choice::Yes,
+                Some(false) => Choice::No,
+                None => Choice::Pick(choice.parse().ok()?),
+            };
+            Cmd::Ask { id: id.parse().ok()?, choice }
+        }
+        ["v", session, again] => Cmd::Screen { session: session_id(session)?, again: flag(again)? },
         _ => return None,
     })
 }
@@ -130,11 +218,35 @@ mod tests {
         assert_eq!(parse(&stop("k3f9", 123)), Some(Cmd::Stop { session: "k3f9".into(), since: 123 }));
         assert_eq!(parse(&select(3, "k3f9")), Some(Cmd::Select { project: 3, session: "k3f9".into() }));
         assert_eq!(parse(&stale(9, false)), Some(Cmd::Stale { id: 9, send: false }));
+        for verb in [Verb::Diff, Verb::Approve, Verb::Reject, Verb::RunChecks, Verb::SkipChecks]
+            .into_iter()
+            .chain([Verb::StartPlan, Verb::Retry(3), Verb::StopAgent, Verb::HandOver])
+        {
+            assert_eq!(parse(&shown(u64::MAX, verb)), Some(Cmd::Shown { id: u64::MAX, verb }));
+        }
+        for choice in [Choice::Yes, Choice::No, Choice::Pick(2)] {
+            assert_eq!(parse(&ask(8, choice)), Some(Cmd::Ask { id: 8, choice }));
+        }
+        assert_eq!(parse(&screen("k3f9", true)), Some(Cmd::Screen { session: "k3f9".into(), again: true }));
     }
 
     #[test]
     fn anything_else_is_refused() {
-        for data in ["", "p", "p:k3f9:1:maybe", "q:x:0", "q:1", "s:1:", "x:a b:1", "zz:1:2", "c:1:y:extra"] {
+        for data in [
+            "",
+            "p",
+            "p:k3f9:1:maybe",
+            "q:x:0",
+            "q:1",
+            "s:1:",
+            "x:a b:1",
+            "zz:1:2",
+            "c:1:y:extra",
+            "w:1:nope",
+            "w:1:retry",
+            "k:1:x",
+            "v:a b:y",
+        ] {
             assert_eq!(parse(data), None, "{data}");
         }
         assert_eq!(parse(&format!("q:1:{}", "9".repeat(70))), None);
