@@ -84,8 +84,9 @@ These two can be turned off per project:
 
 - A macOS app with projects, sessions, the task queue, the Inbox (approvals, questions, memories and plan
   decisions), a plan graph, usage, and settings.
-- `bcode usage`: what the work cost, by day, project, plan, stage, task, session, agent, role or model.
-  The costs are estimates from Claude Code.
+- `bcode usage`: what the work cost, by day, project, plan, stage, task, session, agent, role, model or
+  version of better-code. The costs are estimates from Claude Code. By role and by version it also shows how the
+  checks went.
 - `bcode read` prints what is on a session's screen. `bcode diff` shows the changes, in parts when they are long.
 - `bcode queue edit`, `move`, and `bcode workflow check`, `skip`, `diff` and `stop`.
 - `bcode config checks` to set the checks of a project, and `bcode config export` and `bcode config import`

@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result, bail};
 use bc_proto::{
-    Agent, AgentId, Millis, PlanId, ProjectId, SessionId, Tokens, Usage, UsageBy, UsageFilter, Usd,
+    Agent, AgentId, CheckCounts, Millis, PlanId, ProjectId, SessionId, Tokens, Usage, UsageBy, UsageFilter,
+    Usd,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -61,6 +62,8 @@ pub struct NewUsage {
     pub backend: String,
     pub model: Option<String>,
     pub at: Millis,
+    /// Of better-code.
+    pub version: String,
     /// Its `unknown` is not stored: it is counted from the rows.
     pub usage: Usage,
 }
@@ -147,6 +150,7 @@ impl Store {
             UsageBy::Agent => "agent",
             UsageBy::Role => "role",
             UsageBy::Model => "model",
+            UsageBy::Version => "version",
         };
         let conn = self.conn.lock();
         let sql = format!(
@@ -166,6 +170,50 @@ impl Store {
             _ => rows.sort_by(|a, b| b.1.cost.cmp(&a.1.cost).then_with(|| a.0.cmp(&b.0))),
         }
         Ok(rows)
+    }
+
+    /// What came out of the checks that ended, by role or by version. Nothing
+    /// for the other questions. It is as old as the activity log.
+    pub fn check_report(
+        &self,
+        filter: &UsageFilter,
+        by: UsageBy,
+    ) -> Result<HashMap<Option<String>, CheckCounts>> {
+        let key = match by {
+            UsageBy::Role => "role",
+            UsageBy::Version => "version",
+            _ => return Ok(HashMap::new()),
+        };
+        let conn = self.conn.lock();
+        // The rounds of a task are those of its last check.
+        let sql = format!(
+            "WITH tasks AS (
+                 SELECT data ->> '{key}' AS key, COUNT(*) AS runs, SUM(data ->> 'state' = 'failed') AS failed,
+                     MAX(data ->> 'round') AS rounds, SUM(data ->> 'unread') AS unread,
+                     SUM(data ->> 'denied') AS denied
+                 FROM events
+                 WHERE kind = 'flow.check'
+                   AND (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR data ->> 'plan' = ?2)
+                   AND (?3 IS NULL OR at >= ?3) AND (?4 IS NULL OR at < ?4)
+                 GROUP BY 1, project, COALESCE(data ->> 'task', session)
+             )
+             SELECT key, SUM(runs), SUM(failed), COUNT(*), SUM(rounds), SUM(unread), SUM(denied)
+             FROM tasks GROUP BY key"
+        );
+        let mut query = conn.prepare(&sql)?;
+        let rows =
+            query.query_map(params![filter.project, filter.plan, filter.since, filter.until], |r| {
+                let counts = CheckCounts {
+                    runs: r.get(1)?,
+                    failed: r.get(2)?,
+                    tasks: r.get(3)?,
+                    rounds: r.get(4)?,
+                    unread: r.get(5)?,
+                    denied: r.get(6)?,
+                };
+                Ok((r.get(0)?, counts))
+            })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The end of a run of an agent: its row, and the agent as it is now, or
@@ -227,7 +275,7 @@ fn add(db: &Connection, row: &NewUsage) -> Result<()> {
             .query_row(
                 "SELECT id, cost, input, output, cache_read, cache_write FROM usage
                  WHERE source = ?1 AND project = ?2 AND session IS ?3 AND run IS ?4 AND model IS ?5
-                   AND task IS ?6 AND stage IS ?7 AND plan IS ?8
+                   AND task IS ?6 AND stage IS ?7 AND plan IS ?8 AND version IS ?10
                    AND strftime('%Y-%m-%d', at / 1000, 'unixepoch', 'localtime')
                      = strftime('%Y-%m-%d', ?9 / 1000, 'unixepoch', 'localtime')
                  ORDER BY id LIMIT 1",
@@ -240,7 +288,8 @@ fn add(db: &Connection, row: &NewUsage) -> Result<()> {
                     row.task,
                     row.stage,
                     row.plan,
-                    row.at
+                    row.at,
+                    row.version
                 ],
                 |r| Ok((r.get::<_, i64>(0)?, read_usage(r, 1)?)),
             )
@@ -258,8 +307,8 @@ fn add(db: &Connection, row: &NewUsage) -> Result<()> {
     let (cost, tokens) = columns(&row.usage);
     db.execute(
         "INSERT INTO usage (source, project, session, run, agent, plan, stage, task, role, backend, model, at,
-             cost, input, output, cache_read, cache_write)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             cost, input, output, cache_read, cache_write, version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             row.source.as_str(),
             row.project,
@@ -277,7 +326,8 @@ fn add(db: &Connection, row: &NewUsage) -> Result<()> {
             tokens[0],
             tokens[1],
             tokens[2],
-            tokens[3]
+            tokens[3],
+            row.version
         ],
     )?;
     Ok(())
@@ -328,7 +378,89 @@ fn sums(r: &Row, first: usize) -> rusqlite::Result<Usage> {
 
 #[cfg(test)]
 mod tests {
+    use bc_proto::now;
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::FolderSpec;
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("bc.db")).unwrap();
+        store.create_project("p", &[FolderSpec { path: "/a".into(), alias: None, repo: None }]).unwrap();
+        (dir, store)
+    }
+
+    fn recall(version: &str, cost: i64) -> NewUsage {
+        NewUsage {
+            source: Source::Recall,
+            project: 1,
+            session: None,
+            run: None,
+            agent: None,
+            plan: None,
+            stage: None,
+            task: None,
+            role: Some("memory".into()),
+            backend: "claude".into(),
+            model: None,
+            at: now(),
+            version: version.into(),
+            usage: Usage { cost: Some(Usd(cost)), ..Usage::default() },
+        }
+    }
+
+    #[test]
+    fn versions_are_counted_apart() {
+        let (_dir, s) = store();
+        for (version, cost) in [("1.0.0", 1), ("1.1.0", 10), ("1.0.0", 2)] {
+            s.add_usage(&recall(version, cost)).unwrap();
+        }
+        s.conn
+            .lock()
+            .execute("INSERT INTO usage (source, project, backend, at, cost) VALUES ('recall', 1, 'claude', 1, 100)", [])
+            .unwrap();
+        let rows = s.usage_report(&UsageFilter::default(), UsageBy::Version).unwrap();
+        let rows: Vec<_> = rows.iter().map(|(key, usage)| (key.as_deref(), usage.cost.unwrap().0)).collect();
+        assert_eq!(rows, [(None, 100), (Some("1.1.0"), 10), (Some("1.0.0"), 3)]);
+    }
+
+    #[test]
+    fn checks_are_counted_by_role_and_by_version() {
+        let (_dir, s) = store();
+        let check = |role: &str, task: Value, session: &str, version: &str, state: &str, round: u32| {
+            let data = json!({"role": role, "task": task, "version": version, "state": state, "round": round,
+                "unread": 2, "denied": 1, "plan": null});
+            s.add_event(Some(1), Some(session), "flow.check", &data).unwrap();
+        };
+        check("review", json!(7), "s", "1.0.0", "failed", 0);
+        check("review", json!(7), "s", "1.0.0", "passed", 1);
+        check("review", json!(8), "s", "1.1.0", "passed", 0);
+        check("tests", json!(8), "s", "1.1.0", "error", 0);
+        // Stages of a plan have no task: their flow is the session of the event.
+        check("tests", Value::Null, "m9/api", "1.1.0", "passed", 0);
+        s.add_event(Some(1), Some("s"), "flow.start", &json!({})).unwrap();
+
+        let all = UsageFilter::default();
+        let roles = s.check_report(&all, UsageBy::Role).unwrap();
+        let counts = |runs, failed, tasks, rounds| CheckCounts {
+            runs,
+            failed,
+            tasks,
+            rounds,
+            unread: runs * 2,
+            denied: runs,
+        };
+        assert_eq!(roles[&Some("review".into())], counts(3, 1, 2, 1));
+        assert_eq!(roles[&Some("tests".into())], counts(2, 0, 2, 0));
+        let versions = s.check_report(&all, UsageBy::Version).unwrap();
+        assert_eq!(versions[&Some("1.0.0".into())], counts(2, 1, 1, 1));
+        assert_eq!(versions[&Some("1.1.0".into())], counts(3, 0, 2, 0));
+        assert_eq!(versions[&Some("1.0.0".into())].rounds_per_task(), 1.);
+        assert!(s.check_report(&all, UsageBy::Day).unwrap().is_empty());
+        let other = UsageFilter { project: Some(2), ..all };
+        assert!(s.check_report(&other, UsageBy::Role).unwrap().is_empty());
+    }
 
     #[test]
     fn columns_keep_unknown_apart_from_zero() {

@@ -74,6 +74,7 @@ fn forgetting_keeps_the_money_and_the_agents_of_plans_that_go_on() {
                 backend: "claude".into(),
                 model: None,
                 at: 10,
+                version: "1.0.0".into(),
                 usage: priced(1_000),
             },
         )

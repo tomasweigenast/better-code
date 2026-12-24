@@ -160,6 +160,8 @@ pub enum UsageBy {
     Agent,
     Role,
     Model,
+    /// Of better-code.
+    Version,
 }
 
 /// What to look at: all of it, if nothing is set.
@@ -188,6 +190,31 @@ pub struct UsageRow {
     /// How to call it.
     pub label: String,
     pub usage: Usage,
+    /// Only by role and by version, if any of its checks ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<CheckCounts>,
+}
+
+/// What came out of the checks of the workflow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCounts {
+    pub runs: u32,
+    /// Those that found something to fix.
+    pub failed: u32,
+    /// The tasks and stages that were checked.
+    pub tasks: u32,
+    /// The times that those went back to be corrected, all together.
+    pub rounds: u32,
+    /// Files that changed and a review did not open.
+    pub unread: u32,
+    /// Commands that a check was not allowed to run.
+    pub denied: u32,
+}
+
+impl CheckCounts {
+    pub fn rounds_per_task(self) -> f64 {
+        f64::from(self.rounds) / f64::from(self.tasks.max(1))
+    }
 }
 
 #[cfg(test)]

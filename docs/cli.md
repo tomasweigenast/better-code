@@ -127,7 +127,7 @@ Commands that act on a project use the project of the current folder, or `-p <pr
 
 | Command | What it does |
 |---|---|
-| `bcode usage [--by day\|project\|plan\|stage\|task\|session\|agent\|role\|model] [--since 7d] [--plan p] [-p project] [--json]` | What the work cost, as an estimate. |
+| `bcode usage [--by day\|project\|plan\|stage\|task\|session\|agent\|role\|model\|version] [--since 7d] [--plan p] [-p project] [--json]` | What the work cost, as an estimate. |
 | `bcode core status` | Show the running core. Fails if there is none. |
 | `bcode core stop [--force]` | Stop the core. Refused while sessions or agents run, unless `--force`. |
 | `bcode core` | Run the core in this terminal. |

@@ -246,6 +246,8 @@ pub enum By {
     Agent,
     Role,
     Model,
+    /// Of better-code.
+    Version,
 }
 
 /// Like [`duration`], and also days.

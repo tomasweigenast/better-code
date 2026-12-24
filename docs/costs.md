@@ -1,13 +1,22 @@
 # Costs
 
 `bcode usage` and the Usage window show what the work cost, by day, project, plan,
-stage, task, session, agent, role or model:
+stage, task, session, agent, role, model or version of better-code:
 
 ```sh
 bcode usage                          # by day
 bcode usage --by plan --since 7d     # by plan, last 7 days
 bcode usage --by session --json
+bcode usage --by version             # compare versions of better-code
 ```
+
+## How the checks went
+
+By role and by version, `bcode usage` and the Usage window also show the checks of the workflow: how many
+ran, how many failed, how many rounds of corrections each task needed, how many changed files a review did not
+open, and how many commands were denied. They come from the activity log, so they go back as far as `log-days`.
+
+Work from before better-code recorded its version has none, and it shows in a row of its own.
 
 ## These are estimates
 

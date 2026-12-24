@@ -1,7 +1,7 @@
 //! What the work cost, as text. Nobody reporting a cost is not the same as a
 //! cost of nothing, so it is never written as `$0.00`.
 
-use bc_proto::{Agent, PlanRef, Session, Snapshot, Usage, UsageBy};
+use bc_proto::{Agent, CheckCounts, PlanRef, Session, Snapshot, Usage, UsageBy};
 
 /// The cost, or `No data` when no run of the work said what it cost.
 pub fn cost_text(usage: &Usage) -> String {
@@ -29,6 +29,27 @@ fn runs(n: u32) -> String {
         1 => "1 run".into(),
         n => format!("{n} runs"),
     }
+}
+
+fn count(n: u32, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// How the checks went: `5 checks · 2 failed · 0.7 rounds per task`, and what
+/// they left without opening or were not allowed to do.
+pub fn checks_text(checks: &CheckCounts) -> String {
+    let mut parts = vec![
+        count(checks.runs, "check", "checks"),
+        format!("{} failed", checks.failed),
+        format!("{:.1} rounds per task", checks.rounds_per_task()),
+    ];
+    if checks.unread > 0 {
+        parts.push(format!("{} not opened", count(checks.unread, "file", "files")));
+    }
+    if checks.denied > 0 {
+        parts.push(format!("{} denied", count(checks.denied, "command", "commands")));
+    }
+    parts.join(" · ")
 }
 
 /// `1.2M tokens`, `950 tokens`; nothing when nobody counted them.
@@ -99,6 +120,7 @@ pub fn by_name(by: UsageBy) -> &'static str {
         UsageBy::Agent => "Agent",
         UsageBy::Role => "Agent role",
         UsageBy::Model => "Model",
+        UsageBy::Version => "Version",
     }
 }
 
@@ -122,6 +144,15 @@ mod tests {
         // Without a cost there is nothing to add them to.
         assert_eq!(cost_text(&Usage { unknown: 1, ..Usage::default() }), "No data");
         assert_eq!(unknown_text(&Usage { unknown: 1, ..Usage::default() }), None);
+    }
+
+    #[test]
+    fn checks_say_only_what_happened() {
+        let checks = CheckCounts { runs: 5, failed: 2, tasks: 3, rounds: 2, unread: 1, denied: 4 };
+        let all = "5 checks · 2 failed · 0.7 rounds per task · 1 file not opened · 4 commands denied";
+        assert_eq!(checks_text(&checks), all);
+        let clean = CheckCounts { runs: 1, tasks: 1, ..CheckCounts::default() };
+        assert_eq!(checks_text(&clean), "1 check · 0 failed · 0.0 rounds per task");
     }
 
     #[test]

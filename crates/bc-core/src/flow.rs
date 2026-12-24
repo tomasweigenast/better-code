@@ -29,6 +29,7 @@ use crate::core::State;
 use crate::git::{Base, Changes, Git, Repo, repos};
 use crate::live::clip;
 use crate::notes::Caller;
+use crate::usage::VERSION;
 use crate::{Core, log};
 
 /// How long a session has to say that it received a message.
@@ -875,10 +876,7 @@ impl Core {
             let agent = match started {
                 Ok(agent) => agent.id,
                 Err(e) => {
-                    let outcome = Outcome::error(format!("{e:#}"));
-                    self.step_at(id, at, |flow, config| {
-                        flow.machine.checked(&step.name, step.kind == StepKind::Tests, outcome, config)
-                    });
+                    self.check_ended(id, at, &step, Outcome::error(format!("{e:#}")));
                     continue;
                 }
             };
@@ -899,11 +897,37 @@ impl Core {
                     let trail = std::mem::take(&mut *trail.lock());
                     outcome.unread = trail.unread(to_read);
                     outcome.denied = trail.denied;
-                    core.step_at(id, at, |flow, config| {
-                        flow.machine.checked(&step.name, step.kind == StepKind::Tests, outcome, config)
-                    });
+                    core.check_ended(id, at, &step, outcome);
                 }
             });
+        }
+    }
+
+    /// Goes on with what came out of a check, and writes it down to compare versions.
+    fn check_ended(self: &Arc<Self>, id: &str, at: u64, step: &Step, outcome: Outcome) {
+        let (unread, denied) = (outcome.unread.len(), outcome.denied.len());
+        let mut ended = None;
+        let current = self.step_at(id, at, |flow, config| {
+            let round = flow.flow().round;
+            let actions = flow.machine.checked(&step.name, step.kind == StepKind::Tests, outcome, config);
+            let check = flow.flow().checks.iter().find(|check| check.name == step.name);
+            let data = json!({
+                "name": step.name,
+                "role": check_role(step),
+                // As the risks that the user answered leave it.
+                "state": check.map(|check| check.state),
+                "round": round,
+                "unread": unread,
+                "denied": denied,
+                "task": flow.task_run,
+                "plan": flow.flow().plan.as_ref().map(|of| &of.plan),
+                "version": VERSION,
+            });
+            ended = Some((flow.flow().project, data));
+            actions
+        });
+        if let Some((project, data)) = ended.filter(|_| current) {
+            self.record(project, Some(id), "flow.check", data);
         }
     }
 
@@ -976,12 +1000,12 @@ impl Core {
             .filter(|(name, _)| known(name))
             .map(|(name, text)| (*name, text.as_str()))
             .collect();
-        let (role, key) = match step.kind {
-            StepKind::Review => ("review", "workflow.review_brief"),
-            StepKind::Tests => ("tests", "workflow.tests_brief"),
+        let key = match step.kind {
+            StepKind::Review => "workflow.review_brief",
+            StepKind::Tests => "workflow.tests_brief",
             StepKind::Custom => {
                 variables.extend([("name", step.name.as_str()), ("instructions", step.prompt.as_str())]);
-                (if step.edits { "step-edit" } else { "step" }, "workflow.custom_brief")
+                "workflow.custom_brief"
             }
         };
         let brief = self.prompts().render(key, &variables)?;
@@ -990,7 +1014,7 @@ impl Core {
             StepKind::Custom => format!("{}: {about}", step.name),
             _ => about.to_owned(),
         };
-        self.start_worker(flow, role, &title, brief, step.choice.clone(), trail)
+        self.start_worker(flow, check_role(step), &title, brief, step.choice.clone(), trail)
     }
 
     /// An agent that works for a flow, where its session does.
@@ -1337,6 +1361,16 @@ pub(crate) fn next_task(state: &State, project: ProjectId, session: &str) -> Opt
     let mut tasks = state.snapshot.tasks(project);
     let task = tasks.find(|task| task.session.as_deref().is_none_or(|only| only == session))?;
     Some((task.id, task.text.clone()))
+}
+
+/// The role of the agent that does a check.
+fn check_role(step: &Step) -> &'static str {
+    match step.kind {
+        StepKind::Review => "review",
+        StepKind::Tests => "tests",
+        StepKind::Custom if step.edits => "step-edit",
+        StepKind::Custom => "step",
+    }
 }
 
 /// The agents that work for a flow.

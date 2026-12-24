@@ -31,7 +31,7 @@ const PERIODS: [(Option<i64>, &str); 4] =
     [(Some(7), "7 days"), (Some(30), "30 days"), (Some(90), "90 days"), (None, "All")];
 
 /// The breakdowns that the table offers.
-const BREAKDOWNS: [UsageBy; 8] = [
+const BREAKDOWNS: [UsageBy; 9] = [
     UsageBy::Project,
     UsageBy::Plan,
     UsageBy::Stage,
@@ -40,6 +40,7 @@ const BREAKDOWNS: [UsageBy; 8] = [
     UsageBy::Role,
     UsageBy::Agent,
     UsageBy::Model,
+    UsageBy::Version,
 ];
 
 /// What a request answered, or why it did not.
@@ -263,15 +264,24 @@ impl UsagePanel {
         let rows = self.rows.rows.iter().map(|row| {
             let tokens = model::tokens_text(&row.usage).unwrap_or_else(|| "–".into());
             h_flex()
+                .items_start()
                 .gap_3()
                 .px_2()
                 .py_1()
                 .text_sm()
-                .child(div().flex_1().min_w_0().truncate().child(names::stand_out(
-                    row.label.clone(),
-                    &project_names,
-                    cx,
-                )))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().child(names::stand_out(
+                            row.label.clone(),
+                            &project_names,
+                            cx,
+                        )))
+                        .when_some(row.checks.as_ref(), |col, checks| {
+                            col.child(div().text_xs().text_color(muted).child(model::checks_text(checks)))
+                        }),
+                )
                 .child(div().w_56().text_right().whitespace_nowrap().child(model::cost_text(&row.usage)))
                 .child(div().w_32().text_right().text_color(muted).child(tokens))
         });
@@ -448,6 +458,7 @@ mod tests {
         let row = |key: &str, dollars| UsageRow {
             key: Some(key.into()),
             label: key.into(),
+            checks: None,
             usage: Usage { cost: Usd::from_dollars(dollars), ..Usage::default() },
         };
         // The report has the last one first, and only those with work.

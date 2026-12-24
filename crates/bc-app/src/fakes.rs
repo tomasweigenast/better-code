@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
 use bc_proto::{
-    Found, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryId, MemoryKind, MemoryRevision, MemorySource,
-    Millis, PlanRef, ProjectId, ProjectMemory, Proposal, Proposed, Provenance, Reply, SearchMethod, Tokens,
-    Usage, UsageBy, UsageFilter, UsageReport, UsageRow, Usd,
+    CheckCounts, Found, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryId, MemoryKind, MemoryRevision,
+    MemorySource, Millis, PlanRef, ProjectId, ProjectMemory, Proposal, Proposed, Provenance, Reply,
+    SearchMethod, Tokens, Usage, UsageBy, UsageFilter, UsageReport, UsageRow, Usd,
 };
 
 const DAY: Millis = 86_400_000;
@@ -564,13 +564,25 @@ impl Ledger {
                     format!("{} in {}", run.role, run.session),
                 ),
                 UsageBy::Model => (Some(run.model.clone()), run.model.clone()),
+                UsageBy::Version if run.at < now - 9 * DAY => (None, "Before versions were recorded".into()),
+                UsageBy::Version => (Some("1.0.0".into()), "1.0.0".into()),
             };
             let usage = Usage { cost: run.usage.cost, tokens: run.usage.tokens, unknown: run.usage.unknown };
             let entry = groups.entry((key, label)).or_default();
             *entry = *entry + usage;
         }
-        let mut rows: Vec<UsageRow> =
-            groups.into_iter().map(|((key, label), usage)| UsageRow { key, label, usage }).collect();
+        let mut rows: Vec<UsageRow> = groups
+            .into_iter()
+            .map(|((key, label), usage)| {
+                let checks = match (by, key.as_deref()) {
+                    (UsageBy::Role, Some("review")) | (UsageBy::Version, Some(_)) => {
+                        Some(CheckCounts { runs: 14, failed: 5, tasks: 9, rounds: 4, unread: 2, denied: 1 })
+                    }
+                    _ => None,
+                };
+                UsageRow { key, label, usage, checks }
+            })
+            .collect();
         match by {
             UsageBy::Day => rows.sort_by(|a, b| b.key.cmp(&a.key)),
             _ => rows.sort_by(|a, b| b.usage.cost.cmp(&a.usage.cost).then(a.label.cmp(&b.label))),

@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 use bc_client::Client;
-use bc_proto::{Reply, Request, Tokens, Usage, UsageBy, UsageFilter, now};
+use bc_proto::{CheckCounts, Reply, Request, Tokens, Usage, UsageBy, UsageFilter, now};
 
 use crate::args::{self, By};
 use crate::output::{Cell, Style, print, print_json, print_table};
@@ -44,7 +44,28 @@ pub fn run(args: args::Usage) -> Result<()> {
     let mut rows: Vec<_> = report.rows.iter().map(|r| row(&r.label, &r.usage, Style::Plain)).collect();
     rows.push(row("total", &report.total, Style::Active));
     let head = args.by.name();
-    print_table([&head, "COST (EST.)", "INPUT", "OUTPUT", "CACHE", ""], rows)
+    print_table([&head, "COST (EST.)", "INPUT", "OUTPUT", "CACHE", ""], rows)?;
+
+    let checks: Vec<_> = report.rows.iter().filter_map(|r| Some(check_row(&r.label, r.checks?))).collect();
+    if checks.is_empty() {
+        return Ok(());
+    }
+    print("\n")?;
+    print_table([&head, "CHECKS", "FAILED", "ROUNDS/TASK", "UNREAD FILES", "DENIED COMMANDS"], checks)
+}
+
+/// How the checks of a role or a version went.
+fn check_row(label: &str, checks: CheckCounts) -> [Cell; 6] {
+    let CheckCounts { runs, failed, unread, denied, .. } = checks;
+    let rounds = format!("{:.1}", checks.rounds_per_task());
+    [
+        label.into(),
+        runs.to_string().into(),
+        failed.to_string().into(),
+        rounds.into(),
+        unread.to_string().into(),
+        denied.to_string().into(),
+    ]
 }
 
 /// Nobody said it: that is not the same as nothing.
@@ -84,6 +105,7 @@ fn by(by: By) -> UsageBy {
         By::Agent => UsageBy::Agent,
         By::Role => UsageBy::Role,
         By::Model => UsageBy::Model,
+        By::Version => UsageBy::Version,
     }
 }
 

@@ -1172,3 +1172,26 @@ fn each_task_comes_with_its_own_memories() {
     w.typed("invoices again");
     assert_eq!(w.told("UserPromptSubmit", json!({"prompt": "invoices again"})), "", "it has them already");
 }
+
+#[test]
+fn how_the_checks_went_is_known_by_role_and_by_version() {
+    let mut w = changed(ProjectConfig { checks: only(StepKind::Review), ..Default::default() });
+    w.finishes("did X");
+    w.fails("review", "api/a.txt:1 it is wrong");
+    w.at(Stage::Fixing);
+    w.receives("it is wrong");
+    w.finishes("fixed X");
+    w.passes("review");
+    w.at(Stage::Drafting);
+    let mut checks = |by, key: &str| {
+        let Reply::Usage(report) = w.c.ask(Request::Usage { filter: UsageFilter::default(), by }) else {
+            panic!("no report")
+        };
+        report.rows.into_iter().find(|row| row.key.as_deref() == Some(key)).and_then(|row| row.checks)
+    };
+    // The review that failed opened nothing of the two files.
+    let went = CheckCounts { runs: 2, failed: 1, tasks: 1, rounds: 1, unread: 2, denied: 0 };
+    assert_eq!(checks(UsageBy::Role, "review"), Some(went));
+    assert_eq!(checks(UsageBy::Version, env!("CARGO_PKG_VERSION")), Some(went));
+    assert_eq!(checks(UsageBy::Project, "1"), None);
+}

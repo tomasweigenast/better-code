@@ -21,6 +21,7 @@ use crate::{Core, log};
 /// export comes late.
 const LATE_EXPORT: Duration = Duration::from_secs(10);
 const CENT: i64 = 10_000_000;
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What a run of an agent used, and what it was for, from its start to its end.
 #[derive(Default)]
@@ -77,6 +78,7 @@ impl Core {
             backend: agent.backend.clone(),
             model: agent.model.clone().or(stint.model),
             at: now(),
+            version: VERSION.into(),
             usage: stint.usage,
         }
     }
@@ -192,6 +194,7 @@ impl Core {
             backend: "claude".into(),
             model: model.clone().or_else(|| session.live.model.clone()),
             at: now(),
+            version: VERSION.into(),
             usage,
         };
         match self.store.add_telemetry(&row) {
@@ -222,6 +225,7 @@ impl Core {
             backend: "claude".into(),
             model: session.live.model.clone(),
             at: now(),
+            version: VERSION.into(),
             usage: Usage::default(),
         };
         match self.store.add_status_cost(&row, total) {
@@ -267,6 +271,7 @@ impl Core {
             backend: backend.into(),
             model: Some(model).filter(|model| !model.is_empty()).map(str::to_owned),
             at: now(),
+            version: VERSION.into(),
             usage,
         };
         if let Err(e) = self.store.add_usage(&row) {
@@ -277,6 +282,7 @@ impl Core {
     /// What the work cost, by what `by` says, with the labels to show.
     pub(crate) fn usage_report(&self, filter: UsageFilter, by: UsageBy) -> Result<UsageReport> {
         let rows = self.store.usage_report(&filter, by)?;
+        let mut checks = self.store.check_report(&filter, by)?;
         let state = self.state();
         let tasks = self.store.task_run_titles()?;
         let names = Names { snapshot: &state.snapshot, tasks: &tasks };
@@ -284,7 +290,13 @@ impl Core {
         for (key, usage) in rows {
             let label = names.label(by, key.as_deref());
             report.total = report.total + usage;
-            report.rows.push(UsageRow { key, label, usage });
+            let checks = checks.remove(&key);
+            report.rows.push(UsageRow { key, label, usage, checks });
+        }
+        // Those whose agents could not even start used nothing.
+        for (key, counts) in checks {
+            let label = names.label(by, key.as_deref());
+            report.rows.push(UsageRow { key, label, usage: Usage::default(), checks: Some(counts) });
         }
         Ok(report)
     }
@@ -329,6 +341,7 @@ impl Names<'_> {
                 UsageBy::Task => "No task",
                 UsageBy::Role => "No role",
                 UsageBy::Model => "Default model",
+                UsageBy::Version => "Before versions were recorded",
                 UsageBy::Session | UsageBy::Agent => "Removed, or none",
                 UsageBy::Day | UsageBy::Project => "",
             }
@@ -345,7 +358,7 @@ impl Names<'_> {
             UsageBy::Task => known(key.parse::<i64>().ok().and_then(|id| self.tasks.get(&id).cloned())),
             UsageBy::Session => known(self.snapshot.session(key).map(|s| s.label().to_owned())),
             UsageBy::Agent => known(self.snapshot.agent(key).map(|a| a.title.clone())),
-            UsageBy::Role | UsageBy::Model => key.into(),
+            UsageBy::Role | UsageBy::Model | UsageBy::Version => key.into(),
         }
     }
 
