@@ -156,3 +156,13 @@ async fn a_preset_opens_the_form_with_its_arguments(cx: &mut TestAppContext) {
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(asked[0]["spec"]["args"], json!(["--message", "{prompt}"]), "{asked:?}");
 }
+
+#[gpui_kit::test]
+async fn keeping_the_mac_awake_is_a_switch_in_general(cx: &mut TestAppContext) {
+    let mut ui = settings_ui(cx).await;
+    ui.show_settings(Page::General);
+    ui.click("keep-awake");
+    let asked = ui.link.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["changes"], json!({ "keep_awake": true }));
+}
