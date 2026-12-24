@@ -7,6 +7,8 @@ mod core_update;
 mod memory;
 mod plans;
 mod settings;
+mod sound;
+mod telegram;
 mod updates;
 mod usage;
 mod workflow;
@@ -35,7 +37,7 @@ use serde_json::{Value, json};
 use crate::agent_panel::AgentPanel;
 use crate::appearance::{self, Choice};
 use crate::core::{Connection, Core, Link};
-use crate::fakes::{ConfigStore, Ledger, MemoryStore};
+use crate::fakes::{ConfigStore, Ledger, MemoryStore, TelegramBot};
 use crate::memory_panel::MemoryPanel;
 use crate::menus::UseDarkAppearance;
 use crate::model::tests::{agent, project, question, session};
@@ -79,6 +81,8 @@ struct Fake {
     ledger: Mutex<Ledger>,
     /// The prompts, presets and backends.
     config: Mutex<ConfigStore>,
+    /// The remote control, as Telegram answers it.
+    telegram: Mutex<TelegramBot>,
 }
 
 impl Link for Fake {
@@ -153,6 +157,17 @@ impl Link for Fake {
             }
             Request::Usage { filter, by } => {
                 Reply::Usage(self.ledger.lock().report(filter, *by, bc_proto::now()))
+            }
+            Request::Telegram { action, .. } => {
+                if let Some(error) = &*self.error.lock() {
+                    bail!("{error}");
+                }
+                let mut bot = self.telegram.lock();
+                let reply = bot.handle(action);
+                let status = bot.status();
+                drop(bot);
+                self.change(Change::Telegram(status));
+                return reply;
             }
             Request::Diff { .. } | Request::StageDiff { .. } => Reply::Text(self.diff.lock().clone()),
             Request::PlanAgents { .. } => Reply::Agents(self.agents.lock().clone()),
