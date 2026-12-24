@@ -16,6 +16,7 @@ A macOS app to run several Claude Code sessions, give them tasks, and approve wh
 - **Agents** do small jobs for a session, with Claude or with Codex, Gemini or opencode.
 - **Plans** split big work into stages that run in parallel, in one or more repositories.
 - **Memory** keeps the decisions and conventions of each project for the next session. It is off by default.
+- **Telegram** lets you follow your sessions, allow their permissions and answer them from your phone. It is off until you connect a bot. [Set it up](docs/telegram.md).
 
 ## Install
 
@@ -54,12 +55,13 @@ All the commands are in [docs/cli.md](docs/cli.md).
 
 ## Your data
 
-Everything is in `~/.bc`. better-code has no telemetry of its own and never mentions itself in your repositories, commits or pull requests. Claude Code and the other agents send what they read to their own services, as they always do. The app asks GitHub once a day if there is a new version. [More about data and network](docs/data-and-network.md).
+Everything is in `~/.bc`. better-code has no telemetry of its own and never mentions itself in your repositories, commits or pull requests. Claude Code and the other agents send what they read to their own services, as they always do. The app asks GitHub once a day if there is a new version. If you connect a Telegram bot, what your sessions say goes through Telegram's servers, which do not encrypt it end to end. [More about data and network](docs/data-and-network.md).
 
 ## Documentation
 
 - [Plans](docs/plans.md)
 - [Memory](docs/memory.md)
+- [Telegram](docs/telegram.md)
 - [Settings and backends](docs/settings.md)
 - [Command line](docs/cli.md)
 - [Data and network](docs/data-and-network.md)

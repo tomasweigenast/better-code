@@ -5,6 +5,7 @@
 | What | Where |
 |---|---|
 | The database, the activity log, the plans' files, the worktrees of plans, the plugin of skills, the settings you changed | `~/.bc` |
+| The Telegram token, in `telegram.token`. Only your user can read it (mode `0600`). | `~/.bc` |
 | Another folder | the path in `BC_HOME`, when that variable is set. It always wins. |
 
 For a test, use a temporary folder:
@@ -48,17 +49,19 @@ memories. It does not write there.
 | Memory model (Claude `haiku` by default) | A search, or the start of a task, with a list of memories. Secrets are removed first. | When an agent starts or a session takes a task, for a search that finds little, for `bcode memory keywords --fill`, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
 | `gh` (GitHub CLI) | The branch and the text of a pull request. | Only when a plan asks for a pull request (`pr` in its `finish`). Its branch is pushed first, when the plan asks for `push` or `pr`. |
 | GitHub API | One request a day, from the app only, to read the latest release, so it can show that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in **Settings → Updates**. Nothing is downloaded or installed. |
+| Telegram (`api.telegram.org`), only if you connect a bot | Your prompts, the answers of the sessions, code excerpts, commands, the permission cards (the tool and what it would run), the questions, and the messages that you write to the bot. The token goes only to this address, over HTTPS. | While the bot is connected: from the moment a session runs, and when its turns end or it waits. Off by removing the bot (see [Telegram](telegram.md#unlinking-and-a-lost-phone)). |
 
 Things that stay on your machine:
 
 - The OpenTelemetry listener that receives the cost numbers from Claude Code. It listens only on `127.0.0.1`.
   Off with `bcode config general set telemetry off`.
 - The core's socket, in the data folder.
+- The Telegram bot's memory (which topic is which project, and the messages it has sent), in the database.
 
 ## The core
 
-The core is a background process. It runs while a client is connected, or while a session,
-an agent or a plan is working. It stops by itself about a minute after nothing is left.
+The core is a background process. It runs while a client is connected, while a session,
+an agent or a plan is working, or while a Telegram bot is connected. It stops by itself about a minute after nothing is left.
 
 - `bcode core stop` stops it when nothing runs. It refuses otherwise.
 - `bcode core stop --force` stops it with sessions running. The core ends the processes of its
@@ -72,9 +75,15 @@ When the core starts again, with the app or the next `bcode` command:
 
 `bcode ls -a` shows the sessions and their state.
 
+## Telegram
+
+A Telegram bot is optional and off until you connect one. When you do, the core keeps running while the bot is
+connected, so the bot can answer, and the Mac should stay awake for that (see [Telegram](telegram.md#limits)).
+Nothing is sent to Telegram before you connect a bot.
+
 ## What the app does not do
 
-- It does not sign in to anything.
+- It does not sign in to anything, except that you can connect a Telegram bot yourself, with its token.
 - It does not upload crash reports or usage statistics.
 - It does not install a login item or a LaunchAgent.
 
@@ -82,3 +91,6 @@ When the core starts again, with the app or the next `bcode` command:
 
 Before text reaches the database, a memory search, a memory model or an extraction, better-code removes what looks
 like a secret: tokens, keys, passwords, and passwords in URLs. The agent itself gets what you wrote.
+
+This removal does not apply to what goes to Telegram. The answers of the sessions and the commands they show are sent
+as they are.

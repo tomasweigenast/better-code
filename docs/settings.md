@@ -10,6 +10,7 @@ bcode config general set telemetry off
 bcode config general set agent-idle-minutes 15   # 0 keeps a silent agent for ever
 bcode config general set log-days 90         # 0 keeps it for ever
 bcode config general set transcript-days 30  # the agents that ended, with what they did
+bcode config general set keep-awake on       # keep the Mac awake while work runs, plugged in only
 bcode config general reset telemetry
 ```
 
@@ -25,6 +26,17 @@ bcode config general reset telemetry
 | `memory-backend` | claude | What runs the memory model. |
 | `memory-model` | haiku | The model for the memory. |
 | `check-updates` | on | The app asks GitHub once a day whether there is a newer version. |
+| `keep-awake` | off | Keep the Mac awake while a session, an agent or a plan runs. Only while it is plugged in. |
+
+`keep-awake` is also **Keep the Mac awake** in **Settings > General**. It uses `caffeinate`, and only while work
+runs: when nothing runs, the Mac sleeps as usual. Closing the lid still puts a Mac to sleep.
+
+The app has no setting for its sound. It plays a short sound when something new waits for you: a permission, a
+question, or work that needs your approval.
+
+## Remote control
+
+The Telegram bot is set up in **Settings > Telegram**, not here. See [Telegram](telegram.md).
 
 ## Settings for one project
 
