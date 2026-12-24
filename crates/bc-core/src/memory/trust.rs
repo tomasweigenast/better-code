@@ -1,0 +1,87 @@
+//! Whether what is remembered can still be trusted: the files that a memory
+//! names, compared with how they were when it was last taken for true.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Result;
+use bc_domain::memory::{FILE_BYTES, FILES_MAX, named_files};
+use bc_proto::{Folder, Memory, Project, ProjectId};
+use bc_store::MemoryFile;
+
+use crate::{Core, log};
+
+impl Core {
+    /// Notes the files of what was just written, in one project or in all. The
+    /// memories work without it, so what goes wrong is only logged.
+    pub(crate) fn note_files(&self, project: Option<ProjectId>) {
+        let note = || -> Result<()> {
+            for memory in self.store.memories_without_files(project)? {
+                let files = files_of(&self.store.project(memory.project)?, &memory);
+                self.store.note_memory_files(&memory, &files)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = note() {
+            log!("the files of the memories: {e:#}");
+        }
+    }
+
+    /// The same for all when the core starts, without making anybody wait.
+    pub(crate) fn note_old_files(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        std::thread::spawn(move || core.note_files(None));
+    }
+}
+
+/// The files of the project that a memory names, as they are now.
+fn files_of(project: &Project, memory: &Memory) -> Vec<MemoryFile> {
+    let mut files: Vec<MemoryFile> = vec![];
+    let text = format!("{}\n{}", memory.draft.title, memory.draft.content);
+    for name in named_files(&text) {
+        let Some(file) = find(project, memory, &name) else { continue };
+        if !files.iter().any(|known| (known.folder, &known.path) == (file.folder, &file.path)) {
+            files.push(file);
+        }
+        if files.len() == FILES_MAX {
+            break;
+        }
+    }
+    files
+}
+
+/// Where a file is: in the folder of the memory, or in the first one that has
+/// it, the primary one before the others. A path can start with the name of its
+/// folder.
+fn find(project: &Project, memory: &Memory, name: &str) -> Option<MemoryFile> {
+    let mut folders: Vec<&Folder> = match memory.draft.folder {
+        Some(id) => project.folders.iter().filter(|folder| folder.id == id).collect(),
+        None => project.folders.iter().collect(),
+    };
+    folders.sort_by_key(|folder| !folder.primary);
+    folders.into_iter().find_map(|folder| {
+        let inside = Path::new(name).strip_prefix(&folder.path).ok().and_then(Path::to_str);
+        let from_alias = name.strip_prefix(&*folder.alias).and_then(|rest| rest.strip_prefix('/'));
+        [Some(name), inside, from_alias].into_iter().flatten().find_map(|path| {
+            let hash = hash_of(&folder.path, path)?;
+            Some(MemoryFile { folder: folder.id, path: path.to_owned(), hash })
+        })
+    })
+}
+
+/// What a file has, in a few characters. Nothing if it is not a file of the
+/// folder, also through a link, or if it is too large to look at.
+fn hash_of(folder: &Path, path: &str) -> Option<String> {
+    let file = folder.join(path).canonicalize().ok()?;
+    let about = file.metadata().ok()?;
+    if !file.starts_with(folder.canonicalize().ok()?) || !about.is_file() || about.len() > FILE_BYTES {
+        return None;
+    }
+    let bytes = fs::read(file).ok()?;
+    // FNV-1a: it is kept for years, and the hasher of Rust can change.
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    Some(format!("{hash:016x}-{}", bytes.len()))
+}

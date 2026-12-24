@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use config::ConfigImport;
-pub use memory::{MemoryJob, TextSearch};
+pub use memory::{MemoryFile, MemoryJob, TextSearch};
 pub use plans::StoredPlan;
 pub use projects::FolderSpec;
 pub use questions::Outcome;

@@ -16,6 +16,10 @@ pub const PHRASE_RESULTS: usize = 20;
 pub const PHRASE_WORDS: usize = 2;
 /// How much of a sentence a memory has to match, by the weight of its words.
 pub const PHRASE_MATCH: f64 = 0.3;
+/// The most files noted for a memory.
+pub const FILES_MAX: usize = 10;
+/// The largest file that is noted, in bytes.
+pub const FILE_BYTES: u64 = 1024 * 1024;
 /// The largest project (memories) that a model reads as an index.
 pub const INDEX_MAX: usize = 2500;
 /// The most candidates a model reads when the project is above `INDEX_MAX`.

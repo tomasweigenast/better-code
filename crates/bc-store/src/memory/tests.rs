@@ -748,3 +748,66 @@ fn keywords_are_filled_only_where_there_are_none() {
     let other = project(&s, "beta");
     fails(s.fill_keywords(other, &[words(bare.id, "x")]), "there is no memory");
 }
+
+/// Updating an older database keeps its memories, and leaves their files to
+/// be noted.
+#[test]
+fn memories_of_a_version_seven_database_do_not_change() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("bc.db");
+    let old = db::open(&path, &MIGRATIONS[..7]).unwrap();
+    old.execute_batch(
+        "INSERT INTO projects (id, name, name_key, created_at) VALUES (1, 'p', 'p', 1);
+         INSERT INTO memories (project, kind, title, title_key, content, topic, pinned, revision, author, source,
+                               created_at, updated_at, keywords)
+         VALUES (1, 'gotcha', 'Canary', 'canary', 'See a.rs', 'deploy', 1, 3, 'a', 'scan', 1, 2, 'rollout');
+         INSERT INTO memory_revisions (memory, revision, kind, title, content, author, at)
+         VALUES (1, 3, 'gotcha', 'Canary', 'See a.rs', 'a', 2);",
+    )
+    .unwrap();
+    drop(old);
+    let s = Store::open(&path).unwrap();
+    let kept = s.memories(1, None).unwrap();
+    let draft = MemoryDraft {
+        kind: MemoryKind::Gotcha,
+        topic: Some("deploy".into()),
+        keywords: "rollout".into(),
+        ..draft("Canary", "See a.rs")
+    };
+    let by = Provenance { source: MemorySource::Scan, ..by("a") };
+    assert_eq!(
+        kept,
+        [Memory { id: 1, project: 1, draft, pinned: true, by, created_at: 1, updated_at: 2, revision: 3 }]
+    );
+    assert_eq!(s.memory_revisions(1, 1).unwrap().len(), 1);
+    assert_eq!(s.memories_without_files(None).unwrap(), kept);
+}
+
+#[test]
+fn the_files_of_a_memory_are_noted_until_it_says_something_else() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let folder = s.project(p).unwrap().folders[0].id;
+    let file = |hash: &str| MemoryFile { folder, path: "a.rs".into(), hash: hash.into() };
+    let m = s.add_memory(p, &topic(draft("Canary", "See a.rs"), "deploy"), false, &by("a")).unwrap();
+    let waiting = |s: &Store| s.memories_without_files(Some(p)).unwrap().len();
+    assert_eq!(waiting(&s), 1);
+    s.note_memory_files(&m, &[file("1")]).unwrap();
+    assert_eq!((waiting(&s), s.memory_files(m.id).unwrap()), (0, vec![file("1")]));
+
+    // Its keywords say nothing about them.
+    let words = MemoryDraft { keywords: "rollout".into(), ..m.draft.clone() };
+    let m = s.edit_memory(p, m.id, &words, "a").unwrap();
+    assert_eq!((waiting(&s), s.memory_files(m.id).unwrap()), (0, vec![file("1")]));
+
+    let edited = s.edit_memory(p, m.id, &MemoryDraft { content: "See b.rs".into(), ..words }, "a").unwrap();
+    assert_eq!((waiting(&s), s.memory_files(m.id).unwrap()), (1, vec![]));
+    s.note_memory_files(&m, &[file("2")]).unwrap();
+    assert_eq!(waiting(&s), 1, "that was about what it said before");
+    s.confirm_memory(&edited, &[file("2")]).unwrap();
+    assert_eq!(s.memory_files(m.id).unwrap(), [file("2")]);
+
+    // Another one with its topic takes its place.
+    s.add_memory(p, &topic(draft("Canary 2", "x"), "deploy"), false, &by("a")).unwrap();
+    assert_eq!((waiting(&s), s.memory_files(m.id).unwrap()), (1, vec![]));
+}

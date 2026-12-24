@@ -6,6 +6,8 @@
 //! they arrive. Every change is one transaction, and the search index moves
 //! with it. Ids of another project are not found.
 
+mod trust;
+
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -22,6 +24,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::plans::read_plan_ref;
 use crate::projects::no_project;
 use crate::{Store, StoredEvent};
+
+pub use trust::MemoryFile;
+use trust::forget_files;
 
 /// The columns of a memory, in the order [`read_memory`] reads them.
 const MEMORY: &str = "m.id, m.project, m.folder, m.kind, m.title, m.content, m.topic, m.pinned, m.revision,
@@ -103,6 +108,10 @@ impl Store {
             update(db, id, draft, old.pinned, &by, old.revision + 1, now())?;
             write_revision(db, id, old.revision + 1, draft, author, now())?;
             index(db, id, draft)?;
+            let said = |draft: &MemoryDraft| (draft.title.clone(), draft.content.clone(), draft.folder);
+            if said(&old.draft) != said(draft) {
+                forget_files(db, id)?;
+            }
             bump(db, project)?;
             read_one(db, id, false)
         })
@@ -579,6 +588,7 @@ fn save(
         update(db, id, draft, old.pinned || pinned, by, old.revision + 1, at)?;
         write_revision(db, id, old.revision + 1, draft, &by.author, at)?;
         index(db, id, draft)?;
+        forget_files(db, id)?;
         return Ok(id);
     }
     db.execute(

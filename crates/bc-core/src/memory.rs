@@ -5,6 +5,7 @@
 
 mod extract;
 mod recall;
+mod trust;
 
 use std::sync::Arc;
 
@@ -96,11 +97,15 @@ impl Core {
             }
             MemoryAction::Add { draft, pinned } => {
                 let by = Provenance { source: MemorySource::User, ..provenance(&caller) };
-                saved("saved", self.store.add_memory(project, &clean_draft(draft)?, pinned, &by)?)
+                let memory = self.store.add_memory(project, &clean_draft(draft)?, pinned, &by)?;
+                self.note_files(Some(project));
+                saved("saved", memory)
             }
             MemoryAction::Edit { memory, edit } => {
                 let old = self.existing_memory(project, memory)?;
-                saved("changed", self.store.edit_memory(project, memory, &apply(&old.draft, &edit)?, &who)?)
+                let new = self.store.edit_memory(project, memory, &apply(&old.draft, &edit)?, &who)?;
+                self.note_files(Some(project));
+                saved("changed", new)
             }
             MemoryAction::Pin { memory, pinned } => {
                 let what = if pinned { "pinned" } else { "unpinned" };
@@ -129,6 +134,7 @@ impl Core {
             }
             MemoryAction::Approve { proposals } => {
                 let memories = self.store.approve(project, &proposals)?;
+                self.note_files(Some(project));
                 for memory in &memories {
                     let more = json!({"id": memory.id});
                     self.memory_did(project, "approved", &who, &memory.draft.title, more);

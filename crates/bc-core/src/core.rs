@@ -201,6 +201,7 @@ impl Core {
             c.session_env();
         });
         crate::settings::spawn_retention(&core);
+        core.note_old_files();
         Ok(core)
     }
 
