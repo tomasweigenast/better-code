@@ -93,14 +93,15 @@ Commands that act on a project use the project of the current folder, or `-p <pr
 | `bcode memory search <words> [--text]` | Find memories. `--text` never asks a model. |
 | `bcode memory get <id> [--history] [--json]` | Print a memory. |
 | `bcode memory ls` | List memories, pinned first. |
-| `bcode memory add --type <kind> --title <t> [--topic k]` | Save a memory. Its content is standard input. |
-| `bcode memory edit <id> [< new-content]` | Change a memory. Its new content is standard input, if given. |
+| `bcode memory add --type <kind> --title <t> [--topic k] [--keywords "..."]` | Save a memory. Its content is standard input. |
+| `bcode memory edit <id> [--keywords "..."] [< new-content]` | Change a memory. Its new content is standard input, if given. |
 | `bcode memory rm <id>` | Forget a memory. |
 | `bcode memory pin <id> \| unpin <id>` | Give a memory to everything that starts, or only to the relevant ones. |
-| `bcode memory propose --type <kind> --title <t> < content` | Propose a memory for the user to approve. Its content is standard input. |
+| `bcode memory propose --type <kind> --title <t> [--keywords "..."] < content` | Propose a memory for the user to approve. Its content is standard input. |
 | `bcode memory pending` | List the proposals. |
 | `bcode memory approve [id...] \| --all` | Save proposals. |
 | `bcode memory reject <id>` | Discard proposals. |
+| `bcode memory keywords [--fill] [--yes]` | List the memories without keywords, or have a model write them. |
 | `bcode memory scan [--focus text] [--backend b] [--model m] [-d]` | An agent looks for memories in the project. |
 | `bcode memory context` | Print what an agent that starts now would get. |
 | `bcode memory log` | What happened with the memory, the last first. |

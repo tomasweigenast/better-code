@@ -22,6 +22,17 @@ bcode memory disable                 # stop; what is saved stays
 `--topic` is a stable key such as `db/engine`. Another memory with the same topic
 replaces it, and the old text stays in its history.
 
+## Keywords
+
+`--keywords "money price dinero precio"` adds words that somebody would search a memory with and that its
+text does not have: synonyms, and the same terms in the other language. Agents propose memories with them.
+Only the search reads them: they are not in what an agent is told. You see and change them in the app, or with
+`bcode memory edit m12 --keywords "..."`.
+
+`bcode memory keywords` lists the memories that have none. `bcode memory keywords --fill` asks the memory model
+to write them. It says how many there are and asks before it spends, then shows the words and asks before it
+saves. `--yes` skips both questions.
+
 ## Who saves
 
 Only you save memories. Agents propose them. Proposals wait in the Inbox, in the
@@ -44,6 +55,9 @@ that look relevant to their work. They arrive as notes, and each note says it ca
 A session gets the ones of each task together with the task, also when it takes the next one of the queue
 after `/clear`. It is not told the same memory twice in a conversation.
 
+If the model search is on, the model is asked about a task as soon as a session takes it, while the session gets
+free. The task waits at most 3 seconds more for the answer. Without it, the task starts with what the words found.
+
 `bcode memory pin m12` gives a memory to everything that starts. `bcode memory unpin m12`
 gives it back to the relevant ones only.
 
@@ -51,10 +65,14 @@ gives it back to the relevant ones only.
 
 Search looks for words in Spanish and English, with or without accents.
 
+A request of more than one sentence is also searched sentence by sentence. A memory that clearly matches one
+of them goes first, and the search of the whole request completes the list, up to 8 at the start of some work.
+
 If the words find fewer than 3 memories, a small model is asked to choose among the
-project's memories. With a small project, it reads all of them. With a bigger one, it
+project's memories. In a request of more than one sentence it is asked unless the clear ones fill the list, and what
+it chooses goes after them, in place of the rest. With a small project, it reads all of them. With a bigger one, it
 reads a list and a set of candidates. The model's answer is limited to 50 candidates.
-A model that answers nothing relevant means nothing is returned. If the model fails or
+A model that answers nothing relevant means that only the clear ones, if any, are returned. If the model fails or
 is slow, the words decide.
 
 - `bcode memory search "text" --text` never asks a model.
@@ -78,5 +96,5 @@ downloaded. A memory belongs to a project and can be about one of its folders.
 ## When it fails
 
 If the memory is slow or fails, the work goes on without it. `bcode memory log` says what happened.
-Timeouts: 30 seconds for `bcode memory search`, 12 seconds when a session or agent starts, and
-10 minutes for an extraction.
+Timeouts: 30 seconds for `bcode memory search`, 12 seconds when an agent starts, 3 seconds for a task of a
+session, and 10 minutes for an extraction.

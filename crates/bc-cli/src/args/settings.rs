@@ -36,7 +36,7 @@ pub enum GeneralKey {
     Memory,
     /// Look for memories to propose in the work that ends
     MemoryExtract,
-    /// Ask a model when a search finds little
+    /// Ask a model when a search finds little, and at the start of a task or an agent
     MemoryModelSearch,
     /// What runs both
     MemoryBackend,

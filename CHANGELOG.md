@@ -90,6 +90,10 @@ These two can be turned off per project:
 - `bcode read` prints what is on a session's screen. `bcode diff` shows the changes, in parts when they are long.
 - `bcode note dismiss`: the agent says that a risk of its review is not real, and why. The next review checks the
   reason, and the approval shows it. With `auto-approve` on, a dismissed risk waits for you.
+- Memories have keywords, that only the search reads: `--keywords` in `bcode memory add`, `edit` and `propose`, and
+  `bcode memory keywords --fill` to have a model write the missing ones.
+- A long request is also searched by its sentences, and a session that takes a task gets the memories that a model
+  chose for it, without waiting more than 3 seconds.
 - `bcode queue edit`, `move`, and `bcode workflow check`, `skip`, `diff` and `stop`.
 - `bcode config checks` to set the checks of a project, and `bcode config export` and `bcode config import`
   for all settings, backends and prompts in one file.

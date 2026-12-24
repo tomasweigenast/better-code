@@ -44,7 +44,7 @@ memories. It does not write there.
 |---|---|---|
 | Claude Code | Your prompts, the files it reads, and its answers. | Whenever a session or an agent runs. |
 | A backend (opencode, codex, gemini, or your own command) | What it is given: the brief, the files, the answer. | When an agent uses that backend. Each backend sends to its own service. |
-| Memory model (Claude `haiku` by default) | A search, or a short list of memories. Secrets are removed first. | For a search that finds little, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
+| Memory model (Claude `haiku` by default) | A search, or the start of a task, with a list of memories. Secrets are removed first. | When an agent starts or a session takes a task, for a search that finds little, for `bcode memory keywords --fill`, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
 | `gh` (GitHub CLI) | The branch and the text of a pull request. | Only when a plan asks for a pull request (`pr` in its `finish`). Its branch is pushed first, when the plan asks for `push` or `pr`. |
 | GitHub API | One request a day, from the app only, to read the latest release, so it can show that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in **Settings → Updates**. Nothing is downloaded or installed. |
 

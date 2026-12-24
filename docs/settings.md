@@ -21,7 +21,7 @@ bcode config general reset telemetry
 | `transcript-days` | 30 | How long the ended agents and what they did are kept. Plans that go on keep theirs. |
 | `memory` | off | Remember things of each project. |
 | `memory-extract` | on | Look for memories to propose when work ends. |
-| `memory-model-search` | on | Ask a model when a search finds little. |
+| `memory-model-search` | on | Ask a model when a search finds little, and at the start of a task or an agent. |
 | `memory-backend` | claude | What runs the memory model. |
 | `memory-model` | haiku | The model for the memory. |
 

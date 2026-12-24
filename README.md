@@ -224,7 +224,8 @@ See [docs/data-and-network.md](docs/data-and-network.md).
 - **Backends** (opencode, codex, gemini, or a command you add) send what they are
   given to their own services. This depends on the program.
 - **Memory** search and scans can ask a model. By default that is Claude (`haiku`).
-  It sees only what is searched, after better-code removes secrets.
+  It sees what is searched, or the start of a task, and the memories of the project, after
+  better-code removes secrets.
 - **GitHub.** better-code runs `gh` only when a plan asks for a pull request. The app also checks
   once a day, with one request to the GitHub API, whether a newer release exists, and shows a note
   with a link to its notes, which you can dismiss. Only the app does this; the core does not.

@@ -63,12 +63,14 @@ the guard off for a project, `bcode config set read-guard off`.
 
 - Check that it is on: `bcode memory status`.
 - If it is on but few memories exist, search by words with `--text`.
+- Memories saved without keywords are harder to find: `bcode memory keywords --fill`.
 - Proposals wait for you: `bcode memory pending`, then `bcode memory approve --all`.
 - `bcode memory log` says what happened with the memory.
 
 ## The model for memory search is slow
 
-Searches time out after 30 seconds, and a search that times out uses the words only.
+Searches time out after 30 seconds, and a search that times out uses the words only. A task waits for it at most
+3 seconds.
 Turn the model off with `bcode config general set memory-model-search off`.
 
 ## The app does not open: "cannot be checked for malware"

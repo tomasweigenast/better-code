@@ -44,6 +44,8 @@ With it off, sessions do not report their numbers, and `bcode usage` shows `no d
 
 ## Other costs
 
-- Each memory search with a model costs a fraction of a cent (the `haiku` model by default).
+- Each memory search with a model costs a fraction of a cent (the `haiku` model by default). There is one when an
+  agent starts and when a session takes a task, if the request has several sentences or its words find little.
+- `bcode memory keywords --fill` asks the same model once for every 25 memories, after you say yes.
 - A memory scan or an extraction runs an agent, and its usage appears in `bcode usage` by role.
 - Every session, agent and plan stage uses your Claude Code account, at the rates of that account.
