@@ -144,6 +144,9 @@ impl Core {
         event: &str,
         payload: &Value,
     ) -> anyhow::Result<HookOutput> {
+        if let Some(work) = self.state().work.get_mut(id) {
+            work.hooked = true;
+        }
         let agent = self.existing_agent(id)?;
         let project = self.store.project(agent.project)?;
         let folders = || match &agent.plan {

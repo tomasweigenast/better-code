@@ -57,6 +57,8 @@ pub(crate) struct Work {
     /// When the last of its questions was closed.
     pub answered: Option<Instant>,
     pub trail: Arc<Mutex<Trail>>,
+    /// Whether its hook told anything.
+    pub hooked: bool,
 }
 
 /// Some work for an agent.
@@ -245,7 +247,15 @@ impl Core {
         };
         self.store.add_agent(&agent, &brief)?;
         let stint = Stint { task, ..Stint::default() };
-        let work = Work { cancel: cancel.clone(), order: None, written: 0, answered: None, trail, stint };
+        let work = Work {
+            cancel: cancel.clone(),
+            order: None,
+            written: 0,
+            answered: None,
+            trail,
+            stint,
+            hooked: false,
+        };
         state.work.insert(agent.id.clone(), work);
         self.publish(&mut state, Change::Agent(Box::new(agent.clone())));
         drop(state);
@@ -334,6 +344,11 @@ impl Core {
             let asking = state.snapshot.questions.iter().any(|q| q.agent.as_deref() == Some(&asker));
             if asking { Some(Instant::now()) } else { state.work.get(&asker)?.answered }
         }));
+        if job.request.claude_settings.contains_key("hooks") {
+            let (core, id) = (Arc::clone(self), id.to_owned());
+            job.request.hooked =
+                Some(Arc::new(move || core.state().work.get(&id).is_none_or(|work| work.hooked)));
+        }
         // If the writer is gone, so is what this is for.
         let note = |text| drop(entries.send(Entry { at: now(), what: What::Note { text } }));
         loop {

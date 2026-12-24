@@ -1,8 +1,10 @@
-use bc_agents::{Role, presets};
+use std::sync::Arc;
+
+use bc_agents::{Hooked, Role, presets};
 use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
 
-use crate::fake::Fake;
+use crate::fake::{Fake, alive};
 
 fn preset(name: &str) -> Value {
     let mut spec = serde_json::to_value(&presets()[name]).unwrap();
@@ -161,6 +163,47 @@ fn claude_failures() {
     assert_eq!(run(&format!("{}; exit 1", result("no credit"))), "claude: exit status: 1: no credit");
     assert_eq!(run("cat >/dev/null"), "claude: it ended without an answer.");
     assert_eq!(run("kill -9 $$"), "claude: signal: 9 (SIGKILL): it did not say why");
+}
+
+/// Claude Code that uses a tool, with a result that is an error or not.
+fn uses(tool: &str, error: bool) -> String {
+    let used = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": tool, "input": {}}]}});
+    let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "x", "is_error": error}]}});
+    format!(
+        "cat >/dev/null\necho '{used}'\necho '{result}'\necho $$ > pid\n{}",
+        r#"[ -e quick ] || sleep 60; echo '{"type":"result","result":"done"}'"#
+    )
+}
+
+#[test]
+fn claude_is_stopped_if_it_changes_something_without_the_hook() {
+    for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"] {
+        let mut fake = Fake::claude(&uses(tool, false));
+        fake.request.hooked = Some(Arc::new(|| false));
+        let done = fake.run();
+        let error = done.failure();
+        assert!(error.contains("did not run the hook") && error.contains(tool), "{error}");
+        assert!(done.transcript().contains("ToolResult"), "what it did is told");
+        assert!(done.started.iter().all(|(pid, _)| !alive(&pid.to_string())), "{tool}: it goes on");
+    }
+}
+
+#[test]
+fn claude_goes_on_if_there_is_nothing_that_the_hook_should_have_seen() {
+    let never: Hooked = Arc::new(|| false);
+    let always: Hooked = Arc::new(|| true);
+    for (tool, error, hooked) in [
+        ("Read", false, Some(never.clone())),
+        // Refused before the hook, such as an edit of a file that it did not read.
+        ("Edit", true, Some(never)),
+        ("Edit", false, Some(always)),
+        ("Edit", false, None),
+    ] {
+        let mut fake = Fake::claude(&uses(tool, error));
+        std::fs::write(fake.path("quick"), "").unwrap();
+        fake.request.hooked = hooked;
+        assert_eq!(fake.run().text(), "done", "{tool}, error: {error}");
+    }
 }
 
 #[test]

@@ -25,6 +25,9 @@ pub type Approve = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// never did.
 pub type Waited = Arc<dyn Fn() -> Option<Instant> + Send + Sync>;
 
+/// Whether the hook of the agent told anything yet.
+pub type Hooked = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Variables that would make the agent pass for the one that started it.
 const NOT_INHERITED: [&str; 5] = ["BC_SESSION", "BC_SESSION_ID", "BC_DELEGATED", "BC_ROLE", "BC_AGENT"];
 
@@ -58,6 +61,9 @@ pub struct Request {
     pub name: Option<String>,
     /// More settings for Claude Code, such as hooks.
     pub claude_settings: Map<String, Value>,
+    /// For an agent of Claude Code whose hook has to see [`crate::HOOKED_TOOLS`]:
+    /// one that uses them without it is stopped.
+    pub hooked: Option<Hooked>,
     /// Instead of the backend's.
     pub acp_policy: Option<AcpPolicy>,
     /// Decides on what ACP agents ask for. Without it, that is denied.
@@ -85,6 +91,7 @@ impl Request {
             on_stall: OnStall::default(),
             name: None,
             claude_settings: Map::new(),
+            hooked: None,
             acp_policy: None,
             approve: None,
             waited: None,

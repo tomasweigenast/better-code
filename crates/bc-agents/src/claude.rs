@@ -1,15 +1,20 @@
 //! Claude Code without a terminal, `claude -p`.
 
+use std::collections::HashMap;
+
 use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
 
 use crate::process::{Framing, LINE_MAX, Message};
-use crate::run::{Attempt, Request, Run, RunError};
+use crate::run::{Attempt, Hooked, Request, Run, RunError};
 use crate::tail::Tail;
 use crate::transcript::{cut, json, text, tool};
 
 pub(crate) const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The tools that change something, which the hook of an agent sees before they run.
+pub const HOOKED_TOOLS: [&str; 5] = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"];
 
 /// It must not start agents of its own. Nobody would answer its questions: it
 /// asks with `bcode ask`.
@@ -89,6 +94,33 @@ fn allowed(request: &Request) -> Vec<String> {
     allowed
 }
 
+/// Notices that Claude Code does not run the hook, which it may stop doing with
+/// `-p`: nothing would keep the agent in its folders.
+struct HookWatch<'a> {
+    hooked: Option<&'a Hooked>,
+    /// Uses of [`HOOKED_TOOLS`] without a result, with the name of the tool.
+    pending: HashMap<String, String>,
+}
+
+impl HookWatch<'_> {
+    /// The tool that was used without the hook, if this is its result. Only one
+    /// that worked: Claude Code refuses a wrong use before it runs the hook.
+    fn unseen(&mut self, what: &What) -> Option<String> {
+        let hooked = self.hooked?;
+        match what {
+            What::Tool { id, name, .. } if HOOKED_TOOLS.contains(&name.as_str()) => {
+                self.pending.insert(id.clone(), name.clone());
+                None
+            }
+            What::ToolResult { id, error, .. } => {
+                let tool = self.pending.remove(id)?;
+                (!error && !hooked()).then_some(tool)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError> {
     let (program, first) = command.split_first().ok_or_else(|| run.failed("no command", ""))?;
     let args = [first, &args(run.attempt)].concat();
@@ -97,9 +129,22 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
     process.close_stdin();
     let mut stream = Stream::default();
     let mut stderr = Tail::new(8 << 10);
+    let mut hook = HookWatch { hooked: run.attempt.request.hooked.as_ref(), pending: HashMap::new() };
     while let Some(message) = run.next(&mut process)? {
         match message {
-            Message::Stdout(line) => stream.line(&line).into_iter().for_each(|what| run.emit(what)),
+            Message::Stdout(line) => {
+                let mut unseen = None;
+                for what in stream.line(&line) {
+                    unseen = unseen.or(hook.unseen(&what));
+                    run.emit(what);
+                }
+                if let Some(tool) = unseen {
+                    return Err(RunError::Failed(format!(
+                        "it was stopped because Claude Code did not run the hook of better-code before {tool}, \
+                         and without it nothing keeps the agent in its folders. What it changed is still there"
+                    )));
+                }
+            }
             Message::Stderr(bytes) => {
                 stderr.push(&bytes);
                 run.output(&bytes);

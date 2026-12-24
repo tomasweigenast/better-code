@@ -372,6 +372,35 @@ fn an_agent_cannot_write_out_of_its_folders() {
     assert!(warnings.contains("out of its folders: api/outside.txt"), "{warnings}");
 }
 
+/// It edits a file, and only ends when the test says so.
+const EDITS: &str = r#"(cat; echo) > "$BC_HOME/tmp-$BC_AGENT_ID"; mv "$BC_HOME/tmp-$BC_AGENT_ID" "$BC_HOME/brief-$BC_AGENT_ID"
+wait_for "edit-$BC_AGENT_ID"; echo new > new.txt
+line '{"type":"tool_use","id":"e","name":"Write","input":{"file_path":"new.txt"}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e","content":"ok"}]}}'
+wait_for "go-$BC_AGENT_ID"; answer done"#;
+
+#[test]
+fn an_agent_whose_hook_does_not_run_is_stopped() {
+    let mut w = Work::new();
+    w.core.script("headless", EDITS);
+    w.start(&format!("name: orders\nfinish: [commit]\n{ONE}"));
+    let agent = w.worker("endpoint", "implement");
+    w.core.touch(&format!("edit-{}", agent.id));
+    let stage = w.stage("endpoint", StageStatus::Failed);
+    assert!(stage.error.as_ref().is_some_and(|e| e.contains("did not run the hook")), "{stage:?}");
+    assert_eq!(fs::read_to_string(w.tree("endpoint", "api/new.txt")).unwrap(), "new\n");
+    assert!(w.diff("endpoint", "api", None).contains("+new"), "what it changed is shown");
+
+    // With the hook, it goes on.
+    w.c.ok(w.retry(Some("endpoint")));
+    let agent = w.worker("endpoint", "implement");
+    let file = json!({"file_path": agent.cwd.join("new.txt")});
+    assert_eq!(w.hook(&agent, "PreToolUse", "Write", file), None);
+    w.core.touch(&format!("edit-{}", agent.id));
+    w.finishes(&agent, "did it");
+    w.is_done();
+}
+
 #[test]
 fn a_link_does_not_hide_what_is_ours() {
     use std::os::unix::fs::symlink;

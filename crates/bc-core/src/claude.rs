@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bc_agents::HOOKED_TOOLS;
 use bc_proto::{Project, Session};
 use serde_json::{Value, json};
 
@@ -140,7 +141,7 @@ pub fn write_hook(bc: &Path) -> serde_json::Map<String, Value> {
         json!([{"matcher": tools, "hooks": [{"type": "command", "command": command}]}])
     };
     let hooks = json!({
-        "PreToolUse": hook("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|Bash"),
+        "PreToolUse": hook("PreToolUse", &HOOKED_TOOLS.join("|")),
         "PostToolUse": hook("PostToolUse", "Bash"),
     });
     [("hooks".to_owned(), hooks)].into_iter().collect()
