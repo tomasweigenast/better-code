@@ -4,13 +4,15 @@
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use bc_agents::{CLAUDE, Question, ask};
 use bc_domain::memory::{
     AUTO_TIMEOUT, CACHE_TTL, CANDIDATE_MAX, CONTEXT_RESULTS, Mode, WEAK_BELOW, choose_mode, context_items,
-    is_weak, lines, parse_keywords, parse_picks, permutation,
+    is_weak, lines, merged, parse_keywords, parse_picks, permutation, phrases,
 };
 use bc_domain::redact::redact;
 use bc_proto::{Agent, Found, Memory, MemoryKind, PlanRef, Project, ProjectId, SearchMethod, Stage, Usage};
@@ -36,10 +38,19 @@ pub(crate) struct Recall<'a> {
     pub query: &'a str,
     pub kind: Option<MemoryKind>,
     pub limit: usize,
-    /// How long all of it can take. Without one, no model is asked.
-    pub timeout: Option<Duration>,
+    pub model: Model,
     /// For the log.
     pub who: &'a str,
+}
+
+/// Whether a model helps, if the settings let it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Model {
+    No,
+    /// Only with what it said already, because somebody waits for this.
+    Known,
+    /// All of the search can take this long.
+    Within(Duration),
 }
 
 /// What the model answered, while it is worth something.
@@ -89,17 +100,29 @@ impl Core {
         }
         let TextSearch { memories, strict } =
             self.store.search_memories(project, &query, kind, limit.max(WEAK_BELOW))?;
-        let memories = memories.into_iter().take(limit).collect();
+        // In a long request, what one of its sentences finds goes first. The
+        // words of all of it find something of everything, so the model looks.
+        let phrases = phrases(&query);
+        let is_long = phrases.len() > 1;
+        let clear = match is_long {
+            true => self.store.search_phrases(project, &phrases, kind, limit)?,
+            false => vec![],
+        };
+        let wants_model = if is_long { clear.len() < limit } else { is_weak(strict) };
+        let memories = merged(clear.clone(), memories, limit);
         let mut found = Found { memories, method: SearchMethod::Text, note: None };
         let mut usage = Usage::default();
         let settings = self.memory_settings();
-        if let Some(timeout) =
-            wanted.timeout.filter(|_| is_weak(strict) && settings.enabled && settings.model_search)
-        {
+        if wants_model && wanted.model != Model::No && settings.enabled && settings.model_search {
+            let until = match wanted.model {
+                Model::Within(timeout) => Some(started + timeout),
+                Model::No | Model::Known => None,
+            };
             // Something may be better than nothing, so what the words found
             // stays if the model can't say.
-            match self.pick(wanted, &query, started + timeout, &mut usage) {
-                Ok(Some(memories)) => {
+            match self.pick(wanted, &query, until, &mut usage) {
+                Ok(Some(picked)) => {
+                    let memories = merged(clear, picked, limit);
                     found = Found { memories, method: SearchMethod::Model, note: None };
                 }
                 Ok(None) => {}
@@ -118,12 +141,13 @@ impl Core {
     }
 
     /// The ones that a model says that are relevant, which can be none. `None`
-    /// if there is nothing to choose from.
+    /// if there is nothing to choose from, or it was not asked: without `until`,
+    /// only what it answered before counts.
     fn pick(
         &self,
         &Recall { project, kind, limit, .. }: &Recall,
         query: &str,
-        until: Instant,
+        until: Option<Instant>,
         usage: &mut Usage,
     ) -> Result<Option<Vec<Memory>>> {
         let all = self.store.memories(project, kind)?;
@@ -136,6 +160,7 @@ impl Core {
             let known = ids.iter().filter_map(|id| all.iter().find(|memory| memory.id == *id));
             return Ok(Some(known.cloned().collect()));
         }
+        let Some(until) = until else { return Ok(None) };
         let mode = choose_mode(&all);
         let all = match mode {
             Mode::Candidates => self.candidates(project, kind, query, until, usage)?,
@@ -221,14 +246,8 @@ impl Core {
     }
 
     /// What somebody that starts with this work has to know, or nothing.
-    pub(crate) fn memory_block(
-        &self,
-        project: &Project,
-        query: &str,
-        who: &str,
-        timeout: Option<Duration>,
-    ) -> String {
-        self.new_memories(project, query, who, timeout, &BTreeSet::new()).0
+    pub(crate) fn memory_block(&self, project: &Project, query: &str, who: &str, model: Model) -> String {
+        self.new_memories(project, query, who, model, &BTreeSet::new()).0
     }
 
     /// The same without the ones that it knows, and which ones they are.
@@ -237,7 +256,7 @@ impl Core {
         project: &Project,
         query: &str,
         who: &str,
-        timeout: Option<Duration>,
+        model: Model,
         known: &BTreeSet<i64>,
     ) -> (String, Vec<i64>) {
         let block = || -> Result<(String, Vec<i64>)> {
@@ -247,7 +266,7 @@ impl Core {
             let mut memories = self.store.memories(project.id, None)?;
             memories.retain(|memory| memory.pinned);
             let wanted =
-                Recall { project: project.id, query, kind: None, limit: CONTEXT_RESULTS, timeout, who };
+                Recall { project: project.id, query, kind: None, limit: CONTEXT_RESULTS, model, who };
             memories.extend(self.recall(&wanted)?.memories);
             memories.retain(|memory| !known.contains(&memory.id));
             let alias = |id| project.folders.iter().find(|folder| folder.id == id).map(|f| f.alias.clone());
@@ -279,12 +298,39 @@ impl Core {
             true => brief.to_owned(),
             false => format!("{}\n{brief}", agent.title),
         });
-        let start: String = about.chars().take(QUERY).collect();
-        self.memory_block(&project, &start, &agent.role, Some(AUTO_TIMEOUT))
+        self.memory_block(&project, &start_of(&about), &agent.role, Model::Within(AUTO_TIMEOUT))
+    }
+
+    /// Asks the model about a task that a session is about to get, so that
+    /// [`Core::session_memory`] has its answer. What it returns ends when the
+    /// search does. `None` if no model would be asked.
+    pub(crate) fn search_ahead(self: &Arc<Self>, session: &str, task: &str) -> Option<Receiver<()>> {
+        let settings = self.memory_settings();
+        if !settings.enabled || !settings.model_search {
+            return None;
+        }
+        let (project, label) = {
+            let state = self.state();
+            let found = state.snapshot.session(session)?;
+            (found.project, redact(found.label()))
+        };
+        let (over, searched) = channel();
+        let query = start_of(task);
+        self.spawn(session, move |core, _| {
+            let _over = over;
+            let model = Model::Within(AUTO_TIMEOUT);
+            let wanted =
+                Recall { project, query: &query, kind: None, limit: CONTEXT_RESULTS, model, who: &label };
+            if let Err(e) = core.recall(&wanted) {
+                log!("the memories for a task: {e:#}");
+            }
+        });
+        Some(searched)
     }
 
     /// The same for a session about its work, without what its conversation was
-    /// already given. Claude Code waits for it: no model is asked.
+    /// already given. Claude Code waits for it: no model is asked, but what
+    /// [`Core::search_ahead`] brought is there.
     pub(crate) fn session_memory(&self, session: &str, work: &str) -> String {
         let (project, label, run, known) = {
             let state = self.state();
@@ -293,13 +339,17 @@ impl Core {
             (found.project, found.label().to_owned(), process.run, process.remembered.clone())
         };
         let Ok(project) = self.store.project(project) else { return String::new() };
-        let start: String = work.chars().take(QUERY).collect();
-        let (text, ids) = self.new_memories(&project, &start, &redact(&label), None, &known);
+        let (text, ids) = self.new_memories(&project, &start_of(work), &redact(&label), Model::Known, &known);
         if let Some(process) = self.state().processes.get_mut(session).filter(|p| p.run == run) {
             process.remembered.extend(ids);
         }
         text
     }
+}
+
+/// What it is about, of a text that can be very long.
+fn start_of(work: &str) -> String {
+    work.chars().take(QUERY).collect()
 }
 
 /// What a session that starts a conversation has to do: nothing if it is not

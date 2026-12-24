@@ -349,6 +349,31 @@ fn if_the_model_fails_what_the_words_found_stays() {
     assert_eq!(w.asked(), asked);
 }
 
+/// What a sentence finds goes first, and then what the model says.
+#[test]
+fn a_long_request_brings_what_is_clear_and_what_the_model_says() {
+    const REQUEST: &str =
+        "Cambiá el color del menú lateral. Los montos en centavos no se tocan. Contame qué hiciste.";
+    let mut w = Work::new(json!({"model_search": true}));
+    w.add("Deploy con canary", "5 por ciento");
+    w.add("Menú de ayuda", "x");
+    w.add("Montos en centavos", "int64");
+    w.write("model", &picks("Deploy con canary"));
+    let found = w.found(REQUEST);
+    assert_eq!((found.method, w.asked()), (SearchMethod::Model, 1));
+    assert_eq!(titles(&found.memories), ["Montos en centavos", "Deploy con canary"]);
+    // Nothing is said twice, and nothing else to say leaves what is clear.
+    w.add("Otra", "cosa");
+    w.write("model", &picks("Montos en centavos"));
+    assert_eq!(titles(&w.found(REQUEST).memories), ["Montos en centavos"]);
+    // Without the model, the words of the whole request complete it.
+    w.add("Una más", "cosa");
+    w.write("model", "echo 'not logged in' >&2; exit 1\n");
+    let found = w.found(REQUEST);
+    assert_eq!((found.method, found.note.is_some()), (SearchMethod::Text, true));
+    assert_eq!(titles(&found.memories), ["Montos en centavos", "Menú de ayuda"]);
+}
+
 #[test]
 fn a_big_memory_goes_to_the_model_as_a_list_of_titles() {
     let mut w = Work::new(json!({"model_search": true}));

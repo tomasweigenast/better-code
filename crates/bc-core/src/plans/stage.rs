@@ -407,7 +407,7 @@ impl Core {
             true => self.wording(message)?,
             false => self.whole_wording(flow, of, message)?,
         };
-        self.say(id, at, &session, &text)?;
+        self.say(id, at, &session, &text, None)?;
         self.step_or_log(&mut self.state(), id, |flow, _| {
             if flow.flow().session.as_ref() == Some(&session) {
                 flow.told = Some(session.clone());

@@ -8,11 +8,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bc_agents::Role;
+use bc_domain::memory::SESSION_TIMEOUT;
 use bc_domain::{Action, Machine, Message, Outcome, config, guard, judge, wants_compaction};
 use bc_proto::{
     Activity, Agent, AgentChoice, AgentStatus, Before, Change, CheckState, Flow, FlowStart, MessagesBy,
@@ -757,7 +759,13 @@ impl Core {
         if self.is_stage(id) {
             return self.tell_stage(id, at, message);
         }
-        let told = self.wording(message).and_then(|text| self.say(id, at, id, &text));
+        // While the session gets free. The hook that takes the message does not
+        // wait for a model.
+        let search = match message {
+            Message::Task(task) => self.search_ahead(id, task),
+            _ => None,
+        };
+        let told = self.wording(message).and_then(|text| self.say(id, at, id, &text, search));
         if let Err(e) = told {
             self.step_at(id, at, |flow, _| {
                 flow.machine.stopped(&format!("{e:#}"));
@@ -767,11 +775,25 @@ impl Core {
     }
 
     /// Writes a message to the session that works for a flow, and waits until
-    /// it takes it.
-    pub(crate) fn say(self: &Arc<Self>, id: &str, at: u64, session: &str, text: &str) -> Result<()> {
+    /// it takes it. Before, waits a little for a `search` to end.
+    pub(crate) fn say(
+        self: &Arc<Self>,
+        id: &str,
+        at: u64,
+        session: &str,
+        text: &str,
+        search: Option<Receiver<()>>,
+    ) -> Result<()> {
         let text = self.with_ready(text)?;
         if !self.wait_free(id, at, session)? {
             return Ok(());
+        }
+        if let Some(search) = search.filter(|search| search.try_recv() == Err(TryRecvError::Empty)) {
+            let _ = search.recv_timeout(SESSION_TIMEOUT);
+            // Meanwhile the user can have written something.
+            if !self.wait_free(id, at, session)? {
+                return Ok(());
+            }
         }
         self.send_text(session, &text, true)?;
         let received = self.wait_flow(id, at, RECEIVE_TIME, |flow| flow.machine.unsent().is_none());

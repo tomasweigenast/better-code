@@ -1251,6 +1251,52 @@ fn each_task_comes_with_its_own_memories() {
     assert_eq!(w.told("UserPromptSubmit", json!({"prompt": "invoices again"})), "", "it has them already");
 }
 
+/// The model of the memory waits for the file `go`, and picks the one about the login.
+const PICKS_LOGIN: &str = r#"
+case "$*" in *--no-session-persistence*) ;; *) exit 1 ;; esac
+n=$(grep -F '| Login needs tokens' | sed 's/ .*//')
+echo x >> "$BC_HOME/asked"
+wait_for go
+printf '{"result": "{\\"ids\\": [%s]}", "total_cost_usd": 0.001}' "$n"
+"#;
+
+fn with_a_model() -> Work {
+    let mut w = Work::with(ProjectConfig { checks: vec![], ..Default::default() });
+    w.core.script("headless", PICKS_LOGIN);
+    let changes = json!({"memory": {"enabled": true, "extract": false, "model_search": true}});
+    w.c.ask(Request::ChangeSettings { origin: Origin::default(), changes });
+    for title in ["Invoices use cents", "Login needs tokens"] {
+        let draft = MemoryDraft { title: title.into(), content: "Always.".into(), ..Default::default() };
+        let origin = Origin { directory: w.core.path("api"), ..Origin::default() };
+        w.c.ask(Request::Memory { origin, action: MemoryAction::Add { draft, pinned: false } });
+    }
+    w
+}
+
+#[test]
+fn a_task_comes_with_what_the_model_chose_before() {
+    let mut w = with_a_model();
+    w.core.touch("go");
+    let task = "The users cannot enter any more. Find out why.";
+    w.start(FlowStart::Text(task.into()));
+    w.typed(task);
+    assert_eq!(w.core.read("asked"), "x");
+    let told = w.told("UserPromptSubmit", json!({"prompt": task}));
+    assert!(told.contains("Login needs tokens") && !told.contains("Invoices"), "{told}");
+    assert_eq!(w.core.read("asked"), "x", "the hook asks nobody");
+}
+
+#[test]
+fn a_task_does_not_wait_for_a_slow_model() {
+    let mut w = with_a_model();
+    let task = "The users cannot enter any more. The invoices use cents.";
+    w.start(FlowStart::Text(task.into()));
+    w.typed(task);
+    let told = w.told("UserPromptSubmit", json!({"prompt": task}));
+    assert!(told.contains("Invoices use cents") && !told.contains("Login"), "{told}");
+    w.core.touch("go");
+}
+
 #[test]
 fn how_the_checks_went_is_known_by_role_and_by_version() {
     let mut w = changed(ProjectConfig { checks: only(StepKind::Review), ..Default::default() });

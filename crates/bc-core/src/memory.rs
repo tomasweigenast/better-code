@@ -22,7 +22,7 @@ use crate::notes::Caller;
 use crate::{Core, claude, log};
 
 pub(crate) use extract::Extractions;
-pub(crate) use recall::{Answers, Recall, starting_work};
+pub(crate) use recall::{Answers, Model, Recall, starting_work};
 
 /// What this module says in the activity log starts with this.
 const LOG: &str = "memory.";
@@ -74,13 +74,13 @@ impl Core {
                 let limit = limit.unwrap_or(RESULTS).clamp(1, MAX_RESULTS);
                 // The one that looks for memories would ask about its own work.
                 let own = caller.agent.as_ref().is_some_and(|agent| agent.role == EXTRACTOR);
-                let timeout = (!text_only && !own).then_some(EXPLICIT_TIMEOUT);
+                let model = if text_only || own { Model::No } else { Model::Within(EXPLICIT_TIMEOUT) };
                 Ok(Reply::Found(self.recall(&Recall {
                     project,
                     query: &query,
                     kind,
                     limit,
-                    timeout,
+                    model,
                     who: &who,
                 })?))
             }
@@ -141,7 +141,7 @@ impl Core {
             }
             MemoryAction::Context { query } => {
                 let project = self.store.project(project)?;
-                Ok(Reply::Text(self.memory_block(&project, &query, &who, Some(EXPLICIT_TIMEOUT))))
+                Ok(Reply::Text(self.memory_block(&project, &query, &who, Model::Within(EXPLICIT_TIMEOUT))))
             }
             MemoryAction::Log { limit } => {
                 let events = self.store.events_like(project, LOG, limit.min(MAX_LOG))?;

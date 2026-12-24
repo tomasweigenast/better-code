@@ -30,7 +30,8 @@ pub const AUTO_TIMEOUT: Duration = Duration::from_secs(12);
 pub const EXPLICIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long an answer of the model is reused for the same query and revision.
 pub const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
-/// Bounds the memory block of a session start (it never asks a model).
+/// How long a task waits for the search of its memories, once its session is
+/// free.
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(3);
 /// Characters of memory injected into a prompt (about 1,500 tokens).
 pub const CONTEXT_BUDGET: usize = 6000;
