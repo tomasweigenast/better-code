@@ -9,6 +9,7 @@ macOS app (Rust + gpui) and `bcode` command that run and orchestrate Claude Code
 - `bc-domain`: rules of the workflow, plans, memory, settings and guards. No I/O.
 - `bc-agents`: backends, roles and prompts of agents.
 - `bc-core`: the core. Does what `bc-domain` decides.
+- `bc-telegram`: the Telegram remote control. Decides what goes to the bot and to whom, and talks to Telegram. Used by the core only.
 - `bc-client`: connection to the core, and the install of `bcode`.
 - `bc-cli`: the `bcode` command. `bcode core` runs the core.
 - `bc-app`: the app.
