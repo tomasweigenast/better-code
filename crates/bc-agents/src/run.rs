@@ -16,7 +16,7 @@ use crate::process::{Framing, LINE_MAX, Message, Process, Received};
 use crate::registry::{Backend, CLAUDE, Kind};
 use crate::spec::{AcpPolicy, ExecSpec, Transport};
 use crate::watch::{Reason, Watch, human, usage_limit};
-use crate::{Cancel, Prompts, Registry, Role, acp, claude, exec};
+use crate::{Cancel, Prompts, Registry, Role, acp, claude, exec, subagents};
 
 /// Decides on something that the agent wants to do. It may block.
 pub type Approve = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -334,6 +334,7 @@ impl<'a> Attempt<'a> {
         if let Some(spec) = spec {
             env.extend(spec.env.values.clone());
             env.insert("NO_COLOR".into(), "1".into());
+            subagents::set_env(spec, &mut env);
         }
         let name = self.request.name.as_ref().unwrap_or(&self.request.role.name);
         env.insert("BC_DELEGATED".into(), "1".into());

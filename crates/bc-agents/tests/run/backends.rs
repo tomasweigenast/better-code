@@ -82,6 +82,60 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0
     assert_eq!(done.usage[1].0, tokens(1, 2, 0));
 }
 
+/// Codex that has these features, and fails if it is told to disable another.
+fn codex_with(features: &str) -> String {
+    format!(
+        r#"if [ "$1" = features ]; then echo asked >> asks; {features}; fi
+echo "$@" > args
+{CODEX}"#
+    )
+}
+
+#[test]
+fn codex_starts_no_agents() {
+    let list = "printf '%s\n' 'apps  stable  true' 'multi_agent  deprecated  true' 'multi_agent_v2  stable  true'; exit";
+    let fake = Fake::new().backend("codex", &codex_with(list), preset("codex"));
+    assert_eq!(fake.run().text(), "Finished");
+    let args = "exec --disable multi_agent --disable multi_agent_v2 --json --ephemeral -";
+    assert_eq!(fake.read("args"), args);
+    assert_eq!(fake.run().text(), "Finished");
+    assert_eq!((fake.read("args").as_str(), fake.read("asks").as_str()), (args, "asked"), "it is asked once");
+}
+
+#[test]
+fn codex_is_not_told_to_disable_what_it_does_not_have() {
+    for list in ["echo 'apps  stable  true'; exit", "echo 'multi_agent  stable  false'; exit", "exit 2"] {
+        let fake = Fake::new().backend("codex", &codex_with(list), preset("codex"));
+        assert_eq!(fake.run().text(), "Finished", "{list}");
+        assert_eq!(fake.read("args"), "exec --json --ephemeral -", "{list}");
+    }
+}
+
+#[test]
+fn the_arguments_that_the_user_chose_stay() {
+    let mut spec = preset("codex");
+    spec["args"] = json!(["exec", "--enable", "multi_agent", "--json", "-"]);
+    let fake = Fake::new().backend("codex", &codex_with("exit"), spec);
+    assert_eq!(fake.run().text(), "Finished");
+    assert_eq!(
+        (fake.read("args").as_str(), fake.read("asks").as_str()),
+        ("exec --enable multi_agent --json -", "")
+    );
+}
+
+#[test]
+fn opencode_starts_no_agents() {
+    let script = r#"echo "$OPENCODE_CONFIG_CONTENT""#;
+    let mut fake = Fake::new().backend("opencode", script, preset("opencode"));
+    assert_eq!(fake.run().text(), r#"{"permission":{"task":"deny"}}"#);
+    fake.request.env.push(("OPENCODE_CONFIG_CONTENT".into(), "{}".into()));
+    assert_eq!(fake.run().text(), "{}", "the user has their own");
+    let mut spec = preset("opencode");
+    spec["env"] = json!({"values": {"OPENCODE_CONFIG_CONTENT": "{ }"}});
+    assert_eq!(Fake::new().backend("opencode", script, spec).run().text(), "{ }");
+    assert_eq!(Fake::text(script).run().text(), "", "only opencode");
+}
+
 #[test]
 fn claude_failures() {
     let run = |script: &str| Fake::claude(script).run().failure().to_owned();

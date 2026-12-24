@@ -98,6 +98,11 @@ To write one, give its spec as JSON on standard input to `bcode backends add <na
 - `transport: acp`, `acp_policy` (`auto`, `manual`, `strict`), `acp_allow_commands`: for backends that speak
   the Agent Client Protocol.
 
+An agent does not start agents of its own, because you would not see them. For `codex exec`, better-code turns off
+`multi_agent` and `multi_agent_v2` when it says that they are on. For opencode it sets `OPENCODE_CONFIG_CONTENT` to
+deny the `task` tool. If your backend already names `multi_agent` in its `args`, or you already have that variable,
+yours stays.
+
 Choose the backend of the checks with `bcode config checks`, and of a delegation with `--backend`.
 
 ## Stalled agents

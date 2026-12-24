@@ -19,6 +19,7 @@ mod response;
 mod role;
 mod run;
 mod spec;
+mod subagents;
 mod tail;
 mod transcript;
 mod watch;
