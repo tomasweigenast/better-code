@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod agents;
+mod awake;
 mod flow;
 mod harness;
 mod memory;
