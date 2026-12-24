@@ -140,6 +140,10 @@ impl Work {
         assert!(matches!(self.c.ask(request), Reply::Ready { .. }));
     }
 
+    fn dismiss(&self, origin: Origin, risk: &str) -> Request {
+        Request::DismissRisk { origin, risk: risk.into(), reason: "a.txt:1 is fine".into() }
+    }
+
     /// The session says that it finished and ends its turn.
     fn finishes(&mut self, summary: &str) {
         self.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
@@ -538,6 +542,80 @@ fn a_risk_that_survives_the_corrections_is_never_committed_alone() {
     w.proposes(&[("api", "feat: api"), ("web", "feat: web")]);
     w.at(Stage::Clearing);
     assert_eq!((w.log("api").len(), w.log("web").len()), (2, 2), "nothing to ask about this time");
+}
+
+/// The id of the risk "bug".
+const BUG: &str = "R7b0da2";
+
+/// A session that dismissed the risk that the review found, and finished. The
+/// core restarted in the middle.
+fn dismissed(auto_approve: bool) -> Work {
+    let checks = only(StepKind::Review);
+    let mut w = changed(ProjectConfig { checks, auto_approve, ..Default::default() });
+    w.finishes("did X");
+    w.fails("review", "bug");
+    w.typed("bcode note dismiss <id> --body");
+    w.receives("RISK R7b0da2 bug");
+    w.c.ok(w.dismiss(w.origin(), BUG));
+    w.restart();
+    let kept = w.flow().dismissed;
+    assert_eq!((kept[0].id.as_str(), kept[0].title.as_str()), (BUG, "bug"));
+    w.receives("Your turn was cut");
+    w.finishes("nothing to fix");
+    w
+}
+
+#[test]
+fn a_dismissed_risk_that_the_review_leaves_out_gets_to_the_approval() {
+    let mut w = dismissed(false);
+    let review = w.runs("review");
+    let brief = w.brief(&review);
+    assert!(brief.contains("- R7b0da2: bug (the author says: a.txt:1 is fine)"), "{brief}");
+    w.passes("review");
+    w.proposes(&[("api", "feat: api"), ("web", "feat: web")]);
+    let flow = w.at(Stage::Approval);
+    assert_eq!((flow.round, &flow.reason), (1, &None), "no other round, and nothing in the way");
+    assert_eq!(flow.dismissed[0].reason, "a.txt:1 is fine");
+    w.approves();
+    w.at(Stage::Clearing);
+}
+
+#[test]
+fn a_dismissed_risk_that_the_review_repeats_goes_back_to_the_session() {
+    let mut w = dismissed(false);
+    w.fails("review", "R7b0da2 it does break");
+    let flow = w.at(Stage::Fixing);
+    assert_eq!((flow.round, flow.dismissed), (2, vec![]));
+    w.typed("it does break");
+}
+
+#[test]
+fn a_dismissed_risk_is_never_approved_alone() {
+    let mut w = dismissed(true);
+    w.passes("review");
+    w.proposes(&[("api", "feat: api"), ("web", "feat: web")]);
+    let flow = w.at(Stage::Approval);
+    assert!(flow.reason.unwrap().contains("are not real"));
+    assert_eq!((w.log("api").len(), w.log("web").len()), (1, 1));
+}
+
+#[test]
+fn only_who_does_the_work_dismisses_a_risk() {
+    let checks = only(StepKind::Review);
+    let mut w = changed(ProjectConfig { checks, ..Default::default() });
+    w.finishes("did X");
+    let review = w.runs("review");
+    w.fails("review", "bug");
+    w.receives("RISK R7b0da2 bug");
+    let agent = Origin { agent: Some(review), ..w.origin() };
+    let user = Origin { session: None, ..w.origin() };
+    for origin in [agent, user] {
+        let request = w.dismiss(origin, BUG);
+        assert!(w.c.error(request).contains("only who does the work"));
+    }
+    let unknown = w.dismiss(w.origin(), "R000000");
+    assert!(w.c.error(unknown).contains("not an open risk"));
+    assert_eq!(w.flow().dismissed, []);
 }
 
 #[test]

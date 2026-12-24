@@ -149,3 +149,39 @@ fn a_reworded_risk_without_its_id_stops_the_flow_again() {
     let flow = w.approval("endpoint");
     assert!(flow.reason.unwrap_or_default().contains("still find problems"));
 }
+
+/// Whoever corrects a stage dismisses a risk: the next review checks why, and a
+/// stage that goes on by itself waits for the user.
+#[test]
+fn a_risk_dismissed_in_a_stage_waits_for_the_user() {
+    let mut w = Work::new();
+    w.config(|config| config.max_rounds = 1);
+    w.start(&ONE.replace("checks: [review]", "checks: [review], on_done: auto"));
+    w.does("endpoint", &[("api/new.txt", "new\n")]);
+    w.found("endpoint", "review", &["api/new.txt:1 the lock is held"]);
+    let fixer = w.worker("endpoint", "implement");
+    let brief = w.brief(&fixer);
+    assert!(brief.contains("bcode note dismiss"), "{brief}");
+    let id = risk_id(&brief);
+    let dismiss = |by: &Agent| Request::DismissRisk {
+        origin: Work::by(by),
+        risk: id.clone(),
+        reason: "api/new.txt:1 frees it".into(),
+    };
+    w.c.ok(dismiss(&fixer));
+    w.finishes(&fixer, "nothing to fix");
+
+    let review = w.worker("endpoint", "review");
+    let brief = w.brief(&review);
+    assert!(brief.contains(&format!("- {id}: api/new.txt:1 the lock is held (the author says: ")), "{brief}");
+    assert!(w.c.error(dismiss(&review)).contains("only who does the work"));
+    // A file that it does not open is another reason to wait.
+    let read = Request::ReadChanges { origin: Work::by(&review), files: vec!["new.txt".into()], part: None };
+    let shown = w.c.ask(read);
+    assert!(matches!(shown, Reply::Diff(_)), "{shown:?}");
+    w.note(&review, NoteKind::ResultOk, "fine");
+    w.ends(&review);
+    let flow = w.approval("endpoint");
+    assert_eq!((flow.round, flow.dismissed.len()), (1, 1));
+    assert!(flow.reason.unwrap_or_default().contains("are not real"));
+}
