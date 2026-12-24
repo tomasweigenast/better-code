@@ -168,7 +168,8 @@ impl Core {
         );
         self.stop_bot();
         let path = self.config.home.join(TOKEN_FILE);
-        let prepared = write_token(&path, token).and_then(|()| self.forget_memory());
+        // The user first: a crash in between must not leave the new bot obeying the old one.
+        let prepared = self.forget_memory().and_then(|()| write_token(&path, token));
         if let Err(e) = prepared {
             self.fail("the token could not be saved".into());
             return Err(e.context("the token could not be saved"));
