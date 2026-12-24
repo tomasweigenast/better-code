@@ -113,6 +113,7 @@ mod tests {
             created_at: 0,
             updated_at,
             revision: 1,
+            trust: Default::default(),
         }
     }
 

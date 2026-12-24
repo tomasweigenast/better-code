@@ -17,7 +17,8 @@ use bc_domain::memory::{
 };
 use bc_proto::{
     FolderId, Memory, MemoryDraft, MemoryId, MemoryKeywords, MemoryKind, MemoryRevision, MemorySource,
-    Millis, PlanRef, ProjectId, ProjectMemory, Proposal, ProposalId, Proposed, Provenance, SessionId, now,
+    Millis, PlanRef, ProjectId, ProjectMemory, Proposal, ProposalId, Proposed, Provenance, SessionId, Trust,
+    now,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -999,6 +1000,7 @@ fn read_memory(r: &Row) -> Result<Memory> {
         by: provenance(r, 9)?,
         created_at: r.get(15)?,
         updated_at: r.get(16)?,
+        trust: Trust::default(),
     })
 }
 

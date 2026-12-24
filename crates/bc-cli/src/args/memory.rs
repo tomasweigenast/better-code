@@ -90,6 +90,11 @@ pub enum MemoryCommand {
         #[command(flatten)]
         change: DraftChange,
     },
+    /// Say that a memory is still true, after its files changed
+    Confirm {
+        #[arg(value_parser = memory_id)]
+        memory: i64,
+    },
     /// Forget a memory
     Rm {
         #[arg(value_parser = memory_id)]

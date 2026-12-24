@@ -295,7 +295,9 @@ impl Core {
             memories.extend(self.recall(&wanted)?.memories);
             memories.retain(|memory| !known.contains(&memory.id));
             let alias = |id| project.folders.iter().find(|folder| folder.id == id).map(|f| f.alias.clone());
-            let items = context_items(&memories, alias);
+            let is_stale =
+                |memory: &Memory| self.changed_files(project, memory.id).is_ok_and(|files| !files.is_empty());
+            let items = context_items(&memories, alias, is_stale);
             if items.ids.is_empty() {
                 return Ok(Default::default());
             }

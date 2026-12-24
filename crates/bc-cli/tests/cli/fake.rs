@@ -270,7 +270,9 @@ fn remember(action: &MemoryAction) -> Reply {
         MemoryAction::Get { memory: id } | MemoryAction::Edit { memory: id, .. } => {
             Reply::Memory(Box::new(Memory { revision: 2, ..memory(*id) }))
         }
-        MemoryAction::Pin { memory: id, .. } => Reply::Memory(memory(*id).into()),
+        MemoryAction::Pin { memory: id, .. } | MemoryAction::Confirm { memory: id } => {
+            Reply::Memory(memory(*id).into())
+        }
         MemoryAction::Add { .. } => Reply::Memory(memory(4).into()),
         MemoryAction::List { .. } | MemoryAction::Approve { .. } => {
             Reply::Memories(vec![Memory { pinned: true, ..memory(3) }, memory(4)])
@@ -327,6 +329,7 @@ pub fn memory(id: i64) -> Memory {
         created_at: 1,
         updated_at: now() - 3 * 60_000 - 500,
         revision: 1,
+        trust: Default::default(),
     }
 }
 

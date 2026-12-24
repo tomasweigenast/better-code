@@ -216,6 +216,7 @@ fn agents_propose_and_only_the_user_decides() {
         MemoryAction::Reject { proposals: vec![], reason: String::new() },
         MemoryAction::Add { draft: draft("a", "b"), pinned: false },
         MemoryAction::Remove { memory: 1 },
+        MemoryAction::Confirm { memory: 1 },
         MemoryAction::Scan { focus: String::new(), choice: AgentChoice::default() },
     ] {
         let error = w.refused(as_agent.clone(), action);
@@ -442,6 +443,50 @@ fn whoever_starts_knows_what_matters() {
     assert!(context.contains("Regla de ramas") && context.contains("Facturación"), "{context}");
     assert_eq!(start("resume"), None);
     assert_eq!(w.asked(), 0);
+}
+
+#[test]
+fn a_memory_whose_files_changed_says_so_until_it_is_confirmed() {
+    const STALE: &str = "(its files changed since: check it)";
+    let mut w = Work::new(json!({}));
+    w.write("api/amount.rs", "i64");
+    w.write("web/amount.ts", "number");
+    w.write("secret.txt", "outside of the project");
+    let content = "Ver `amount.rs:3`, web/amount.ts, ../secret.txt y nada.rs.";
+    let memory = w.add("Montos en centavos", content);
+    w.add("Canary", "Sin archivos.");
+    let changed = |w: &mut Work| {
+        let Reply::Memory(found) = w.act(MemoryAction::Get { memory: memory.id }) else { panic!() };
+        found.trust.changed_files
+    };
+    let told = |w: &mut Work| {
+        let Reply::Text(text) = w.act(MemoryAction::Context { query: "montos canary".into() }) else {
+            panic!()
+        };
+        assert!(text.contains("Canary"), "{text}");
+        text.lines().filter(|line| line.contains(STALE)).map(str::to_owned).collect::<Vec<_>>()
+    };
+    w.write("secret.txt", "changes, and nobody looks");
+    assert_eq!((changed(&mut w), told(&mut w)), (vec![], vec![]));
+
+    w.write("api/amount.rs", "Decimal");
+    fs::remove_file(w.core.path("web/amount.ts")).unwrap();
+    assert_eq!(changed(&mut w), ["api/amount.rs", "web/amount.ts"]);
+    let lines = told(&mut w);
+    assert!(lines.len() == 1 && lines[0].contains("Montos en centavos"), "{lines:?}");
+    assert_eq!(w.found("montos").memories[0].trust.changed_files.len(), 2);
+
+    // Its keywords or its pin say nothing about whether it is true.
+    let edit = MemoryEdit { keywords: Some("money".into()), ..MemoryEdit::default() };
+    w.act(MemoryAction::Edit { memory: memory.id, edit });
+    w.act(MemoryAction::Pin { memory: memory.id, pinned: true });
+    w.restart();
+    assert_eq!(changed(&mut w).len(), 2);
+
+    w.act(MemoryAction::Confirm { memory: memory.id });
+    assert_eq!((changed(&mut w), told(&mut w)), (vec![], vec![]));
+    w.write("api/amount.rs", "i64");
+    assert_eq!(changed(&mut w), ["api/amount.rs"]);
 }
 
 #[test]

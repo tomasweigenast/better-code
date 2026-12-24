@@ -353,6 +353,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             revision: 1,
+            trust: Default::default(),
         }
     }
 

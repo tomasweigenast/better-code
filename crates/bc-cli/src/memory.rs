@@ -72,6 +72,7 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
             }
             let mut whole = format!("{}\n{}\n\n{}\n", head(&found), found.draft.title, found.draft.content);
             whole += &keywords(&found.draft);
+            whole += &changed_files(&found);
             for old in history.iter().flatten().filter(|old| old.revision != found.revision) {
                 let ago = age(now() - old.at);
                 let what = format!("revision {} · {} · {ago} ago", old.revision, old.author);
@@ -108,6 +109,7 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
             let edit = MemoryEdit { kind: kind.map(Into::into), title, content, topic, folder, keywords };
             saved(one(ask(MemoryAction::Edit { memory, edit })?)?)?;
         }
+        MemoryCommand::Confirm { memory } => drop(ask(MemoryAction::Confirm { memory })?),
         MemoryCommand::Rm { memory } => drop(ask(MemoryAction::Remove { memory })?),
         MemoryCommand::Pin { memory } => drop(ask(MemoryAction::Pin { memory, pinned: true })?),
         MemoryCommand::Unpin { memory } => drop(ask(MemoryAction::Pin { memory, pinned: false })?),
@@ -328,7 +330,7 @@ fn print_found(found: &Found) -> Result<()> {
             Some(end) => (&content[..end], format!("…\n(more in `bcode memory get m{}`)", memory.id)),
             None => (&content[..], String::new()),
         };
-        format!("{}\n{title}\n{shown}{more}\n", head(memory))
+        format!("{}\n{title}\n{shown}{more}\n{}", head(memory), changed_files(memory))
     });
     print_text(&whole.collect::<Vec<_>>().join("\n"))
 }
@@ -351,6 +353,14 @@ fn keywords(draft: &MemoryDraft) -> String {
     match &*draft.keywords {
         "" => String::new(),
         keywords => format!("Keywords: {keywords}\n"),
+    }
+}
+
+/// Why it has to be checked, if some of its files changed.
+fn changed_files(memory: &Memory) -> String {
+    match &*memory.trust.changed_files {
+        [] => String::new(),
+        files => format!("Its files changed since, check it: {}\n", files.join(", ")),
     }
 }
 

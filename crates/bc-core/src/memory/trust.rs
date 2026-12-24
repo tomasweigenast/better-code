@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use bc_domain::memory::{FILE_BYTES, FILES_MAX, named_files};
-use bc_proto::{Folder, Memory, Project, ProjectId};
+use bc_proto::{Folder, Memory, MemoryId, Project, ProjectId};
 use bc_store::MemoryFile;
 
 use crate::{Core, log};
@@ -32,6 +32,34 @@ impl Core {
     pub(crate) fn note_old_files(self: &Arc<Self>) {
         let core = Arc::clone(self);
         std::thread::spawn(move || core.note_files(None));
+    }
+
+    /// The files of a memory that is still true are right as they are now.
+    pub(super) fn confirm(&self, memory: &Memory) -> Result<()> {
+        let files = files_of(&self.store.project(memory.project)?, memory);
+        self.store.confirm_memory(memory, &files)
+    }
+
+    /// Says which files of these memories changed since they were noted.
+    pub(super) fn compare_files(&self, project: ProjectId, memories: &mut [Memory]) -> Result<()> {
+        let project = self.store.project(project)?;
+        for memory in memories {
+            memory.trust.changed_files = self.changed_files(&project, memory.id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn changed_files(&self, project: &Project, memory: MemoryId) -> Result<Vec<String>> {
+        let files = self.store.memory_files(memory)?.into_iter();
+        let changed = files.filter_map(|file| {
+            let folder = project.folders.iter().find(|folder| folder.id == file.folder)?;
+            let is_same = hash_of(&folder.path, &file.path).is_some_and(|hash| hash == file.hash);
+            (!is_same).then(|| match project.folders.len() {
+                1 => file.path,
+                _ => format!("{}/{}", folder.alias, file.path),
+            })
+        });
+        Ok(changed.collect())
     }
 }
 

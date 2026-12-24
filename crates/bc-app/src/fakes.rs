@@ -66,6 +66,7 @@ impl MemoryStore {
                 created_at: at,
                 updated_at: at,
                 revision: 1,
+                trust: Default::default(),
             };
             store.history.insert(id, vec![MemoryRevision { revision: 1, draft, author: by.author, at }]);
             store.memories.push(memory);
@@ -345,6 +346,7 @@ impl MemoryStore {
                             created_at: now,
                             updated_at: now,
                             revision: 1,
+                            trust: Default::default(),
                         });
                         self.history.insert(
                             id,
@@ -372,6 +374,13 @@ impl MemoryStore {
             MemoryAction::Pin { memory, pinned } => {
                 let target = self.find(memory)?;
                 target.pinned = pinned;
+                let copy = target.clone();
+                self.changed();
+                Reply::Memory(Box::new(copy))
+            }
+            MemoryAction::Confirm { memory } => {
+                let target = self.find(memory)?;
+                target.trust.changed_files.clear();
                 let copy = target.clone();
                 self.changed();
                 Reply::Memory(Box::new(copy))
@@ -431,6 +440,7 @@ impl MemoryStore {
                         created_at: now,
                         updated_at: now,
                         revision: 1,
+                        trust: Default::default(),
                     });
                     self.history.insert(
                         id,

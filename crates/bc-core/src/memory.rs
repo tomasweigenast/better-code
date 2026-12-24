@@ -54,6 +54,7 @@ impl Core {
             MemoryAction::Add { .. }
             | MemoryAction::Edit { .. }
             | MemoryAction::Pin { .. }
+            | MemoryAction::Confirm { .. }
             | MemoryAction::Remove { .. }
             | MemoryAction::EditProposal { .. }
             | MemoryAction::Approve { .. }
@@ -78,19 +79,22 @@ impl Core {
                 // The one that looks for memories would ask about its own work.
                 let own = caller.agent.as_ref().is_some_and(|agent| agent.role == EXTRACTOR);
                 let model = if text_only || own { Model::No } else { Model::Within(EXPLICIT_TIMEOUT) };
-                Ok(Reply::Found(self.recall(&Recall {
-                    project,
-                    query: &query,
-                    kind,
-                    limit,
-                    model,
-                    who: &who,
-                })?))
+                let mut found =
+                    self.recall(&Recall { project, query: &query, kind, limit, model, who: &who })?;
+                self.compare_files(project, &mut found.memories)?;
+                Ok(Reply::Found(found))
             }
             MemoryAction::Get { memory } => {
-                Ok(Reply::Memory(Box::new(self.existing_memory(project, memory)?)))
+                let mut found = [self.existing_memory(project, memory)?];
+                self.compare_files(project, &mut found)?;
+                let [found] = found;
+                Ok(Reply::Memory(Box::new(found)))
             }
-            MemoryAction::List { kind } => Ok(Reply::Memories(self.store.memories(project, kind)?)),
+            MemoryAction::List { kind } => {
+                let mut memories = self.store.memories(project, kind)?;
+                self.compare_files(project, &mut memories)?;
+                Ok(Reply::Memories(memories))
+            }
             MemoryAction::History { memory } => {
                 self.existing_memory(project, memory)?;
                 Ok(Reply::Revisions(self.store.memory_revisions(project, memory)?))
@@ -110,6 +114,11 @@ impl Core {
             MemoryAction::Pin { memory, pinned } => {
                 let what = if pinned { "pinned" } else { "unpinned" };
                 saved(what, self.store.pin_memory(project, memory, pinned)?)
+            }
+            MemoryAction::Confirm { memory } => {
+                let memory = self.existing_memory(project, memory)?;
+                self.confirm(&memory)?;
+                saved("confirmed", memory)
             }
             MemoryAction::Remove { memory } => {
                 saved("removed", self.store.remove_memory(project, memory)?)?;

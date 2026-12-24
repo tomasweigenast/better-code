@@ -777,7 +777,17 @@ fn memories_of_a_version_seven_database_do_not_change() {
     let by = Provenance { source: MemorySource::Scan, ..by("a") };
     assert_eq!(
         kept,
-        [Memory { id: 1, project: 1, draft, pinned: true, by, created_at: 1, updated_at: 2, revision: 3 }]
+        [Memory {
+            id: 1,
+            project: 1,
+            draft,
+            pinned: true,
+            by,
+            created_at: 1,
+            updated_at: 2,
+            revision: 3,
+            trust: Trust::default()
+        }]
     );
     assert_eq!(s.memory_revisions(1, 1).unwrap().len(), 1);
     assert_eq!(s.memories_without_files(None).unwrap(), kept);

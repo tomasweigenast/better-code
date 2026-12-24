@@ -36,6 +36,19 @@ pub struct Memory {
     pub updated_at: Millis,
     /// Counts from 1.
     pub revision: u32,
+    /// Only in what is searched, listed or got.
+    #[serde(default)]
+    pub trust: Trust,
+}
+
+/// Whether a memory can still be trusted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trust {
+    /// The files that it names and that are not as they were when it was last
+    /// taken for true, or are gone. With the name of their folder if the
+    /// project has several.
+    pub changed_files: Vec<String>,
 }
 
 /// The most memories whose keywords are asked at once.
@@ -223,6 +236,9 @@ pub enum MemoryAction {
     Edit { memory: MemoryId, edit: MemoryEdit },
     /// Only for the user. → [`crate::Reply::Memory`]
     Pin { memory: MemoryId, pinned: bool },
+    /// Only for the user. It is still true: its files are noted as they are now.
+    /// → [`crate::Reply::Memory`]
+    Confirm { memory: MemoryId },
     /// Only for the user.
     Remove { memory: MemoryId },
     /// Oldest first. → [`crate::Reply::Revisions`]

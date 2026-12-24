@@ -8,6 +8,9 @@ use bc_proto::{FolderId, Memory};
 use super::draft::kind_name;
 use super::policy::CONTEXT_BUDGET;
 
+/// After a memory whose files changed.
+const STALE: &str = "(its files changed since: check it)";
+
 /// The lines of a context block and the memories that they are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextItems {
@@ -17,8 +20,13 @@ pub struct ContextItems {
 
 /// The memories of a context, in the order they are given except that the
 /// pinned ones go first. Repeats are dropped; a memory that does not fit the
-/// budget ends the block. `folder_name` gives the alias of a folder.
-pub fn context_items(memories: &[Memory], folder_name: impl Fn(FolderId) -> Option<String>) -> ContextItems {
+/// budget ends the block. `folder_name` gives the alias of a folder, and
+/// `is_stale` is only asked about the ones that are told.
+pub fn context_items(
+    memories: &[Memory],
+    folder_name: impl Fn(FolderId) -> Option<String>,
+    is_stale: impl Fn(&Memory) -> bool,
+) -> ContextItems {
     let mut ordered: Vec<&Memory> = memories.iter().collect();
     ordered.sort_by_key(|m| !m.pinned);
     let mut seen = BTreeSet::new();
@@ -28,7 +36,10 @@ pub fn context_items(memories: &[Memory], folder_name: impl Fn(FolderId) -> Opti
         if !seen.insert(memory.id) {
             continue;
         }
-        let line = line(memory, &folder_name);
+        let mut line = line(memory, &folder_name);
+        if is_stale(memory) {
+            line = format!("{} {STALE}\n", line.trim_end());
+        }
         if text.chars().count() + line.chars().count() > CONTEXT_BUDGET {
             break;
         }
@@ -100,6 +111,7 @@ mod tests {
             created_at: 0,
             updated_at: 1_800_000_000_000,
             revision: 1,
+            trust: Default::default(),
         }
     }
 
@@ -108,7 +120,7 @@ mod tests {
         let mut m = memory(12, "Regla de fijado", "siempre usar la rama main");
         m.pinned = true;
         m.draft.folder = Some(3);
-        let items = context_items(&[m], |id| (id == 3).then(|| "api".to_owned()));
+        let items = context_items(&[m], |id| (id == 3).then(|| "api".to_owned()), |_| false);
         assert_eq!(
             items.text,
             "- [pinned · gotcha] Regla de fijado: siempre usar la rama main (m12 · claude/sonnet · 2027-01-15 · api)"
@@ -123,10 +135,16 @@ mod tests {
             m.pinned = true;
             m
         };
-        let items = context_items(&[memory(1, "Uno", "a"), pinned.clone(), memory(1, "Uno", "a")], |_| None);
+        let items = context_items(
+            &[memory(1, "Uno", "a"), pinned.clone(), memory(1, "Uno", "a")],
+            |_| None,
+            |m| m.id == 1,
+        );
         let titles: Vec<&str> = items.text.lines().collect();
         assert!(titles[0].contains("Fijada") && titles[1].contains("Uno"), "{items:?}");
         assert_eq!(items.ids, [9, 1]);
+        let stale: Vec<bool> = titles.iter().map(|line| line.ends_with(STALE)).collect();
+        assert_eq!(stale, [false, true], "it stays where it was: {items:?}");
     }
 
     /// The budget holds
@@ -135,7 +153,7 @@ mod tests {
     fn the_budget_holds_and_content_is_cut() {
         let many: Vec<Memory> =
             (0..40).map(|i| memory(i, &format!("Hecho {i}"), &"contenido largo ".repeat(40))).collect();
-        let items = context_items(&many, |_| None);
+        let items = context_items(&many, |_| None, |_| true);
         assert!(items.text.chars().count() <= CONTEXT_BUDGET, "{}", items.text.chars().count());
         assert!(!items.ids.is_empty() && items.ids.len() < 40);
         let first = items.text.lines().next().unwrap();
@@ -145,7 +163,7 @@ mod tests {
     #[test]
     fn the_lines_are_exactly_the_counted_ones() {
         let many: Vec<Memory> = (0..40).map(|i| memory(i, "Hecho", &"x".repeat(400))).collect();
-        let items = context_items(&many, |_| None);
+        let items = context_items(&many, |_| None, |_| true);
         assert_eq!(items.text.lines().count(), items.ids.len());
         assert!(items.text.lines().all(|l| l.starts_with("- [gotcha] Hecho: ")));
     }
