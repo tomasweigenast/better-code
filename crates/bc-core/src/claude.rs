@@ -216,6 +216,7 @@ mod tests {
             settle: std::time::Duration::ZERO,
             clear_timeout: std::time::Duration::ZERO,
             caffeinate: None,
+            telegram_api: String::new(),
         };
         let mut folders = vec![folder(1, "api"), folder(2, "web"), folder(3, "docs")];
         folders.push(Folder { path: dir.join("missing"), ..folders[0].clone() });

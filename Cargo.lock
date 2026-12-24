@@ -817,6 +817,7 @@ dependencies = [
  "bc-domain",
  "bc-proto",
  "bc-store",
+ "bc-telegram",
  "bc-term",
  "libc",
  "parking_lot 0.13.0",

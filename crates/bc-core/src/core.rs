@@ -50,6 +50,8 @@ pub struct Core {
     pub(crate) extractions: Extractions,
     /// Held while something is read for its memories.
     pub(crate) remembering: Mutex<()>,
+    /// The Telegram remote control: its token, pairing and bot.
+    pub(crate) telegram: crate::telegram::Service,
 }
 
 struct Subscriber {
@@ -244,6 +246,7 @@ impl Core {
             answers: Answers::default(),
             extractions: Extractions::default(),
             remembering: Mutex::new(()),
+            telegram: Default::default(),
         });
         // Takes as long as the user's shell takes to start.
         let c = Arc::clone(&core);
@@ -283,7 +286,6 @@ impl Core {
     /// stops. If it falls behind, the receiver disconnects: it calls this again.
     /// The change to a session is always published before any turn that
     /// [`Self::turns`] reports for it, both under the state lock.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the Telegram service, which comes next"))]
     pub(crate) fn listen(&self) -> (Snapshot, Receiver<Option<Event>>) {
         let (snapshot, _, events) = self.join(None);
         (snapshot, events)
@@ -302,7 +304,6 @@ impl Core {
     /// The turns that end from now on. Each comes after the change of its
     /// session to waiting (see [`Self::listen`]). A listener that falls behind
     /// is dropped: its receiver disconnects and it calls this again.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the Telegram service, which comes next"))]
     pub(crate) fn turns(&self) -> Receiver<EndedTurn> {
         let (tx, rx) = sync_channel(TURN_QUEUE);
         self.state().turns.push(tx);

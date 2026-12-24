@@ -4,6 +4,8 @@
 
 mod agents;
 mod awake;
+#[path = "../../../bc-telegram/tests/fake/mod.rs"]
+mod fake;
 mod flow;
 mod harness;
 mod memory;
@@ -11,4 +13,5 @@ mod plans;
 mod questions;
 mod sessions;
 mod settings;
+mod telegram;
 mod usage;

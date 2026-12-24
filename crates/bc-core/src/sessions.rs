@@ -430,7 +430,6 @@ impl Core {
     /// session runs Claude Code and shows no dialog, and it never answers a
     /// dialog or runs a command. Check and paste happen under the state lock,
     /// so that a dialog cannot come in between.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the Telegram service, which comes next"))]
     pub(crate) fn remote_say(self: &Arc<Self>, id: &str, text: &str) -> Result<()> {
         let text = message(text)?;
         let state = self.state();
@@ -464,7 +463,6 @@ impl Core {
 
     /// Stops the turn of a Claude session that works. Claude Code runs no hook
     /// for it, so the session is idle from here.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the Telegram service, which comes next"))]
     pub(crate) fn interrupt(&self, id: &str) -> Result<()> {
         let mut state = self.state();
         let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
@@ -874,6 +872,7 @@ mod tests {
                 settle: Duration::ZERO,
                 clear_timeout: Duration::from_secs(1),
                 caffeinate: None,
+                telegram_api: String::new(),
             };
             let core = Core::open(config).unwrap();
             let folder = NewFolder { path: api, alias: None };
