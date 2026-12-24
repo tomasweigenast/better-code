@@ -4,6 +4,15 @@
 Wherever a command takes a session, give its id, the start of its id, or its exact name.
 Commands that act on a project use the project of the current folder, or `-p <project>`.
 
+## Install
+
+In the app, choose **Install 'bcode' in Terminal…** from the menu, or **Settings > Use bcode in your terminal**.
+It creates a link in `/usr/local/bin` to the command inside the app. macOS may ask for your administrator password.
+If there was another `bcode` there, it is kept under another name, and put back when you uninstall.
+
+To remove it, choose **Uninstall 'bcode' from Terminal…**. If you already deleted the app, check that the link points
+to better-code with `ls -l /usr/local/bin/bcode`, and delete it.
+
 ## Sessions
 
 | Command | What it does |

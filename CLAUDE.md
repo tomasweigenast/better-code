@@ -1,24 +1,49 @@
 # better-code
 
-macOS app (Rust + gpui) and `bcode` command that run and orchestrate Claude Code sessions. README.md is for users, `docs/` has the details, CONTRIBUTING.md how to build and test.
+macOS app (Rust + gpui) and `bcode` command that run and orchestrate Claude Code sessions. Both are clients of one background process, the core, which owns the sessions, agents, plans and the database. Details in `docs/architecture.md`.
+
+## Crates
+- `bc-proto`: protocol and state types, shared by all.
+- `bc-term`: PTY and terminal emulator, without UI.
+- `bc-store`: SQLite. Only the core opens it.
+- `bc-domain`: rules of the workflow, plans, memory, settings and guards. No I/O.
+- `bc-agents`: backends, roles and prompts of agents.
+- `bc-core`: the core. Does what `bc-domain` decides.
+- `bc-client`: connection to the core, and the install of `bcode`.
+- `bc-cli`: the `bcode` command. `bcode core` runs the core.
+- `bc-app`: the app.
+
+`skills/` has the skills delivered to the Claude sessions of the users, not the ones for working on this repo.
+
+## Before finishing
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
 ## Rules
-- Before finishing: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. CI runs the tests with `scripts/test-isolated.sh`: they can't depend on the machine.
-- Conventional Commits, no AI attribution/trailers. Never push/tag/merge/publish without explicit OK.
-- Data lives in `~/.bc`; `BC_HOME` overrides it. Test with fake commands (`cat`, `sh -c`) instead of a real `claude` session, and with `BC_HOME` set to a temporary directory: never against the real folder.
-- UI text in English.
 - Nothing about better-code may end up in the user's repos: no files, and no trace in branches, commits or PRs.
-- A command, setting or button that changes also changes in README.md, `docs/` and `skills/`.
-
-## Layout
-- `crates/bc-proto` protocol and state types, shared by all; `bc-term` PTY + emulator + UI-neutral `Frame`; `bc-store` SQLite (only the core opens it); `bc-domain` rules of the workflow, settings and guards, without I/O; `bc-agents` backends, roles and prompts of agents; `bc-core` background process (`flow.rs` does what `bc-domain` says); `bc-client` connection, `watch`, `RemoteTerminal` and the installed `bcode` command; `bc-cli` the `bcode` command (also runs the core: `bcode core`); `bc-app` gpui app.
-- `skills/` the skills better-code gives to its Claude sessions: all of them are delivered.
-- `scripts/package.sh` makes the .app and the .dmg, the same way here and in CI.
-- `gpui-kit` is pinned to an exact version and re-exports gpui: import from `gpui_kit`, never from `gpui`. Update it on purpose, together with `rust-toolchain.toml`.
-- Drive the real app from a script: build with `--features driver` and set `GPUI_KIT_DRIVER=stdin` (commands `click`, `type`, `key`, `scroll`, `screenshot`...). It uses the user's real clipboard. `BC_DEMO=1` shows made-up data.
+- Tests can't depend on the machine: fake commands (`cat`, `sh -c`) instead of `claude`, and `BC_HOME` in a temporary directory, never the real `~/.bc`. CI runs them with `scripts/test-isolated.sh`.
+- Import gpui from `gpui_kit`, never from `gpui`. `gpui-kit` is pinned: update it only on purpose, together with `rust-toolchain.toml`.
+- UI text and docs in English.
+- A command, setting or button that changes also changes in `docs/`, `skills/` and, if it is there, README.md.
+- Conventional Commits, no AI attribution or trailers. Never push, tag, merge or publish without explicit OK.
+- Don't edit the version or CHANGELOG.md: release-please writes them (see Releases).
 
 ## Releases
-release-please writes the version and CHANGELOG.md from the commits, in a pull request: don't edit them by hand. Merging it publishes the release: see `docs/releasing.md`.
+- Each push to `main` updates the release PR, `chore(main): release <version>`. Merging it publishes: `release.yml` runs the checks, makes the tag and a draft, builds, and publishes.
+- `feat` makes a minor version, `fix` and `perf` a patch, `!` or `BREAKING CHANGE:` a major. `Release-As: 2.0.0` in a commit footer forces one.
+- Before merging: CI green, and try the `.dmg` that the **macOS package (unsigned)** job of the PR keeps for 3 days.
+- If the checks fail after the merge, fix it in `main`: the next push makes the tag and the draft, but does not build. For that, or if it fails after the tag: `gh workflow run release.yml --ref v1.2.3`.
+- A published release is never changed: publish a new version.
+- Without the signing secrets the build is signed ad hoc and macOS blocks its first start. To notarize, set the five `MACOS_CERTIFICATE_*` and `APP_STORE_CONNECT_*` secrets of `release.yml`, all or none.
 
-## Skills
-Before writing Rust read `rust-best-practices`; before touching `bc-app`, `gpui-kit` (its Coding Guides) and `gpui-kit-design-guides`. They are third-party (see `skills-lock.json`): where they disagree with this file, this file wins.
+## Skills to read first
+- Rust: `rust-best-practices`.
+- `bc-app`: `gpui-kit` (its Coding Guides) and `gpui-kit-design-guides`.
+
+They are third-party: where they disagree with this file, this file wins.
+
+## Running the app
+`BC_DEMO=1` shows made-up data, without a core. To drive it from a script, build with `--features driver` and set `GPUI_KIT_DRIVER=stdin`; it uses the user's real clipboard. See CONTRIBUTING.md.

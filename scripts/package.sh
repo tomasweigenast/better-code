@@ -10,7 +10,6 @@
 #   BC_SIGN_IDENTITY    "Developer ID Application: ..." identity. Unset: ad hoc signature.
 #   APP_STORE_CONNECT_KEY_P8, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID
 #                       notarize the app and the .dmg (only with BC_SIGN_IDENTITY).
-# See docs/releasing.md.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -142,7 +141,7 @@ sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD_VERSION__/$BUILD_VERSION/g" asse
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Inside out, never --deep: each executable first, then the bundle. No entitlements (see docs/releasing.md).
+# Inside out, never --deep: each executable first, then the bundle. No entitlements: the app needs none.
 sign() {
   if [ -n "$IDENTITY" ]; then
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$1"
