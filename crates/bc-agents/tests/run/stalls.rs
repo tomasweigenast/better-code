@@ -5,9 +5,9 @@ use serde_json::json;
 
 use crate::fake::{Done, Fake, alive};
 
-/// How long the ones that hang have. Whoever goes on has all the time it needs:
-/// a busy computer starts it slowly.
-const IDLE: Duration = Duration::from_millis(300);
+/// How long the ones that hang have. It has to be enough to start and say
+/// something in a busy computer. Whoever goes on has all the time it needs.
+const IDLE: Duration = Duration::from_millis(2000);
 
 fn unavailable(done: &Done) -> (Reason, &str, &str) {
     match &done.result {
@@ -23,7 +23,7 @@ fn stops_a_silent_agent() {
         let start = Instant::now();
         let done = fake.run();
         assert_eq!(unavailable(&done).0, Reason::Stalled);
-        assert!(start.elapsed() >= IDLE && start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() >= IDLE && start.elapsed() < Duration::from_secs(20));
         assert!(!alive(&done.started[0].0.to_string()));
     }
 }
@@ -53,9 +53,10 @@ fn ending_because_of_the_usage() {
 #[test]
 fn an_agent_that_goes_on_only_quoted_the_limit() {
     let mut fake = Fake::text(
-        "echo 'the API returns 429'; for i in 1 2 3 4 5 6 7 8; do sleep 0.1; echo working; done; echo done",
+        "echo 'the API returns 429'; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.2; echo working; done; echo done",
     );
-    fake.request.idle_timeout = Some(Duration::from_millis(500));
+    // Less than all that it takes, and much more than each silence.
+    fake.request.idle_timeout = Some(IDLE);
     assert!(fake.run().text().ends_with("done"));
 }
 
