@@ -4,7 +4,7 @@
 use bc_domain::waits::{self, State};
 use bc_proto::{Millis, ProjectId, Session, SessionKind, Snapshot};
 
-use super::{BoardMem, Bot, Slot, clip, data, hash_of};
+use super::{Bot, PIN_TRIES, Slot, clip, data, hash_of};
 use crate::{Button, Buttons, Call, Effect, Look, Press, render};
 
 impl Bot {
@@ -23,11 +23,10 @@ impl Bot {
     }
 
     pub(super) fn boards(&mut self, snap: &Snapshot, now: Millis, out: &mut Vec<Effect>) {
-        for pid in self.wanted(snap) {
+        for pid in self.with_topics(snap) {
             let Some(thread) = self.thread(Some(pid)) else { continue };
-            let busy = self.busy(
-                |slot| matches!(slot, Slot::Board { project, .. } | Slot::Pin { project } if *project == pid),
-            );
+            // One board call at a time.
+            let busy = self.busy(|slot| matches!(slot, Slot::Board { project, .. } if *project == pid));
             if busy {
                 continue;
             }
@@ -35,20 +34,27 @@ impl Bot {
             let (text, buttons) = self.board_view(snap, pid, active, now);
             let hash = hash_of(&text, &buttons);
             let key = format!("board-{pid}");
-            match self.memory.boards.get(&pid).cloned() {
-                Some(BoardMem { message: Some(message), pinned, .. }) => {
-                    // Pinned first: a board that is not pinned is no board.
-                    if !pinned {
-                        self.call(out, Call::Pin { message }, Slot::Pin { project: pid });
-                    } else if self.memory.boards[&pid].hash != hash && self.throttled_edit(&key, now) {
-                        let call = Call::Edit { message, html: text, buttons };
-                        self.call(out, call, Slot::Board { project: pid, hash, send: false });
-                    }
-                }
-                _ => {
+            let board = self.memory.boards.get(&pid).cloned().unwrap_or_default();
+            // Telegram refused this text: it is not sent again until it changes.
+            if board.refused == Some(hash) {
+                continue;
+            }
+            match board.message {
+                None => {
                     let call =
                         Call::Send { topic: Some(thread), reply_to: None, html: text, buttons, silent: true };
                     self.call(out, call, Slot::Board { project: pid, hash, send: true });
+                }
+                Some(message) => {
+                    // A pin is tried a few times, then given up: the edits go on either way.
+                    let pinning = self.busy(|slot| matches!(slot, Slot::Pin { project } if *project == pid));
+                    if !board.pinned && board.pin_tries < PIN_TRIES && !pinning {
+                        self.call(out, Call::Pin { message }, Slot::Pin { project: pid });
+                    }
+                    if board.hash != hash && self.throttled_edit(&key, now) {
+                        let call = Call::Edit { message, html: text, buttons };
+                        self.call(out, call, Slot::Board { project: pid, hash, send: false });
+                    }
                 }
             }
         }
@@ -78,10 +84,9 @@ impl Bot {
                 })
                 .collect();
         }
-        // Only a session that got a message from Telegram can be stopped from here.
+        // Any Claude turn that works can be stopped from here, whoever began it.
         if let Some(s) = active
             && waits::state(s) == State::Working
-            && self.memory.says.contains_key(&s.id)
         {
             let stop = Button {
                 text: "Stop".into(),

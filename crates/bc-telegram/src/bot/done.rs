@@ -2,7 +2,7 @@
 
 use bc_proto::Millis;
 
-use super::{BoardMem, Bot, Pending, Route, Slot, TopicMem};
+use super::{BoardMem, Bot, PIN_TRIES, Pending, Route, Slot, TopicMem};
 use crate::{CallError, Outcome};
 
 impl Bot {
@@ -16,7 +16,57 @@ impl Bot {
             // The user deleted the message or the topic: the next pass sends it again.
             Err(CallError::Gone) => self.gone(slot, now),
             Err(CallError::Blocked) => self.blocked = true,
-            Err(CallError::Failed(_)) => self.backoff(now),
+            Err(CallError::Failed(_)) => self.failed(slot, now),
+            Err(CallError::Refused(_)) => self.refused(slot, now),
+        }
+    }
+
+    /// A call that may work later: the whole bot waits a while, except for a
+    /// pin, which only tries again a few times.
+    fn failed(&mut self, slot: Slot, now: Millis) {
+        match slot {
+            Slot::Pin { project } => {
+                if let Some(board) = self.memory.boards.get_mut(&project) {
+                    board.pin_tries += 1;
+                }
+            }
+            Slot::Ring { key } => {
+                // It did not arrive, so it may ring again.
+                self.memory.rung.retain(|rung| *rung != key);
+                self.backoff(now);
+            }
+            _ => self.backoff(now),
+        }
+    }
+
+    /// Telegram refuses this call for good: only this item gives up.
+    fn refused(&mut self, slot: Slot, now: Millis) {
+        match slot {
+            Slot::Quiet | Slot::Act(_) | Slot::Ring { .. } => {}
+            Slot::Topic { key, .. } => self.refused_topic(key, now),
+            Slot::Board { project, hash, .. } => {
+                let board = self.memory.boards.entry(project).or_default();
+                board.refused = Some(hash);
+            }
+            Slot::Pin { project } => {
+                if let Some(board) = self.memory.boards.get_mut(&project) {
+                    board.pin_tries = PIN_TRIES;
+                }
+            }
+            Slot::Card { key, hash, settle, .. } => {
+                if settle {
+                    self.memory.cards.remove(&key);
+                } else if let Some(card) = self.memory.cards.get_mut(&key) {
+                    card.refused = Some(hash);
+                }
+            }
+            Slot::Unring { key } => {
+                self.memory.rings.remove(&key);
+            }
+            Slot::Turn { session, total, .. } => {
+                // The part is skipped; the rest of the turn goes on.
+                self.turn_part_sent(None, &session, total);
+            }
         }
     }
 
@@ -35,7 +85,7 @@ impl Bot {
             Slot::Board { project, hash, send } => {
                 match outcome {
                     Outcome::Message(id) if send => {
-                        let board = BoardMem { message: Some(id), hash, pinned: false };
+                        let board = BoardMem { message: Some(id), hash, ..BoardMem::default() };
                         self.memory.boards.insert(project, board);
                     }
                     _ => {
@@ -115,7 +165,11 @@ impl Bot {
                     card.message = None;
                 }
             }
-            Slot::Ring { .. } => self.lost_topic(None, now),
+            Slot::Ring { key } => {
+                // The ring did not arrive: it rings again once the Inbox is back.
+                self.memory.rung.retain(|rung| *rung != key);
+                self.lost_topic(None, now);
+            }
             Slot::Unring { key } => {
                 self.memory.rings.remove(&key);
             }

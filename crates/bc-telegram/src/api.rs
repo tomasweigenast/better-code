@@ -151,6 +151,12 @@ impl Api {
                 }
                 continue;
             }
+            if let Failure::Telegram { status, description, .. } = &failure
+                && (400..500).contains(status)
+                && !matches!(status, 401 | 429)
+            {
+                return Err(CallError::Refused(description.clone()));
+            }
             let retry = match &failure {
                 Failure::Telegram { status, .. } => *status >= 500,
                 // A message whose answer was lost may be sent twice: only a

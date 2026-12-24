@@ -10,8 +10,10 @@ use bc_proto::{
 };
 use serde_json::Value;
 
-use super::{Bot, data};
-use crate::{Action, BotInfo, Buttons, Call, CallError, Effect, Incoming, Input, Outcome, Sender, Turn};
+use super::{Bot, CardMem, Slot, data};
+use crate::{
+    Action, BotInfo, Buttons, Call, CallError, Effect, Icon, Incoming, Input, Outcome, Press, Sender, Turn,
+};
 
 const USER: i64 = 7;
 const CODE: &str = "s3cret";
@@ -50,6 +52,15 @@ pub(super) struct Tg {
     loud: u32,
     creates: u32,
     answers: Vec<(Option<String>, bool)>,
+    icons: BTreeMap<i64, Icon>,
+    /// The next sends that Telegram refuses for good, fails, or fails when loud.
+    refuse: u32,
+    fail: u32,
+    fail_loud: u32,
+    /// The next pins that fail, and how many pins and sends were asked for.
+    fail_pins: u32,
+    pin_attempts: u32,
+    attempts: u32,
 }
 
 impl Tg {
@@ -60,7 +71,7 @@ impl Tg {
 
     fn exec(&mut self, call: &Call) -> Result<Outcome, CallError> {
         match call {
-            Call::CreateTopic { name, .. } => {
+            Call::CreateTopic { name, icon } => {
                 self.creates += 1;
                 if self.fail_creates > 0 {
                     self.fail_creates -= 1;
@@ -68,16 +79,28 @@ impl Tg {
                 }
                 let id = self.id();
                 self.topics.insert(id, name.clone());
+                self.icons.insert(id, *icon);
                 Ok(Outcome::Topic(id))
             }
-            Call::EditTopic { topic, name, .. } => {
-                let topic = self.topics.get_mut(topic).ok_or(CallError::Gone)?;
-                *topic = name.clone();
+            Call::EditTopic { topic, name, icon } => {
+                let title = self.topics.get_mut(topic).ok_or(CallError::Gone)?;
+                *title = name.clone();
+                self.icons.insert(*topic, *icon);
                 Ok(Outcome::Ok)
             }
             Call::Send { topic, html, buttons, silent, .. } => {
                 if self.blocked {
                     return Err(CallError::Blocked);
+                }
+                self.attempts += 1;
+                if self.refuse > 0 {
+                    self.refuse -= 1;
+                    return Err(CallError::Refused("400 Bad Request".into()));
+                }
+                if self.fail > 0 || (!silent && self.fail_loud > 0) {
+                    self.fail = self.fail.saturating_sub(1);
+                    self.fail_loud = self.fail_loud.saturating_sub(1);
+                    return Err(CallError::Failed("down".into()));
                 }
                 if let Some(thread) = topic
                     && !self.topics.contains_key(thread)
@@ -109,6 +132,11 @@ impl Tg {
                 Ok(Outcome::Ok)
             }
             Call::Pin { message } => {
+                self.pin_attempts += 1;
+                if self.fail_pins > 0 {
+                    self.fail_pins -= 1;
+                    return Err(CallError::Failed("pin".into()));
+                }
                 let msg = self.messages.get_mut(message).ok_or(CallError::Gone)?;
                 msg.pinned = true;
                 Ok(Outcome::Ok)
@@ -136,7 +164,10 @@ impl Tg {
 
     /// Every message of a topic that holds `text`.
     fn count_in(&self, thread: i64, text: &str) -> usize {
-        self.messages.values().filter(|m| m.thread == Some(thread) && m.html.contains(text)).count()
+        self.messages
+            .values()
+            .filter(|m| m.thread == Some(thread) && !m.pinned && m.html.contains(text))
+            .count()
     }
 
     fn buttons_of(&self, id: i64) -> Buttons {
@@ -158,6 +189,9 @@ pub(super) struct Driver {
     act_queue: VecDeque<u64>,
     pub acts: Vec<Action>,
     pub act_error: Option<String>,
+    /// The wait key of each loud message that Telegram took, and each card message sent.
+    pub loud_keys: Vec<String>,
+    pub card_msgs: Vec<(String, i64)>,
     pub saves: Vec<Value>,
     pub statuses: Vec<TelegramStatus>,
     offset: i64,
@@ -185,6 +219,8 @@ impl Driver {
             act_queue: VecDeque::new(),
             acts: vec![],
             act_error: None,
+            loud_keys: vec![],
+            card_msgs: vec![],
             saves: vec![],
             statuses: vec![],
             offset: 0,
@@ -243,7 +279,15 @@ impl Driver {
             rounds += 1;
             assert!(rounds < 100_000, "the bot does not settle");
             if let Some((tag, call)) = self.queue.pop_front() {
+                let slot = self.bot.inflight.get(&tag).cloned();
                 let result = self.tg.exec(&call);
+                match (slot, &result) {
+                    (Some(Slot::Ring { key }), Ok(_)) => self.loud_keys.push(key),
+                    (Some(Slot::Card { key, send: true, settle: false, .. }), Ok(Outcome::Message(id))) => {
+                        self.card_msgs.push((key, *id));
+                    }
+                    _ => {}
+                }
                 self.feed(Input::Done { tag, result });
             } else if let Some(tag) = self.act_queue.pop_front() {
                 let result = self.act_error.clone().map_or(Ok(()), Err);
@@ -537,7 +581,8 @@ fn a_topic_the_user_deleted_is_created_again_once_and_the_board_comes_back() {
     d.tick(4_000);
     let again = project_thread(&d);
     assert_ne!(again, thread);
-    assert_eq!(d.tg.count_in(again, "Alpha"), 1, "the board is sent again, once");
+    let pinned = d.tg.messages.values().filter(|m| m.thread == Some(again) && m.pinned).count();
+    assert_eq!(pinned, 1, "the board is sent again to the new topic, and pinned once");
 }
 
 #[test]
@@ -989,12 +1034,16 @@ fn run_random(seed: u64, steps: usize) {
             8 => d.tick(rng.below(40_000) as i64),
             9 => {
                 if let Some(t) = d.tg.topic("Alpha") {
+                    // Telegram takes the messages of a deleted topic with it.
                     d.tg.topics.remove(&t);
+                    d.tg.messages.retain(|_, m| m.thread != Some(t));
                 }
             }
             10 => d.restart(),
             _ => {
                 d.tg.fail_creates = rng.below(2) as u32;
+                d.tg.fail_loud = rng.below(2) as u32;
+                d.tg.refuse = rng.below(2) as u32;
             }
         }
         d.settle();
@@ -1003,6 +1052,8 @@ fn run_random(seed: u64, steps: usize) {
     }
     // Everything ends: every card is settled and every ring is gone.
     d.tg.fail_creates = 0;
+    d.tg.fail_loud = 0;
+    d.tg.refuse = 0;
     d.change(Change::Session(Box::new(session("aaa1", 1, Activity::Idle, d.now))));
     for q in first_question..=next_question {
         d.change(Change::QuestionClosed(q));
@@ -1018,6 +1069,16 @@ fn run_random(seed: u64, steps: usize) {
         d.core.questions.iter().map(|q| q.id).collect::<Vec<_>>()
     );
     assert!(d.bot.rings_are_empty(), "seed {seed}: a ring is never removed");
+    // At the level of messages: one loud message per wait, and no card left with buttons.
+    let mut keys = std::collections::BTreeSet::new();
+    for key in &d.loud_keys {
+        assert!(keys.insert(key.clone()), "seed {seed}: two loud sends for {key}");
+    }
+    for (key, id) in &d.card_msgs {
+        if let Some(msg) = d.tg.messages.get(id) {
+            assert!(msg.buttons.is_empty(), "seed {seed}: card {key} kept its buttons");
+        }
+    }
 }
 
 impl Driver {
@@ -1042,5 +1103,169 @@ impl Bot {
     fn rung_is_unique(&self) -> bool {
         let unique: std::collections::BTreeSet<&String> = self.memory.rung.iter().collect();
         unique.len() == self.memory.rung.len() && self.memory.rung.len() <= super::RUNG
+    }
+}
+
+#[test]
+fn the_board_and_the_icon_follow_the_last_session_that_ends() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    assert_eq!(d.tg.icons.get(&thread), Some(&Icon::Active));
+    let mut ended = session("aaa1", 1, Activity::Idle, 4);
+    ended.status = SessionStatus::Ended { code: 0 };
+    d.change(Change::Session(Box::new(ended)));
+    d.tick(4_000);
+    assert_eq!(d.tg.icons.get(&thread), Some(&Icon::Quiet), "quiet once nothing works");
+    let board = d.tg.messages.values().find(|m| m.thread == Some(thread) && m.pinned).unwrap();
+    assert!(!board.html.contains("Working"), "the board was updated: {}", board.html);
+}
+
+#[test]
+fn a_refused_turn_part_is_skipped_and_the_next_work_goes_on() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.tg.refuse = 1;
+    d.turn("aaa1", None, &"word ".repeat(2_000));
+    assert!(d.bot.outbox_is_empty(), "the refused part is given up, the rest is sent");
+    d.turn("aaa1", None, "Second turn.");
+    d.tick(10);
+    assert_eq!(d.tg.count_in(thread, "Second turn."), 1, "the next turn goes on");
+}
+
+#[test]
+fn a_refused_card_is_not_sent_again_until_it_changes() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.tg.refuse = 1;
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 20), 5))));
+    let attempts = d.tg.attempts;
+    d.tick(4_000);
+    d.tick(4_000);
+    assert_eq!(d.tg.attempts, attempts, "refused: not sent again while it reads the same");
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 20), 6))));
+    assert_eq!(d.tg.count_in(thread, "cargo test"), 1, "new buttons, so it is sent again");
+}
+
+#[test]
+fn a_failed_pin_does_not_hold_back_the_edits_and_is_tried_a_few_times() {
+    let mut d = Driver::new();
+    d.change(Change::Project(project(1, "Alpha")));
+    d.change(Change::Session(Box::new(session("aaa1", 1, Activity::Working, 1))));
+    d.tg.fail_pins = 10;
+    d.start();
+    d.pair();
+    d.tick(0);
+    for _ in 0..10 {
+        d.tick(4_000);
+    }
+    assert!(d.tg.pin_attempts <= 3, "{} pins tried", d.tg.pin_attempts);
+    let thread = project_thread(&d);
+    let before = d.tg.messages.values().find(|m| m.thread == Some(thread)).unwrap().html.clone();
+    d.change(Change::Session(Box::new(session("aaa1", 1, Activity::Idle, 2))));
+    d.tick(4_000);
+    let after = d.tg.messages.values().find(|m| m.thread == Some(thread)).unwrap().html.clone();
+    assert_ne!(before, after, "the board is still edited");
+}
+
+#[test]
+fn a_ring_that_did_not_arrive_rings_again() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 20), 5))));
+    d.tg.fail_loud = 1;
+    d.tick(31_000);
+    assert_eq!(d.tg.loud, 0, "the first ring failed");
+    d.tick(3_000);
+    assert_eq!(d.tg.loud, 1, "it rang on the next try");
+    d.tick(60_000);
+    assert_eq!(d.tg.loud, 1, "and only once");
+}
+
+#[test]
+fn stop_shows_for_a_turn_that_began_on_the_mac() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.tick(4_000);
+    let board = d.tg.messages.values().find(|m| m.thread == Some(thread) && m.pinned).unwrap().clone();
+    let stop = board
+        .buttons
+        .iter()
+        .flatten()
+        .any(|b| matches!(&b.does, Press::Data(data) if data.starts_with("x:aaa1:")));
+    assert!(stop, "{:?}", board.buttons);
+}
+
+#[test]
+fn two_dialogs_in_a_row_each_work_and_the_second_can_ring() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 20), 5))));
+    d.tick(10);
+    d.press(user(), &data::permission("aaa1", 5, true));
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 21), 6))));
+    d.press(user(), &data::permission("aaa1", 6, true));
+    let ids: Vec<u64> = d
+        .acts
+        .iter()
+        .filter_map(|a| match a {
+            Action::AnswerPermission { permission, .. } => Some(*permission),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, vec![5, 6], "both dialogs were answered");
+    d.change(Change::Session(Box::new(session("aaa1", 1, Activity::Working, 22))));
+    d.tick(4_000);
+    let settled =
+        d.tg.messages.values().filter(|m| m.html.contains("Allowed here") && m.buttons.is_empty()).count();
+    assert_eq!(settled, 2, "each card says how it ended");
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 30), 7))));
+    d.tick(30_000);
+    assert_eq!(d.tg.loud, 1, "the second one can ring");
+    assert!(d.loud_keys.iter().any(|k| k == "aaa1@30"), "{:?}", d.loud_keys);
+    let _ = thread;
+}
+
+#[test]
+fn a_stale_answer_says_the_question_and_the_answer() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.change(Change::Question(question(3, 1, "aaa1", Some(two_options(false)))));
+    d.tick(10);
+    let (card, _) = d.tg.last_in(thread).unwrap();
+    d.say_at(user(), Some(thread), Some(card), Some("Pink"), d.now - 6 * 60_000);
+    let (_, html) = d.tg.last_in(thread).unwrap();
+    assert!(html.contains("Which one?") && html.contains("Pink"), "{html}");
+    assert!(d.acts.is_empty(), "nothing is sent before Send");
+}
+
+#[test]
+fn user_text_cannot_break_the_notice() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.say_at(user(), Some(thread), None, Some("<b>x</b> **bold** `code`"), d.now - 6 * 60_000);
+    let (_, html) = d.tg.last_in(thread).unwrap();
+    assert!(!html.contains("<b>x"), "{html}");
+    assert!(html.contains("&lt;b&gt;x"), "{html}");
+}
+
+#[test]
+fn work_that_ends_on_the_mac_is_solved_not_answered() {
+    let work = CardMem { work: true, session: Some("aaa1".into()), ..CardMem::default() };
+    let snap = Snapshot::default();
+    assert_eq!(Bot::settled_how(&work, &snap), "Solved on the Mac");
+    let question = CardMem { session: None, ..CardMem::default() };
+    assert_eq!(Bot::settled_how(&question, &snap), "Answered on the Mac");
+}
+
+impl Bot {
+    fn outbox_is_empty(&self) -> bool {
+        self.outbox.is_empty()
     }
 }
