@@ -24,7 +24,8 @@ bcode memory search "how are the amounts stored"
 ## Propose what is worth keeping
 
 ```sh
-bcode memory propose --type decision --title "Amounts are int64 cents" --topic billing/amounts <<'EOT'
+bcode memory propose --type decision --title "Amounts are int64 cents" --topic billing/amounts \
+  --keywords "money price currency rounding dinero precio importe redondeo" <<'EOT'
 Floats added up errors in invoices with many items. See billing/amount.rs.
 EOT
 ```
@@ -34,6 +35,8 @@ EOT
 - `--title`: one line that says it. The content, in the standard input, is 1 to 8 lines with the
   reason and the files that prove it.
 - `--topic`: a stable `area/subject`. Once approved, it takes the place of the one with that topic.
+- `--keywords`: 6 to 10 words that somebody would search it with and that the text doesn't have:
+  synonyms, and the same terms in Spanish and in English. Only the search reads them.
 - `--folder <name>`: if it is only about one of the folders of the project.
 - In the language of the project's documentation.
 

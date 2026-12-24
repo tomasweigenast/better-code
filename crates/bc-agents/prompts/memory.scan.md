@@ -24,9 +24,12 @@ guesses, or secrets.
 
 At most {{ max }}; few and good is better. Check each one in the code before you propose it, and name in its content the
 files that prove it. Propose each one as soon as you have it, with:
-bcode memory propose --type decision|convention|gotcha|fact --title "<one line>" --topic <area/topic> <<'EOF'
+bcode memory propose --type decision|convention|gotcha|fact --title "<one line>" --topic <area/topic> \
+  --keywords "<6 to 10 words>" <<'EOF'
 <1 to 8 lines, with the reason and the files>
 EOF
+In --keywords, put the words that somebody would search it with and that the text doesn't have: synonyms, and the same
+terms in Spanish and in English.
 Write them in the language of the project's documentation. The user approves them later. End with a summary of at most 5
 lines.
 

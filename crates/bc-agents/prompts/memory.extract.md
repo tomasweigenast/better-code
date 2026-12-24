@@ -3,9 +3,12 @@ conventions, gotchas, and verified facts. Don't keep what is obvious, what is sh
 paths, "the tests were run") or secrets.
 
 At most {{ max }} memories. For each one, run:
-bcode memory propose --type decision|convention|gotcha|fact --title "<one line>" [--topic <stable-key>] <<'EOF'
+bcode memory propose --type decision|convention|gotcha|fact --title "<one line>" [--topic <stable-key>] \
+  --keywords "<6 to 10 words>" <<'EOF'
 <1 to 8 lines, with the reason>
 EOF
+In --keywords, put the words that somebody would search it with and that the text doesn't have: synonyms, and the same
+terms in Spanish and in English.
 {% if folders %}
 If a memory is about only one folder of the project, add --folder with its name: {{ folders }}.
 {% endif %}
