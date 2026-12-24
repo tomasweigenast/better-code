@@ -23,6 +23,7 @@ mod queue;
 mod server;
 mod sessions;
 mod settings;
+mod telegram;
 mod usage;
 
 use std::path::PathBuf;
@@ -85,9 +86,12 @@ pub fn serve(config: Config, idle_exit: Duration) -> Result<()> {
     core.restore();
     core.resume_flows();
     core.resume_plans();
+    core.start_telegram();
     server::accept(Arc::clone(&core), listener)?;
     core.wait_until_done(idle_exit);
     let _ = std::fs::remove_file(&path);
+    // Before the terminals are killed: the bot must not say what they did.
+    core.stop_telegram();
     core.close();
     Ok(())
 }

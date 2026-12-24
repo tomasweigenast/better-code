@@ -302,7 +302,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::AgentHook { agent, event, payload } => {
             Reply::Hook(core.agent_hook(&agent, &event, &payload)?)
         }
-        Request::Telegram { .. } => anyhow::bail!("Telegram is not available yet"),
+        Request::Telegram { origin, action } => core.telegram_request(&origin, action)?,
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

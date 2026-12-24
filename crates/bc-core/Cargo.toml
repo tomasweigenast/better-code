@@ -13,6 +13,7 @@ bc-agents.workspace = true
 bc-domain.workspace = true
 bc-proto.workspace = true
 bc-store.workspace = true
+bc-telegram.workspace = true
 bc-term.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
