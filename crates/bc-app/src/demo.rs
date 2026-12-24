@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde_json::json;
 
 use crate::core::Link;
-use crate::fakes::{ConfigStore, Ledger, MemoryStore};
+use crate::fakes::{ConfigStore, Ledger, MemoryStore, TelegramBot, demo_telegram};
 use crate::screen::{Screen, ScreenEvent};
 
 pub struct Demo {
@@ -24,6 +24,7 @@ pub struct Demo {
     memory: Mutex<MemoryStore>,
     ledger: Ledger,
     config: Mutex<ConfigStore>,
+    telegram: Mutex<TelegramBot>,
 }
 
 impl Demo {
@@ -33,12 +34,16 @@ impl Demo {
         snapshot.memory = vec![memory.summary()];
         // Memory is on in the demo, so that its screens have something to show.
         snapshot.settings.memory.enabled = true;
+        // BC_DEMO_TELEGRAM picks the state of the remote control, to see each one.
+        let telegram = demo_telegram(&std::env::var("BC_DEMO_TELEGRAM").unwrap_or_default());
+        snapshot.telegram = telegram.clone();
         Self {
             snapshot: Mutex::new(snapshot),
             updates: Mutex::new(None),
             memory: Mutex::new(memory),
             ledger: Ledger::sample(now()),
             config: Mutex::new(ConfigStore::sample()),
+            telegram: Mutex::new(TelegramBot::with(telegram)),
         }
     }
 
@@ -233,6 +238,15 @@ impl Link for Demo {
                 a.backend = choice.backend.clone().unwrap_or("claude".into());
                 a.model = choice.model.clone();
             }),
+            Request::Telegram { action, .. } => {
+                let mut bot = self.telegram.lock();
+                let reply = bot.handle(action)?;
+                let status = bot.status();
+                drop(bot);
+                self.snapshot.lock().telegram = status.clone();
+                self.emit(Change::Telegram(status));
+                Ok(reply)
+            }
             Request::Backends
             | Request::Prompts
             | Request::Presets
@@ -810,7 +824,7 @@ fn snapshot() -> serde_json::Value {
                 json!({ "state": "working", "since": ago(2), "tool": "Bash: cargo test login" })),
             session("permission", 1, 11, "✳ Migrate the checkout to the new API", "claude", running(),
                 json!({ "state": "permission", "since": ago(4), "permission": {
-                    "tool": "Bash", "summary": "pnpm add @acme/payments@3 && pnpm build",
+                    "id": 1, "tool": "Bash", "summary": "pnpm add @acme/payments@3 && pnpm build",
                     "can_remember": true } })),
             session("waiting", 1, 12, "✳ Review the Terraform plan", "claude", running(),
                 json!({ "state": "waiting", "since": ago(12), "message":

@@ -83,6 +83,13 @@ pub fn general(settings: &Settings) -> Vec<SettingGroup> {
             })
             .description("An agent that says nothing this long is shown as stalled."),
         ),
+        SettingGroup::new().title("Computer").item(
+            switch("keep-awake", "Keep the Mac awake", settings.keep_awake, |on| json!({ "keep_awake": on }))
+                .description(
+                    "While sessions, agents or plans run and the Mac is plugged in, it does not go to sleep \
+                     by itself. Closing the lid still puts it to sleep.",
+                ),
+        ),
         SettingGroup::new().title("Telemetry").item(telemetry),
         SettingGroup::new().title("Updates").item(
             switch(

@@ -31,6 +31,7 @@ mod screen;
 mod session_panel;
 mod settings_panel;
 mod sidebar;
+mod sound;
 mod state_icon;
 mod tasks_panel;
 mod terminal_element;
@@ -73,6 +74,16 @@ fn install_command_and_updates(cx: &mut App) {
     cx.set_global(updates::Fetcher(std::sync::Arc::new(updates::fetch)));
 }
 
+/// The sound of a new wait. The demo is silent, unless BC_DEMO_SOUND asks for it.
+fn install_sound(cx: &mut App) {
+    #[cfg(feature = "driver")]
+    if std::env::var_os("BC_DEMO").is_some() && std::env::var_os("BC_DEMO_SOUND").is_none() {
+        cx.set_global(sound::silent());
+        return;
+    }
+    cx.set_global(sound::Alert(std::sync::Arc::new(sound::system)));
+}
+
 /// Everything but the window.
 fn init(link: Arc<dyn Link>, cx: &mut App) {
     // The system asks for one to show notifications.
@@ -100,6 +111,7 @@ fn main() {
         init(link(), cx);
         #[cfg(unix)]
         install_command_and_updates(cx);
+        install_sound(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
