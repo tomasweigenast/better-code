@@ -8,8 +8,10 @@ bcode memory enable                  # for all projects
 bcode memory add --type decision --title "Amounts are int64 cents" --topic billing/amounts < why.txt
 bcode memory search "how are amounts stored"
 bcode memory pending                 # what agents proposed
-bcode memory approve --all           # or: bcode memory approve m12 m13; bcode memory reject m14
-bcode memory ls
+bcode memory approve --all           # or: bcode memory approve p12 p13; bcode memory reject p14
+bcode memory approve p12 --replace m7 # it takes the place of m7
+bcode memory ls                      # --stale and --unused list the doubtful ones
+bcode memory confirm m12             # it is still true, although its files changed
 bcode memory get m12 --history       # what it said before
 bcode memory disable                 # stop; what is saved stays
 ```
@@ -46,6 +48,37 @@ Agents propose in two ways:
   `bcode memory enable --no-extract`, or `bcode config general set memory-extract off`.
 
 `bcode memory scan --focus auth` sends an agent to read the project and propose memories. A scan proposes at most 15 memories. An extraction proposes at most 5.
+
+### Proposals about something that is saved
+
+A proposal is compared with what is saved, by the words of both, and up to 3 memories about the same are shown
+with it. No model is asked. In the Inbox it is next to the closest one, with three ways out:
+
+- **Replace**: it takes the place of the saved one, which is not searched or given to anybody any more. What it said
+  is in the history of the new one.
+- **Save**: both stay.
+- **Discard**: only the saved one stays.
+
+If both have the same topic, there is no **Save**: it would change the saved one anyway. **Save the other 4** saves the
+proposals that are like nothing saved. `bcode memory pending` names the memories, `bcode memory approve p12 --replace m7`
+replaces one, and `bcode memory approve --all` saves everything, also those.
+
+## Can it still be trusted
+
+**Files changed.** When you save a memory or change its text, better-code notes how the files that it names are: up to
+10, of 1 MB or less, only inside the folders of the project. If one of them changes or is removed later, the memory is
+marked in its view, and whoever gets it is told `(its files changed since: check it)`. It is not hidden, and it does not
+lose its place. **Still true**, or `bcode memory confirm m12`, takes the mark away until they change again. Any change
+in the file counts, also one that has nothing to do with the memory. The files are compared as they are in the folders
+of the project, not in the worktree of a plan.
+
+The files of memories that were saved before this existed are noted when better-code is updated. Nobody checked
+that those were true at that moment.
+
+**Never used.** better-code counts when a memory is given to a session or an agent, at the start or in a search of
+theirs. One that is 30 days old or more and was given to nobody is listed in **Never used** and by
+`bcode memory ls --unused`. The count began with the version that brought it, and keeps one year. What you search or open
+yourself does not count.
 
 ## Who gets them
 

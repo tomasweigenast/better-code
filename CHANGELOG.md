@@ -97,6 +97,12 @@ These two can be turned off per project:
   `bcode memory keywords --fill` to have a model write the missing ones.
 - A long request is also searched by its sentences, and a session that takes a task gets the memories that a model
   chose for it, without waiting more than 5 seconds.
+- A memory says when the files that it names changed since it was saved. **Still true** and `bcode memory confirm` take the
+  mark away, and `bcode memory ls --stale` lists the marked ones.
+- A proposed memory is shown next to the saved ones about the same, and can take their place: **Replace** in the Inbox, or
+  `bcode memory approve p12 --replace m7`. The history keeps both.
+- `bcode memory ls --unused` and **Never used** list the memories that no session or agent was given in 30 days.
+- `bcode memory scan` reads the accepted decision records of a repository.
 - `bcode queue edit`, `move`, and `bcode workflow check`, `skip`, `diff` and `stop`.
 - `bcode config checks` to set the checks of a project, and `bcode config export` and `bcode config import`
   for all settings, backends and prompts in one file.

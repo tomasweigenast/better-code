@@ -147,6 +147,7 @@ to better-code (`ls -l /usr/local/bin/bcode`).
   and tested. See [docs/plans.md](docs/plans.md).
 - **Memory.** Decisions, conventions, gotchas and facts about a project, kept so
   that the next session does not learn them again. It is off until you turn it on.
+  It says when the files that a memory names changed.
   See [docs/memory.md](docs/memory.md).
 - **Inbox.** Where better-code waits for you: approvals of changes, questions from agents,
   memories that agents proposed, and plan stages that need a decision.
@@ -170,7 +171,7 @@ give its id, the start of its id, or its name.
 | `bcode agents ls \| log \| stop \| switch` | Follow and control agents. |
 | `bcode ask "question"` / `bcode answer <q> <text>` | An agent asks you, and you answer. |
 | `bcode plan validate \| submit \| start \| status` | Check, hand over and follow a plan. |
-| `bcode memory status \| enable \| search \| add \| pending` | Use the memory of a project. |
+| `bcode memory status \| enable \| search \| add \| pending \| ls --stale` | Use the memory of a project. |
 | `bcode config show \| set \| checks` | Settings of a project. |
 | `bcode config general` | Settings for all projects. |
 | `bcode backends ls \| presets \| add \| rm` | Programs that run agents besides Claude. |
