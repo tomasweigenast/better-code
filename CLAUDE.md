@@ -32,7 +32,7 @@ cargo test --workspace
 - Don't edit the version or CHANGELOG.md: release-please writes them (see Releases).
 
 ## Releases
-- Each push to `main` updates the release PR, `chore(main): release <version>`. Merging it publishes: `release.yml` runs the checks, makes the tag and a draft, builds, and publishes.
+- Each push to `main` updates the release PR, `chore(main): release <version>`. Merging it publishes: `release.yml` makes the tag and a draft, builds, and publishes. It runs the checks first only if the PR was not green or was behind `main`: update its branch before merging to skip them.
 - `feat` makes a minor version, `fix` and `perf` a patch, `!` or `BREAKING CHANGE:` a major. `Release-As: 2.0.0` in a commit footer forces one.
 - Before merging: CI green, and try the `.dmg` that the **macOS package (unsigned)** job of the PR keeps for 3 days.
 - If the checks fail after the merge, fix it in `main`: the next push makes the tag and the draft, but does not build. For that, or if it fails after the tag: `gh workflow run release.yml --ref v1.2.3`.

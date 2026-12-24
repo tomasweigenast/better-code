@@ -25,6 +25,9 @@ import json, sys
 print([p for p in json.load(sys.stdin)["packages"] if p["name"] == "bc-app"][0]["version"])')
 [ "$TAG" = "v$VERSION" ] || die "the tag $TAG is not v$VERSION, the version of Cargo.toml"
 
+# A clean checkout has no target/ yet.
+mkdir -p "$(dirname "$NOTES")"
+
 # release-please writes "## [1.1.0](link) (date)", and "## 1.0.0 (date)" for the first one.
 # A heading that is not a version, such as "## 1.0 is a rewrite", is part of the section.
 {

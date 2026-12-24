@@ -19,16 +19,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The other pushes were checked by ci.yml: only the commit of a release is checked here.
+  # Only for the merge of a release: whether its pull request already passed ci.yml with
+  # the very same files. If main had something else, or ci.yml was not green, it did not.
+  tested:
+    name: Tested in the pull request
+    if: >-
+      github.event_name == 'push' &&
+      (contains(github.event.head_commit.message, 'release-please--branches--main') ||
+      startsWith(github.event.head_commit.message, 'chore(main): release'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # the files of both commits
+      pull-requests: read # the pull request of the commit
+      actions: read # the result of ci.yml
+    outputs:
+      passed: ${{ steps.compare.outputs.passed }}
+    steps:
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tree() { gh api "repos/$GH_REPO/commits/$1" --jq .commit.tree.sha; }
+          passed=false
+          head=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/pulls" \
+            --jq 'map(select(.merge_commit_sha == env.GITHUB_SHA)) | .[0].head.sha // ""')
+          if [ -n "$head" ]; then
+            merged_tree=$(tree "$GITHUB_SHA")
+            head_tree=$(tree "$head")
+            # The last run only: an older green one does not count.
+            result=$(gh run list --workflow ci.yml --event pull_request --commit "$head" \
+              --limit 1 --json conclusion --jq '.[0].conclusion // ""')
+            if [ "$merged_tree" = "$head_tree" ] && [ "$result" = success ]; then passed=true; fi
+          fi
+          echo "passed=$passed" | tee -a "$GITHUB_OUTPUT"
+
+  # The other pushes are checked by ci.yml. A release is checked here, unless its pull
+  # request already was. If that could not be known, it is checked.
   checks:
     name: Checks
+    needs: tested
     if: >-
-      github.ref_type == 'tag' ||
-      contains(github.event.head_commit.message, 'release-please--branches--main') ||
-      startsWith(github.event.head_commit.message, 'chore(main): release')
+      !cancelled() && (github.ref_type == 'tag' ||
+      (needs.tested.result != 'skipped' && needs.tested.outputs.passed != 'true'))
     permissions:
-      # The same checks as ci.yml, reading the repository only.
-      contents: read
+      # The same checks as ci.yml, reading only.
+      contents: read # the repository
+      actions: read # the runs of ci.yml
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     with:
       # The job below builds it, signed.
@@ -67,10 +105,12 @@ jobs:
 
   package:
     name: Package and sign
-    needs: [checks, release-please]
-    # Never without the checks: they also have to pass when a release is built again.
+    needs: [tested, checks, release-please]
+    # Never without the checks, here or in the pull request: they also have to pass when a
+    # release is built again.
     if: >-
-      !cancelled() && needs.checks.result == 'success' &&
+      !cancelled() &&
+      (needs.checks.result == 'success' || needs.tested.outputs.passed == 'true') &&
       (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15
     timeout-minutes: 120

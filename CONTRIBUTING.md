@@ -24,6 +24,9 @@ CI also builds on Linux and Windows, checks the dependencies with `cargo deny ch
 `scripts/test-isolated.sh`: the tests with an empty `HOME` and none of your configuration. Run it yourself if
 you add a test that uses files, paths or environment variables.
 
+CI runs only the checks that the changed files need: a change to the docs alone runs none. `scripts/ci-scope.sh` decides
+it, and a file it does not know runs all of them. A release always runs all of them.
+
 Tests can't depend on the machine:
 
 - No network and no real `claude`. Use `cat`, `sh -c`, or a fake `claude` script set with `BC_CLAUDE`.
