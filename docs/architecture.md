@@ -1,0 +1,92 @@
+# Architecture
+
+better-code is a set of Rust crates in one workspace. The app and the `bcode` command are
+two clients of one background process, the core. The core owns everything that runs.
+
+```
+better-code (app) ─┐
+                   ├─ Unix socket in the data folder ─► core ─► sessions (claude, shells), agents, plans
+bcode (CLI) ──────────┘                                      └──► SQLite database (bcode.db)
+```
+
+The core starts when a client needs it, and keeps running when the app closes.
+
+## Crates
+
+| Crate | What it holds |
+|---|---|
+| `bc-proto` | Messages between the core and its clients, and the state types they share. Also where the data folder is decided. |
+| `bc-term` | The pseudo-terminal and the terminal emulator, without any UI. |
+| `bc-store` | The SQLite database. Only the core opens it. |
+| `bc-domain` | The rules of the workflow, plans, memory, guards and settings, without I/O. |
+| `bc-agents` | The programs that run agents (backends), their roles and their prompts. |
+| `bc-core` | The background process. It does what `bc-domain` says. |
+| `bc-client` | The connection to the core, the event stream, and the terminal of a remote session. |
+| `bc-cli` | The `bcode` command. `bcode core` runs the core in its process. |
+| `bc-app` | The macOS app, built with gpui. |
+
+Rules that hold across the crates:
+
+- The core decides. Clients send requests and show what the core says.
+- `bc-domain` does not touch files, sockets or processes. That keeps its rules testable.
+- Agents are separate processes. A stalled one is stopped by its process group.
+
+## Where things are
+
+- Data: `BC_HOME` if set, else `~/.bc`. Everything the core writes goes there: the database,
+  the socket, the worktrees of plans and the prompts and backends that the user changed.
+- Skills: the core gives Claude Code a plugin with the `bcode`, `bcode-plan` and `bcode-memory`
+  skills. Nothing is written into your repositories.
+- Hooks: each session gets its hooks on the command line (`--settings`). They refuse Claude's questions
+  (`AskUserQuestion`), its own subagents (`Agent`, or `Task` in older versions, and
+  `Workflow`), writes of `plan.yml` files
+  anywhere and of anything in the data folder, big reads (the read guard), and commits that name better-code
+  or an AI.
+- What an agent of Claude Code starts with depends on its role:
+
+  | | Agents that read | Agents that edit |
+  |---|---|---|
+  | Roles | `review`, `read`, `explore`, `analyze`, custom checks, commit messages, memory | `implement`, `tests`, custom checks that edit, conflicts of a merge |
+  | Tools | `Read`, `Grep`, `Glob` and `Bash`, with the commands of the role | All, except the ones that start agents or ask you, `ScheduleWakeup`, `ListAgents` and `ReportFindings` |
+  | Your MCP servers and skills | No | Yes |
+  | Claude Code's own automatic memory | Off | As you have it |
+
+  `CLAUDE.md` is loaded in both.
+- An agent of a plan that edits gets a hook that keeps it in the folders of its stage. If it uses `Edit`, `Write`,
+  `MultiEdit`, `NotebookEdit` or `Bash` and the hook told the core nothing, it is stopped.
+
+## Tests
+
+Tests run with fake programs (`cat`, `sh -c`, a fake `claude` script) and a temporary
+`BC_HOME`. The CLI and the core have tests that start a fake core and check what it was asked.
+
+## Protocol
+
+The app, the core and the `bcode` command talk over a socket in `BC_HOME`, with a protocol
+version (`PROTOCOL` in `crates/bc-proto`, now 7). A client and a core of another protocol version
+do not work together: the command says so, and the app offers a restart of the core.
+
+## Prompts
+
+The prompts in `crates/bc-agents/prompts` are written in English. Where a prompt is about the
+answer, it asks for the answer in the language of the request (or of the project's
+documentation, for memories). Prompts that ask for JSON say so and reply with JSON only.
+Users can see and change them with `bcode config prompts`, and `bcode config prompts reset <name>` restores one.
+
+## Accepted risks
+
+A check can report a risk (a note of kind `risk`). When a check finds only risks, the user
+has answered them, and a review's verdict is not a test failure, the check passes, and the
+answer is kept as the settled risk. The reviewers are told the settled risks by id, so they
+do not raise the same one again. A failed test is never settled by an answer: it stays a failure.
+A risk that the user did not answer yet stops the plan and waits in the Inbox.
+
+## Dismissed risks
+
+Whoever does the work can say that a risk is not real, with `bcode note dismiss <risk> --body "<why>"`. It is
+the word of the author, not an answer of the user, so it is kept apart (`Flow::dismissed`) and nothing is settled:
+
+- The next review gets the risk and the reason. If it reports the risk again, it is a risk like any other.
+- If it does not, the work goes to the approval, which shows the risk and the reason. With `auto-approve`, or in a
+  stage with `on_done: auto`, it waits for the user.
+- Only an open risk can be dismissed, and not one of a tests check that says that a test fails.

@@ -1,9 +1,0 @@
-/* Dev-only layout for dev/gallery.tsx. */
-.gal { padding: 28px 36px 60px; display: grid; gap: 26px; max-width: 1240px; }
-.gal-head h1 { font-size: 24px; }
-.gal-block { display: grid; gap: 10px; padding-bottom: 22px; border-bottom: 1px solid var(--line-soft); }
-.gal-title { font-size: 14px; font-weight: 600; color: var(--muted); }
-.gal-row { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: flex-start; }
-.gal-col { display: grid; gap: 6px; width: 240px; min-width: 0; align-content: start; }
-.gal-col.narrow { width: 150px; }
-.gal-col.wide { width: min(560px, 100%); }

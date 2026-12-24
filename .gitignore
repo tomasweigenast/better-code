@@ -1,8 +1,2 @@
-/bc
-/dist/
-*.test
-/internal/dashboard/dist/*
-!/internal/dashboard/dist/.gitkeep
-/web/node_modules/
-/web/*.tsbuildinfo
+/target
 /.claude/worktrees/

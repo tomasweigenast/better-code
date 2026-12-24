@@ -1,0 +1,35 @@
+[package]
+name = "bc-app"
+description = "better-code desktop app"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "better-code"
+path = "src/main.rs"
+
+[features]
+# Lets a script drive the real window (GPUI_KIT_DRIVER): see scripts/ui-check.sh.
+driver = ["gpui-kit/driver"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+bc-client.workspace = true
+bc-domain.workspace = true
+bc-proto.workspace = true
+bc-term.workspace = true
+gpui-kit.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

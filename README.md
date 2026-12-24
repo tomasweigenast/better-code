@@ -1,483 +1,320 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="128" alt="better-code icon">
+</p>
+
 # better-code
 
-Orchestrator for Claude Code (Codex later). A background daemon owns Claude
-sessions in PTYs, so you can drive them from your terminal **and** from
-Telegram, with structured events coming from Claude hooks (no screen scraping).
+better-code runs Claude Code for you. It keeps your sessions alive in the
+background, lets several of them work on one project, and splits big work into
+stages. It runs on macOS. The command line is `bcode`.
 
-```
-Telegram ⇄ bc daemon ⇄ PTY ⇄ claude        bc attach ⇄ unix socket ⇄ same PTY
-                ▲  Claude hooks → `bc hook <Event>` → socket
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/plan-dark.png">
+  <img src="docs/images/plan-light.png" alt="A plan in two repositories: its stages, who works in each one and what needs you, with demo data">
+</picture>
+
+You still use Claude Code. better-code adds a window to watch and drive your
+sessions, a queue of tasks, agents that do small jobs for a session, plans that
+span several repositories, and a memory of decisions for each project.
+
+## Status
+
+Version 1.0.0 is for macOS only. Linux and Windows are not supported yet. This
+version is a rewrite, and it starts with no data from earlier versions. See
+[CHANGELOG.md](CHANGELOG.md).
+
+## Requirements
+
+- macOS 13 or newer, on Apple silicon or Intel.
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in.
+  Check it in Terminal with `claude --version`.
+- `git`. Tasks and plans work in git repositories.
 
 ## Install
 
+1. Download `better-code-<version>-macos-universal.dmg` from the
+   [Releases page](https://github.com/tomasweigenast/better-code/releases).
+2. Open the `.dmg` and drag **better-code** to **Applications**.
+3. Open it from Applications.
+
+Releases are not notarized yet, so macOS blocks the first start. To open it:
+
+1. Try to open the app once, and close the message.
+2. Open **System Settings > Privacy & Security**.
+3. Scroll down to the message about better-code and click **Open Anyway**.
+4. Confirm with your password or Touch ID.
+
+Control-click, Open no longer works on macOS 15 and later.
+
+The app works on its own. The terminal command is optional: see
+[Use bcode in your terminal](#use-bcode-in-your-terminal-optional).
+
+## Your first five minutes
+
+Everything here works in the app. The terminal commands are the other way to do
+the same, and they need the optional command. Start from a folder that is a git
+repository. This example uses a folder called `api`.
+
+1. **Create a project.** In the app, click **New project…** and choose the folder
+   `api`. A project has one or more folders. The first one is the primary folder.
+   In a terminal, after the optional command is installed:
+
+   ```sh
+   bcode project new demo ~/work/api
+   ```
+
+2. **Start a session.** In the project, click **New Claude session** (or **+** next to the project). Claude Code opens in
+   a terminal of the app. Your session keeps running when you close the app. In a terminal:
+
+   ```sh
+   cd ~/work/api
+   bcode run -n first
+   ```
+
+   Press **Ctrl-]** to leave a session in a terminal running, and `bcode attach first` to return to it.
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark.png">
+     <img src="docs/images/session-light.png" alt="A Claude Code session in the app, with a question from one of its agents, with demo data">
+   </picture>
+
+3. **Give a task.** Add a task to the project's queue, and start it. The session
+   takes the task and works on it. When it says it is ready, better-code runs the
+   checks (a review and the tests) and asks you to approve the changes in the
+   **Inbox**. When you approve, the changes are committed. In a terminal:
+
+   ```sh
+   bcode queue add "Add a hello function to README.md"
+   bcode workflow start
+   ```
+
+4. **Delegate a small job.** A session can send a job to a separate agent. The agent
+   runs on its own and returns an answer. You see it in the agents of the project.
+   In a terminal:
+
+   ```sh
+   bcode delegate review --brief "Review the uncommitted changes for bugs"
+   ```
+
+5. **Look at the cost.** In the app, open **Window > Usage**. In a terminal:
+
+   ```sh
+   bcode usage --by session
+   ```
+
+## Use bcode in your terminal (optional)
+
+The `bcode` command drives better-code from a terminal, such as Terminal or iTerm.
+Use it to follow a plan, to answer a question an agent asked, or to attach a terminal to
+a session. The app does all of this too, and the app and its sessions work without the command.
+
+Install it from the app: choose **Install 'bcode' in Terminal…** from the menu, or use the row
+**Use bcode in your terminal** in **Settings**, with its **Install** button. The app shows which `bcode` is already on your PATH, if there is one,
+and asks before it changes anything.
+
+What it creates: a link named `bcode` in `/usr/local/bin` that points to the command
+inside the app. If that folder is not writable, macOS asks for your administrator
+password. If there was another `bcode` there, the app keeps it under another name and
+puts it back when you uninstall.
+
+Check it:
+
 ```sh
-npm install -g @tomasweigenast/better-code
+bcode --version
+which -a bcode       # the first line should be /usr/local/bin/bcode
 ```
 
-No Go toolchain needed: npm installs a prebuilt binary for your platform
-(macOS and Linux, arm64 and x64). Prebuilt tarballs are also attached to each
-[GitHub release](https://github.com/tomasweigenast/better-code/releases).
-`bc` may shadow the system `bc` calculator; check with `which bc`.
+To undo it, choose **Uninstall 'bcode' from Terminal…** from the menu, or use **Uninstall** in the same
+row in **Settings**. If the app is already
+deleted, remove the link with `rm /usr/local/bin/bcode`. Remove it only if it points
+to better-code (`ls -l /usr/local/bin/bcode`).
 
-From source:
+## Concepts
 
-```sh
-npm --prefix web ci && npm --prefix web run build   # optional: embeds the web dashboard
-go build -o bc ./cmd/bc                              # put it on your PATH
-```
+- **Core.** A background process that owns the sessions, agents and plans. The
+  app and the `bcode` command are its clients. It starts when a client needs it.
+  See [When the core runs](#when-the-core-runs).
+- **Project.** A named group of folders that belong to the same work.
+- **Folder.** A directory of a project, usually a git repository.
+- **Session.** One Claude Code process that better-code runs in a terminal. It keeps its
+  conversation, so you can close it and resume it later.
+- **Agent.** A headless process that does one job for a session or a plan, and
+  then ends. It runs on Claude Code or on another program (a backend).
+- **Task.** Work to do, in the queue of a project. A session takes it. The checks
+  and the approval come after.
+- **Plan.** Big work split into stages. Stages can run at the same time and can
+  change several folders. Nothing reaches your branches until every stage is done
+  and tested. See [docs/plans.md](docs/plans.md).
+- **Memory.** Decisions, conventions, gotchas and facts about a project, kept so
+  that the next session does not learn them again. It is off until you turn it on.
+  It says when the files that a memory names changed.
+  See [docs/memory.md](docs/memory.md).
+- **Inbox.** Where better-code waits for you: approvals of changes, questions from agents,
+  memories that agents proposed, and plan stages that need a decision.
 
-Without the web build, `bc` still works; the dashboard serves a page that
-explains how to build it.
+## Command line
 
-To try the working tree on a machine that has the npm package installed,
-`node scripts/dev.mjs` (`--no-web` skips the dashboard build) builds it, swaps
-the installed binary and restarts the daemon (interactive sessions are resumed;
-while plan stages or headless agents run it skips the restart unless `--force`); `bc version`
-then shows `<tag>-dev.<sha>…`. `npm install -g @tomasweigenast/better-code`
-goes back to the release.
-
-The first time you run `bc` from a terminal it asks for the global settings
-(web dashboard on/off and its port) and saves them to `~/.better-code/config.yml`.
-Change them later with `bc setup`.
-
-### Releasing
-
-Push a `vX.Y.Z` tag. The `release` workflow runs checks, builds every
-platform with `scripts/release.mjs`, publishes the npm packages (needs the
-`NPM_TOKEN` repo secret) and creates the GitHub release. Tags with a
-pre-release suffix (`v0.2.0-rc.1`) publish under the npm `next` tag.
-Local dry run: `node scripts/release.mjs 0.1.0 --publish --dry-run`.
-
-State lives in `~/.better-code` (override with `$BC_HOME`): `bc.sock`,
-`daemon.log`, `events.jsonl`, `config.yml` (global settings), optional `telegram.json`,
-`sessions.json`.
-
-Sessions die with the daemon (their PTYs close), but interactive `claude` sessions are
-recorded in `sessions.json` with their Claude session id (pinned with `--session-id`,
-updated after `/clear`). When the daemon starts again it resumes each one with
-`claude --resume <id>` under the same bc id, so the conversation continues. Sessions with a custom command (`bc run -- cmd`) end with the daemon. Plan stages
-become `interrupted` and can be resumed with `bc plan retry` (see [Plans](#plans)).
-
-## Usage
+Run `bcode <command> --help` for every option. Wherever a command takes a session,
+give its id, the start of its id, or its name.
 
 | Command | What it does |
 |---|---|
-| `bc run [dir] [--name n] [-- cmd...]` | Start a session (default: `claude` with bc hooks injected) and attach. The daemon starts automatically. Several sessions can share a dir; `--name` gives one a name (also passed to `claude --name`). |
-| `bc ls` | List sessions. |
-| `bc rename <id\|name> [name]` | Name a session (no name clears it). Names are unique among running sessions and work wherever an id does (`attach`, `send`, `kill`, Telegram `/attach`). |
-| `bc attach <id\|name>` | Attach this terminal. **Ctrl-]** detaches; the session keeps running. |
-| `bc send <id\|name> <text>` | Paste text (bracketed paste) into a session and press Enter. |
-| `bc kill <id\|name>` | Kill a session. |
-| `bc events` | Stream hook events as JSON lines. |
-| `bc install-hooks [dir]` | Merge bc hooks into `<dir>/.claude/settings.local.json` (idempotent) for sessions you start yourself. Those can be observed, not injected into. |
-| `bc delegate <role> [--brief t \| -f file] [--path p]... [--backend b] [--model m] [--effort e] [--timeout d]` | Run a headless subagent and print its answer. Roles: `review` (read-only, RISK/NIT/INFO findings), `tests` (writes and runs tests), `explore` (read-only), `read` (question about the `--path` files), `analyze` (project-wide question on a read-only snapshot of the git-visible files), `implement` (edits files). Brief can also come from stdin. |
-| `bc ask "<question>" [--wait id] [--timeout d]` | From an agent: ask the user and print the answer (see [Agent questions](#agent-questions)). |
-| `bc answer <id> <text>` / `bc questions` | Answer / list pending agent questions. |
-| `bc backends ls \| test <name>` | List / smoke-test the delegate backends (see [Backends](#backends)). |
-| `bc suggested [dir\|--global] [--dry-run] [--uninstall]` | Install the recommended token-saving setup (see [Suggested setup](#suggested-setup)). |
-| `bc plan ...` | Multi-stage plans (see [Plans](#plans)). |
-| `bc install-skills [dir\|--global]` | Install every `bc-*` skill into `.claude/skills`. |
-| `bc dashboard [--no-open]` | Open the local web dashboard (see [Dashboard](#dashboard)). |
-| `bc setup [--show\|--defaults]` | Global settings: dashboard on/off and port (alias `bc config --global`). |
-| `bc daemon` | Run the daemon in the foreground. |
+| `bcode run [dir] [-n name]` | Start a session in a folder and attach to it. `-d` does not attach. |
+| `bcode ls` | List the running sessions. `-a` also shows the ones that ended. |
+| `bcode attach <session>` | Show a session here. Ctrl-] leaves it running. |
+| `bcode send <session> <text>` | Type text into a session and press Enter. |
+| `bcode kill <session>` | End a session's process. You can resume it later. |
+| `bcode resume <session>` | Run an ended session again. Claude continues its conversation. |
+| `bcode queue add \| ls \| move \| rm` | Manage the tasks of a project. |
+| `bcode workflow start \| status \| approve \| reject` | Follow tasks from start to commit. |
+| `bcode delegate <role>` | Send a job to a headless agent and print its answer. Roles: `review`, `tests`, `explore`, `read`, `analyze`, `implement`. |
+| `bcode agents ls \| log \| stop \| switch` | Follow and control agents. |
+| `bcode ask "question"` / `bcode answer <q> <text>` | An agent asks you, and you answer. |
+| `bcode plan validate \| submit \| start \| status` | Check, hand over and follow a plan. |
+| `bcode memory status \| enable \| search \| add \| pending \| ls --stale` | Use the memory of a project. |
+| `bcode config show \| set \| checks` | Settings of a project. |
+| `bcode config general` | Settings for all projects. |
+| `bcode backends ls \| presets \| add \| rm` | Programs that run agents besides Claude. |
+| `bcode project ls \| new \| add \| remove` | Projects and their folders. |
+| `bcode usage [--by day\|project\|plan\|...]` | What the work cost, as an estimate. |
+| `bcode core status \| stop` | The background process. |
+| `bcode --version` | The version of `bcode`. |
 
-`bc hook` is called by Claude Code, never by hand. It does nothing unless
-`BC_SESSION_ID` is set and the daemon is up, so it cannot break normal sessions.
-The only exception is the read guard (`PreToolUse` on `Read|Bash`), which is
-local and lets every call through on any doubt.
+## Where your data is
 
-## Suggested setup
+Everything is in one folder, `~/.bc`. It holds the database (projects, sessions,
+tasks, plans, memories and the activity log), the worktrees of plans, the plugin
+that gives Claude its skills, and the settings you changed.
 
-`bc suggested` installs what better-code recommends to keep Claude's context
-(and bill) small. It is idempotent, `--dry-run` shows the changes and
-`--uninstall` removes only what bc installed and you didn't edit.
+When a core starts without `BC_HOME` and `~/.bc` does not exist yet, it moves the data of the
+previous build, `~/.better-code-next`, to `~/.bc`. That happens once. It is skipped, and the app says
+why, if a core is still running in the old folder, if plans keep worktrees in it, or if the move
+fails (the reason goes to `move-failed.txt` in the old folder). `~/.better-code`, the data of
+versions 0.x, is never read or changed.
 
-- **Skills** (`.claude/skills`): `bc-ask` (ask the user through bc), `bc-delegate`, `bc-review`, `bc-tests`,
-  `bc-read` (locate with `rg`/`fd`, bounded reads, then `bc delegate read|analyze`)
-  and `bc-plan` (multi-stage plans). bc remembers every skill version it shipped: `bc run`
-  updates installed copies you never edited (and adds new bc skills where some are installed);
-  edited ones are kept.
-- **Read guard hook** (`PreToolUse`, matcher `Read|Bash`): denies `Read` without a
-  small `limit` and `cat`/`less`/`head -n N`/`tail -n N` on project files over
-  `read_guard.min_lines` (default 350), pointing Claude to bounded reads or
-  `bc delegate read`. Pipes and other shell syntax are never blocked. Opt out per
-  project in `bc config` (`read_guard.enabled: false`) or with `BC_ALLOW_BIG_READS=1`.
-- **Backends** (`~/.better-code/backends.yml`): an example with `opencode` and
-  `cmd` enabled and `codex`/`gemini` commented out.
-
-Project scope writes `<dir>/.claude/{skills,settings.local.json}`; `--global` writes
-`~/.claude/{skills,settings.json}`.
-
-## Backends
-
-Delegated agents (and workflow checks, and headless plan stages) can run on any
-headless CLI. `claude` (`claude -p`) is built in; others are declared in
-`~/.better-code/backends.yml` and optionally overridden per project in
-`~/.better-code/projects/<folder>-<hash>/backends.yml`:
-
-```yaml
-backends:
-  opencode:
-    command: opencode
-    args: [run, --model, "{model}", "{prompt}"]   # {model} {effort} {dir} {prompt}; "" drops the flag before it
-    edit_args: [--auto]                           # appended for roles that edit files
-    input: argument                               # stdin (default) | argument
-    model: opencode-go/deepseek-v4-pro            # when the caller sets none (claude aliases are not passed)
-    models: {opus: anthropic/claude-opus-5-5}     # optional alias mapping
-    timeout: 30m
-    idle_timeout: 20m                             # stop it as hung after this long without output (default: agent_idle_minutes)
-    env: {inherit: [PATH, HOME], values: {}}      # default: inherit everything
-    response: {format: text}                      # json/jsonl + pointer (+ match, take: last|concat)
-    fallback: [claude]                            # tried in order when it fails
-```
-
-**Stalled agents.** bc watches every headless agent: one that writes nothing for
-`agent_idle_minutes` (global config, default 15; `idle_timeout` per backend; backends that only
-answer at the end, like `response.format: json`, are not timed out) or that prints a usage/rate
-limit and goes quiet is stopped. What happens next is `on_agent_stall` in
-`~/.better-code/config.yml` (also `bc setup` and the dashboard's settings):
-
-- `ask` (default): the run waits. The dashboard marks it "stalled", Telegram gets an alert with
-  buttons, and `bc agents switch <id> --backend b [--model m]` (or **Switch agent** in the
-  dashboard, or `/agent <id> switch <backend>`) picks who takes over. `bc agents stop <id>` gives up.
-- `fallback`: the backend's `fallback` chain takes over on its own.
-- `fail`: the run fails, as any other error.
-
-The agent that takes over gets the handoff (prompt `agent.handoff`): the original brief, why the
-previous agent stopped, its last messages and tool calls, and the worktree's `git status`/diff.
-You can also switch a running agent at any time: `bc agents ls` lists them. For an interactive
-stage session that looks stuck or hits an API limit, bc posts a notice with the command to switch it.
-
-For a backend whose `args` use `{effort}`, set `efforts` to the values its CLI accepts and optionally set `default_effort` to one of them. A stage, check or `bc delegate --effort` can override that default. If the backend has no default, bc uses the role's effort when supported and otherwise leaves the CLI argument unset. Legacy backends without an effort list keep their previous behavior.
-
-For Command Code, add `--output-format json` to `args` and set `response: { format: jsonl, pointer: /finalText, match: { "/type": result } }` to see model requests, tool calls and answers in the transcript. Use **Stop check** in the transcript of a running workflow check to end that check. A stopped check requires a workflow decision once the other checks in its group finish.
-
-Command Code in print mode blocks shell commands unless it runs with `--yolo`, so the `cmd` preset sets `run_args: [--yolo]`: extra arguments appended only for roles that may run shell commands (tests, steps, implement). Remove it to keep shell blocked; blocked tool calls show up in the transcript as failed results.
-
-`codex exec` runs read-only by default, and its sandbox blocks bc's socket, so a codex check can't
-send `bc note`/`bc result`. That still works: `bc note ls|get` read the notes from disk when bc
-doesn't answer, and when a check leaves no notes bc saves the RISK/NIT/INFO lines and the
-`RESULTADO` line of its answer as notes. For real `bc` access, open its sandbox in `args`
-(`run_args` is not enough: review never gets it); this lets every codex role write the worktree
-and reach the network, the socket included:
-`args: [exec, --json, --ephemeral, -s, workspace-write, -c, sandbox_workspace_write.network_access=true, "-"]`.
-
-Children get `BC_DELEGATED=1` (no nested delegation, no read guard), `BC_ROLE`,
-`BC_AGENT=<backend>/<model>` (the author `bc note` records) and never
-`BC_SESSION_ID`. Choose the backend of the workflow checks in the project config:
-
-```yaml
-checks:
-  review: {backend: claude, model: sonnet, effort: high}
-  tests:  {backend: opencode}
-```
-
-### Command Code over ACP
-
-Choose the `cmd-acp` preset in **Settings → Backends**, or add it to
-`backends.yml` globally or for the project:
-
-```yaml
-backends:
-  cmd-acp:
-    command: cmd
-    args: [acp]
-    transport: acp
-    model: deepseek/deepseek-v4-flash
-    acp_policy: auto
-    acp_allow_commands: ['go test ./...']
-    timeout: 30m
-```
-
-In the plan YAML, set `check_agents.tests.backend: cmd-acp`. The optional
-`check_agents.tests.acp_policy` overrides the backend default, and
-`acp_policy` on an individual `{role: tests}` step overrides the plan.
-The same settings are available in the plan's **Check agents** and
-the stage's **Change steps** panels.
-
-- `auto` approves Go test-file edits inside the worktree and exact commands
-  from `acp_allow_commands` run at the worktree root. Other requests ask for
-  approval through the dashboard, Telegram, or `bc questions`.
-- `manual` asks on every permission request that Command Code sends.
-- `strict` applies the same automatic approvals as `auto` and rejects
-  the remaining requests.
-
-These policies answer Command Code's ACP requests. Command Code's own
-permission rules still apply. Use the exact command from your test brief
-in the allowlist, including any project-specific wrapper.
-
-## Plans
-
-When Claude plans a milestone and splits it into sub-stages (skill `bc-plan`), it
-writes `plan.yml` plus one self-contained prompt per stage into `~/.better-code/projects/<p>/plans/<name>/src/` (never inside the repo; `bc plan new <name>` creates it and prints the path, `bc plan path <name>` prints it again). `bc plan`
-runs it:
-
-```
-bc plan new m9                              # create the sources dir and print it
-bc plan validate m9                         # a name resolves to its src/plan.yml (explicit paths still work); check it and print waves, agents, checks, merge order
-bc plan submit m9 [--start]                  # register it (the skill does this right away; re-submitting an unstarted plan replaces it)
-bc plan start <plan>                        # or "Start plan" in the dashboard
-bc plan ls | status <plan>
-bc plan logs <plan> <stage> [-f]            # live output of a stage
-bc plan approve|reject <plan> <stage> [feedback]
-bc plan answer <plan> <stage> <text>        # answer a stage's pending question (same as bc answer <id>)
-bc plan retry <plan> <stage> | cancel <plan> [stage] | clean <plan>
-bc plan switch <plan> <stage> [--backend b] [--model m] [--effort e] [--executor session|headless]
-                                            # another agent continues the stage's work (stopped stages are retried with it)
-```
-
-- Each stage runs in its own worktree (`~/.better-code/projects/.../worktrees/<plan>/<stage>`)
-  on branch `bc/<plan>/<stage>`, started from the plan base or from its dependencies
-  (the first one's branch with the others merged in). Up to `max_parallel` stages run at once.
-  Use `max_parallel: 1` for independent stages that should run one at a time.
-- `executor: session` stages are interactive `claude` sessions (`bc attach <id>`), with the
-  stage's model/effort, driven by the workflow engine: prompt → checks → fixes → approval →
-  commit. `executor: headless` stages run the `implement` role on any backend
-  (`opencode`, `cmd`, `claude -p`...), with the same check/fix/approval loop, and bc commits.
-- Plans have a `title` and a short `description`. In the dashboard the running plan is on top as a
-  big board (stage elapsed time and activity); clicking a stage shows its prompt (checkpoints: what
-  their checks are asked, including the prompts of the stages they integrate), lets you change a
-  stage that is not running nor done (executor, backend, model, effort, permissions; "Save and
-  retry" for a failed/cancelled one), switches or cancels a running stage, and opens its worktree in your editor (`editor` in `~/.better-code/config.yml`,
-  default VS Code). "Confirm each stage" sets the plan default `on_done: ask`. Finished plans can be
-  deleted (`bc plan rm <plan>`; their branches stay).
-- Headless `claude -p` agents stream their progress (text and one line per tool call) to the stage
-  log and the dashboard, and every headless brief is written to the log.
-- When merging a stage's dependencies conflicts, a resolver agent (role `merge`, `conflict_agent`
-  in plan.yml picks backend/model) fixes the conflict. It is told not to assume anything: when the
-  right merge is unclear it asks you with `bc ask` and continues with your answer. bc then checks
-  that no conflict markers remain (up to 3 runs) and commits the merge.
-- bc sessions run Claude with its fullscreen TUI, and the dashboard fits the PTY to its panel while
-  no `bc attach` terminal is connected.
-- Session stages run with `permission_mode: auto` by default, so they don't block on permission
-  prompts nobody sees; every stage agent is told to ask with `bc ask` instead.
-- Commits: a stage's `commit: {message}` (proposed by the `bc-plan` skill) is committed by bc after
-  approval with every change in the stage's worktree; stages without `commit` are committed by
-  their agent.
-- Clicking the line (or the round marker) between two stages opens what happens between them: the
-  steps that run once the first stage's agent confirms completion, whether bc waits for your OK before moving on,
-  and the fix rounds. Steps are presets (review, tests) or custom agents with your own instructions
-  (read-only, or allowed to edit files), each with its own backend/model/effort; add them in series
-  ("then") or in parallel ("at the same time"). In plan.yml this is `steps`, a list of groups run in
-  series whose inner lists run in parallel (`steps: [[review, tests], {name: docs, prompt: ...}]`);
-  it replaces `checks`. Findings tagged RISK or a `RESULTADO: FALLA` from any step of a group go
-  back to the stage agent in one fix round.
-- `checks` run per stage; a `kind: checkpoint` stage runs them once over the merge of its
-  dependencies instead. `check_agents` picks the backend/model of each check.
-- `on_done: auto` continues when checks pass (a surviving RISK always asks);
-  `ask` waits for `bc plan approve` / Telegram buttons.
-- A failure blocks its dependents only; the rest continues. State is persisted in
-  `~/.better-code/projects/.../plans/<plan>/state.json`; after a daemon restart running stages
-  are `interrupted` and can be resumed with `bc plan retry`. Retrying uses the same worktree and resumes a Claude conversation when available. A fresh run gets the original task and saved progress. Checks are rerun if the agent had already confirmed completion before the interruption.
-- `finish` picks what happens once every stage is done: `commit` (each stage, after approval),
-  `merge`, `tests`, `push`, `pr`, `clean` (default `[commit, merge, tests, clean]`; also in the
-  dashboard's plan settings). bc hands them to the session that submitted the plan. If it is
-  closed, or the plan was submitted from outside a bc session, bc opens one in the project with
-  `handoff_model` (`~/.better-code/config.yml` or the dashboard's settings; default `sonnet`,
-  `none` turns it off) and closes it once every step is done. The session
-  reports each with `bc plan step <plan> <step> done|failed|skipped [--note]`; a merge is
-  checked in git (also when that session ends its turn). The dashboard shows each stage's
-  commit card and the finish steps as a column after the stages; `bc plan handoff` resends them.
-- Everything is observable: per-stage `output.log`, `bc.plan` events (state changes) and
-  `bc.plan.output` events (live output) on `bc events`, and Telegram notices (`/plan [id]`).
-
-## Agent questions
-
-Agents ask you things through bc, not through their own tool's mechanisms, so any agent that can
-run a command can ask, and the question reaches you wherever you are:
-
-```
-bc ask "¿A o B?"            # run by the agent: blocks, prints your answer (exit 3 after --timeout, default 9m)
-bc ask "¿Qué hace mod con b == 0?" --single -o "ZeroDivisionError" -o "None" --recommended 1
-                            # one option (--multi: several); the user can also answer "other" and add notes
-bc ask --wait q3            # keep waiting for a question asked before
-bc questions                # pending questions
-bc answer q3 "B"            # "2" or "1,3" pick options; or the dashboard (radios/checkboxes), or Telegram /answer q3 2
-```
-
-bc knows who asks from `BC_SESSION_ID` or from the agent's working directory (a plan stage's
-worktree). Questions show on their agent and project in the dashboard, plan stage questions on
-the plan graph, and Telegram gets a message. bc puts its own binary first in `PATH` for every agent
-it starts, `bc run` sessions pre-allow `Bash(bc ask:*)`, and a `PreToolUse` hook (matcher
-`AskUserQuestion`) denies Claude's own question tool in bc sessions, pointing it at `bc ask`
-(`BC_ALLOW_ASK_USER_QUESTION=1` opts out). Delegated `claude -p` agents run with
-`--disallowedTools Agent,AskUserQuestion`.
-
-## Prompts
-
-Every prompt bc sends to an agent (delegate role system prompts, review/tests briefs, fix and
-reject messages, commit prompts, plan merge and conflict prompts, hook messages) is a Go
-`text/template` with a default. Override any of them in `~/.better-code/prompts.yml`
-(`key: template`) or from the dashboard's Settings → Prompts; changes apply without restarting.
-A project's `commit_prompt` still wins over `workflow.commit`.
-
-## Forced delegation
-
-Sessions started with `bc run` carry a `PreToolUse` hook (matcher `Agent`) that
-**denies native subagents** and tells Claude to use `bc delegate` instead. The
-denial is local and deterministic (it does not need the daemon). The installed
-skills teach Claude the contract: self-contained briefs, foreground only, no
-nested delegation, RISK findings must be fixed. Delegated agents run with
-`--disallowedTools Agent` and without `BC_SESSION_ID`, so their hooks don't
-report as the parent session. Set `BC_ALLOW_NATIVE_AGENTS=1` to opt out.
-
-Run `bc install-skills` in each project (or `--global`) once.
-
-## Telegram
-
-Create a bot with @BotFather and find your numeric user ID, then:
+To use another folder, set `BC_HOME`. It always wins:
 
 ```sh
-export BC_TELEGRAM_TOKEN=123:abc
-export BC_TELEGRAM_USERS=111111111      # comma-separated allowlist
-bc daemon
+BC_HOME=/tmp/bc-test bcode project ls
 ```
 
-or write `~/.better-code/telegram.json`: `{"token": "...", "users": [111111111]}`.
-Only allowlisted users are served; everyone else is ignored. It uses long
-polling, so no port is exposed.
+better-code does not read or change `~/.better-code`, the data of earlier versions.
 
-- Mirrored: end of each Claude turn (with Continue, `/clear`, Esc buttons),
-  notifications such as permission prompts (Yes/No buttons), session start/end.
-- Commands: `/sessions`, `/attach <id>`, `/send`, `/slash <cmd>`, `/status`,
-  `/diff`, `/stop`, `/kill <id>`. Free text and unknown `/commands` go to the
-  active session.
+## What better-code writes in your repositories
 
-## Dashboard
+Nothing that names better-code ends up in your repositories, their branches,
+their commits or their pull requests. The guard refuses commit messages and
+branch names that do.
 
-The daemon serves a web dashboard on `http://localhost:7777` (port set in
-`bc setup` or `$BC_DASHBOARD_PORT`). `bc dashboard` starts the daemon if needed
-and opens the dashboard.
+What better-code does add, and what happens to it:
 
-- Projects with running agents, grouped by repository. Plan stages are grouped
-  under the plan's repository.
-- One row per agent (session, session stage or headless stage) showing its state
-  and a live trace of how much output it is writing.
-- Delegations: when Claude runs `bc delegate` from a `bc run` session, the run appears
-  live as a child agent under that session (role, backend/model, brief, streaming
-  output, final answer), with start and finish lines in the activity feed. Reporting
-  is best-effort and needs a running daemon; `bc delegate` works the same without one.
-- Plans drawn as a dependency graph, with approve / reject / retry on stages, and an
-  answer box when a stage asks you something (`bc ask`). Running and waiting agents
-  come first; finished ones are collapsed at the end.
-- A live activity feed with prompts, replies, notifications, workflow decisions
-  and plan changes.
-- A console per agent: a live terminal you can type into, Esc / Ctrl-C, approve / reject with optional feedback, queue a prompt, start the workflow,
-  resize, and kill.
-- Settings (sidebar → Settings) edits every config file, validated before saving:
-  General (dashboard on/off, port, bind), Prompts (every agent prompt, with restore
-  default), Projects (each project's workflow `config.yml`: checks after the agent confirms completion,
-  approval, after-approval steps, never-automatic actions, commit prompt, read guard)
-  and Backends (`backends.yml`, shared or per project, from presets or blank: command,
-  arguments with placeholders, models, reasoning effort, timeout, environment, answer parsing, fallback)
-  as forms, no YAML editing,
-  and Telegram (allowed users and a write-only token). Prompts, projects and backends
-  apply right away; the dashboard address and Telegram after a daemon restart.
+- **Plans** make worktrees, and a branch per stage, while they run. Both are
+  temporary. `bcode plan clean` removes them, and a plan's `clean` step does it
+  when the plan ends. A branch that holds work nowhere else, or a pull request,
+  stays and better-code says so.
+- **Plan worktrees** live in `~/.bc/worktrees`, not inside your repository.
+- **Git metadata** is the only trace in the repository: git keeps a list of
+  worktrees in `.git`, until the worktrees are removed.
 
-It only listens on `127.0.0.1`. Requests with a non-loopback `Host` are refused,
-to block DNS rebinding. Writes need an `X-BC` header, which other websites cannot
-send. Changing the settings takes effect when the daemon restarts.
+See [docs/data-and-network.md](docs/data-and-network.md).
 
-Frontend development: run `npm --prefix web run dev` (Vite, proxies `/api` to the
-daemon), then `npm --prefix web run build` to embed it.
+## What leaves your machine
 
-## Workflow
+- **Claude Code** sends what a session or an agent reads and writes to Anthropic,
+  as it does when you use it alone.
+- **Backends** (opencode, codex, gemini, or a command you add) send what they are
+  given to their own services. This depends on the program.
+- **Memory** search and scans can ask a model. By default that is Claude (`haiku`).
+  It sees what is searched, or the start of a task, and the memories of the project, after
+  better-code removes secrets.
+- **GitHub.** better-code runs `gh` only when a plan asks for a pull request. The app also checks
+  once a day, with one request to the GitHub API, whether a newer release exists, and shows a note
+  with a link to its notes, which you can dismiss. Only the app does this; the core does not.
+  Turn it off with `bcode config general set check-updates off`, or in **Settings → Updates**
+  (**Check for updates**). Nothing is downloaded or installed.
+- **Nothing else.** better-code has no telemetry of its own. Cost numbers come from Claude
+  Code, which sends them to a listener on `127.0.0.1`. Turn that off with
+  `bcode config general set telemetry off`.
 
-Per-project automation. Nothing is ever written inside your repositories: the config and the prompt queue live in `~/.better-code/projects/<folder>-<hash>/` (`config.yml`, `queue/`).
+See [docs/data-and-network.md](docs/data-and-network.md) for the details.
 
-The first time you use `bc run` or `bc workflow start` in a folder from a terminal, an interactive wizard asks for the options (↑/↓, space, Enter, ← back, Esc cancel). Without a terminal (Telegram, daemon) the defaults apply and nothing is saved. Edit any time:
+## When the core runs
 
-```
-bc config [dir]            # interactive editor
-bc config --show|--path    # print the stored config / its file path
-bc config --list           # configured projects
-```
+The core starts when the app or a `bcode` command needs it. The core owns the
+sessions, so closing the app does not stop them.
 
-Options (defaults shown):
+The core stops by itself when nothing is left to do: no app or command connected,
+and no session, agent or plan working. It waits about a minute before it stops.
 
-```yaml
-pipeline: [review, tests]               # run via `bc delegate` after explicit agent confirmation
-on_done: ask                            # auto | ask (wait for your OK)
-after_approval: [commit, clear, next]   # commit prompt, /clear, next queued prompt
-hold: [push, tag, merge]                # told to Claude in the commit prompt; never automatic
-limits: {max_review_rounds: 2}          # fix rounds before handing the result to you
-# commit_prompt: "..."                  # overrides the default commit prompt
-# checks: {review: {backend: claude, model: sonnet}}   # backend/model per check
-read_guard: {enabled: true, min_lines: 350}            # see Suggested setup
-```
-
-```
-bc queue add "prompt" | -f prompt.md    # add to the queue (or pipe via stdin); `bc queue ls`
-bc workflow start <id>                  # arm the session and send the first queued prompt
-bc workflow approve|reject <id> [text]  # answer a pending approval (Telegram: buttons, /approve, /reject)
-bc workflow status <id>
-```
-
-Loop: `running -> (BC_READY at end of turn) -> checking (review, tests) -> fixing (RISK or failing tests, up to max_review_rounds) -> awaiting_approval | auto-approved -> committing -> clearing -> next`.
-The agent ends its final response with a standalone `BC_READY` when the work is ready for checks. A normal end of turn leaves the workflow waiting for that signal. Approve accepts the result and runs `after_approval`. Reject sends the feedback back for a correction.
-
-A RISK that survives the fix rounds blocks `on_done: auto` and asks you. If the queue is empty the session goes idle; a prompt you type yourself while armed also triggers the pipeline. Telegram: `/run`, `/queue [add ...]`, `/approve`, `/reject <feedback>`, `/wf`.
-
-## Memory
-
-Each project keeps a memory of decisions, conventions, gotchas and facts that later agents
-recall. It is off until you turn it on:
+To stop it yourself:
 
 ```sh
-bc memory enable               # downloads engram 3.8.0 (SHA-256 checked) into ~/.better-code/engram
-bc memory add --type decision --title "Montos en centavos" < body
-bc memory search "cómo guardamos montos"   # text search; the memory role picks by meaning when it is weak
-bc memory propose --type fact --title "..." < body   # agents suggest; you approve
-bc memory scan [--focus "auth"] [--model haiku]   # an agent reads the codebase and proposes memories
-bc memory pending | approve --all | reject <id>
-bc memory status | disable
+bcode core status          # is it running, and which version
+bcode core stop            # refuses while sessions or agents run
+bcode core stop --force    # stops it with sessions running; see below
 ```
 
-- **Engine:** [engram](https://github.com/Gentleman-Programming/engram) (MIT), supervised by the
-  daemon: `engram serve` on a Unix socket under `~/.better-code/engram/`, restarted when it dies.
-  Nothing else on the machine is touched (its own data dir, `ENGRAM_*` variables cleared).
-- **Who is the project:** the repository (a git worktree or a plan stage maps to its repo), else the directory.
-- **Recall:** the text search (engram, `all` on the query, filled with `any` on its keywords)
-  runs first. When fewer than 3 strict hits come back, the claude CLI (`haiku` by default, no
-  tools, no project context) picks the relevant memories: the whole project when it fits 24,000
-  characters, the complete id/type/title index up to 2,500 entries, and above that a keyword
-  rewrite of the query plus a candidate set (capped at 50). An empty answer means "nothing
-  relevant" and is not filled with weak text hits. Timeouts: 30 s for `bc memory search`, 12 s
-  for a headless or delegated start, none for SessionStart. Off with `bc memory enable --no-llm`
-  or `POST /api/memory/config {"llm_recall": false}`. Measured on the engram evaluation (51
-  labelled queries, 10 no-answer): see `internal/memory/policy.go`.
-- **Extraction:** a finished stage, delegation or session proposes memories in the background
-  (skipped for trivial runs and for the memory role itself). Off with `--no-extract`.
-- **Context:** pinned and relevant memories go into new sessions (`SessionStart`) and headless
-  agents, framed as notes that may be outdated. Sandboxed agents read a read-only copy.
-- `model` semantics: extraction runs on `backend` with `model`. Recall always runs on the claude CLI
-  with `model` when `backend` is `claude`; for any other backend recall uses `haiku`, so a model name
-  of another backend never reaches claude. Secrets are redacted before text reaches the store, the
-  extractor or the recall model (queries included).
-- Settings the dashboard can change: `POST /api/memory/config` with any of `extract`,
-  `llm_recall`, `backend`, `model` (validated; unknown fields are rejected); the answer is the status.
-- Every memory and proposal keeps its author, stage and time; the dashboard's project view lists
-  them live. Policy (thresholds, budgets, timeouts) lives in `internal/memory/policy.go`.
+`--force` ends the processes of the sessions too. When the core starts again, it
+brings the sessions back as far as it can. What comes back is in
+[Data and network](docs/data-and-network.md#the-core).
 
-## Layout
+## Keeping the token use low
 
-`cmd/bc` CLI · `internal/session` PTY + ring buffer · `internal/ipc` wire
-protocol · `internal/daemon` · `internal/client` · `internal/events` bus ·
-`internal/hooks` (hook settings, read guard) · `internal/agent` (delegate backends/roles) ·
-`internal/workflow` (per-project loop) · `internal/plan` (multi-stage plans) · `skills` (embedded) ·
-`internal/dashboard` (web dashboard server, embeds `web/` build) · `internal/delegation` (live `bc delegate` registry) · `internal/globalcfg` (`bc setup`) ·
-`internal/proctree` (kill a running agent command) · `internal/transcript` · `internal/channel[/telegram]` ·
-`internal/memory` (per-project memory: engram store behind an interface, supervisor, project resolver, proposals, recall, extraction).
+better-code makes Claude read less, and spend less on the big jobs.
 
-## Roadmap
+- **Read less, delegate big reads.** The skill for better-code tells Claude to delegate big reads and to do
+  small things itself. When the read guard refuses a file, the message tells Claude to search with `rg`
+  and read a slice, or to delegate the question.
+- **The read guard.** A file with more than 350 lines is not read whole. A read without a line limit is refused, and so
+  are `cat`, `less` and `more` of such a file, and `head` or `tail` asking for more lines than the limit.
+  Commands with pipes or other shell syntax are not checked. Change the limit or turn it off for one
+  project: `bcode config set read-guard 350`, or `bcode config set read-guard off`.
+- **Delegate the big reads.** `bcode delegate read --path <file> --brief "<question>"` sends a question to a
+  read agent, which returns only the answer. It runs on `sonnet` with low effort by default. For a
+  cheaper model, add `--model haiku`.
+- **Compact long conversations.** A session is compacted when its checks start, if its context passed
+  `compact-above`, 50 % by default. That is a percentage of the limit where Claude Code compacts by itself: with
+  400,000 tokens, as in the models of 1M, 50 is about 200,000. Change it with `bcode config set compact-above 70`, or turn it off with
+  `bcode config set compact-above off`.
 
-- [x] Daemon, PTY sessions, attach/detach
-- [x] Hooks and events
-- [x] Telegram
-- [x] `bc delegate` + hook denying native subagents + skills
-- [x] Per-project workflow (`bc config`): queue, review/tests, approve, commit, `/clear`, next
-- [x] Configurable backends (opencode, cmd, codex, gemini), read guard, `bc suggested`
-- [x] Multi-stage plans (`bc plan`): worktrees, parallel waves, per-stage model/backend, checkpoints, final merge
-- [x] Local web dashboard (projects, agents, plans, live output, commands)
-- [ ] Next-prompt generator, launchd
+To see what the work cost, see [Costs](docs/costs.md).
+
+## Settings, costs and plans in detail
+
+- [Plans](docs/plans.md): stages, checks, merges, and what the Inbox asks.
+- [Memory](docs/memory.md): what it saves, how it finds things, and what it removes.
+- [Costs](docs/costs.md): what the numbers mean, and why they are estimates.
+- [Settings and backends](docs/settings.md): projects, checks, prompts, backends.
+- [Command line](docs/cli.md): the full list of commands.
+- [Architecture](docs/architecture.md): how the parts fit together.
+- [Troubleshooting](docs/troubleshooting.md): common problems.
+
+## Uninstall
+
+1. Stop the core. It stops by itself about a minute after nothing runs. To stop it now, run
+   `bcode core stop` (it refuses while sessions run; add `--force` to end them too).
+2. Remove the terminal command, if you installed it: use **Uninstall** in the app (see
+   [Use bcode in your terminal](#use-bcode-in-your-terminal-optional)). It removes only a link to better-code.
+3. Delete **better-code** from Applications.
+4. Delete your data, if you do not want to keep it: `rm -rf ~/.bc`. This removes
+   your session history and memories. It does not touch your repositories.
+
+## Common problems
+
+See [docs/troubleshooting.md](docs/troubleshooting.md). The short list:
+
+- `bcode: command not found`: install the command from the app, or run `which -a bcode`.
+- "is not in any project": create one with `bcode project new <name> <dir>`.
+- The app says the core is an old version: restart the core from the notice. Claude sessions start
+  again; shells and agents are listed as interrupted. See [Data and network](docs/data-and-network.md#the-core).
+- A commit is refused: its message or its branch names better-code or an AI.
+  Change it, or turn the guard off for that project with `bcode config set guard off`.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). The licenses of the libraries that the app ships are in
+the app, in `Contents/Resources/THIRD-PARTY-NOTICES.html`.

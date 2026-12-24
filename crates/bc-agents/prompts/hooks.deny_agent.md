@@ -1,0 +1,1 @@
+Native subagents (the Agent and Workflow tools) are disabled in this project. Delegate through the CLI instead: bcode delegate <role> --brief "..." (roles: review, tests, explore, read, analyze, implement). It blocks and prints the result. See the better-code:bcode skill.

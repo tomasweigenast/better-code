@@ -1,46 +1,159 @@
 name: release
 
+# On each push to main, release-please opens or updates the pull request of the next
+# release. Merging that pull request makes the tag and a draft, and then the packages
+# are built and the release is published. See docs/releasing.md.
+#
+# If it fails after the tag, run it again for the tag: gh workflow run release.yml --ref v1.2.3
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
-permissions:
-  contents: write # GitHub release
-  id-token: write # npm provenance
+# Nothing by default: each job asks for what it needs.
+permissions: {}
+
+concurrency:
+  # One at a time: two could make the same release.
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  # The other pushes were checked by ci.yml: only the commit of a release is checked here.
+  checks:
+    name: Checks
+    if: >-
+      github.ref_type == 'tag' ||
+      contains(github.event.head_commit.message, 'release-please--branches--main') ||
+      startsWith(github.event.head_commit.message, 'chore(main): release')
+    permissions:
+      # The same checks as ci.yml, reading the repository only.
+      contents: read
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      # The job below builds it, signed.
+      skip_package: true
+
+  release-please:
+    name: Release pull request
+    needs: checks
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.checks.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Its token is read by this job only.
+    environment: release-please
+    # It works with its own token, not with the one of the workflow: the checks of a pull
+    # request that the workflow opens would not run.
+    permissions: {}
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    env:
+      HAS_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Check
+      - name: Say that the token is missing
+        if: env.HAS_TOKEN != 'true'
         run: |
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test ./...
+          echo "::warning::No release pull request: RELEASE_PLEASE_TOKEN is not set. See docs/releasing.md"
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+        if: env.HAS_TOKEN == 'true'
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          target-branch: main
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
 
-      - name: Build and publish to npm
+  package:
+    name: Package and sign
+    needs: [checks, release-please]
+    # Never without the checks: they also have to pass when a release is built again.
+    if: >-
+      !cancelled() && needs.checks.result == 'success' &&
+      (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-15
+    timeout-minutes: 120
+    # The package and signing job: its secrets are read by a step of this job only.
+    environment: release
+    permissions:
+      contents: read # the sources
+      id-token: write # the OIDC token of the provenance attestation
+      attestations: write # store the attestation of the .dmg and the archive
+    env:
+      TAG: ${{ needs.release-please.outputs.tag || github.ref_name }}
+      # Secrets cannot be used in an if: a job-level variable says whether they are set.
+      SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Check the tag against Cargo.toml and CHANGELOG.md
+        run: scripts/release-notes.sh "$TAG" target/release-notes.md
+      - run: rustup target add x86_64-apple-darwin
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-about@0.9.3
+      - name: Import the Developer ID certificate
+        if: env.SIGNING == 'true'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_PUBLISH_FLAGS: --provenance
-        run: node scripts/release.mjs "${GITHUB_REF_NAME}" --publish
-
-      - name: GitHub release
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: scripts/signing-keychain.sh create >> "$GITHUB_ENV"
+      - name: Build, sign, notarize and check
         env:
-          GH_TOKEN: ${{ github.token }}
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: scripts/package.sh
+      - name: Remove the temporary keychain
+        if: always() && env.SIGNING == 'true'
+        run: scripts/signing-keychain.sh delete
+      - name: Release notes
+        run: scripts/release-notes.sh "$TAG" target/release-notes.md target/package/signing.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            target/package/*.dmg
+            target/package/*.tar.gz
+      # One flat folder, so that the files come out of the artifact without their folders.
+      - name: Collect the release files
         run: |
-          prerelease=""
-          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/release/* --generate-notes $prerelease
+          mkdir -p target/release
+          cp target/package/*.dmg target/package/*.tar.gz target/package/SHA256SUMS target/release-notes.md target/release/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: target/release/*
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [release-please, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # upload the files of the release and publish it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+      # A draft until its files are there: the app looks for the latest published one.
+      - name: Upload the files and publish
+        working-directory: release
+        run: |
+          shopt -s nullglob
+          files=(*.dmg *.tar.gz SHA256SUMS)
+          [ "${#files[@]}" = 3 ] || { echo "expected a .dmg, a .tar.gz and SHA256SUMS, found: ${files[*]}" >&2; exit 1; }
+          # "" when there is no release for the tag, "true" for a draft, "false" when published.
+          draft=$(gh release list --limit 100 --json tagName,isDraft --jq '.[] | select(.tagName == env.TAG) | .isDraft')
+          [ "$draft" = true ] || { echo "there is no draft of $TAG: a published release is not touched" >&2; exit 1; }
+          gh release upload "$TAG" --clobber "${files[@]}"
+          gh release edit "$TAG" --title "better-code $TAG" --notes-file release-notes.md --draft=false

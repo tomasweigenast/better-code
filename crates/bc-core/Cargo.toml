@@ -1,0 +1,28 @@
+[package]
+name = "bc-core"
+description = "The background process that owns sessions and data"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bc-agents.workspace = true
+bc-domain.workspace = true
+bc-proto.workspace = true
+bc-store.workspace = true
+bc-term.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

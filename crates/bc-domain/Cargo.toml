@@ -1,0 +1,19 @@
+[package]
+name = "bc-domain"
+description = "The rules of better-code, without input or output"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bc-proto.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

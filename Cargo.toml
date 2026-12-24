@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0-rc.1"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/tomasweigenast/better-code"
+
+[workspace.dependencies]
+bc-agents = { path = "crates/bc-agents" }
+bc-client = { path = "crates/bc-client" }
+bc-core = { path = "crates/bc-core" }
+bc-domain = { path = "crates/bc-domain" }
+bc-proto = { path = "crates/bc-proto" }
+bc-store = { path = "crates/bc-store" }
+bc-term = { path = "crates/bc-term" }
+
+# Brings its own gpui (re-exported). Both are young: update on purpose only.
+gpui-kit = "=1.1.0"
+
+alacritty_terminal = "0.26"
+anyhow = "1"
+async-channel = "2"
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+minijinja = { version = "3.1", default-features = false, features = ["builtins", "debug", "macros"] }
+parking_lot = "0.12"
+portable-pty = "0.9"
+regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-saphyr = "1.3"
+signal-hook = "0.4"
+tempfile = "3"
+uds_windows = "1"
+unicode-width = "0.2"
+uuid = { version = "1", features = ["v4"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies optimized in dev builds: an unoptimized emulator and renderer
+# make the terminal feel slow for reasons that are not ours.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

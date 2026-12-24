@@ -1,0 +1,25 @@
+[package]
+name = "bc-client"
+description = "Client of the better-code core"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bc-proto.workspace = true
+bc-term.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+bc-core.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
