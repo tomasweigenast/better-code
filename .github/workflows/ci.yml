@@ -29,6 +29,7 @@ env:
   CARGO_NET_RETRY: "10"
 
 jobs:
+  # Which checks the changes need (scripts/ci-scope.sh). A release gets all of them.
   # The merge of a release is left to release.yml, which checks it if it has to. The other
   # jobs need this one: when it is skipped, so are they.
   scope:
@@ -39,14 +40,54 @@ jobs:
       startsWith(github.event.head_commit.message, 'chore(main): release'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read # the changed files
+      actions: read # the last commit of main that passed
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      tests: ${{ steps.scope.outputs.tests }}
+      package: ${{ steps.scope.outputs.package }}
+      deps: ${{ steps.scope.outputs.deps }}
+      workflows: ${{ steps.scope.outputs.workflows }}
     steps:
-      - run: echo "These checks have to run"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+        run: |
+          base=
+          if [ "$WORKFLOW" = ci ]; then
+            case $GITHUB_EVENT_NAME in
+              pull_request)
+                # The commit is the merge with the target branch: its first parent is the target.
+                case $GITHUB_HEAD_REF in
+                  release-please--*) ;;
+                  *) base=$(git rev-parse HEAD^1) ;;
+                esac ;;
+              push)
+                # Not the previous push: its run may have failed, or been cancelled by this one.
+                base=$(gh run list --workflow ci.yml --branch main --event push --status success \
+                  --limit 1 --json headSha --jq '.[0].headSha // ""') ;;
+            esac
+          fi
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}"; then
+            echo "Changes since $base:"
+            git diff --name-only --no-renames "$base" HEAD | tee "$RUNNER_TEMP/changed"
+            scripts/ci-scope.sh < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+          else
+            scripts/ci-scope.sh all | tee -a "$GITHUB_OUTPUT"
+          fi
 
-  # The names of these jobs are the required checks of branch protection.
+  # The names of these jobs are the required checks of branch protection. A skipped one passes.
   workflow-files:
     name: Workflow files
     needs: scope
+    if: needs.scope.outputs.workflows == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -71,6 +112,7 @@ jobs:
   lint:
     name: macOS lint
     needs: scope
+    if: needs.scope.outputs.rust == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -90,6 +132,7 @@ jobs:
   macos:
     name: macOS tests
     needs: scope
+    if: needs.scope.outputs.tests == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -108,6 +151,7 @@ jobs:
   linux:
     name: Linux compile
     needs: scope
+    if: needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -131,6 +175,7 @@ jobs:
   windows:
     name: Windows compile
     needs: scope
+    if: needs.scope.outputs.rust == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -150,6 +195,7 @@ jobs:
   dependencies:
     name: Dependencies (cargo-deny)
     needs: scope
+    if: needs.scope.outputs.deps == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -167,7 +213,7 @@ jobs:
   package:
     name: macOS package (unsigned)
     needs: scope
-    if: ${{ !inputs.skip_package }}
+    if: ${{ !inputs.skip_package && needs.scope.outputs.package == 'true' }}
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
