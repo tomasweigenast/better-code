@@ -629,7 +629,7 @@ impl Core {
             let queue = &mut process.permissions;
             match event {
                 "PermissionRequest" if payload["tool_name"] != "AskUserQuestion" => {
-                    answer = Some(queue.push(permission_id, payload, live::summary(&payload["tool_input"])));
+                    answer = Some(queue.push(permission_id, payload, live::details(&payload["tool_input"])));
                 }
                 "PostToolUse" => queue.tool_ran(payload),
                 "UserPromptSubmit" => {
@@ -762,8 +762,15 @@ fn message(text: &str) -> Result<String> {
     let clean: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
     let text = clean.trim();
     ensure!(!text.is_empty(), "the message is empty");
+    // What can't be seen does not hide the first character.
+    let unseen = |c: char| {
+        c.is_whitespace()
+            || matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    let seen = text.trim_start_matches(unseen);
+    ensure!(!seen.is_empty(), "the message is empty");
     ensure!(
-        !text.starts_with(['!', '/']),
+        !seen.starts_with(['!', '/']),
         "a message that starts with ! or / would run a command or end the session: write it in the app"
     );
     Ok(text.to_owned())
@@ -831,7 +838,7 @@ mod tests {
         for text in ["", " \n\t", "\x1b"] {
             assert!(message(text).unwrap_err().to_string().contains("empty"), "{text:?}");
         }
-        for text in ["/clear", " !ls", "\n/compact"] {
+        for text in ["/clear", " !ls", "\n/compact", "\u{200B}/clear", "\u{FEFF} \u{2060}!ls"] {
             assert!(message(text).unwrap_err().to_string().contains("would run"), "{text:?}");
         }
         assert_eq!(message("ls /tmp; /x").unwrap(), "ls /tmp; /x");

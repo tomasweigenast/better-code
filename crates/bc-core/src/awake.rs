@@ -16,7 +16,7 @@ const RETRY: Duration = Duration::from_secs(60);
 const LOOK: Duration = Duration::from_secs(30);
 
 /// Starts the thread that keeps the Mac awake as the settings and the work say.
-/// It holds the core only weakly, and it ends when the core closes.
+/// It ends when the core closes, which wakes it up.
 pub(crate) fn spawn(core: &Arc<Core>) {
     let Some(command) = core.config.caffeinate.clone() else { return };
     let weak = Arc::downgrade(core);

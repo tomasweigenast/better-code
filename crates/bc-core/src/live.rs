@@ -135,14 +135,23 @@ fn tool(name: &str, input: &Value) -> String {
     }
 }
 
-/// The most telling part of a tool's input.
+/// The most telling part of a tool's input, short.
 pub fn summary(input: &Value) -> String {
+    telling(input, 500)
+}
+
+/// The same for a permission: long, because the user decides with it.
+pub fn details(input: &Value) -> String {
+    telling(input, 3_000)
+}
+
+fn telling(input: &Value, max: usize) -> String {
     const KEYS: [&str; 9] =
         ["command", "file_path", "notebook_path", "url", "pattern", "path", "query", "description", "prompt"];
     let Some(map) = input.as_object().filter(|m| !m.is_empty()) else { return String::new() };
     match KEYS.iter().filter_map(|k| map.get(*k)?.as_str()).find(|s| !s.is_empty()) {
-        Some(s) => clip(s, 500),
-        None => clip(&input.to_string(), 300),
+        Some(s) => clip(s, max),
+        None => clip(&input.to_string(), max),
     }
 }
 
@@ -186,6 +195,13 @@ mod tests {
 
     fn bash(command: &str) -> Value {
         json!({"tool_name": "Bash", "tool_input": {"command": command, "description": "d"}})
+    }
+
+    #[test]
+    fn a_permission_shows_much_more_of_the_command() {
+        let input = serde_json::json!({ "command": "x".repeat(2_000) });
+        assert_eq!(details(&input).chars().count(), 2_000);
+        assert_eq!(summary(&input).chars().count(), 500);
     }
 
     #[test]
