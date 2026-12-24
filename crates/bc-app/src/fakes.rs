@@ -962,7 +962,7 @@ pub fn demo_telegram(which: &str) -> TelegramStatus {
         "off" => (TelegramState::Off, None, None, false),
         "connecting" => (TelegramState::Connecting, None, None, false),
         "failed" => (
-            TelegramState::Failed { reason: "Telegram says the token was revoked.".into() },
+            TelegramState::Failed { reason: "Unauthorized: the token was revoked.".into() },
             None,
             None,
             false,
