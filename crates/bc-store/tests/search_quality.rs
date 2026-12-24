@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use bc_domain::memory::{CONTEXT_RESULTS, WEAK_BELOW, clean_draft, is_weak, merged, phrases};
+use bc_domain::memory::{CONTEXT_RESULTS, Similar, WEAK_BELOW, clean_draft, is_weak, merged, phrases};
 use bc_proto::{Memory, MemoryDraft, MemoryKind, ProjectId, Provenance};
 use bc_store::{FolderSpec, Store};
 use rusqlite::Connection;
@@ -20,6 +20,10 @@ const QUERIES: &str = include_str!("search/queries.json");
 const LONG: &str = include_str!("search/long.json");
 /// The keywords of each memory, written by a model that saw only its text.
 const KEYWORDS: &str = include_str!("search/keywords.json");
+
+/// New memories that repeat or contradict one of the corpus, and some that are
+/// about nothing in it. They were written after reading the corpus.
+const SIMILAR: &str = include_str!("search/similar.json");
 
 /// How many results count as found.
 const TOP: usize = 5;
@@ -392,5 +396,54 @@ fn keywords_do_not_make_short_searches_worse() {
     println!("\nshort searches\nbefore {before:.2?}\nafter  {after:.2?}");
     for (category, before) in before {
         assert!(after[&category] >= before, "{category}: {} after {before}", after[&category]);
+    }
+}
+
+#[derive(Deserialize)]
+struct NewMemory {
+    project: String,
+    relevant: Vec<String>,
+    title: String,
+    content: String,
+    keywords: String,
+}
+
+/// A proposal is shown next to what it repeats or contradicts, and seldom next
+/// to anything else.
+#[test]
+fn proposals_find_the_memories_about_the_same() {
+    let entries: Vec<Entry> = serde_json::from_str(MEMORIES).unwrap();
+    let new: Vec<NewMemory> = serde_json::from_str(SIMILAR).unwrap();
+    println!("\nsimilar memories: recall, others that come, and those that come if there is none");
+    for (name, with_keywords, floor) in [("no keywords", false, 0.85), ("keywords", true, 0.95)] {
+        let corpus = Corpus::new(&entries, with_keywords);
+        let saved: BTreeMap<_, _> = corpus
+            .projects
+            .iter()
+            .map(|(name, id)| (name, corpus.store.memories(*id, None).unwrap()))
+            .collect();
+        let (mut some, mut others, mut none) = (Totals::default(), 0, 0);
+        for NewMemory { project, relevant, title, content, keywords } in &new {
+            let keywords = if with_keywords { keywords.clone() } else { String::new() };
+            let draft = MemoryDraft {
+                title: title.clone(),
+                content: content.clone(),
+                keywords,
+                ..Default::default()
+            };
+            let found = Similar::new(&saved[project]).to(&draft);
+            let found: Vec<_> = found.iter().map(|memory| corpus.keys[&memory.id].clone()).collect();
+            if relevant.is_empty() {
+                none += found.len();
+                continue;
+            }
+            // One of them is enough to notice it.
+            some.add(f64::from(found.iter().any(|key| relevant.contains(key))), 0.0);
+            others += found.iter().filter(|key| !relevant.contains(key)).count();
+        }
+        let recall = some.recall / some.n as f64;
+        println!("{name:<12} {recall:.2} {others} in {} and {none} in {}", some.n, new.len() - some.n);
+        assert!(recall >= floor, "{name}: {recall:.2}");
+        assert!(others + none <= new.len() / 10, "{name}: {others} and {none} that are something else");
     }
 }

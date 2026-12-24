@@ -151,6 +151,13 @@ pub fn index_words(title: &str, topic: &str, content: &str, keywords: &str) -> S
     extra.into_iter().collect::<Vec<_>>().join(" ")
 }
 
+/// The words of a memory that are not stopwords, once each, with their forms.
+pub(super) fn note_words(text: &str) -> Vec<Vec<String>> {
+    let mut seen = BTreeSet::new();
+    let groups = groups(text, usize::MAX).into_iter().filter(|group| !group.is_stopword());
+    groups.filter(|group| seen.insert(group.whole.clone())).map(|group| group.variants).collect()
+}
+
 /// Whether a strict search with this many hits is weak, so that a model
 /// should look at the project as well.
 pub fn is_weak(strict_hits: usize) -> bool {

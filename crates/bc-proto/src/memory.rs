@@ -121,11 +121,18 @@ pub struct Proposal {
     pub draft: MemoryDraft,
     pub by: Provenance,
     pub at: Millis,
+    /// The saved memories that say something about the same, the closest
+    /// first. The one with its topic, that it will change, is the first.
+    #[serde(default)]
+    pub similar: Vec<Memory>,
 }
 
 /// What a memory said, from a moment on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRevision {
+    /// The memory that said it, if it is one that this one replaced.
+    #[serde(default)]
+    pub replaced: Option<MemoryId>,
     /// Counts from 1.
     pub revision: u32,
     #[serde(flatten)]
@@ -241,7 +248,8 @@ pub enum MemoryAction {
     Confirm { memory: MemoryId },
     /// Only for the user.
     Remove { memory: MemoryId },
-    /// Oldest first. → [`crate::Reply::Revisions`]
+    /// Oldest first, with what the ones that it replaced said.
+    /// → [`crate::Reply::Revisions`]
     History { memory: MemoryId },
     /// → [`crate::Reply::Proposed`]
     Propose { draft: MemoryDraft },
@@ -251,7 +259,12 @@ pub enum MemoryAction {
     EditProposal { proposal: ProposalId, edit: MemoryEdit },
     /// Only for the user. All that wait if empty. One that was approved before
     /// stays so. → [`crate::Reply::Memories`]
-    Approve { proposals: Vec<ProposalId> },
+    Approve {
+        proposals: Vec<ProposalId>,
+        /// The memory whose place it takes: only with one proposal.
+        #[serde(default)]
+        replace: Option<MemoryId>,
+    },
     /// Only for the user. All that wait if empty.
     Reject {
         proposals: Vec<ProposalId>,

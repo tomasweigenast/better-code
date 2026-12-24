@@ -159,8 +159,7 @@ impl Store {
     pub fn remove_memory(&self, project: ProjectId, id: MemoryId) -> Result<Memory> {
         self.write(|db| {
             let old = in_project(db, project, id, false)?;
-            db.execute("UPDATE memories SET removed_at = ?2, pinned = 0 WHERE id = ?1", params![id, now()])?;
-            db.execute("DELETE FROM memory_index WHERE rowid = ?1", [id])?;
+            remove(db, id)?;
             bump(db, project)?;
             Ok(old)
         })
@@ -199,18 +198,25 @@ impl Store {
         collect(query.query(params![project, kind.map(kind_name), limit_of(limit)])?)
     }
 
-    /// Every revision of a memory, oldest first, the current one last.
+    /// Every revision of a memory and of the ones that it replaced, oldest
+    /// first, the current one last.
     pub fn memory_revisions(&self, project: ProjectId, id: MemoryId) -> Result<Vec<MemoryRevision>> {
         let conn = self.conn.lock();
         in_project(&conn, project, id, true)?;
         let mut query = conn.prepare_cached(
-            "SELECT r.revision, r.folder, r.kind, r.title, r.content, r.topic, r.author, r.at, r.keywords
-             FROM memory_revisions r WHERE r.memory = ?1 ORDER BY r.revision",
+            "WITH RECURSIVE same (id) AS (
+                 SELECT ?1 UNION SELECT m.id FROM memories m JOIN same ON m.replaced_by = same.id
+             )
+             SELECT r.revision, r.folder, r.kind, r.title, r.content, r.topic, r.author, r.at, r.keywords,
+                 nullif(r.memory, ?1)
+             FROM memory_revisions r JOIN same ON same.id = r.memory
+             ORDER BY r.at, r.memory = ?1, r.memory, r.revision",
         )?;
         let mut rows = query.query([id])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
             out.push(MemoryRevision {
+                replaced: r.get(9)?,
                 revision: r.get(0)?,
                 draft: MemoryDraft {
                     folder: r.get(1)?,
@@ -382,15 +388,14 @@ impl Store {
                 match stored.status.as_str() {
                     "pending" => {
                         let memory = save(db, project, &stored.proposal.draft, false, &stored.proposal.by)?;
-                        db.execute(
-                            "UPDATE memory_proposals SET status = 'approved', memory = ?2, closed_at = ?3 WHERE id = ?1",
-                            params![id, memory, now()],
-                        )?;
+                        close_approved(db, id, memory)?;
                         bump(db, project)?;
                         out.push(read_one(db, memory, true)?);
                     }
                     "approved" => {
-                        let memory = stored.memory.with_context(|| format!("p{id} was approved, its memory is gone"))?;
+                        let memory = stored
+                            .memory
+                            .with_context(|| format!("p{id} was approved, its memory is gone"))?;
                         out.push(read_one(db, memory, true)?);
                     }
                     _ => bail!("p{id} was rejected, so it is not saved"),
@@ -398,6 +403,39 @@ impl Store {
             }
             Ok(out)
         })
+    }
+
+    /// Saves a proposal that waits in the place of a memory, which is not found
+    /// any more. What it said stays in the history of the new one, that is
+    /// pinned if it was.
+    pub fn approve_replacing(&self, project: ProjectId, id: ProposalId, old: MemoryId) -> Result<Memory> {
+        self.write(|db| {
+            pending(db, project, id)?;
+            let Memory { pinned, .. } = in_project(db, project, old, false)?;
+            let Proposal { draft, by, .. } = read_proposal(db, id)?;
+            let new = save(db, project, &draft, pinned, &by)?;
+            // With the same topic, it is already the next revision of that one.
+            if new != old {
+                remove(db, old)?;
+                db.execute("UPDATE memories SET replaced_by = ?2 WHERE id = ?1", params![old, new])?;
+            }
+            close_approved(db, id, new)?;
+            bump(db, project)?;
+            read_one(db, new, false)
+        })
+    }
+
+    /// The memory that took the place of a removed one, if one did.
+    pub fn replacement(&self, project: ProjectId, id: MemoryId) -> Result<Option<MemoryId>> {
+        let conn = self.conn.lock();
+        let found = conn
+            .query_row(
+                "SELECT replaced_by FROM memories WHERE id = ?1 AND project = ?2",
+                params![id, project],
+                |r| r.get::<_, Option<MemoryId>>(0),
+            )
+            .optional()?;
+        Ok(found.flatten())
     }
 
     /// Discards proposals that wait, with a reason. All that wait if `ids` is
@@ -621,6 +659,22 @@ fn save(
     Ok(id)
 }
 
+/// Takes a memory out of the lists and the index.
+fn remove(db: &Connection, id: MemoryId) -> Result<()> {
+    db.execute("UPDATE memories SET removed_at = ?2, pinned = 0 WHERE id = ?1", params![id, now()])?;
+    db.execute("DELETE FROM memory_index WHERE rowid = ?1", [id])?;
+    Ok(())
+}
+
+/// The proposal does not wait any more: it became this memory.
+fn close_approved(db: &Connection, id: ProposalId, memory: MemoryId) -> Result<()> {
+    db.execute(
+        "UPDATE memory_proposals SET status = 'approved', memory = ?2, closed_at = ?3 WHERE id = ?1",
+        params![id, memory, now()],
+    )?;
+    Ok(())
+}
+
 /// Writes the draft and provenance of a memory as its current state.
 fn update(
     db: &Connection,
@@ -821,6 +875,7 @@ fn read_proposal_row(r: &Row) -> Result<Proposal> {
         },
         by: provenance(r, 7)?,
         at: r.get(13)?,
+        similar: vec![],
     })
 }
 

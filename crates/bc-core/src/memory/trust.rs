@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use bc_domain::memory::{FILE_BYTES, FILES_MAX, named_files};
-use bc_proto::{Folder, Memory, MemoryId, Project, ProjectId};
+use bc_domain::memory::{FILE_BYTES, FILES_MAX, Similar, named_files};
+use bc_proto::{Folder, Memory, MemoryId, Project, ProjectId, Proposal};
 use bc_store::MemoryFile;
 
 use crate::{Core, log};
@@ -38,6 +38,24 @@ impl Core {
     pub(super) fn confirm(&self, memory: &Memory) -> Result<()> {
         let files = files_of(&self.store.project(memory.project)?, memory);
         self.store.confirm_memory(memory, &files)
+    }
+
+    /// The proposals, each next to the saved memories about the same.
+    pub(super) fn with_similar(
+        &self,
+        project: ProjectId,
+        mut proposals: Vec<Proposal>,
+    ) -> Result<Vec<Proposal>> {
+        if proposals.is_empty() {
+            return Ok(proposals);
+        }
+        let memories = self.store.memories(project, None)?;
+        let similar = Similar::new(&memories);
+        for proposal in &mut proposals {
+            proposal.similar = similar.to(&proposal.draft).into_iter().cloned().collect();
+            self.compare_files(project, &mut proposal.similar)?;
+        }
+        Ok(proposals)
     }
 
     /// Says which files of these memories changed since they were noted.

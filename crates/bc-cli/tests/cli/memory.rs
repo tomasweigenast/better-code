@@ -118,6 +118,7 @@ fn saves_and_changes_them() {
     for (args, sent) in [
         (["memory", "pin", "m3"], json!({"do": "pin", "memory": 3, "pinned": true})),
         (["memory", "unpin", "3"], json!({"do": "pin", "memory": 3, "pinned": false})),
+        (["memory", "confirm", "m3"], json!({"do": "confirm", "memory": 3})),
         (["memory", "rm", "m3"], json!({"do": "remove", "memory": 3})),
     ] {
         core.ok(&args);
@@ -160,10 +161,13 @@ fn decides_about_proposals() {
     let core = Core::new();
     let pending = core.ok(&["memory", "pending"]);
     assert!(pending.starts_with("p7 · convention · api/dates · review (codex) · from the files · 3m ago\n"));
+    assert!(pending.ends_with("It will change the one with its topic: m1 · Dates are UTC\n"), "{pending}");
     core.ok(&["memory", "approve", "p7", "8"]);
-    assert_eq!(action(&core), json!({"do": "approve", "proposals": [7, 8]}));
+    assert_eq!(action(&core), json!({"do": "approve", "proposals": [7, 8], "replace": null}));
+    core.ok(&["memory", "approve", "p7", "--replace", "m3"]);
+    assert_eq!(action(&core), json!({"do": "approve", "proposals": [7], "replace": 3}));
     core.ok(&["memory", "approve", "--all"]);
-    assert_eq!(action(&core), json!({"do": "approve", "proposals": []}));
+    assert_eq!(action(&core), json!({"do": "approve", "proposals": [], "replace": null}));
     core.ok(&["memory", "reject", "p7", "--reason", "obvious"]);
     assert_eq!(action(&core), json!({"do": "reject", "proposals": [7], "reason": "obvious"}));
 }

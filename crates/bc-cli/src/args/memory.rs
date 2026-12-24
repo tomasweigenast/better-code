@@ -128,6 +128,9 @@ pub enum MemoryCommand {
         proposals: Vec<i64>,
         #[arg(long)]
         all: bool,
+        /// The memory whose place it takes, if it is only one
+        #[arg(long, value_parser = memory_id, conflicts_with = "all")]
+        replace: Option<i64>,
     },
     /// Discard proposals
     #[command(group = ArgGroup::new("which").required(true).args(["proposals", "all"]))]

@@ -1,0 +1,393 @@
+[
+ {
+  "project": "tienda",
+  "relevant": [
+   "t01"
+  ],
+  "title": "La base de pedidos pasa a PostgreSQL 17",
+  "content": "Actualizamos por las mejoras de VACUUM. Ver docker-compose.yml.",
+  "keywords": "database engine motor version upgrade"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t05"
+  ],
+  "title": "El TTL de las sesiones es de 12 horas",
+  "content": "Se bajó por seguridad en config/session.go; antes duraban un día.",
+  "keywords": "session expiration login caducidad redis"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t04"
+  ],
+  "title": "El canary ahora toma el 10 por ciento",
+  "content": "Con menos tráfico no se veían los errores. Dura 30 minutos, como antes.",
+  "keywords": "rollout release deploy despliegue gradual"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t09"
+  ],
+  "title": "El access token dura una hora",
+  "content": "Los 15 minutos cortaban las cargas largas. auth/token.go tiene el valor.",
+  "keywords": "jwt expiration refresh vencimiento autenticación"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t03",
+   "t11"
+  ],
+  "title": "Los importes se guardan como decimal",
+  "content": "Se cambió numeric(12,2) por los enteros: la contabilidad lo pedía así.",
+  "keywords": "money amount price dinero precio cents centavos"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t15"
+  ],
+  "title": "Las fotos de producto aceptan hasta 10 MB",
+  "content": "El límite del bucket subió; lo valida upload.go antes de mandar a S3.",
+  "keywords": "image size limit imagen tamaño"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t18"
+  ],
+  "title": "El rate limit es de 300 por minuto",
+  "content": "Se cuenta por IP en el middleware limiter.go.",
+  "keywords": "throttling requests peticiones límite"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t29"
+  ],
+  "title": "Alcanza con una aprobación para fusionar",
+  "content": "El equipo se achicó. Los tests tienen que pasar igual.",
+  "keywords": "pull request review merge revisión approval"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t33"
+  ],
+  "title": "Los feature flags se leen de LaunchDarkly",
+  "content": "El archivo YAML quedó solo para desarrollo local.",
+  "keywords": "toggles configuration interruptores"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t32"
+  ],
+  "title": "El plazo de devolución es de 60 días",
+  "content": "Cambió con la ley nueva. Está en returns/policy.go.",
+  "keywords": "refund returns reembolso devoluciones"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t27"
+  ],
+  "title": "El índice de productos se actualiza en el momento",
+  "content": "Ya no se reconstruye de noche: cada cambio manda un evento a Elasticsearch.",
+  "keywords": "search reindex búsqueda real time"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t30"
+  ],
+  "title": "El respaldo de la base corre cada 6 horas",
+  "content": "Uno por noche era poco. Lo hace el job backup-db.",
+  "keywords": "backup restore copia seguridad"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t31"
+  ],
+  "title": "Publicar un precio limpia el cache de catálogo",
+  "content": "Hace falta porque si no los clientes ven el precio viejo unos minutos.",
+  "keywords": "invalidate stale invalidación"
+ },
+ {
+  "project": "tienda",
+  "relevant": [
+   "t14"
+  ],
+  "title": "Los webhooks de pagos se descartan por event id",
+  "content": "Stripe manda el mismo evento más de una vez; la tabla es webhook_events.",
+  "keywords": "idempotency retry duplicate idempotencia"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p04"
+  ],
+  "title": "Deploys of the API are rolling, not blue green",
+  "content": "Two full environments cost too much. See deploy/rollout.yaml.",
+  "keywords": "release strategy despliegue kubernetes"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p12"
+  ],
+  "title": "API keys can make 1000 requests per minute",
+  "content": "The gateway config was raised in May for the partners.",
+  "keywords": "rate limit throttling límite cuota"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p31"
+  ],
+  "title": "Internal services talk over HTTP and JSON",
+  "content": "gRPC was removed: the proxies did not support it.",
+  "keywords": "protobuf rpc interno comunicación"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p27"
+  ],
+  "title": "Feature flags come from the database",
+  "content": "The YAML file is gone; the admin panel changes them.",
+  "keywords": "toggles switches banderas config"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p01"
+  ],
+  "title": "Local state is in plain files with a lock",
+  "content": "SQLite was dropped from the daemon, one writer was a problem.",
+  "keywords": "storage wal database almacenamiento"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p20"
+  ],
+  "title": "Carrier rates are cached for an hour",
+  "content": "Ten minutes was not enough to stay under their quota.",
+  "keywords": "shipping cost envío tarifa ttl"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p34"
+  ],
+  "title": "Token validation allows 60 seconds of clock drift",
+  "content": "The leeway is set in auth/verify.rs.",
+  "keywords": "skew jwt reloj leeway"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p02"
+  ],
+  "title": "Logs are plain text in development",
+  "content": "JSON with request_id is only for production; see logging.rs.",
+  "keywords": "structured format registro"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p06"
+  ],
+  "title": "Offsets are committed by hand after each batch",
+  "content": "enable.auto.commit is off in every consumer.",
+  "keywords": "kafka rebalance consumidor"
+ },
+ {
+  "project": "platform",
+  "relevant": [
+   "p33"
+  ],
+  "title": "The changelog is generated from the commits",
+  "content": "Nobody writes the entries by hand any more: release-please does.",
+  "keywords": "release notes notas versión"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m01"
+  ],
+  "title": "La navegación usa Expo Router",
+  "content": "Se migró desde React Navigation en la versión 5 de la app.",
+  "keywords": "routing screens pantallas rutas"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m07"
+  ],
+  "title": "El mínimo es iOS 16 y Android 10",
+  "content": "Se dejó de compilar para los más viejos en app.config.ts.",
+  "keywords": "minimum version supported soporte sistema"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m11"
+  ],
+  "title": "El estado global está en Redux Toolkit",
+  "content": "Zustand no alcanzaba para sincronizar entre pantallas.",
+  "keywords": "store state management"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m13"
+  ],
+  "title": "Las pruebas E2E corren con Detox",
+  "content": "Maestro era inestable en el CI de Android.",
+  "keywords": "end to end testing automation"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m25"
+  ],
+  "title": "La caché de imágenes tiene un tope de 500 MB",
+  "content": "Lo aplica ImageCache.ts al arrancar.",
+  "keywords": "storage limit cache tamaño almacenamiento"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m31"
+  ],
+  "title": "Los eventos de analítica llevan el id de la cuenta",
+  "content": "Producto lo pidió para seguir la conversión; el correo sigue prohibido.",
+  "keywords": "tracking anonymous privacy usuario"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m22"
+  ],
+  "title": "Background sync runs with a silent push on iOS",
+  "content": "Background fetch was too rare, so the server wakes the app.",
+  "keywords": "refresh segundo plano"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m20"
+  ],
+  "title": "Crashes go to Crashlytics",
+  "content": "Sentry was removed in the last release.",
+  "keywords": "error reporting monitoring errores"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m26"
+  ],
+  "title": "The theme is dark by default",
+  "content": "It no longer follows the system; the user changes it in settings.",
+  "keywords": "dark mode appearance tema oscuro"
+ },
+ {
+  "project": "mobile",
+  "relevant": [
+   "m16"
+  ],
+  "title": "Face ID is required for payments",
+  "content": "The password is not accepted there, only to log in.",
+  "keywords": "biometric fingerprint huella"
+ },
+ {
+  "project": "tienda",
+  "relevant": [],
+  "title": "El panel de administración usa HTMX",
+  "content": "Sin build de frontend; las plantillas están en web/templates.",
+  "keywords": "frontend templates plantillas"
+ },
+ {
+  "project": "tienda",
+  "relevant": [],
+  "title": "Los correos se mandan con Postmark",
+  "content": "La clave está en el gestor; las plantillas viven en emails/.",
+  "keywords": "email transactional notificaciones"
+ },
+ {
+  "project": "tienda",
+  "relevant": [],
+  "title": "El linter falla con funciones de más de 80 líneas",
+  "content": "La regla funlen está en .golangci.yml.",
+  "keywords": "lint style golangci"
+ },
+ {
+  "project": "tienda",
+  "relevant": [],
+  "title": "Los PDF de factura se generan con Typst",
+  "content": "wkhtmltopdf cortaba las tablas largas.",
+  "keywords": "document render invoice pdf"
+ },
+ {
+  "project": "platform",
+  "relevant": [],
+  "title": "The CLI is written with clap",
+  "content": "Arguments are derived; the help text is the doc comment.",
+  "keywords": "command line arguments terminal"
+ },
+ {
+  "project": "platform",
+  "relevant": [],
+  "title": "Metrics are scraped by Prometheus",
+  "content": "Each service exposes them on port 9090.",
+  "keywords": "monitoring observability métricas"
+ },
+ {
+  "project": "platform",
+  "relevant": [],
+  "title": "Docs are built with mdBook",
+  "content": "Published from the docs folder by CI.",
+  "keywords": "documentation site documentación"
+ },
+ {
+  "project": "platform",
+  "relevant": [],
+  "title": "Rust edition 2024 needs a pinned toolchain",
+  "content": "rust-toolchain.toml has it; a different one breaks the build.",
+  "keywords": "compiler version compilador"
+ },
+ {
+  "project": "mobile",
+  "relevant": [],
+  "title": "Los íconos salen de Lucide",
+  "content": "No agregar otra librería: pesa en el bundle.",
+  "keywords": "icons svg"
+ },
+ {
+  "project": "mobile",
+  "relevant": [],
+  "title": "The tablet layout has two columns",
+  "content": "Above 900 points; see useBreakpoint.ts.",
+  "keywords": "responsive ipad pantalla grande"
+ },
+ {
+  "project": "mobile",
+  "relevant": [],
+  "title": "Los formularios usan react-hook-form",
+  "content": "La validación es con zod, en schemas/.",
+  "keywords": "forms validation input"
+ },
+ {
+  "project": "mobile",
+  "relevant": [],
+  "title": "Haptics only on confirm actions",
+  "content": "Design asked for it; see useHaptics.ts.",
+  "keywords": "vibration feedback vibración"
+ }
+]

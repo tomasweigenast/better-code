@@ -433,7 +433,7 @@ impl MemoryPanel {
     fn approve(&mut self, ids: Vec<ProposalId>, cx: &mut Context<Self>) {
         self.busy = true;
         cx.notify();
-        self.ask(MemoryAction::Approve { proposals: ids }, cx, move |this, reply, cx| {
+        self.ask(MemoryAction::Approve { proposals: ids, replace: None }, cx, move |this, reply, cx| {
             this.busy = false;
             match reply {
                 Ok(_) => {

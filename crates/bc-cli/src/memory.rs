@@ -73,9 +73,14 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
             let mut whole = format!("{}\n{}\n\n{}\n", head(&found), found.draft.title, found.draft.content);
             whole += &keywords(&found.draft);
             whole += &changed_files(&found);
-            for old in history.iter().flatten().filter(|old| old.revision != found.revision) {
+            for old in history
+                .iter()
+                .flatten()
+                .filter(|old| old.replaced.is_some() || old.revision != found.revision)
+            {
                 let ago = age(now() - old.at);
-                let what = format!("revision {} · {} · {ago} ago", old.revision, old.author);
+                let of = old.replaced.map(|id| format!("m{id}, that it replaced · ")).unwrap_or_default();
+                let what = format!("{of}revision {} · {} · {ago} ago", old.revision, old.author);
                 whole += &format!("\n--- {what}\n{}\n\n{}\n", old.draft.title, old.draft.content);
             }
             print_text(&whole)?;
@@ -135,8 +140,8 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
                 pending(&proposals)?;
             }
         }
-        MemoryCommand::Approve { proposals, .. } => {
-            let memories = many(ask(MemoryAction::Approve { proposals })?)?;
+        MemoryCommand::Approve { proposals, replace, .. } => {
+            let memories = many(ask(MemoryAction::Approve { proposals, replace })?)?;
             if memories.is_empty() {
                 say("nothing was waiting");
             } else {
@@ -407,10 +412,19 @@ fn pending(proposals: &[Proposal]) -> Result<()> {
             kind_name(*kind),
             proposal.by.author
         );
-        format!("{head}\n{title}\n{content}\n{}", keywords(&proposal.draft))
+        let mut whole = format!("{head}\n{title}\n{content}\n{}", keywords(&proposal.draft));
+        for memory in &proposal.similar {
+            let is_same = proposal.draft.topic.is_some() && proposal.draft.topic == memory.draft.topic;
+            let why = if is_same { "It will change the one with its topic" } else { "Like one saved" };
+            whole += &format!("{why}: m{} · {}\n", memory.id, memory.draft.title);
+        }
+        whole
     });
     print_text(&whole.collect::<Vec<_>>().join("\n"))?;
     say("`bcode memory approve p1 p2` saves them, or --all; `bcode memory reject` discards them");
+    if proposals.iter().any(|proposal| !proposal.similar.is_empty()) {
+        say("`bcode memory approve p1 --replace m1` saves one in the place of a memory");
+    }
     Ok(())
 }
 

@@ -486,7 +486,8 @@ impl InboxPanel {
                             .label("Approve all")
                             .on_click(move |_, window, cx| {
                                 let origin = crate::model::memory::origin(&approve);
-                                let action = bc_proto::MemoryAction::Approve { proposals: vec![] };
+                                let action =
+                                    bc_proto::MemoryAction::Approve { proposals: vec![], replace: None };
                                 let request = Request::Memory { origin, action };
                                 Core::send(request, window, cx);
                             }),

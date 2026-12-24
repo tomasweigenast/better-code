@@ -9,7 +9,7 @@ mod trust;
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use bc_domain::memory::{EXPLICIT_TIMEOUT, apply, clean_draft, fit_keywords};
 use bc_domain::redact::redact;
 use bc_proto::{
@@ -133,19 +133,29 @@ impl Core {
                 }
                 Ok(Reply::Proposed(proposed))
             }
-            MemoryAction::Pending => Ok(Reply::Proposals(self.store.proposals(project)?)),
+            MemoryAction::Pending => {
+                let proposals = self.store.proposals(project)?;
+                Ok(Reply::Proposals(self.with_similar(project, proposals)?))
+            }
             MemoryAction::EditProposal { proposal, edit } => {
                 let old = self.store.proposals(project)?.into_iter().find(|p| p.id == proposal);
                 let old = old.with_context(|| format!("the proposal p{proposal} does not wait any more"))?;
                 let new = self.store.edit_proposal(project, proposal, &apply(&old.draft, &edit)?)?;
                 self.memory_changed(project);
-                Ok(Reply::Proposals(vec![new]))
+                Ok(Reply::Proposals(self.with_similar(project, vec![new])?))
             }
-            MemoryAction::Approve { proposals } => {
-                let memories = self.store.approve(project, &proposals)?;
+            MemoryAction::Approve { proposals, replace } => {
+                let memories = match (replace, &*proposals) {
+                    (None, _) => self.store.approve(project, &proposals)?,
+                    (Some(old), [proposal]) => {
+                        self.existing_memory(project, old)?;
+                        vec![self.store.approve_replacing(project, *proposal, old)?]
+                    }
+                    (Some(_), _) => bail!("only one proposal can take the place of a memory"),
+                };
                 self.note_files(Some(project));
                 for memory in &memories {
-                    let more = json!({"id": memory.id});
+                    let more = json!({"id": memory.id, "replaced": replace});
                     self.memory_did(project, "approved", &who, &memory.draft.title, more);
                 }
                 Ok(Reply::Memories(memories))
@@ -204,7 +214,13 @@ impl Core {
     }
 
     fn existing_memory(&self, project: ProjectId, id: i64) -> Result<Memory> {
-        self.store.memory(project, id)?.with_context(|| format!("there is no memory m{id} in this project"))
+        if let Some(memory) = self.store.memory(project, id)? {
+            return Ok(memory);
+        }
+        match self.store.replacement(project, id)? {
+            Some(new) => bail!("m{new} took the place of m{id}: see its history"),
+            None => bail!("there is no memory m{id} in this project"),
+        }
     }
 
     /// Tells the clients, and the activity log. `more` has what else is known.

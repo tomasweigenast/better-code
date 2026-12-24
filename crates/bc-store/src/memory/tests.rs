@@ -821,3 +821,48 @@ fn the_files_of_a_memory_are_noted_until_it_says_something_else() {
     s.add_memory(p, &topic(draft("Canary 2", "x"), "deploy"), false, &by("a")).unwrap();
     assert_eq!((waiting(&s), s.memory_files(m.id).unwrap()), (1, vec![]));
 }
+
+#[test]
+fn a_replaced_memory_is_only_in_the_history_of_the_new_one() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let propose = |d: &MemoryDraft| proposal_id(s.propose(p, d, &by("review")).unwrap());
+    let old = s.add_memory(p, &draft("Sesiones de 24 horas", "redis"), true, &by("you")).unwrap();
+    s.edit_memory(p, old.id, &draft("Sesiones de 24 horas", "en redis"), "you").unwrap();
+    let id = propose(&draft("Sesiones de 12 horas", "redis"));
+    let new = s.approve_replacing(p, id, old.id).unwrap();
+    assert!(new.id != old.id && new.pinned, "it takes its place: {new:?}");
+    assert_eq!(s.memory(p, old.id).unwrap(), None);
+    assert_eq!(s.replacement(p, old.id).unwrap(), Some(new.id));
+    assert_eq!(s.memories(p, None).unwrap(), std::slice::from_ref(&new));
+    assert_eq!(titles(&s.find_memories(p, "redis", None, 5).unwrap()), ["Sesiones de 12 horas"]);
+    assert!(s.proposals(p).unwrap().is_empty());
+    fails(s.approve_replacing(p, id, new.id), "already approved");
+
+    // The one that replaces the replacement knows all of them.
+    let last = s.approve_replacing(p, propose(&draft("Sesiones de 6 horas", "redis")), new.id).unwrap();
+    let history = s.memory_revisions(p, last.id).unwrap();
+    let said: Vec<_> = history.iter().map(|r| (r.replaced, r.revision)).collect();
+    assert_eq!(said, [(Some(old.id), 1), (Some(old.id), 2), (Some(new.id), 1), (None, 1)]);
+}
+
+#[test]
+fn replacing_what_cannot_be_replaced_saves_nothing() {
+    let (_dir, s) = store();
+    let (p, other) = (project(&s, "alpha"), project(&s, "beta"));
+    let theirs = s.add_memory(other, &draft("De beta", "x"), false, &by("you")).unwrap();
+    let id = proposal_id(s.propose(p, &draft("Nueva", "y"), &by("a")).unwrap());
+    fails(s.approve_replacing(p, id, theirs.id), "there is no memory");
+    assert_eq!((s.memories(p, None).unwrap().len(), s.proposals(p).unwrap().len()), (0, 1));
+}
+
+#[test]
+fn replacing_the_memory_with_its_topic_is_its_next_revision() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let old = s.add_memory(p, &topic(draft("Sesiones", "24"), "auth"), false, &by("you")).unwrap();
+    let id = proposal_id(s.propose(p, &topic(draft("Sesión", "12"), "auth"), &by("a")).unwrap());
+    let new = s.approve_replacing(p, id, old.id).unwrap();
+    assert_eq!((new.id, new.revision, &*new.draft.content), (old.id, 2, "12"));
+    assert_eq!(s.memories(p, None).unwrap(), [new]);
+}

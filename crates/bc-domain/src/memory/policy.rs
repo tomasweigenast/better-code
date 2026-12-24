@@ -20,6 +20,14 @@ pub const PHRASE_MATCH: f64 = 0.3;
 pub const FILES_MAX: usize = 10;
 /// The largest file that is noted, in bytes.
 pub const FILE_BYTES: u64 = 1024 * 1024;
+/// The most saved memories that are shown next to a proposal.
+pub const SIMILAR_MAX: usize = 3;
+/// The words that two memories about the same share, at least.
+pub const SIMILAR_WORDS: usize = 2;
+/// How much two memories about the same match, from 0 to 1, by the weight of
+/// their words. Chosen with half of `similar.json` of the tests of the store,
+/// and checked with the other half.
+pub const SIMILAR_MATCH: f64 = 0.2;
 /// The largest project (memories) that a model reads as an index.
 pub const INDEX_MAX: usize = 2500;
 /// The most candidates a model reads when the project is above `INDEX_MAX`.

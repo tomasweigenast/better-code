@@ -68,7 +68,10 @@ impl MemoryStore {
                 revision: 1,
                 trust: Default::default(),
             };
-            store.history.insert(id, vec![MemoryRevision { revision: 1, draft, author: by.author, at }]);
+            store.history.insert(
+                id,
+                vec![MemoryRevision { replaced: None, revision: 1, draft, author: by.author, at }],
+            );
             store.memories.push(memory);
         };
         let mut decision = draft(
@@ -211,6 +214,7 @@ impl MemoryStore {
                 draft: draft(kind, title, content, None),
                 by: by(author, source, None),
                 at: now - ago * 60_000,
+                similar: vec![],
             });
         }
         store.revision = 1;
@@ -248,6 +252,7 @@ impl MemoryStore {
         if let Some(memory) = self.memories.iter().find(|m| m.id == id).cloned() {
             let versions = self.history.entry(id).or_default();
             versions.push(MemoryRevision {
+                replaced: None,
                 revision: memory.revision,
                 draft: memory.draft,
                 author: author.into(),
@@ -350,7 +355,13 @@ impl MemoryStore {
                         });
                         self.history.insert(
                             id,
-                            vec![MemoryRevision { revision: 1, draft, author: "you".into(), at: now }],
+                            vec![MemoryRevision {
+                                replaced: None,
+                                revision: 1,
+                                draft,
+                                author: "you".into(),
+                                at: now,
+                            }],
                         );
                         id
                     }
@@ -404,6 +415,7 @@ impl MemoryStore {
                     draft,
                     by: by("you", MemorySource::Proposal, None),
                     at: now,
+                    similar: vec![],
                 };
                 self.proposals.push(proposal.clone());
                 self.changed();
@@ -423,7 +435,7 @@ impl MemoryStore {
                 self.changed();
                 Reply::Proposals(vec![copy])
             }
-            MemoryAction::Approve { proposals } => {
+            MemoryAction::Approve { proposals, replace: _ } => {
                 let take = |p: &Proposal| proposals.is_empty() || proposals.contains(&p.id);
                 let (taken, kept): (Vec<_>, Vec<_>) =
                     std::mem::take(&mut self.proposals).into_iter().partition(take);
@@ -445,6 +457,7 @@ impl MemoryStore {
                     self.history.insert(
                         id,
                         vec![MemoryRevision {
+                            replaced: None,
                             revision: 1,
                             draft: proposal.draft,
                             author: "you".into(),

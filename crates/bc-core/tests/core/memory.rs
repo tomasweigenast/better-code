@@ -212,7 +212,7 @@ fn agents_propose_and_only_the_user_decides() {
     assert_eq!((count.pending, count.memories), (1, 0));
     assert_eq!(w.found("fechas").memories, []);
     for action in [
-        MemoryAction::Approve { proposals: vec![] },
+        MemoryAction::Approve { proposals: vec![], replace: None },
         MemoryAction::Reject { proposals: vec![], reason: String::new() },
         MemoryAction::Add { draft: draft("a", "b"), pinned: false },
         MemoryAction::Remove { memory: 1 },
@@ -222,12 +222,14 @@ fn agents_propose_and_only_the_user_decides() {
         let error = w.refused(as_agent.clone(), action);
         assert!(error.contains("bcode memory propose"), "{error}");
     }
-    let Reply::Memories(approved) = w.act(MemoryAction::Approve { proposals: vec![proposal.id] }) else {
+    let Reply::Memories(approved) =
+        w.act(MemoryAction::Approve { proposals: vec![proposal.id], replace: None })
+    else {
         panic!()
     };
     assert_eq!(titles(&approved), ["Fechas en UTC"]);
     // Twice is the same as once.
-    w.act(MemoryAction::Approve { proposals: vec![proposal.id] });
+    w.act(MemoryAction::Approve { proposals: vec![proposal.id], replace: None });
     let after = w.c.snapshot().memory(w.project.id).cloned().unwrap();
     assert_eq!((after.pending, after.memories), (0, 1));
     assert!(after.revision > count.revision);
@@ -487,6 +489,29 @@ fn a_memory_whose_files_changed_says_so_until_it_is_confirmed() {
     assert_eq!((changed(&mut w), told(&mut w)), (vec![], vec![]));
     w.write("api/amount.rs", "i64");
     assert_eq!(changed(&mut w), ["api/amount.rs"]);
+}
+
+#[test]
+fn a_proposal_that_contradicts_a_memory_can_take_its_place() {
+    let mut w = Work::new(json!({}));
+    let old = w.add("Sesiones en Redis", "Las sesiones de usuario duran 24 horas.");
+    w.add("Commits en inglés", "Con el alcance de la carpeta.");
+    let new = draft("La sesión dura 12 horas", "Las sesiones se acortaron por seguridad.");
+    w.act(MemoryAction::Propose { draft: new });
+    let [proposal] = &w.pending()[..] else { panic!() };
+    let similar: Vec<_> = proposal.similar.iter().map(|memory| memory.id).collect();
+    assert_eq!(similar, [old.id]);
+
+    let approve = |proposals, replace| MemoryAction::Approve { proposals, replace: Some(replace) };
+    assert!(w.refused(w.origin(), approve(vec![], old.id)).contains("only one proposal"));
+    assert!(w.refused(w.origin(), approve(vec![proposal.id], 99)).contains("there is no memory m99"));
+    let Reply::Memories(saved) = w.act(approve(vec![proposal.id], old.id)) else { panic!() };
+    let [new] = &saved[..] else { panic!("{saved:?}") };
+    assert_eq!(titles(&w.found("sesiones").memories), ["La sesión dura 12 horas"]);
+    let Reply::Text(told) = w.act(MemoryAction::Context { query: "sesiones".into() }) else { panic!() };
+    assert!(told.contains("12 horas") && !told.contains("24 horas"), "{told}");
+    let error = w.refused(w.origin(), MemoryAction::Get { memory: old.id });
+    assert!(error.contains(&format!("m{} took the place of m{}", new.id, old.id)), "{error}");
 }
 
 #[test]

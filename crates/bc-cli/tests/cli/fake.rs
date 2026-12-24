@@ -264,6 +264,7 @@ fn remember(action: &MemoryAction) -> Reply {
         draft: memory(1).draft,
         by: Provenance { source: MemorySource::Scan, ..memory(1).by },
         at: now() - 3 * 60_000 - 500,
+        similar: vec![memory(1)],
     };
     match action {
         MemoryAction::Search { .. } => Reply::Found(Found { memories: vec![memory(3)], ..Found::default() }),
@@ -279,6 +280,7 @@ fn remember(action: &MemoryAction) -> Reply {
         }
         MemoryAction::History { .. } => {
             let old = |revision, title: &str| MemoryRevision {
+                replaced: None,
                 revision,
                 draft: MemoryDraft { title: title.into(), ..memory(1).draft },
                 author: "you".into(),
