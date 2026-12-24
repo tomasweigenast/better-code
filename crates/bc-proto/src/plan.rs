@@ -203,6 +203,9 @@ pub struct FinishStep {
     pub detail: Option<String>,
     /// Who works on it.
     pub agent: Option<AgentId>,
+    /// When it failed, if it did: the next failure is another one.
+    #[serde(default)]
+    pub failed_at: Option<Millis>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

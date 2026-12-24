@@ -127,7 +127,7 @@ impl Wait {
         match self {
             Wait::Session(s) => (s.id.clone(), s.live.since),
             Wait::Question(q) => (format!("question-{}", q.id), q.asked_at),
-            Wait::Agent(a) => (format!("agent-{}", a.id), a.started_at),
+            Wait::Agent(a) => (format!("agent-{}", a.id), a.stalled_at.unwrap_or(a.started_at)),
             Wait::Flow(f) => (flow_key(&f.id), f.since),
             Wait::Plan(p) => (plan_key(&p.id), plan::waits_since(p).unwrap_or(p.created_at)),
         }

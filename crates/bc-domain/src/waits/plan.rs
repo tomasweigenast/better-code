@@ -1,5 +1,7 @@
 //! What a plan waits for, and how it is said.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use bc_proto::{FinishKind, Millis, Plan, PlanRef, PlanStage, PlanStatus, Snapshot, StageStatus};
 
 use super::first_line;
@@ -36,11 +38,34 @@ pub fn waits_since(plan: &Plan) -> Option<Millis> {
         PlanStatus::Draft => Some(plan.created_at),
         PlanStatus::Running => broken(plan).map(ended).max(),
         PlanStatus::Closing => {
-            plan.failed_step()?;
-            plan.stages.iter().map(ended).max()
+            let failed = plan.failed_step()?.failed_at;
+            failed.or_else(|| plan.stages.iter().map(ended).max())
         }
         PlanStatus::Stopped | PlanStatus::Done => None,
     }
+}
+
+/// What the user sees of a plan that waits, as a number: a decision names it,
+/// so that it is never about a plan that was changed, or that failed again.
+pub fn mark(plan: &Plan) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (plan.created_at, plan.status as u8).hash(&mut hasher);
+    match plan.status {
+        PlanStatus::Draft => {
+            serde_json::to_string(&plan.spec).unwrap_or_default().hash(&mut hasher);
+        }
+        PlanStatus::Running => {
+            for stage in broken(plan) {
+                (&stage.id, stage.attempt, stage.ended_at).hash(&mut hasher);
+            }
+        }
+        _ => {
+            if let Some(step) = plan.failed_step() {
+                (step.kind as u8, step.failed_at).hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
 }
 
 /// What the plan itself needs from the user.
@@ -76,5 +101,47 @@ pub fn step_name(kind: FinishKind) -> &'static str {
         FinishKind::Push => "Push",
         FinishKind::Pr => "Open the pull requests",
         FinishKind::Clean => "Clean up",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bc_proto::{FinishStep, StepState};
+
+    use super::*;
+
+    fn closing(failed_at: Millis) -> Plan {
+        let finish = vec![FinishStep {
+            kind: FinishKind::Push,
+            state: StepState::Failed,
+            detail: Some("no network".into()),
+            agent: None,
+            failed_at: Some(failed_at),
+        }];
+        Plan { status: PlanStatus::Closing, finish, ..draft() }
+    }
+
+    fn draft() -> Plan {
+        serde_json::from_value(serde_json::json!({
+            "id": "login", "project": 1, "status": "draft", "stages": [], "repos": [], "finish": [],
+            "created_at": 5, "started_at": null, "ended_at": null,
+            "spec": { "name": "login", "max_parallel": 2, "stages": [], "finish": [] },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_draft_that_was_edited_has_another_mark() {
+        let (plan, mut edited) = (draft(), draft());
+        assert_eq!(mark(&plan), mark(&edited));
+        edited.spec.max_parallel = 3;
+        assert_ne!(mark(&plan), mark(&edited));
+    }
+
+    #[test]
+    fn the_same_failure_later_is_another_wait() {
+        let (first, second) = (closing(10), closing(20));
+        assert_ne!(mark(&first), mark(&second));
+        assert_eq!((waits_since(&first), waits_since(&second)), (Some(10), Some(20)));
     }
 }

@@ -35,7 +35,13 @@ pub(super) fn finish_steps(spec: &PlanSpec) -> Vec<FinishStep> {
     // Each stage has its own commits.
     let kinds = spec.finish.iter().filter(|kind| **kind != FinishKind::Commit);
     kinds
-        .map(|kind| FinishStep { kind: *kind, state: StepState::Pending, detail: None, agent: None })
+        .map(|kind| FinishStep {
+            kind: *kind,
+            state: StepState::Pending,
+            detail: None,
+            agent: None,
+            failed_at: None,
+        })
         .collect()
 }
 

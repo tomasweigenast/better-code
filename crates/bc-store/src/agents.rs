@@ -240,5 +240,6 @@ pub(crate) fn read_agent(r: &Row) -> Result<Agent> {
         usage: Usage::default(),
         started_at: r.get(10)?,
         ended_at: r.get(11)?,
+        stalled_at: None,
     })
 }

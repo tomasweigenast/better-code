@@ -450,6 +450,7 @@ pub fn agent(id: &str) -> Agent {
         usage: Default::default(),
         started_at: now() - 3 * 60_000 - 500,
         ended_at: None,
+        stalled_at: None,
     }
 }
 

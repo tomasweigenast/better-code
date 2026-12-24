@@ -1,20 +1,14 @@
 //! What the UI shows about the work on a task, and who can do it.
 
-pub use bc_domain::waits::flow::{count, leads, shown_stage, stage, stage_sentence, title};
+pub use bc_domain::waits::flow::{
+    changes, checks_result, count, leads, lines, risks, round, shown_stage, stage, stage_sentence, title,
+};
 use bc_proto::{
-    Activity, Before, ChangedFile, Check, CheckState, Flow, LineCount, Note, NoteKind, ProjectId,
-    RepoChanges, Session, SessionKind, Snapshot, Task,
+    Activity, Before, ChangedFile, Check, CheckState, Note, NoteKind, ProjectId, RepoChanges, Session,
+    SessionKind, Snapshot, Task,
 };
 
 use super::{first_line, label, plain};
-
-/// How many times the checks sent it back, if they did.
-pub fn round(flow: &Flow) -> Option<String> {
-    (flow.round > 0).then(|| match flow.max_rounds {
-        0 => format!("Round {}", flow.round),
-        max => format!("Round {} of {max}", flow.round),
-    })
-}
 
 /// A task in a line, for the places that have no more.
 pub fn task_title(task: &Task) -> String {
@@ -84,22 +78,6 @@ pub fn check_state(state: CheckState) -> &'static str {
     }
 }
 
-/// How the checks went, all of them together.
-pub fn checks_result(checks: &[Check]) -> String {
-    let count = |state| checks.iter().filter(|c| c.state == state).count();
-    let all = checks.len();
-    match (count(CheckState::Passed), count(CheckState::Failed), count(CheckState::Error)) {
-        _ if all == 0 => "Not checked".into(),
-        (passed, ..) if passed == all => match all {
-            1 => format!("{} passed", checks[0].name),
-            _ => "All checks passed".into(),
-        },
-        (_, 0, 0) => "Not all checks ran".into(),
-        (_, 0, errors) => format!("{errors} of {all} checks could not run"),
-        (_, failed, _) => format!("{failed} of {all} checks found problems"),
-    }
-}
-
 /// What to read first goes first.
 pub fn sorted_findings(check: &Check) -> Vec<&Note> {
     let mut findings: Vec<_> = check.findings.iter().collect();
@@ -121,29 +99,10 @@ pub fn some(all: &[String], most: usize) -> String {
     text
 }
 
-pub fn risks(flow: &Flow) -> usize {
-    let findings = flow.checks.iter().flat_map(|c| &c.findings);
-    findings.filter(|note| note.kind == NoteKind::Risk).count()
-}
-
 /// Where a risk is, if its title starts with that: `src/a.rs:3`.
 pub fn risk_place(title: &str) -> Option<&str> {
     let place = title.split_whitespace().next()?.trim_end_matches(':');
     place.contains(['.', '/']).then_some(place)
-}
-
-/// What there is to approve, e.g. "3 files in api and web".
-pub fn changes(repos: &[RepoChanges]) -> String {
-    let changed = |repo: &&RepoChanges| !repo.files.is_empty() || repo.more_files > 0;
-    let repos: Vec<_> = repos.iter().filter(changed).collect();
-    let files: usize = repos.iter().map(|r| r.files.len() + r.more_files).sum();
-    let place = match repos.as_slice() {
-        [] => return "No changes".into(),
-        [one] => one.name.clone(),
-        [one, other] => format!("{} and {}", one.name, other.name),
-        all => format!("{} repositories", all.len()),
-    };
-    format!("{} in {place}", count(files, "file"))
 }
 
 /// The files of the task, and the ones that already had their changes.
@@ -151,16 +110,9 @@ pub fn files_by_age(repo: &RepoChanges) -> (Vec<&ChangedFile>, Vec<&ChangedFile>
     repo.files.iter().partition(|file| file.before != Before::Yes)
 }
 
-/// How many lines were added and removed, without the zeros.
-pub fn lines(lines: LineCount) -> (Option<String>, Option<String>) {
-    let shown = |sign: &str, n: usize| (n > 0).then(|| format!("{sign}{n}"));
-    (shown("+", lines.added), shown("−", lines.removed))
-}
-
 #[cfg(test)]
 pub mod tests {
-    use bc_proto::Stage;
-    use bc_proto::{FileChange, SessionStatus};
+    use bc_proto::{FileChange, Flow, LineCount, SessionStatus, Stage};
 
     use super::super::tests::session;
     use super::*;

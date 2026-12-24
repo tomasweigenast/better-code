@@ -244,6 +244,7 @@ impl Core {
             usage: Usage::default(),
             started_at: now(),
             ended_at: None,
+            stalled_at: None,
         };
         self.store.add_agent(&agent, &brief)?;
         let stint = Stint { task, ..Stint::default() };
@@ -446,6 +447,7 @@ impl Core {
                         model: choice.model.clone(),
                         effort: choice.effort.clone(),
                         doing: None,
+                        stalled_at: None,
                         // What the run used is already shown: only its unknown cost is new.
                         usage: previous.usage + unknown_run(&row),
                         ..previous.clone()
@@ -469,8 +471,9 @@ impl Core {
                 RunError::Cancelled => return Err(AgentStatus::Stopped),
             };
             self.update_agent(&mut state, id, |agent| {
+                // The last thing it did stays: the user decides with it.
                 agent.status = AgentStatus::Stalled { reason, detail: detail.clone() };
-                agent.doing = None;
+                agent.stalled_at = Some(now());
             });
             self.changed.wait(&mut state);
         }
@@ -551,6 +554,7 @@ impl Core {
         let agent = Agent {
             status,
             doing: None,
+            stalled_at: None,
             ended_at: Some(now()),
             // What the run used is already shown: only its unknown cost is new.
             usage: agent.usage + unknown_run(&row),

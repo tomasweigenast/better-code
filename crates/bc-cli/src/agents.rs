@@ -389,6 +389,7 @@ mod tests {
             usage: Default::default(),
             started_at: 0,
             ended_at: None,
+            stalled_at: None,
         }
     }
 

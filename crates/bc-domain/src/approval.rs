@@ -1,4 +1,5 @@
-//! What the user changes in an approval before deciding.
+//! What the user changes in an approval before deciding. The app and the
+//! remote control share it, so that both commit the same.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -192,8 +193,49 @@ fn traces<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::flow::tests::{file, flow, repo};
+    use bc_proto::{FileChange, LineCount};
+
     use super::*;
+
+    fn flow(session: &str, stage: Stage) -> Flow {
+        Flow {
+            id: session.into(),
+            session: Some(session.into()),
+            agent: None,
+            plan: None,
+            project: 1,
+            task: Some("Fix the login".into()),
+            stage,
+            revision: 7,
+            since: 3,
+            summary: None,
+            round: 0,
+            max_rounds: 2,
+            checks: vec![],
+            dismissed: vec![],
+            reason: None,
+            repos: vec![],
+        }
+    }
+
+    fn file(path: &str, before: Before) -> ChangedFile {
+        let lines = Some(LineCount { added: 2, removed: 1 });
+        ChangedFile { path: path.into(), change: FileChange::Modified, lines, before }
+    }
+
+    fn repo(name: &str, files: Vec<ChangedFile>) -> RepoChanges {
+        RepoChanges {
+            root: format!("/work/{name}").into(),
+            name: name.into(),
+            branch: Some("main".into()),
+            message: format!("fix({name}): login"),
+            files,
+            more_files: 0,
+            made: vec![],
+            traces: vec![],
+            commit: None,
+        }
+    }
 
     fn approval() -> Flow {
         let api =
