@@ -260,13 +260,13 @@ impl Api {
         // what each state looks like, with fallbacks for when one is missing.
         let wanted: &[&str] = match icon {
             Icon::Active => &["🔥", "⚡", "🚀"],
-            Icon::Quiet => &["💤", "😴", "🌙"],
-            Icon::Inbox => &["📥", "🔔", "📨"],
+            Icon::Quiet => &["💤", "☕", "✅", "📁"],
+            Icon::Inbox => &["📥", "🔔", "❗", "📣"],
         };
         let table = self.icons()?;
         wanted
             .iter()
-            .find_map(|emoji| table.iter().find(|(e, _)| e.as_str() == *emoji).map(|(_, id)| id.clone()))
+            .find_map(|emoji| table.iter().find(|(e, _)| bare(e) == *emoji).map(|(_, id)| id.clone()))
     }
 
     /// The topic icons of Telegram, asked once and kept. A failed ask is not
@@ -477,7 +477,14 @@ fn is_not_modified(description: &str) -> bool {
 
 /// The message, the topic or the chat is not there any more.
 fn is_gone(description: &str) -> bool {
-    description.to_lowercase().contains("not found")
+    let description = description.to_lowercase();
+    ["not found", "topic_deleted", "topic_id_invalid"].iter().any(|what| description.contains(what))
+}
+
+/// An emoji without the mark that only says that it is one: Telegram writes
+/// some with it.
+fn bare(emoji: &str) -> &str {
+    emoji.trim_end_matches('\u{fe0f}')
 }
 
 /// Puts the text of a message into `body`, as HTML or, if `plain`, as text.
