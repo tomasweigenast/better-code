@@ -643,6 +643,7 @@ fn flow(id: &str, plan: Option<PlanRef>) -> Flow {
         round: 0,
         max_rounds: 0,
         checks: vec![],
+        dismissed: vec![],
         reason: None,
         repos: vec![],
     }

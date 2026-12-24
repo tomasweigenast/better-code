@@ -3,8 +3,8 @@
 
 use anyhow::{Result, bail, ensure};
 use bc_proto::{
-    AgentStatus, Before, Check, CheckState, Flow, FlowId, Note, NoteKind, PlanRef, ProjectConfig, ProjectId,
-    QuestionId, RepoChanges, RepoCommit, SessionId, Stage, Step,
+    AgentStatus, Before, Check, CheckState, Dismissed, Flow, FlowId, Note, NoteKind, PlanRef, ProjectConfig,
+    ProjectId, QuestionId, RepoChanges, RepoCommit, SessionId, Stage, Step,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,7 @@ const SKIPPED: &str = "The checks were skipped.";
 const UNSEEN: &str = "These changes were already there: nobody has seen them yet.";
 const MIXED: &str = "Some files had other changes from before the task.";
 const TRACES: &str = "Something in these changes tells that better-code or an AI was there.";
+const DISMISSED: &str = "The agent says that some of the risks are not real: see why below.";
 const DENIED: &str = "Some checks were not allowed to do all that they tried: see what below.";
 const ENDED: &str = "The session ended before it finished.";
 const LATE: &str = "It changed since you saw it: look at it again.";
@@ -105,6 +106,16 @@ struct Parts {
     ids: Vec<String>,
 }
 
+impl Parts {
+    /// Whether they are of this risk again. With its id, the file may be written
+    /// by its name only, or not at all; with the words, the same file exactly.
+    fn are(&self, id: &str, place: &str, text: &str) -> bool {
+        let by_id = self.ids.contains(&id.to_lowercase())
+            && (self.place.is_empty() || file_name(&self.place) == file_name(place));
+        by_id || (self.text == text && self.place == place)
+    }
+}
+
 fn is_id(word: &str) -> bool {
     word.len() == 7 && word.starts_with(['R', 'r']) && word[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
@@ -182,6 +193,9 @@ pub struct Machine {
     /// The questions that were asked about risks, and the answer that settles them.
     #[serde(default)]
     asked: Vec<Asked>,
+    /// The checks whose verdict is that a test fails.
+    #[serde(default)]
+    failing: Vec<String>,
 }
 
 /// A question about risks. Only the answer to `option` settles them.
@@ -209,6 +223,7 @@ impl Machine {
             round: 0,
             max_rounds: 0,
             checks: vec![],
+            dismissed: vec![],
             reason: None,
             repos: vec![],
         };
@@ -224,6 +239,7 @@ impl Machine {
             doubts: None,
             settled: vec![],
             asked: vec![],
+            failing: vec![],
         }
     }
 
@@ -494,6 +510,7 @@ impl Machine {
     fn stop_checks(&mut self) {
         (self.ready, self.interrupted, self.unsent) = (false, None, None);
         self.flow.checks.clear();
+        self.failing.clear();
         self.steps.clear();
         self.group = 0;
     }
@@ -559,6 +576,14 @@ impl Machine {
         let outcome = self.absorb(outcome, tests);
         let running = |check: &&mut Check| check.name == name && check.state == CheckState::Running;
         let Some(check) = self.flow.checks.iter_mut().find(running) else { return vec![] };
+        if tests && outcome.state == CheckState::Failed && !outcome.approved {
+            self.failing.push(name.to_owned());
+        }
+        // Whoever checked it does not agree with the author: it is a risk again.
+        for note in outcome.findings.iter().filter(|note| note.kind == NoteKind::Risk) {
+            let found = parts(&note.title);
+            self.flow.dismissed.retain(|dismissed| !is_dismissed(&found, dismissed));
+        }
         check.state = outcome.state;
         check.summary = outcome.summary;
         check.findings = outcome.findings;
@@ -634,6 +659,8 @@ impl Machine {
                 None
             } else if self.flow.task.is_none() && self.flow.plan.is_none() {
                 Some(UNSEEN.into())
+            } else if !self.flow.dismissed.is_empty() {
+                Some(DISMISSED.into())
             } else if self.flow.checks.iter().any(|check| !check.denied.is_empty()) {
                 Some(DENIED.into())
             } else if any(|repo| repo.files.iter().any(|file| file.before == Before::Partly)) {
@@ -774,17 +801,10 @@ fn is_command(prompt: &str) -> bool {
 }
 
 impl Machine {
-    /// Whether a note is a risk that the user answered already. With an id,
-    /// the file may be written by its name only, or not at all; with the words,
-    /// the same file exactly.
+    /// Whether a note is a risk that the user answered already.
     fn is_settled(&self, note: &Note) -> bool {
         let found = parts(&note.title);
-        self.settled.iter().any(|settled| {
-            let by_id = found.ids.contains(&settled.id.to_lowercase())
-                && (found.place.is_empty() || file_name(&found.place) == file_name(&settled.place));
-            let by_words = settled.text == found.text && settled.place == found.place;
-            by_id || by_words
-        })
+        self.settled.iter().any(|settled| found.are(&settled.id, &settled.place, &settled.text))
     }
 
     /// The user answered the risks that the failed checks found.
@@ -834,7 +854,8 @@ impl Machine {
         outcome
     }
 
-    /// The risks of the failed checks that the user did not answer yet.
+    /// The risks of the failed checks that the user did not answer yet, and
+    /// that whoever does the work did not dismiss.
     pub fn open_risks(&self) -> Vec<Settled> {
         if self.flow.stage != Stage::Fixing {
             return vec![];
@@ -855,7 +876,34 @@ impl Machine {
                     answer: String::new(),
                 }
             })
+            .filter(|risk| !self.flow.dismissed.iter().any(|dismissed| dismissed.id == risk.id))
             .collect()
+    }
+
+    /// Whoever does the work says that an open risk is not real. The next checks
+    /// are told, and the user sees it. Nothing is settled.
+    pub fn dismiss(&mut self, id: &str, reason: &str) -> Result<()> {
+        let reason = reason.trim();
+        ensure!(!reason.is_empty(), "say why {id} is not a risk");
+        let open = self.open_risks();
+        let risk = open.into_iter().find(|risk| risk.id.eq_ignore_ascii_case(id));
+        let Some(risk) = risk else { bail!("{id} is not an open risk of this work") };
+        let of_failing =
+            self.flow.checks.iter().filter(|check| self.failing.contains(&check.name)).any(|check| {
+                check.findings.iter().any(|note| note.kind == NoteKind::Risk && risk_id(note) == risk.id)
+            });
+        ensure!(!of_failing, "{id} is of a test that fails: correct the code, or the test if it is wrong");
+        self.flow.dismissed.push(Dismissed { id: risk.id, title: risk.title, reason: reason.to_owned() });
+        Ok(())
+    }
+
+    /// What the reviewers are told: the risks that the author dismissed, and why.
+    pub fn dismissed_brief(&self) -> String {
+        let lines = self.flow.dismissed.iter().map(|risk| {
+            let reason = risk.reason.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("- {}: {} (the author says: {reason})", risk.id, risk.title)
+        });
+        lines.collect::<Vec<_>>().join("\n")
     }
 
     /// Records that a question asks the user to accept these open risks.
@@ -892,6 +940,8 @@ impl Machine {
             if self.is_settled_id(&risk.id) {
                 continue;
             }
+            // Now it is the user who says so.
+            self.flow.dismissed.retain(|dismissed| dismissed.id != risk.id);
             risk.answer = answer.trim().to_owned();
             self.settled.push(risk);
         }
@@ -939,6 +989,12 @@ impl Machine {
         }
         lines.join("\n")
     }
+}
+
+/// Whether a note is a risk that was dismissed.
+fn is_dismissed(found: &Parts, dismissed: &Dismissed) -> bool {
+    let of = parts(&dismissed.title);
+    found.are(&dismissed.id, &of.place, &of.text)
 }
 
 /// The outcome of a check, by how its agent ended and the notes that it left.

@@ -242,6 +242,7 @@ pub mod tests {
             round: 0,
             max_rounds: 2,
             checks: vec![],
+            dismissed: vec![],
             reason: None,
             repos: vec![],
         }

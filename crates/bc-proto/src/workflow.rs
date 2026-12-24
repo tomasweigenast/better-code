@@ -50,6 +50,10 @@ pub struct Flow {
     pub max_rounds: u32,
     /// The ones of the last round, in the order in which they run.
     pub checks: Vec<Check>,
+    /// The risks that whoever does it says are not real. No check repeated them
+    /// since.
+    #[serde(default)]
+    pub dismissed: Vec<Dismissed>,
     /// Why the user has to decide, if it is not just the usual approval.
     pub reason: Option<String>,
     /// What would be committed. Only since [`Stage::Approval`].
@@ -84,6 +88,17 @@ pub enum Stage {
     Committing,
     /// `/clear` was sent.
     Clearing,
+}
+
+/// A risk that whoever does the work says is not real. It is only their word:
+/// the user did not accept it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dismissed {
+    /// The id of the risk (`R1a2b3c`), not of its note.
+    pub id: String,
+    /// As the check wrote it, with its file.
+    pub title: String,
+    pub reason: String,
 }
 
 /// A step of the checks, and what came out of it.

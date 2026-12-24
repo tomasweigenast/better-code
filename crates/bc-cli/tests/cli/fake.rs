@@ -394,6 +394,7 @@ pub fn flow(session: &str, stage: Stage) -> Flow {
         round: 0,
         max_rounds: 2,
         checks: vec![],
+        dismissed: vec![],
         reason: None,
         repos: vec![],
     }

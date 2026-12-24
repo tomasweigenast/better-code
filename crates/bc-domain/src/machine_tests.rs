@@ -716,3 +716,102 @@ fn settled_risks_survive_a_restart_and_old_flows_still_load() {
     let old: Machine = serde_json::from_value(old).unwrap();
     assert!(old.settled().is_empty());
 }
+
+/// A flow that corrects what its review found.
+fn fixing(titles: &[&str], config: &ProjectConfig) -> Machine {
+    let mut m = begin("p");
+    finish(&mut m, "did X", config);
+    let actions = m.checked("review", false, risks(titles), config);
+    assert!(matches!(actions[..], [Action::Send(Message::Fix { .. })]), "{actions:?}");
+    m.prompted("the correction");
+    m
+}
+
+const LOCK: &str = "a.go:1 the lock is held";
+
+fn lock_id() -> String {
+    id_of("a.go", "the lock is held")
+}
+
+#[test]
+fn a_dismissed_risk_that_is_not_repeated_waits_for_the_user_without_another_round() {
+    let config = config_rounds();
+    let mut m = fixing(&[LOCK], &config);
+    m.dismiss(&lock_id().to_lowercase(), " it is freed\nat a.go:9 ").unwrap();
+    assert!(m.open_risks().is_empty() && m.settled().is_empty());
+    assert_eq!(
+        m.dismissed_brief(),
+        format!("- {}: {LOCK} (the author says: it is freed at a.go:9)", lock_id())
+    );
+    finish(&mut m, "nothing to fix", &config);
+    assert_eq!(m.checked("review", false, ok(), &config), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, &config), []);
+    assert_eq!((stage(&m), m.flow().round, reason(&m)), (Stage::Approval, 1, ""));
+    assert_eq!(m.flow().dismissed[0].reason, "it is freed\nat a.go:9");
+}
+
+#[test]
+fn a_dismissed_risk_that_is_repeated_is_a_risk_again() {
+    let config = ProjectConfig { max_rounds: 2, ..config_rounds() };
+    for again in [format!("{} a.go:4 it blocks the others", lock_id()), "A.go:1: The lock is held!".into()] {
+        let mut m = fixing(&[LOCK], &config);
+        m.dismiss(&lock_id(), "it is freed").unwrap();
+        finish(&mut m, "nothing to fix", &config);
+        let actions = m.checked("review", false, risks(&[&again]), &config);
+        assert!(matches!(actions[..], [Action::Send(Message::Fix { .. })]), "{actions:?}");
+        assert_eq!((m.flow().dismissed.len(), m.open_risks().len()), (0, 1), "{again}");
+    }
+}
+
+#[test]
+fn only_an_open_risk_is_dismissed_and_with_a_reason() {
+    let config = config_rounds();
+    let mut m = fixing(&[LOCK], &config);
+    let error = |m: &mut Machine, id: &str, reason: &str| m.dismiss(id, reason).unwrap_err().to_string();
+    assert!(error(&mut m, &lock_id(), " \n").contains("say why"));
+    assert!(error(&mut m, "R000000", "no").contains("not an open risk"));
+    m.dismiss(&lock_id(), "it is freed").unwrap();
+    assert!(error(&mut m, &lock_id(), "again").contains("not an open risk"));
+    finish(&mut m, "fixed", &config);
+    assert!(error(&mut m, &lock_id(), "late").contains("not an open risk"), "the checks already run");
+}
+
+#[test]
+fn a_test_that_fails_is_not_dismissed() {
+    let config = ProjectConfig { max_rounds: 1, ..only(StepKind::Tests) };
+    let failing = |verdict| {
+        let mut m = begin("p");
+        finish(&mut m, "did X", &config);
+        let notes = vec![note(NoteKind::Risk, LOCK), note(verdict, "12 pass")];
+        m.checked("tests", true, judge(&AgentStatus::Done, notes).unwrap(), &config);
+        m.dismiss(&lock_id(), "it is freed")
+    };
+    assert!(failing(NoteKind::ResultFail).unwrap_err().to_string().contains("a test that fails"));
+    assert!(failing(NoteKind::ResultOk).is_ok(), "the tests pass: it is a judgment");
+}
+
+#[test]
+fn a_dismissed_risk_stops_the_automatic_approval() {
+    let config = ProjectConfig { auto_approve: true, ..config_rounds() };
+    for dismissed in [false, true] {
+        let mut m = fixing(&[LOCK], &config);
+        if dismissed {
+            m.dismiss(&lock_id(), "it is freed").unwrap();
+        }
+        finish(&mut m, "done", &config);
+        m.checked("review", false, ok(), &config);
+        m.drafted(changes(), None, &config);
+        assert_eq!(stage(&m) == Stage::Approval, dismissed);
+        assert_eq!(reason(&m), if dismissed { DISMISSED } else { "" });
+    }
+}
+
+#[test]
+fn the_answer_of_the_user_takes_the_place_of_a_dismissal() {
+    let config = config_rounds();
+    let mut m = fixing(&[LOCK], &config);
+    m.ask_risks(7, 0, &[lock_id()]).unwrap();
+    m.dismiss(&lock_id(), "it is freed").unwrap();
+    assert!(m.answered(7, &[0], "leave it"));
+    assert_eq!((m.settled().len(), m.flow().dismissed.len()), (1, 0));
+}
