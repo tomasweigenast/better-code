@@ -341,7 +341,7 @@ pub mod tests {
         let mut s = session("a", 1, Activity::Permission);
         assert_eq!(detail(&s, None, None), "Needs permission");
         s.live.permission =
-            Some(Permission { tool: "Bash".into(), summary: "rm -r x".into(), can_remember: true });
+            Some(Permission { id: 1, tool: "Bash".into(), summary: "rm -r x".into(), can_remember: true });
         assert_eq!(detail(&s, None, None), "Bash: rm -r x");
     }
 

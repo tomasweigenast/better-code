@@ -864,6 +864,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bc-telegram"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bc-domain",
+ "bc-proto",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bc-term"
 version = "1.0.0"
 dependencies = [

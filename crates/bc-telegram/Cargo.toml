@@ -1,0 +1,21 @@
+[package]
+name = "bc-telegram"
+description = "The remote control of what is going on, through a Telegram bot"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bc-domain.workspace = true
+bc-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -109,7 +109,7 @@ fn claude_reports_what_it_does() {
     assert_eq!(now.live.model.as_deref(), Some("Opus"));
 
     // Two dialogs, whose hooks wait in their own connections.
-    let answer = |answer| Request::AnswerPermission { session: id.into(), answer };
+    let answer = |answer| Request::AnswerPermission { session: id.into(), permission: 0, answer };
     let live = |c: &mut Client| c.snapshot().session(id).unwrap().live.clone();
     assert!(c.error(answer(PermissionAnswer::Allow)).contains("not asking"));
     let tool = |command: &str| json!({"tool_name": "Bash", "tool_input": {"command": command}});

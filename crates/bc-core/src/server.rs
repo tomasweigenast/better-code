@@ -145,7 +145,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.send_text(&session, &text, submit)?;
             Reply::Ok
         }
-        Request::AnswerPermission { session, answer } => {
+        Request::AnswerPermission { session, permission: _, answer } => {
             core.answer_permission(&session, answer)?;
             Reply::Ok
         }
@@ -302,6 +302,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::AgentHook { agent, event, payload } => {
             Reply::Hook(core.agent_hook(&agent, &event, &payload)?)
         }
+        Request::Telegram { .. } => anyhow::bail!("Telegram is not available yet"),
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

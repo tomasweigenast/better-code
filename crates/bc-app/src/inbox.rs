@@ -169,10 +169,12 @@ impl InboxPanel {
         let answered = leaving || self.answered.contains(&wait);
         let mut actions = h_flex().gap_2();
         if let Some(permission) = &session.live.permission {
+            let asked = permission.id;
             let answer = |button: Button, answer: PermissionAnswer| {
                 let wait = wait.clone();
                 button.disabled(answered).on_click(cx.listener(move |this, _, window, cx| {
-                    let request = Request::AnswerPermission { session: wait.0.clone(), answer };
+                    let request =
+                        Request::AnswerPermission { session: wait.0.clone(), permission: asked, answer };
                     this.answer(wait.clone(), request, window, cx);
                 }))
             };

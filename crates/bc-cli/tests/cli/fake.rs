@@ -526,6 +526,7 @@ pub fn snapshot() -> Snapshot {
         flows: vec![],
         memory: vec![],
         settings: Default::default(),
+        telegram: Default::default(),
         plans: vec![],
     }
 }

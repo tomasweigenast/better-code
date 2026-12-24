@@ -180,6 +180,7 @@ impl Core {
             plans: plans.values().map(|plan| plan.plan.clone()).collect(),
             memory: store.memory_counts()?,
             settings,
+            telegram: Default::default(),
         };
         Self::restore_usage(&store, &mut snapshot)?;
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };

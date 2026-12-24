@@ -423,7 +423,8 @@ fn choice(id: i64, many: bool) -> Question {
 
 fn asks(id: &str, can_remember: bool) -> Session {
     let mut session = session(id, 1, Activity::Permission);
-    session.live.permission = Some(Permission { tool: "Bash".into(), summary: "ls".into(), can_remember });
+    session.live.permission =
+        Some(Permission { id: 1, tool: "Bash".into(), summary: "ls".into(), can_remember });
     session
 }
 
@@ -598,8 +599,7 @@ async fn the_inbox_answers_permissions(cx: &mut TestAppContext) {
     assert!(ui.sees("always-a") && !ui.sees("always-b") && !ui.sees("allow-c"));
 
     ui.click("always-a");
-    let answer =
-        |id: &str, answer: &str| json!({ "op": "answer_permission", "session": id, "answer": answer });
+    let answer = |id: &str, answer: &str| json!({ "op": "answer_permission", "session": id, "permission": 1, "answer": answer });
     assert_eq!(ui.link.asked(), [answer("a", "allow_always")]);
     // Until the core says that the dialog is gone, there is no second answer.
     assert!(ui.disabled("deny-a"));

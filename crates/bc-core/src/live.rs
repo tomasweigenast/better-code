@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn permissions() {
-        let permission = Permission { tool: "Bash".into(), summary: "ls".into(), can_remember: false };
+        let permission = Permission { id: 1, tool: "Bash".into(), summary: "ls".into(), can_remember: false };
         let mut live = after(&[("PreToolUse", bash("ls"))]);
         ask(&mut live, &permission, 5);
         ask(&mut live, &permission, 6);

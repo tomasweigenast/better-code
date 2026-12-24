@@ -37,6 +37,7 @@ impl Queue {
             .collect();
         self.0.push_back(Request {
             permission: Permission {
+                id: 0,
                 tool: payload["tool_name"].as_str().unwrap_or("a tool").to_owned(),
                 summary,
                 can_remember: !remember.is_empty(),

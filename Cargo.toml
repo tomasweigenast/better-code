@@ -15,6 +15,7 @@ bc-core = { path = "crates/bc-core" }
 bc-domain = { path = "crates/bc-domain" }
 bc-proto = { path = "crates/bc-proto" }
 bc-store = { path = "crates/bc-store" }
+bc-telegram = { path = "crates/bc-telegram" }
 bc-term = { path = "crates/bc-term" }
 
 # Brings its own gpui (re-exported). Both are young: update on purpose only.
