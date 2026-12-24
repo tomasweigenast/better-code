@@ -19,7 +19,8 @@ concurrency:
   # "ci-" first: when release.yml calls this one, github.workflow is "release", and
   # sharing its group would make them wait for each other.
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Only the last push matters, also on main. The checks of a release are never cut.
+  cancel-in-progress: ${{ github.workflow == 'ci' }}
 
 env:
   CARGO_TERM_COLOR: always
