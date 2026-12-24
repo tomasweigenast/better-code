@@ -5,6 +5,17 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## 1.0.0 (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* better-code 1.0, rewritten in Rust with a macOS app
+
+### Features
+
+* better-code 1.0, rewritten in Rust with a macOS app ([f35627e](https://github.com/tomasweigenast/better-code/commit/f35627e9621e8bfc7314d580230cb42eea7de34d))
+
 ## 1.0 is a rewrite
 
 Version 1.0.0 is a rewrite. It is written in Rust, with a macOS app, and it replaces the version 0.25.1
