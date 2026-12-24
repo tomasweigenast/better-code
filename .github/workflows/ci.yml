@@ -29,9 +29,24 @@ env:
   CARGO_NET_RETRY: "10"
 
 jobs:
+  # The merge of a release is left to release.yml, which checks it if it has to. The other
+  # jobs need this one: when it is skipped, so are they.
+  scope:
+    name: Scope
+    if: >-
+      github.workflow == 'release' || github.event_name != 'push' ||
+      !(contains(github.event.head_commit.message, 'release-please--branches--main') ||
+      startsWith(github.event.head_commit.message, 'chore(main): release'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "These checks have to run"
+
   # The names of these jobs are the required checks of branch protection.
   workflow-files:
     name: Workflow files
+    needs: scope
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -55,6 +70,7 @@ jobs:
   # Apart from the tests: clippy and the tests cannot use what the other compiled.
   lint:
     name: macOS lint
+    needs: scope
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -73,6 +89,7 @@ jobs:
 
   macos:
     name: macOS tests
+    needs: scope
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -90,6 +107,7 @@ jobs:
 
   linux:
     name: Linux compile
+    needs: scope
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -112,6 +130,7 @@ jobs:
 
   windows:
     name: Windows compile
+    needs: scope
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -130,6 +149,7 @@ jobs:
 
   dependencies:
     name: Dependencies (cargo-deny)
+    needs: scope
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -146,6 +166,7 @@ jobs:
 
   package:
     name: macOS package (unsigned)
+    needs: scope
     if: ${{ !inputs.skip_package }}
     runs-on: macos-15
     timeout-minutes: 90
