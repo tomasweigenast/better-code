@@ -431,7 +431,7 @@ fn work_that_ends_is_looked_at_once() {
     w.ended(&agent.id);
     let looked = w.wait_role("memory", 1);
     let brief = w.brief(&looked[0]);
-    assert!(brief.contains("AGENTE: Los montos van en centavos."), "{brief}");
+    assert!(brief.contains("AGENT: Los montos van en centavos."), "{brief}");
     assert!(brief.contains("--model haiku"), "{brief}");
     // Where there is nothing of the user, and not about its own work.
     assert_ne!(looked[0].cwd, w.core.path("api"));
@@ -460,7 +460,7 @@ fn work_is_looked_at_with_what_was_asked_and_done() {
     w.ended(&agent.id);
     let looked = w.wait_role("memory", 1);
     let brief = w.brief(&looked[0]);
-    for text in ["TAREA: Los precios van en centavos", "HERRAMIENTA: Bash: make check", "AGENTE: Listo."] {
+    for text in ["TASK: Los precios van en centavos", "TOOL: Bash: make check", "AGENT: Listo."] {
         assert!(brief.contains(text), "no {text:?} in {brief}");
     }
     assert!(!brief.contains("hunter2secret9") && !brief.contains("Una por etapa."), "{brief}");
@@ -488,13 +488,13 @@ fn what_was_said_in_a_session_is_looked_at_when_it_ends() {
     w.c.hook(&session.id, "SessionEnd", end.clone());
     let looked = w.wait_role("memory", 1);
     assert_eq!(looked[0].session.as_ref(), Some(&session.id));
-    assert!(w.brief(&looked[0]).contains("AGENTE: Primero"));
+    assert!(w.brief(&looked[0]).contains("AGENT: Primero"));
     // Then only what is new.
     w.write(&path, &format!("{}\n{}\n", said(1, &long("Primero")), said(2, &long("Segundo"))));
     w.c.hook(&session.id, "SessionEnd", end.clone());
     let looked = w.wait_role("memory", 2);
     let brief = w.brief(&looked[1]);
-    assert!(brief.contains("AGENTE: Segundo") && !brief.contains("Primero"), "{brief}");
+    assert!(brief.contains("AGENT: Segundo") && !brief.contains("Primero"), "{brief}");
     w.c.hook(&session.id, "SessionEnd", end);
     w.c.ok(Request::Kill { session: session.id.clone() });
     w.c.wait_session(&session.id, |session| !session.running());

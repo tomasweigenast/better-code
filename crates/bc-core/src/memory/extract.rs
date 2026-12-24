@@ -91,19 +91,19 @@ impl Core {
             seq += entries.len() as u64;
             for entry in entries {
                 match entry.what {
-                    What::Text { text } => work.push(format!("AGENTE: {}", text.trim())),
-                    What::Tool { name, summary, .. } => work.push(format!("HERRAMIENTA: {name}: {summary}")),
+                    What::Text { text } => work.push(format!("AGENT: {}", text.trim())),
+                    What::Tool { name, summary, .. } => work.push(format!("TOOL: {name}: {summary}")),
                     _ => {}
                 }
             }
         }
         // Most of them say it also while they work.
-        let answer = format!("AGENTE: {}", redact(answer.trim()));
+        let answer = format!("AGENT: {}", redact(answer.trim()));
         if work.last() != Some(&answer) {
             work.push(answer);
         }
         let brief: String = redact(brief.trim()).chars().take(BRIEF_MAX).collect();
-        Ok(format!("TAREA: {brief}\n\n{}", transcript_tail(&work.join("\n\n"))))
+        Ok(format!("TASK: {brief}\n\n{}", transcript_tail(&work.join("\n\n"))))
     }
 
     /// Looks at what was said in a session since the last time. On a thread of
@@ -299,7 +299,7 @@ impl Core {
             }
             text += &format!("- {}\n", draft.title);
         }
-        Ok(if text.is_empty() { "(nada)".to_owned() } else { text })
+        Ok(if text.is_empty() { "(none)".to_owned() } else { text })
     }
 }
 
@@ -339,8 +339,8 @@ fn read_talk(path: &Path, after: Option<&str>) -> Result<Talk> {
 /// Adds what somebody said, if it is after that time.
 fn hear(talk: &mut Talk, event: &Value, after: Option<&str>) {
     let who = match event["type"].as_str() {
-        Some("user") => "USUARIO",
-        Some("assistant") => "AGENTE",
+        Some("user") => "USER",
+        Some("assistant") => "AGENT",
         _ => return,
     };
     // Not theirs: what Claude Code adds, and the work of subagents.
@@ -391,11 +391,11 @@ mod tests {
         let lines: Vec<_> = events.iter().map(Value::to_string).collect();
         fs::write(&path, format!("{}\nnot json\n", lines.join("\n"))).unwrap();
         let talk = read_talk(&path, None).unwrap();
-        assert_eq!(talk.text, "USUARIO: Fix it\n\nAGENTE: Done\n\n");
+        assert_eq!(talk.text, "USER: Fix it\n\nAGENT: Done\n\n");
         // What was read before is not read again.
         assert_eq!(read_talk(&path, talk.until.as_deref()).unwrap(), Talk::default());
         let last = read_talk(&path, Some("2026-12-23T10:00:01.000Z")).unwrap();
-        assert_eq!(last.text, "AGENTE: Done\n\n");
+        assert_eq!(last.text, "AGENT: Done\n\n");
     }
 
     #[test]
@@ -404,7 +404,7 @@ mod tests {
         let path = dir.path().join("c.jsonl");
         let long = said("assistant", 1, json!("x".repeat(TRANSCRIPT_MAX as usize)));
         fs::write(&path, format!("{long}\n{}\n", said("assistant", 2, json!("The end")))).unwrap();
-        assert_eq!(read_talk(&path, None).unwrap().text, "AGENTE: The end\n\n");
+        assert_eq!(read_talk(&path, None).unwrap().text, "AGENT: The end\n\n");
         assert!(read_talk(&dir.path().join("nope"), None).is_err());
     }
 
