@@ -13,6 +13,7 @@ pub mod plan;
 pub mod read_guard;
 pub mod redact;
 pub mod settings;
+pub mod waits;
 pub mod write_guard;
 
 pub use machine::{Action, Machine, Message, Outcome, Settled, judge, wants_compaction};
