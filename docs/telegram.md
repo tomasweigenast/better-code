@@ -14,7 +14,7 @@ You can:
 - Write to a Claude session that is running. The text becomes its next prompt.
 - Allow once, or deny, a permission that a session asks for. There is no "always".
 - Answer the questions of a session, with its options or with text.
-- Stop a turn that you started from Telegram.
+- Stop the turn of a session, also one that began at the Mac.
 - Read what the sessions answer, and the state of each project.
 
 You cannot, and the bot never offers it:
@@ -52,7 +52,7 @@ other one.
 - **The board.** Each topic has a board: a pinned message with the sessions of the project, its plans and its
   agents, and what waits. It is kept up to date. You can only read it, with two exceptions: when more
   than one session runs, the board has a button for each one, and the chosen one takes your plain messages; and a
-  **Stop** button, while a turn that you started from Telegram works.
+  **Stop** button, while the session that takes your messages works.
 - **Where a message goes.** A reply to a message of a session goes to that session. A plain message goes to the
   chosen session of the topic, or else to the session that was used or changed last. If no Claude session runs in
   the project, the bot says so and does nothing.
@@ -109,9 +109,10 @@ not sent at once. The bot shows it with what it would do, and asks you to press 
 - **Disconnect.** In **Settings > Telegram**, click **Disconnect**. It forgets the token, the linked account and
   the topics that the bot knows about. What is in Telegram stays: the topics and their messages remain in the chat,
   and you can delete them there.
-- **A lost phone.** Your Telegram account is what can control the sessions, so do two things. First, in Telegram,
-  send `/revoke` to @BotFather and choose your bot: the token stops working. Then, in better-code, click
-  **Disconnect**. Turn on two-step verification in Telegram too.
+- **A lost phone.** Your Telegram account is what can control the sessions. If you are at the Mac, click
+  **Disconnect** in better-code: nothing is obeyed from then on. If you are not, open Telegram on another device and
+  send `/revoke` to @BotFather for your bot: the old token stops working. In both cases, end the session of the lost
+  phone in Telegram, in **Settings > Devices**.
 
 ## Limits
 
@@ -122,7 +123,7 @@ not sent at once. The bot shows it with what it would do, and asks you to press 
 - **After a restart of the Mac**, open the app, or run any `bcode` command. The core starts again and the bot
   connects.
 - **One program per bot.** Telegram gives a bot to one program at a time. If another program uses the same token,
-  better-code keeps retrying and says so in **Settings > Telegram**. See [Troubleshooting](troubleshooting.md#telegram-says-another-program-uses-the-bot).
+  better-code keeps retrying, and **Settings > Telegram** stays in "Connecting to Telegram". See [Troubleshooting](troubleshooting.md#telegram-says-another-program-uses-the-bot).
 - **One user.** Only the linked account gets answers, in the private chat with the bot.
 - **Only what is running.** Telegram does not start or resume sessions. For a session that ended, use the app, or
   `bcode resume`.

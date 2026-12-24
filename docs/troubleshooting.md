@@ -106,7 +106,8 @@ Telegram accepts it.
 ## Telegram says another program uses the bot
 
 Telegram gives a bot to one program at a time. Another program with the same token (another copy of better-code,
-or a script) takes the updates, and better-code keeps retrying. Stop the other program, or give it its own bot with
+or a script) takes the updates. better-code keeps retrying, **Settings > Telegram** stays in "Connecting to
+Telegram", and the reason is in the log of the core. Stop the other program, or give it its own bot with
 its own token.
 
 ## Telegram does not answer while the Mac sleeps
