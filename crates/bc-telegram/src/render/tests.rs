@@ -213,8 +213,8 @@ fn hidden_literal(c: char) -> bool {
 #[test]
 fn question_numbers_options_and_marks_the_recommended() {
     let text = question("alpha", "Which way?", Some(&choices(&["left", "right"], 1, false)), &[0]);
-    assert!(text.contains("1. ● left"), "{text}");
-    assert!(text.contains("2. ○ right <i>(recommended)</i>"), "{text}");
+    assert!(text.contains("1. left"), "{text}");
+    assert!(text.contains("2. right <i>(recommended)</i>"), "{text}");
     check_message(&text);
 }
 
@@ -229,8 +229,8 @@ fn question_clips_the_text_before_the_options() {
     let long: String = "word ".repeat(3000);
     let text = question("alpha", &long, Some(&choices(&["yes", "no"], 0, false)), &[]);
     check_message(&text);
-    assert!(text.contains("1. ○ yes"), "{text}");
-    assert!(text.ends_with("2. ○ no"), "{text}");
+    assert!(text.contains("1. yes"), "{text}");
+    assert!(text.ends_with("2. no"), "{text}");
 }
 
 #[test]

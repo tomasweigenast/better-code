@@ -110,14 +110,14 @@ fn options_html(choices: &Choices, chosen: &[usize]) -> String {
         .take(shown)
         .map(|(i, option)| {
             let picked = chosen.contains(&i);
+            // Only where several can be chosen: elsewhere pressing one answers.
             let mark = match (choices.many, picked) {
-                (true, true) => "☑",
-                (true, false) => "☐",
-                (false, true) => "●",
-                (false, false) => "○",
+                (true, true) => "☑ ",
+                (true, false) => "☐ ",
+                (false, _) => "",
             };
             let recommended = if i == choices.recommended { " <i>(recommended)</i>" } else { "" };
-            format!("{}. {mark} {}{recommended}", i + 1, prose(&clip(&one_line(option), per)))
+            format!("{}. {mark}{}{recommended}", i + 1, prose(&clip(&one_line(option), per)))
         })
         .collect();
     if count > shown {
