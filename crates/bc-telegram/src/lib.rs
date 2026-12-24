@@ -14,6 +14,11 @@ pub mod bot;
 pub mod render;
 mod runner;
 
+/// The fake Telegram of the tests of this crate, shared with its integration tests.
+#[cfg(test)]
+#[path = "../tests/fake/mod.rs"]
+mod fake;
+
 use bc_proto::{Answer, Event, Millis, QuestionId, Secret, SessionId, Snapshot, TelegramStatus};
 use serde_json::Value;
 
