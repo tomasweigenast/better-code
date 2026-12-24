@@ -38,7 +38,8 @@ Rules that hold across the crates:
 - Skills: the core gives Claude Code a plugin with the `bcode`, `bcode-plan` and `bcode-memory`
   skills. Nothing is written into your repositories.
 - Hooks: each session gets its hooks on the command line (`--settings`). They refuse Claude's questions
-  (`AskUserQuestion`), its own subagents (`Agent`, or `Task` in older versions), writes of `plan.yml` files
+  (`AskUserQuestion`), its own subagents (`Agent`, or `Task` in older versions, and
+  `Workflow`), writes of `plan.yml` files
   anywhere and of anything in the data folder, big reads (the read guard), and commits that name better-code
   or an AI.
 

@@ -909,9 +909,12 @@ fn tells_claude_how_to_do_some_things() {
     };
     let reason = before("AskUserQuestion", json!({"questions": []})).unwrap();
     assert!(reason.contains("`bcode ask`"), "{reason}");
-    for tool in ["Agent", "Task"] {
+    for tool in ["Agent", "Task", "Workflow"] {
         let reason = before(tool, json!({"prompt": "look for x"})).unwrap();
-        assert!(reason.starts_with("Native subagents are disabled"), "{tool}: {reason}");
+        assert!(
+            reason.starts_with("Native subagents (the Agent and Workflow tools) are disabled"),
+            "{tool}: {reason}"
+        );
     }
     assert_eq!(before("TaskCreate", json!({})), None, "it is only a list of things to do");
     let long = w.core.path("web/long.txt");
@@ -963,7 +966,7 @@ fn refuses_subagents_with_the_text_of_the_user() {
     let mut w = Work::new();
     let text = Some("Ask me first".into());
     w.c.ok(Request::SetPrompt { origin: Origin::default(), key: "hooks.deny_agent".into(), text });
-    for tool in ["Agent", "Task"] {
+    for tool in ["Agent", "Task", "Workflow"] {
         let payload = json!({"tool_name": tool, "tool_input": {}, "cwd": w.core.path("api")});
         let request =
             Request::Hook { session: w.session.clone(), run: None, event: "PreToolUse".into(), payload };

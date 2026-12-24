@@ -69,7 +69,7 @@ Commands of 0.25.1 are named here as they were (`bc ...`). Their new names are i
 These are not settings. They are on in every session:
 
 - Claude's `AskUserQuestion` is refused. Questions go through `bcode ask`, where you answer them.
-- Claude's own subagents (the `Agent` tool, `Task` in older versions) are refused. Claude delegates with
+- Claude's own subagents (the `Agent` tool, `Task` in older versions, and `Workflow`) are refused. Claude delegates with
   `bcode delegate`.
 - Claude's editing tools cannot write a `plan.yml` file anywhere, nor anything in better-code's data folder. In a plan
   stage, they cannot write outside the stage's folders.

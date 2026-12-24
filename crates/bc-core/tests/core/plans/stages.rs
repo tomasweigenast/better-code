@@ -394,7 +394,7 @@ fn the_session_of_a_stage_cannot_use_subagents() {
     let mut w = Work::new();
     w.start(&format!("name: orders\ndefaults: {{executor: session, checks: []}}\nfinish: [commit]\n{ONE}"));
     let session = w.session("endpoint");
-    for tool in ["Agent", "Task"] {
+    for tool in ["Agent", "Task", "Workflow"] {
         let payload = json!({"tool_name": tool, "tool_input": {"prompt": "x"}, "cwd": session.cwd});
         let event = "PreToolUse".into();
         let request = Request::Hook { session: session.id.clone(), run: None, event, payload };
@@ -402,7 +402,10 @@ fn the_session_of_a_stage_cannot_use_subagents() {
         let answer = &answer["hookSpecificOutput"];
         assert_eq!(answer["permissionDecision"], "deny");
         let reason = answer["permissionDecisionReason"].as_str().unwrap();
-        assert!(reason.starts_with("Native subagents are disabled"), "{tool}: {reason}");
+        assert!(
+            reason.starts_with("Native subagents (the Agent and Workflow tools) are disabled"),
+            "{tool}: {reason}"
+        );
     }
 }
 

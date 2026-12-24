@@ -29,7 +29,7 @@ fn args(attempt: &Attempt) -> Vec<String> {
     add("--append-system-prompt", &attempt.system);
     // It must not start agents of its own. Nobody would answer its questions:
     // it asks with `bcode ask`.
-    add("--disallowedTools", "Agent,AskUserQuestion");
+    add("--disallowedTools", "Agent,Task,Workflow,AskUserQuestion");
     add("--model", &attempt.model);
     add("--effort", &attempt.effort);
     add("--allowedTools", &allowed(request).join(","));
@@ -237,7 +237,7 @@ mod tests {
         request.effort = Some("high".into());
         let args = args_of(&request);
         assert_eq!(args[..3], ["-p", "--output-format", "stream-json"]);
-        assert_eq!(value(&args, "--disallowedTools"), Some("Agent,AskUserQuestion"));
+        assert_eq!(value(&args, "--disallowedTools"), Some("Agent,Task,Workflow,AskUserQuestion"));
         assert_eq!(value(&args, "--model"), Some("sonnet"));
         assert_eq!(value(&args, "--effort"), Some("high"));
         assert_eq!(value(&args, "--permission-mode"), Some("acceptEdits"));

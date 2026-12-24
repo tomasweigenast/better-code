@@ -20,7 +20,8 @@ pub const FAST: Duration = Duration::from_millis(300);
 const SLOW: Duration = Duration::from_secs(5);
 
 /// The tools that the core may refuse. `Task` is the old name of `Agent`.
-const GUARDED: [&str; 8] = ["Agent", "Bash", "Edit", "MultiEdit", "NotebookEdit", "Read", "Task", "Write"];
+const GUARDED: [&str; 9] =
+    ["Agent", "Bash", "Edit", "MultiEdit", "NotebookEdit", "Read", "Task", "Workflow", "Write"];
 
 /// More than any payload that matters.
 const MAX_PAYLOAD: u64 = 16 << 20;
@@ -157,7 +158,7 @@ mod tests {
             limit(&Request::Hook { session: "a".into(), run: None, event: event.into(), payload })
         };
         assert_eq!(limit("PreToolUse", "AskUserQuestion"), Some(SLOW));
-        for tool in ["Agent", "Bash", "Edit", "Read", "Task", "Write"] {
+        for tool in ["Agent", "Bash", "Edit", "Read", "Task", "Workflow", "Write"] {
             assert_eq!(limit("PreToolUse", tool), Some(SLOW), "{tool}");
             assert_eq!(limit("PostToolUse", tool), Some(FAST), "{tool}");
         }

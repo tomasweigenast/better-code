@@ -576,7 +576,7 @@ impl Core {
             // Its questions are only seen in the terminal.
             return self.prompts().render("hooks.deny_ask", &[]).ok();
         }
-        if matches!(tool, "Agent" | "Task") {
+        if matches!(tool, "Agent" | "Task" | "Workflow") {
             // `bcode delegate` does it, where the user sees it. Task is its old name.
             return self.prompts().render("hooks.deny_agent", &[]).ok();
         }
