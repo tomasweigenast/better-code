@@ -30,6 +30,9 @@ jobs:
       # The same checks as ci.yml, reading the repository only.
       contents: read
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      # The job below builds it, signed.
+      skip_package: true
 
   release-please:
     name: Release pull request

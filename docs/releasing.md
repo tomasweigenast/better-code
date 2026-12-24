@@ -125,7 +125,7 @@ To sign a build on your Mac, export the same values in a shell that you do not k
 
 ## The workflows
 
-- `ci.yml` runs on pushes to `main` and on pull requests. Job names (the required checks): **Workflow files** (actionlint, zizmor, shellcheck), **macOS tests** (fmt, clippy, the isolated tests), **Linux compile**, **Windows compile**, **Dependencies (cargo-deny)**, **macOS package (unsigned)**. The package job keeps its `.dmg` and archive for 3 days, so a pull request can be tried.
+- `ci.yml` runs on pushes to `main` and on pull requests. Job names (the required checks): **Workflow files** (actionlint, zizmor, shellcheck), **macOS lint** (fmt, clippy), **macOS tests** (the isolated tests), **Linux compile**, **Windows compile**, **Dependencies (cargo-deny)**, **macOS package (unsigned)**. The package job keeps its `.dmg` and archive for 3 days, so a pull request can be tried. In a pull request it is built for Apple silicon only, except in the one of a release.
 - `release.yml` runs on pushes to `main`. It opens or updates the release pull request. For the commit of a release, it also calls `ci.yml`, makes the tag and the draft, packages, signs if the secrets are set, and publishes. By hand, it runs for a tag that exists.
 - `release-please-config.json` says which files have the version and which commits are in the notes. `.release-please-manifest.json` has the last version: release-please writes it.
 - `dependabot.yml` opens update pull requests for the actions (weekly) and for the crates (monthly). `gpui*` is ignored: it is pinned on purpose.
