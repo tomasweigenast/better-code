@@ -109,9 +109,9 @@ See [docs/architecture.md](docs/architecture.md).
 3. Open a pull request. CI must pass on macOS, Linux and Windows.
 4. A maintainer reviews it.
 
-Do not change the version in `Cargo.toml` in a feature pull request. Releases are cut by maintainers, as
-described in [docs/releasing.md](docs/releasing.md). The release notes come from the section of
-`CHANGELOG.md` for the version.
+Do not change the version in `Cargo.toml` or `CHANGELOG.md`: release-please writes both from the commits, so
+use [Conventional Commits](https://www.conventionalcommits.org). A maintainer publishes a release by merging its
+pull request, as described in [docs/releasing.md](docs/releasing.md).
 
 ## Docs
 

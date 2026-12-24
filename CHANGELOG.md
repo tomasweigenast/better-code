@@ -2,10 +2,10 @@
 
 All notable changes to better-code are documented in this file.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
+section of each version from the commits.
 
-## [1.0.0] - Unreleased
+## 1.0 is a rewrite
 
 Version 1.0.0 is a rewrite. It is written in Rust, with a macOS app, and it replaces the version 0.25.1
 that was written in Go. It starts from zero: nothing is imported from the earlier version, and its data

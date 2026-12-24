@@ -1,6 +1,6 @@
 # Releasing better-code
 
-A release is a tag `v<version>` on `main`. CI builds it, and the release is created as a **draft** on GitHub. Nothing is published until someone reviews the draft and clicks Publish.
+[release-please](https://github.com/googleapis/release-please) keeps a pull request open with the next release. **Merging that pull request publishes the release**: CI makes the tag, builds the packages and publishes them on GitHub.
 
 The macOS app and the `bcode` command are built by `scripts/package.sh`. The same script runs on a laptop and in CI. Linux and Windows compile in CI but are not released.
 
@@ -12,44 +12,40 @@ The macOS app and the `bcode` command are built by `scripts/package.sh`. The sam
 | `bcode-<version>-macos-universal.tar.gz` | The `bcode` command alone, with LICENSE and the third-party notices. |
 | `SHA256SUMS` | Checksums of the two files above. |
 
-The release notes are the section of `CHANGELOG.md` for the version. If the build is not notarized, they also say how to open the app.
+The release notes are the section of `CHANGELOG.md` for the version, which release-please writes from the commits. If the build is not notarized, they also say how to open the app.
 
 ## The process
 
-1. **Version.** Change `version` under `[workspace.package]` in `Cargo.toml`. It is the only place. `CFBundleShortVersionString` is that string; `CFBundleVersion` is its numeric part. A pre-release is `1.0.0-rc.1`.
-2. **CHANGELOG.** Add the section `## [<version>] - <date>` (Keep a Changelog format). A pre-release with no section of its own uses the section of its final version, `## [1.0.0]`.
-3. **Commit and merge** to `main` through a pull request. Wait for CI to be green.
-4. **Checks on your machine**, from the commit that will be tagged:
-   ```sh
-   cargo fmt --all --check
-   cargo clippy --workspace --all-targets --locked -- -D warnings
-   scripts/test-isolated.sh
-   scripts/package.sh                   # universal; takes a while
-   ```
-   Then open `target/package/better-code-<version>-macos-universal.dmg`, install the app, and run the checks of the next section with it.
-5. **Tag** the commit on `main` and push the tag (an annotated tag):
-   ```sh
-   git tag -a v1.0.0-rc.1 -m "v1.0.0-rc.1"
-   git push origin v1.0.0-rc.1
-   ```
-   The workflow `release` starts. It checks that the tag is `v` + the version of `Cargo.toml` and that the CHANGELOG has its section. Then it runs the checks of CI, builds and signs, and creates the draft.
-6. **Review the draft** on GitHub (Releases). Download the `.dmg` and the archive, compare with `SHA256SUMS` (`shasum -a 256 -c SHA256SUMS`), and read the notes.
-7. **Publish** the draft. A version with a suffix (`-rc.1`) is marked as a pre-release automatically.
+1. **Work reaches `main`** through pull requests, with Conventional Commits. `feat` makes a minor version, `fix` and `perf` a patch, and a `!` or a `BREAKING CHANGE:` footer a major one. The other types neither make a release nor are in its notes.
+2. **The release pull request**, `chore(main): release <version>`, is opened or updated by each push to `main`. It changes the version in `Cargo.toml` and `Cargo.lock`, and adds the section to `CHANGELOG.md`. Nobody changes the version by hand. To write the notes better, edit `CHANGELOG.md` in the branch of the pull request just before merging it: a later push to `main` writes it again.
+3. **Try it.** The job **macOS package (unsigned)** of the pull request keeps the `.dmg` and the archive for 3 days. Install that one and do the checks of the next section.
+4. **Merge it** when CI is green. The workflow `release` runs the checks again, makes the tag and a draft, builds and signs, uploads the files, and publishes. The release is a draft until its files are there, so the app never offers one that cannot be downloaded.
 
-**Always a release candidate first.** Tag `v1.0.0-rc.1`, install it, and use it for a few days. Then tag `v1.0.0` on the commit that was tested (or a later one, with its own checks). An rc is a normal release: it must pass the same checks.
+To choose the version, put a footer `Release-As: 2.0.0` in a commit that reaches `main`.
 
-### Checks before publishing
+### The token
 
-- The `release` workflow is green, including the checks of CI.
-- The `.dmg` opens from Finder after a fresh install and the app starts. If it is not notarized, follow the notes to open it once.
+release-please needs a token of its own: the checks of a pull request that is opened with the token of a workflow do not run. Without it, `release` says so in a warning and opens nothing.
+
+1. On GitHub: Settings, Developer settings, Personal access tokens, **Fine-grained tokens**, Generate new token. Only this repository, with **Contents**, **Issues** and **Pull requests** as Read and write.
+2. `gh secret set RELEASE_PLEASE_TOKEN` asks for the value, so it is not in the shell history.
+3. Run the last `release` of `main` again, or push something.
+
+It is read in the environment `release-please`. Put the date on which it expires in your calendar.
+
+### Checks before merging
+
+- CI is green in the pull request.
+- The `.dmg` opens from Finder after a fresh install and the app starts. If it is not notarized, open it once as the README says.
 - With the app: a project with two folders, a session, a delegation, a plan across two repositories, and a memory approved from the Inbox.
 - `bcode --version` prints the version. `bcode core status` prints the version of the running core.
-- The checksums match `SHA256SUMS`.
+- The checksums match (`shasum -a 256 -c SHA256SUMS`).
 
 ### If something is wrong
 
-- **Before publishing:** delete the draft, delete the tag on the remote (`git push --delete origin v1.0.0-rc.1`) and locally (`git tag -d`), fix, and tag again. Or run the workflow again for the same tag (Actions, Re-run): the draft is refreshed in place.
-- **After publishing:** a published release is never changed by the workflow. Publish a new version (`1.0.0-rc.2`, `1.0.1`).
+- **The checks fail after the merge:** there is no tag yet. Fix it in `main`. The next push makes the tag and the draft but does not build them: run it for the tag, as below.
+- **It fails after the tag:** the draft waits without its files. Run the failed jobs again, or `gh workflow run release.yml --ref v1.2.3`, which builds what the tag has.
+- **After publishing:** a published release is never changed by the workflow. Fix it and publish a new version.
 
 ## Signing and notarization
 
@@ -129,8 +125,9 @@ To sign a build on your Mac, export the same values in a shell that you do not k
 
 ## The workflows
 
-- `ci.yml` runs on pushes to `main` and `native` and on pull requests. Job names (the required checks): **Workflow files** (actionlint, zizmor, shellcheck), **macOS tests** (fmt, clippy, the isolated tests), **Linux compile**, **Windows compile**, **Dependencies (cargo-deny)**, **macOS package (unsigned)**. The package job keeps its `.dmg` and archive for 3 days, so a pull request can be tried.
-- `release.yml` runs on tags `v*`. It calls `ci.yml`, then packages, signs if the secrets are set, and creates the draft. Running it again for the same tag refreshes the draft; a published release is not touched.
+- `ci.yml` runs on pushes to `main` and on pull requests. Job names (the required checks): **Workflow files** (actionlint, zizmor, shellcheck), **macOS tests** (fmt, clippy, the isolated tests), **Linux compile**, **Windows compile**, **Dependencies (cargo-deny)**, **macOS package (unsigned)**. The package job keeps its `.dmg` and archive for 3 days, so a pull request can be tried.
+- `release.yml` runs on pushes to `main`. It opens or updates the release pull request. For the commit of a release, it also calls `ci.yml`, makes the tag and the draft, packages, signs if the secrets are set, and publishes. By hand, it runs for a tag that exists.
+- `release-please-config.json` says which files have the version and which commits are in the notes. `.release-please-manifest.json` has the last version: release-please writes it.
 - `dependabot.yml` opens update pull requests for the actions (weekly) and for the crates (monthly). `gpui*` is ignored: it is pinned on purpose.
 
 Caches: Swatinem/rust-cache, shared keys per job, saved on `main` only. Incremental compilation is off. Each cache is a few gigabytes at most, well below GitHub's 10 GB per repository.

@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, native]
+    branches: [main]
   pull_request:
   # Called by release.yml, so a release runs the same checks.
   workflow_call:

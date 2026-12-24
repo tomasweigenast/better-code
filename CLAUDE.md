@@ -18,7 +18,7 @@ macOS app (Rust + gpui) and `bcode` command that run and orchestrate Claude Code
 - Drive the real app from a script: build with `--features driver` and set `GPUI_KIT_DRIVER=stdin` (commands `click`, `type`, `key`, `scroll`, `screenshot`...). It uses the user's real clipboard. `BC_DEMO=1` shows made-up data.
 
 ## Releases
-The version is only in the root `Cargo.toml`, with its section in CHANGELOG.md. A `v*` tag makes a draft release: see `docs/releasing.md`.
+release-please writes the version and CHANGELOG.md from the commits, in a pull request: don't edit them by hand. Merging it publishes the release: see `docs/releasing.md`.
 
 ## Skills
 Before writing Rust read `rust-best-practices`; before touching `bc-app`, `gpui-kit` (its Coding Guides) and `gpui-kit-design-guides`. They are third-party (see `skills-lock.json`): where they disagree with this file, this file wins.
