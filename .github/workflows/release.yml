@@ -2,7 +2,7 @@ name: release
 
 # On each push to main, release-please opens or updates the pull request of the next
 # release. Merging that pull request makes the tag and a draft, and then the packages
-# are built and the release is published. See docs/releasing.md.
+# are built and the release is published.
 #
 # If it fails after the tag, run it again for the tag: gh workflow run release.yml --ref v1.2.3
 on:
@@ -43,7 +43,8 @@ jobs:
     # Its token is read by this job only.
     environment: release-please
     # It works with its own token, not with the one of the workflow: the checks of a pull
-    # request that the workflow opens would not run.
+    # request that the workflow opens would not run. It is a fine-grained token for this
+    # repository, with Contents, Issues and Pull requests as read and write.
     permissions: {}
     outputs:
       created: ${{ steps.release.outputs.release_created }}
@@ -54,7 +55,7 @@ jobs:
       - name: Say that the token is missing
         if: env.HAS_TOKEN != 'true'
         run: |
-          echo "::warning::No release pull request: RELEASE_PLEASE_TOKEN is not set. See docs/releasing.md"
+          echo "::warning::No release pull request: RELEASE_PLEASE_TOKEN is not set (see the comments of this job)"
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         if: env.HAS_TOKEN == 'true'

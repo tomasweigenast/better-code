@@ -6,7 +6,7 @@ two clients of one background process, the core. The core owns everything that r
 ```
 better-code (app) ─┐
                    ├─ Unix socket in the data folder ─► core ─► sessions (claude, shells), agents, plans
-bcode (CLI) ──────────┘                                      └──► SQLite database (bcode.db)
+bcode (CLI) ───────┘                                         └─► SQLite database (bcode.db)
 ```
 
 The core starts when a client needs it, and keeps running when the app closes.
@@ -55,15 +55,10 @@ Rules that hold across the crates:
 - An agent of a plan that edits gets a hook that keeps it in the folders of its stage. If it uses `Edit`, `Write`,
   `MultiEdit`, `NotebookEdit` or `Bash` and the hook told the core nothing, it is stopped.
 
-## Tests
-
-Tests run with fake programs (`cat`, `sh -c`, a fake `claude` script) and a temporary
-`BC_HOME`. The CLI and the core have tests that start a fake core and check what it was asked.
-
 ## Protocol
 
 The app, the core and the `bcode` command talk over a socket in `BC_HOME`, with a protocol
-version (`PROTOCOL` in `crates/bc-proto`, now 7). A client and a core of another protocol version
+version (`PROTOCOL` in `crates/bc-proto`). A client and a core of another protocol version
 do not work together: the command says so, and the app offers a restart of the core.
 
 ## Prompts

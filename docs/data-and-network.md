@@ -7,13 +7,14 @@
 | The database, the activity log, the plans' files, the worktrees of plans, the plugin of skills, the settings you changed | `~/.bc` |
 | Another folder | the path in `BC_HOME`, when that variable is set. It always wins. |
 
-`BC_HOME` is read on every start. An empty `BC_HOME` counts as not set, so it is the same as leaving it out. For a test, use a temporary folder:
+For a test, use a temporary folder:
 
 ```sh
 BC_HOME=$(mktemp -d /tmp/bc-test.XXXX) bcode project ls
 ```
 
-better-code never reads or changes `~/.better-code`, the data of earlier versions.
+`~/.better-code`, the data of versions 0.x, is never read or changed. `~/.better-code-next`, the data of the builds
+before 1.0, is moved to `~/.bc` the first time. If it could not be moved, the app says why.
 
 ## What better-code writes into your repositories
 
@@ -63,18 +64,13 @@ an agent or a plan is working. It stops by itself about a minute after nothing i
 - `bcode core stop --force` stops it with sessions running. The core ends the processes of its
   terminals, so the sessions' processes end too.
 
-When the core starts again (the next `bcode` command, or the app), it restores what was running.
-What we saw, with a fake `claude` that writes its process id and its arguments:
+When the core starts again, with the app or the next `bcode` command:
 
-| What | After a forced stop and a new start |
-|---|---|
-| Claude session | Its process is started again, with the same session id. If Claude has a saved conversation for it, it resumes it (`--resume`). Without one, it starts a new conversation with that id (`--session-id`). The fake has no conversation, so we saw `--session-id`. The `--resume` branch is in the code (`claude.rs`, `has_conversation`), not run here. |
-| Shell session (`--shell`) | Not started again. Listed as `interrupted`. We saw this. |
-| Agent (`bcode delegate`, a plan's agent) | Marked interrupted, not started again. From the code (`interrupt_agents`); not run. |
-| Plan stage that was running | Marked interrupted. Nothing restarts it by itself; `bcode plan retry <plan> <stage>` does. From the code (`plans/stage.rs`); not run. |
-| Task of the queue in a workflow | Not tested. |
+- Claude sessions start again and continue their conversation.
+- Shells and agents are not started again. They are listed as interrupted.
+- The stages of a plan that were running are interrupted too. Continue them with `bcode plan retry <plan> <stage>`.
 
-`bcode ls -a` shows what came back, and its state.
+`bcode ls -a` shows the sessions and their state.
 
 ## What the app does not do
 

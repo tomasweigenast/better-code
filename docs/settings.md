@@ -24,6 +24,7 @@ bcode config general reset telemetry
 | `memory-model-search` | on | Ask a model when a search finds little, and at the start of a task or an agent. |
 | `memory-backend` | claude | What runs the memory model. |
 | `memory-model` | haiku | The model for the memory. |
+| `check-updates` | on | The app asks GitHub once a day whether there is a newer version. |
 
 ## Settings for one project
 
@@ -46,6 +47,10 @@ Use `-p <project>` when you run the command outside the project's folder.
 With `auto-approve` on, better-code still asks you when something is not clear: a risk is left after the last round,
 the agent dismissed a risk (it says that it is not real, and why), or a check did not open every file or could not do
 all that it tried.
+
+`read-guard` refuses to read a whole file with more lines than that, also with `cat`, `less`, `more`, `head` or `tail`.
+Claude is told to search and read a part, or to delegate the question to a read agent. Commands with pipes or other
+shell syntax are not checked.
 
 `compact-above` is looked at when the checks start, and at no other moment: a session in the middle of a task is
 not compacted by better-code. The percentage is of the limit where Claude Code compacts by itself, not of the whole
@@ -129,6 +134,16 @@ happens when it prints a usage or rate limit and goes quiet. What happens next:
 - Memory jobs (the extraction and the scan) that stall just fail. They do not wait for you.
 
 There is no setting that makes an agent wait for you before a fallback takes over.
+
+## Costs
+
+The Usage window and `bcode usage` show what the work cost, by day, project, plan, session, model and more.
+
+- The amounts are an estimate made by Claude Code, not your bill.
+- `no data` means that the program did not report its usage. It is not zero, and it is left out of the sums.
+- `bcode config general set telemetry off` stops getting the numbers of the sessions. If you already have
+  OpenTelemetry configured, better-code leaves it alone and reads the cost from the status line.
+- By role and by version, it also shows how the checks went: how many ran and failed, and the rounds of corrections.
 
 ## Export and import
 
