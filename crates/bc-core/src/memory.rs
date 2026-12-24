@@ -76,7 +76,7 @@ impl Core {
         let who = author(&caller);
         let saved = |what: &str, memory: Memory| {
             self.memory_did(project, what, &who, &memory.draft.title, json!({"id": memory.id}));
-            Ok(Reply::Memory(Box::new(memory)))
+            Ok(Reply::Memory(Box::new(self.trusted(memory)?)))
         };
         match action {
             MemoryAction::Search { query, kind, limit, text_only } => {
@@ -99,9 +99,7 @@ impl Core {
                 Ok(Reply::Found(found))
             }
             MemoryAction::Get { memory } => {
-                let mut found = [self.existing_memory(project, memory)?];
-                self.with_trust(project, &mut found)?;
-                let [found] = found;
+                let found = self.trusted(self.existing_memory(project, memory)?)?;
                 self.used(&[memory], MemoryUse::Opened);
                 Ok(Reply::Memory(Box::new(found)))
             }

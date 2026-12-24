@@ -261,7 +261,7 @@ impl Render for MemoryForm {
         let label = match self.target {
             Target::New => "Save",
             Target::Memory(_) => "Save changes",
-            Target::Proposal(_) => "Approve with changes",
+            Target::Proposal(_) => "Save proposal",
         };
         let changed = self.changed_to.map(|revision| {
             v_flex()

@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use bc_proto::{
-    Agent, Flow, Origin, PermissionAnswer, Plan, PlanRef, PlanStatus, QuestionId, Request, Session, Stage,
-    now,
+    Agent, Flow, MemoryAction, Origin, PermissionAnswer, Plan, PlanRef, PlanStatus, Project, ProjectId,
+    Proposal, ProposalId, QuestionId, Reply, Request, Session, Stage, now,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -23,6 +23,7 @@ use crate::core::{Core, show_error};
 use crate::flow_view::{
     button, checks_row, go_to, go_to_owner, go_to_stage, named, review_button, stopped_buttons,
 };
+use crate::memory_panel::similar;
 use crate::menus::{flow_menu, hand_over_menu};
 use crate::model::{self, Wait, WaitKey};
 use crate::motion::{self, Rows};
@@ -43,6 +44,10 @@ pub struct InboxPanel {
     rows: Rows<Wait>,
     /// What is being answered to every question.
     forms: HashMap<QuestionId, Entity<QuestionForm>>,
+    /// What waits in the memory of each project, and at which revision of it.
+    proposals: HashMap<ProjectId, (u64, Vec<Proposal>)>,
+    /// The proposals decided here that the core still has.
+    decided: HashSet<ProposalId>,
     /// Whether `rows` was ever filled: what is there from the start does not move.
     filled: bool,
     _subscriptions: Vec<Subscription>,
@@ -56,6 +61,7 @@ impl InboxPanel {
             cx.observe(&core, |this, core, cx| {
                 let waits = model::wait_keys(&model::inbox(&core.read(cx).snapshot));
                 this.answered.retain(|wait| waits.contains(wait));
+                this.load_proposals(cx);
                 cx.notify();
             }),
             cx.on_focus_in(&focus, window, |_, window, cx| {
@@ -63,15 +69,78 @@ impl InboxPanel {
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
         ];
-        Self {
+        let mut this = Self {
             core,
             focus,
             answered: HashSet::new(),
             rows: Rows::default(),
             forms: HashMap::new(),
+            proposals: HashMap::new(),
+            decided: HashSet::new(),
             filled: false,
             _subscriptions: subscriptions,
+        };
+        this.load_proposals(cx);
+        this
+    }
+
+    /// Asks for the proposals of the projects whose memory changed.
+    fn load_proposals(&mut self, cx: &mut Context<Self>) {
+        let snapshot = &self.core.read(cx).snapshot;
+        let waiting = snapshot.memory.iter().filter(|memory| memory.pending > 0);
+        let waiting: Vec<_> = waiting
+            .filter_map(|memory| Some((snapshot.project(memory.project)?.clone(), memory.revision)))
+            .collect();
+        self.proposals.retain(|id, _| waiting.iter().any(|(project, _)| project.id == *id));
+        for (project, revision) in waiting {
+            if self.proposals.get(&project.id).is_some_and(|(known, _)| *known == revision) {
+                continue;
+            }
+            // The old ones stay until the answer comes.
+            self.proposals.entry(project.id).or_default().0 = revision;
+            let origin = model::memory::origin(&project);
+            let reply = Core::request(Request::Memory { origin, action: MemoryAction::Pending }, cx);
+            cx.spawn(async move |this, cx| {
+                let reply = reply.await;
+                // Fails when the panel was closed.
+                let _ = this.update(cx, |this, cx| {
+                    let Some(known) = this.proposals.get_mut(&project.id) else { return };
+                    // A newer request has the answer that counts.
+                    if known.0 == revision
+                        && let Ok(Reply::Proposals(proposals)) = reply
+                    {
+                        known.1 = proposals;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
+    }
+
+    /// Sends what the user decided about some proposals: once, unless it fails.
+    fn decide(
+        &mut self,
+        project: &Project,
+        proposals: Vec<ProposalId>,
+        action: MemoryAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.decided.extend(&proposals);
+        let request = Request::Memory { origin: model::memory::origin(project), action };
+        let reply = Core::request(request, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Err(e) = reply.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.decided.retain(|id| !proposals.contains(id));
+                    show_error(&e, window, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Sends what the user decided about a wait: once, unless it fails.
@@ -424,9 +493,7 @@ impl Render for InboxPanel {
         }
         let reviews = self.render_reviews(cx);
         // The memories to review are something, too.
-        let list = if rows.is_empty() && !reviews.is_empty() {
-            div().into_any_element()
-        } else if rows.is_empty() {
+        let list = if rows.is_empty() && reviews.is_empty() {
             let empty = Empty::new().size_full().header(
                 EmptyHeader::new()
                     .media(
@@ -442,18 +509,16 @@ impl Render for InboxPanel {
             );
             motion::fade_in("empty", empty, cx).into_any_element()
         } else {
-            v_flex().size_full().overflow_y_scrollbar().children(rows).into_any_element()
+            v_flex().size_full().overflow_y_scrollbar().children(reviews).children(rows).into_any_element()
         };
-        div().size_full().track_focus(&self.focus).bg(cx.theme().background).child(
-            v_flex().size_full().min_h_0().children(reviews).child(div().flex_1().min_h_0().child(list)),
-        )
+        div().size_full().track_focus(&self.focus).bg(cx.theme().background).child(list)
     }
 }
 
 impl InboxPanel {
     /// One line per project whose memory has proposals to review. They do not
-    /// wait like a question: they are grouped, and nothing is asked of them
-    /// one by one.
+    /// wait like a question: they are grouped. Only the ones that are like
+    /// something saved are here one by one, next to it.
     fn render_reviews(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let snapshot = &self.core.read(cx).snapshot;
         let groups: Vec<_> = snapshot
@@ -462,49 +527,127 @@ impl InboxPanel {
             .filter(|memory| memory.pending > 0)
             .filter_map(|memory| Some((memory.pending, snapshot.project(memory.project)?.clone())))
             .collect();
-        groups
-            .into_iter()
-            .map(|(count, project)| {
-                let id = project.id;
-                let noun = if count == 1 { "memory" } else { "memories" };
-                let text = format!("{count} {noun} to review in {}", project.name);
-                let name = project.name.clone();
-                let approve = project.clone();
-                h_flex()
-                    .gap_3()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .text_sm()
-                    .child(Icon::new(IconName::BookOpen).small().text_color(cx.theme().muted_foreground))
-                    .child(div().flex_1().min_w_0().truncate().child(names::stand_out(text, &[&name], cx)))
-                    .child(
-                        Button::new(SharedString::from(format!("review-approve-all-{id}")))
-                            .small()
-                            .outline()
-                            .label("Approve all")
-                            .on_click(move |_, window, cx| {
-                                let origin = crate::model::memory::origin(&approve);
-                                let action =
-                                    bc_proto::MemoryAction::Approve { proposals: vec![], replace: None };
-                                let request = Request::Memory { origin, action };
-                                Core::send(request, window, cx);
+        let mut rows = vec![];
+        for (count, project) in groups {
+            rows.push(self.render_group(count, &project, cx));
+            let proposals = self.proposals.get(&project.id).map(|(_, proposals)| &**proposals);
+            for proposal in proposals.unwrap_or_default() {
+                rows.extend(self.render_similar(&project, proposal, cx));
+            }
+        }
+        rows
+    }
+
+    fn render_group(&self, count: usize, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let id = project.id;
+        let noun = if count == 1 { "memory" } else { "memories" };
+        let text = format!("{count} {noun} to review in {}", project.name);
+        let proposals = self.proposals.get(&id).map(|(_, proposals)| &**proposals).unwrap_or_default();
+        let name = SharedString::from(format!("review-approve-all-{id}"));
+        let save = similar::save_all(name, proposals).map(|(button, ids)| {
+            let project = project.clone();
+            button.disabled(ids.iter().all(|id| self.decided.contains(id))).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let action = MemoryAction::Approve { proposals: ids.clone(), replace: None };
+                    this.decide(&project, ids.clone(), action, window, cx);
+                },
+            ))
+        });
+        h_flex()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .child(Icon::new(IconName::BookOpen).small().text_color(cx.theme().muted_foreground))
+            .child(div().flex_1().min_w_0().truncate().child(names::stand_out(text, &[&project.name], cx)))
+            .children(save)
+            .child(
+                Button::new(SharedString::from(format!("review-open-{id}")))
+                    .small()
+                    .ghost()
+                    .label("Review")
+                    .on_click(move |_, window, cx| {
+                        Workspace::defer(window, cx, move |w, window, cx| w.show_memory(id, window, cx));
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// A proposal next to the memory that it repeats or contradicts, if there
+    /// is one.
+    fn render_similar(
+        &self,
+        project: &Project,
+        proposal: &Proposal,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (memory, same) = model::memory::closest(proposal)?;
+        let (id, old) = (proposal.id, memory.id);
+        let decided = self.decided.contains(&id);
+        let action = |button: Button, action: MemoryAction| {
+            let project = project.clone();
+            button.disabled(decided).on_click(cx.listener(move |this, _, window, cx| {
+                this.decide(&project, vec![id], action.clone(), window, cx);
+            }))
+        };
+        let approve = |replace| MemoryAction::Approve { proposals: vec![id], replace };
+        let name = id.to_string();
+        let replace = action(button("memory-replace", &name, "Replace").primary(), approve(Some(old)));
+        // With the same topic, saving it is replacing the other one.
+        let save = (!same).then(|| action(button("memory-save", &name, "Save"), approve(None)));
+        let reject = MemoryAction::Reject { proposals: vec![id], reason: String::new() };
+        let discard = action(button("memory-discard", &name, "Discard").ghost(), reject);
+        let others = match proposal.similar.len() {
+            0 | 1 => None,
+            2 => Some("There is another one about the same: see it in Review.".to_owned()),
+            n => Some(format!("There are {} more about the same: see them in Review.", n - 1)),
+        };
+        let kind = model::memory::kind_name(proposal.draft.kind);
+        let heading = format!("Proposed · {kind} · {}", model::memory::who(&proposal.by));
+        Some(
+            h_flex()
+                .id(SharedString::from(format!("review-similar-{id}")))
+                .test_support()
+                .items_start()
+                .gap_3()
+                .px_4()
+                .py_4()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .mt(rems(0.2))
+                        .flex_shrink_0()
+                        .child(Icon::new(IconName::Copy).small().text_color(cx.theme().muted_foreground)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(rems(48.))
+                        .gap_3()
+                        .child(div().text_sm().child("This one is like another that is saved"))
+                        .child(
+                            h_flex()
+                                .items_stretch()
+                                .gap_3()
+                                .child(similar::said(heading, &proposal.draft, cx))
+                                .child(similar::said(
+                                    similar::saved_heading(memory, same),
+                                    &memory.draft,
+                                    cx,
+                                )),
+                        )
+                        .children(
+                            others.map(|text| {
+                                div().text_xs().text_color(cx.theme().muted_foreground).child(text)
                             }),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("review-open-{id}")))
-                            .small()
-                            .ghost()
-                            .label("Review")
-                            .on_click(move |_, window, cx| {
-                                Workspace::defer(window, cx, move |w, window, cx| {
-                                    w.show_memory(id, window, cx)
-                                });
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .collect()
+                        )
+                        .child(h_flex().gap_2().child(replace).children(save).child(discard)),
+                )
+                .into_any_element(),
+        )
     }
 }

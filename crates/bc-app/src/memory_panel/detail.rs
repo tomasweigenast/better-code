@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::form::Target;
-use super::{MemoryPanel, Selection};
+use super::{MemoryPanel, Selection, similar};
 use crate::model::memory as model;
 use crate::names;
 use crate::prose::prose;
@@ -117,6 +117,7 @@ impl MemoryPanel {
             .min_h_0()
             .overflow_y_scrollbar()
             .child(self.memory_head(memory, cx))
+            .children(stale(memory, cx))
             .child(div().text_sm().child(prose(("memory-content", id as u64), memory.draft.content.clone())))
             .child(provenance(memory, cx))
             .child(actions)
@@ -173,18 +174,43 @@ impl MemoryPanel {
         let muted = cx.theme().muted_foreground;
         let reject = self.rejecting.clone().filter(|(rejected, _)| *rejected == id);
         let busy = self.busy;
+        // Saving one with the topic of a memory is replacing that one.
+        let changes_one = model::closest(proposal).is_some_and(|(_, same)| same);
+        let save = (!changes_one).then(|| {
+            Button::new("proposal-approve")
+                .small()
+                .primary()
+                .label("Save")
+                .loading(busy)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| this.approve(vec![id], None, cx)))
+        });
+        let alike = proposal.similar.iter().map(|memory| {
+            let (old, same) = (memory.id, changes_one && proposal.draft.topic == memory.draft.topic);
+            let replace = Button::new(SharedString::from(format!("proposal-replace-{old}")))
+                .small()
+                .outline()
+                .label("Replace")
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| this.approve(vec![id], Some(old), cx)));
+            similar::said(similar::saved_heading(memory, same), &memory.draft, cx)
+                .flex_none()
+                .child(h_flex().pt_1().child(replace))
+        });
+        let alike = (!proposal.similar.is_empty()).then(|| {
+            v_flex()
+                .gap_2()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Saved about the same"))
+                .child(div().text_sm().text_color(muted).child(
+                    "If this one says it better, it can take the place of another. What that one said stays in \
+                     the history.",
+                ))
+                .children(alike)
+        });
         let actions = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(
-                Button::new("proposal-approve")
-                    .small()
-                    .primary()
-                    .label("Approve")
-                    .loading(busy)
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| this.approve(vec![id], cx))),
-            )
+            .children(save)
             .child(Button::new("proposal-edit").small().outline().label("Edit").disabled(busy).on_click(
                 cx.listener(move |this, _, window, cx| this.open_form(Target::Proposal(id), window, cx)),
             ))
@@ -193,7 +219,7 @@ impl MemoryPanel {
                     .small()
                     .ghost()
                     .danger()
-                    .label("Reject")
+                    .label("Discard")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, window, cx| this.begin_reject(id, window, cx))),
             );
@@ -216,7 +242,7 @@ impl MemoryPanel {
                             Button::new("proposal-reject-confirm")
                                 .small()
                                 .danger()
-                                .label("Reject proposal")
+                                .label("Discard proposal")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let reason = this
@@ -256,8 +282,45 @@ impl MemoryPanel {
             .child(proposal_provenance(proposal, cx))
             .child(actions)
             .children(rejecting)
+            .children(alike)
             .into_any_element()
     }
+}
+
+/// Which of its files changed, and what to say about it.
+fn stale(memory: &Memory, cx: &mut Context<MemoryPanel>) -> Option<impl IntoElement + use<>> {
+    let id = memory.id;
+    let files = &memory.trust.changed_files;
+    if files.is_empty() {
+        return None;
+    }
+    let names: Vec<_> = files.iter().map(String::as_str).collect();
+    let text = format!("Changed or removed since this was saved: {}", names.join(", "));
+    Some(
+        h_flex()
+            .items_start()
+            .gap_3()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().warning)
+            .text_sm()
+            .child(Icon::new(IconName::TriangleAlert).small().text_color(cx.theme().warning).mt(rems(0.2)))
+            .child(
+                v_flex().flex_1().min_w_0().gap_1().child(names::stand_out(text, &names, cx)).child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Agents are told to check it. If it still holds, say so; if not, edit it."),
+                ),
+            )
+            .child(
+                Button::new("memory-confirm")
+                    .small()
+                    .outline()
+                    .label("Still true")
+                    .on_click(cx.listener(move |this, _, _, cx| this.confirm(id, cx))),
+            ),
+    )
 }
 
 /// Who wrote it, from where, and when it last changed.
@@ -273,6 +336,7 @@ fn provenance_rows(memory: &Memory) -> Vec<(&'static str, String)> {
         rows.push(("Source", model::source_name(memory.by.source).to_owned()));
     }
     rows.extend(keywords_row(&memory.draft));
+    rows.push(("Used", model::uses(memory, now())));
     rows.push((
         "Changed",
         format!("{} · revision {}", crate::model::when(now(), memory.updated_at), memory.revision),
@@ -320,8 +384,9 @@ fn revision_row(
         Some(before) => model::changed_fields(&before.draft, &revision.draft).join(", "),
         None => "created".into(),
     };
+    let of = revision.replaced.map(|id| format!("m{id}, replaced · ")).unwrap_or_default();
     let head = format!(
-        "Revision {} · {} · {}",
+        "{of}Revision {} · {} · {}",
         revision.revision,
         if revision.author.is_empty() { "you" } else { revision.author.as_str() },
         crate::model::when(now(), revision.at)
@@ -361,7 +426,7 @@ mod tests {
     fn a_memory_the_user_wrote_does_not_repeat_its_source() {
         let rows = provenance_rows(&memory_by(bc_proto::MemorySource::User));
         let labels: Vec<_> = rows.iter().map(|(label, _)| *label).collect();
-        assert_eq!(labels, ["Written by", "Changed"], "{rows:?}");
+        assert_eq!(labels, ["Written by", "Used", "Changed"], "{rows:?}");
     }
 
     #[std::prelude::v1::test]

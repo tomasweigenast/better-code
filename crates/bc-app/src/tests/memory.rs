@@ -173,11 +173,63 @@ async fn the_inbox_groups_the_proposals_of_a_project_in_one_line(cx: &mut TestAp
     let mut ui = memory_ui(cx, true).await;
     ui.click("inbox");
     assert!(ui.sees("review-approve-all-1"), "one line for project one");
-    assert!(!ui.sees("proposal-row-11"), "the proposals are not listed one by one here");
+    assert!(!ui.sees("review-similar-11"), "the proposals are not listed one by one here");
+    ui.memory_actions();
     ui.click("review-approve-all-1");
     let asked = ui.memory_actions();
     assert_eq!(asked[0]["do"], "approve");
-    assert_eq!(asked[0]["proposals"], json!([]), "all of those that wait");
+    assert_eq!(
+        asked[0]["proposals"],
+        json!([12, 10, 9, 11]),
+        "oldest first, without the one that is like a saved one"
+    );
+}
+
+#[gpui_kit::test]
+async fn the_inbox_shows_a_proposal_next_to_the_memory_that_it_contradicts(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    ui.click("inbox");
+    assert!(ui.sees("review-similar-13"));
+    ui.memory_actions();
+    ui.click("memory-replace-13");
+    let asked = ui.memory_actions();
+    assert_eq!(asked[0], json!({"do": "approve", "proposals": [13], "replace": 6}));
+    assert!(!ui.sees("review-similar-13"), "it does not wait any more");
+}
+
+#[gpui_kit::test]
+async fn a_proposal_takes_the_place_of_a_memory_from_the_panel(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    ui.show_memory(1);
+    ui.click("proposal-row-13");
+    ui.click("proposal-replace-6");
+    let asked = ui.memory_actions();
+    assert_eq!(asked[0], json!({"do": "approve", "proposals": [13], "replace": 6}));
+    assert!(!ui.sees("memory-row-6"), "the old one is not listed any more");
+}
+
+#[gpui_kit::test]
+async fn a_memory_whose_files_changed_is_marked_until_it_is_still_true(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    ui.show_memory(1);
+    assert!(ui.sees("memory-stale-5") && !ui.sees("memory-stale-1"));
+    ui.click("doubt-FilesChanged");
+    assert!(ui.sees("memory-row-5") && !ui.sees("memory-row-1"), "only the marked ones");
+    ui.memory_actions();
+    ui.click("memory-row-5");
+    ui.click("memory-confirm");
+    assert_eq!(ui.memory_actions()[0], json!({"do": "confirm", "memory": 5}));
+    assert!(!ui.sees("memory-row-5"));
+    ui.click("doubt-FilesChanged");
+    assert!(ui.sees("memory-row-5") && !ui.sees("memory-stale-5"), "all of them again, without the mark");
+}
+
+#[gpui_kit::test]
+async fn the_ones_that_nobody_was_given_can_be_listed_alone(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    ui.show_memory(1);
+    ui.click("doubt-NeverUsed");
+    assert!(ui.sees("memory-row-7") && !ui.sees("memory-row-1"));
 }
 
 #[gpui_kit::test]

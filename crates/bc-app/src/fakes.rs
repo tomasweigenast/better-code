@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
+use bc_domain::memory::Similar;
 use bc_proto::{
     CheckCounts, Found, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryId, MemoryKind, MemoryRevision,
     MemorySource, Millis, PlanRef, ProjectId, ProjectMemory, Proposal, Proposed, Provenance, Reply,
@@ -205,6 +206,15 @@ impl MemoryStore {
                 MemorySource::Proposal,
                 240,
             ),
+            (
+                MemoryKind::Fact,
+                "The nightly job runs at 04:30 UTC",
+                "It was moved so that the backup ends first. It still recalculates the totals of the previous day, \
+                 and retries twice if it fails.",
+                "session k3f9",
+                MemorySource::Extraction,
+                300,
+            ),
         ] {
             let id = store.next;
             store.next += 1;
@@ -216,6 +226,18 @@ impl MemoryStore {
                 at: now - ago * 60_000,
                 similar: vec![],
             });
+        }
+        for memory in &mut store.memories {
+            let days = (now - memory.updated_at) / DAY;
+            memory.trust.unused = days >= 30;
+            if !memory.trust.unused {
+                memory.trust.shown = usize::try_from(days).unwrap_or_default() * 2 + 1;
+                memory.trust.last_shown = Some(now - 3 * 3_600_000);
+            }
+            if memory.draft.topic.as_deref() == Some("flags") {
+                memory.trust.changed_files =
+                    vec!["api/src/flags.rs".into(), "api/migrations/0031_flags.sql".into()];
+            }
         }
         store.revision = 1;
         store
@@ -424,6 +446,10 @@ impl MemoryStore {
             MemoryAction::Pending => {
                 let mut proposals = self.proposals.clone();
                 proposals.sort_by_key(|p| p.at);
+                let similar = Similar::new(&self.memories);
+                for proposal in &mut proposals {
+                    proposal.similar = similar.to(&proposal.draft).into_iter().cloned().collect();
+                }
                 Reply::Proposals(proposals)
             }
             MemoryAction::EditProposal { proposal, edit } => {
@@ -435,7 +461,7 @@ impl MemoryStore {
                 self.changed();
                 Reply::Proposals(vec![copy])
             }
-            MemoryAction::Approve { proposals, replace: _ } => {
+            MemoryAction::Approve { proposals, replace } => {
                 let take = |p: &Proposal| proposals.is_empty() || proposals.contains(&p.id);
                 let (taken, kept): (Vec<_>, Vec<_>) =
                     std::mem::take(&mut self.proposals).into_iter().partition(take);
@@ -464,6 +490,9 @@ impl MemoryStore {
                             at: now,
                         }],
                     );
+                }
+                if let Some(old) = replace {
+                    self.memories.retain(|memory| memory.id != old);
                 }
                 self.changed();
                 Reply::Memories(self.sorted())

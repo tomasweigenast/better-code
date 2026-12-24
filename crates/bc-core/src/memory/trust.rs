@@ -78,6 +78,13 @@ impl Core {
         Ok(())
     }
 
+    pub(super) fn trusted(&self, memory: Memory) -> Result<Memory> {
+        let mut one = [memory];
+        self.with_trust(one[0].project, &mut one)?;
+        let [memory] = one;
+        Ok(memory)
+    }
+
     /// Which of their files changed since they were noted.
     fn compare_files(&self, project: ProjectId, memories: &mut [Memory]) -> Result<()> {
         let project = self.store.project(project)?;

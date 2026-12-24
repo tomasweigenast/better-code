@@ -1,7 +1,8 @@
 //! What the memory of a project says to the user, as plain functions.
 
 use bc_proto::{
-    Memory, MemoryDraft, MemoryKind, MemorySource, Millis, Origin, Project, ProjectMemory, Provenance,
+    Memory, MemoryDraft, MemoryKind, MemorySource, Millis, Origin, Project, ProjectMemory, Proposal,
+    Provenance,
 };
 
 /// Every kind, in the order of the filter.
@@ -71,6 +72,55 @@ pub fn changed_fields(before: &MemoryDraft, after: &MemoryDraft) -> Vec<&'static
         changed.push("keywords");
     }
     changed
+}
+
+/// Which memories are shown, by why somebody should look at them again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    FilesChanged,
+    NeverUsed,
+}
+
+impl Doubt {
+    pub const ALL: [Self; 2] = [Self::FilesChanged, Self::NeverUsed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::FilesChanged => "Files changed",
+            Self::NeverUsed => "Never used",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::FilesChanged => "A file that they name is not as it was when they were saved",
+            Self::NeverUsed => "In 30 days or more, no session or agent was given them",
+        }
+    }
+
+    pub fn is_of(self, memory: &Memory) -> bool {
+        match self {
+            Self::FilesChanged => !memory.trust.changed_files.is_empty(),
+            Self::NeverUsed => memory.trust.unused,
+        }
+    }
+}
+
+/// How much sessions and agents were given a memory.
+pub fn uses(memory: &Memory, now: Millis) -> String {
+    let last = memory.trust.last_shown.map(|at| crate::model::when(now, at));
+    match (memory.trust.shown, last) {
+        (1, Some(last)) => format!("Once, {last}"),
+        (n, Some(last)) => format!("{n} times, the last one {last}"),
+        (_, None) => "Never".to_owned(),
+    }
+}
+
+/// The saved memory about the same that is the closest to a proposal, and
+/// whether it is the one with its topic, that saving the proposal changes.
+pub fn closest(proposal: &Proposal) -> Option<(&Memory, bool)> {
+    let memory = proposal.similar.first()?;
+    Some((memory, proposal.draft.topic.is_some() && proposal.draft.topic == memory.draft.topic))
 }
 
 /// Whether a draft can be sent at all. The core says the rest.
@@ -154,6 +204,26 @@ mod tests {
         let after = MemoryDraft { keywords: "database".into(), ..before.clone() };
         assert_eq!(changed_fields(&before, &after), ["keywords"]);
         assert!(changed_fields(&before, &before).is_empty());
+    }
+
+    #[test]
+    fn uses_say_how_many_and_when() {
+        let mut memory = memory(1, false, 0);
+        assert_eq!(uses(&memory, 0), "Never");
+        let now = 10 * 3_600_000;
+        memory.trust.last_shown = Some(now - 2 * 3_600_000);
+        memory.trust.shown = 1;
+        assert!(uses(&memory, now).starts_with("Once, 2"), "{}", uses(&memory, now));
+        memory.trust.shown = 4;
+        assert!(uses(&memory, now).starts_with("4 times, the last one 2"));
+    }
+
+    #[test]
+    fn the_doubts_are_about_the_files_and_the_uses() {
+        let mut memory = memory(1, false, 0);
+        assert!(!Doubt::ALL.iter().any(|doubt| doubt.is_of(&memory)));
+        memory.trust.unused = true;
+        assert_eq!(Doubt::ALL.map(|doubt| doubt.is_of(&memory)), [false, true]);
     }
 
     #[test]

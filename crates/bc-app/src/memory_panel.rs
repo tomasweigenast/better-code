@@ -3,6 +3,7 @@
 
 mod detail;
 mod form;
+pub mod similar;
 
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::Core;
-use crate::model::memory as model;
+use crate::model::memory::{self as model, Doubt};
 use crate::names;
 use crate::workspace::Workspace;
 use form::{FormEvent, MemoryForm, Target};
@@ -30,6 +31,8 @@ pub const PANEL_NAME: &str = "memory";
 
 /// How long the words are left alone before a search of them.
 const SEARCH_DELAY: Duration = Duration::from_millis(300);
+/// How many memories a search looks at, to show the doubtful ones of them.
+const DOUBTFUL: usize = 50;
 
 /// What the right side shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +60,8 @@ pub struct MemoryPanel {
     /// The words that the list is the answer to.
     searched: String,
     kind: Option<MemoryKind>,
+    /// Only the ones that somebody should look at again.
+    doubt: Option<Doubt>,
     memories: Vec<Memory>,
     /// How the last search chose them, and what went wrong with a model.
     found: Option<Found>,
@@ -127,6 +132,7 @@ impl MemoryPanel {
             query,
             searched: String::new(),
             kind: None,
+            doubt: None,
             memories: vec![],
             found: None,
             searching: false,
@@ -196,7 +202,7 @@ impl MemoryPanel {
         let kind = self.kind;
         let action = match query.trim().is_empty() {
             true => MemoryAction::List { kind },
-            false => MemoryAction::Search { query, kind, limit: None, text_only: true },
+            false => MemoryAction::Search { query, kind, limit: self.limit(), text_only: true },
         };
         self.seq += 1;
         let seq = self.seq;
@@ -281,7 +287,7 @@ impl MemoryPanel {
             return self.reload(cx);
         }
         self.searching = model;
-        let action = MemoryAction::Search { query, kind: self.kind, limit: None, text_only: !model };
+        let action = MemoryAction::Search { query, kind: self.kind, limit: self.limit(), text_only: !model };
         self.ask(action, cx, move |this, reply, cx| {
             if this.seq != seq {
                 return;
@@ -305,6 +311,17 @@ impl MemoryPanel {
     fn set_kind(&mut self, kind: Option<MemoryKind>, cx: &mut Context<Self>) {
         self.kind = kind;
         self.search(false, cx);
+    }
+
+    /// Shows only the ones with this doubt, or all again.
+    fn toggle_doubt(&mut self, doubt: Doubt, cx: &mut Context<Self>) {
+        self.doubt = (self.doubt != Some(doubt)).then_some(doubt);
+        self.search(false, cx);
+    }
+
+    /// How many a search brings, if it is not the usual.
+    fn limit(&self) -> Option<usize> {
+        self.doubt.map(|_| DOUBTFUL)
     }
 
     /// Shows another memory. An open form keeps its draft and stays on top.
@@ -404,6 +421,18 @@ impl MemoryPanel {
         });
     }
 
+    /// The user looked at it, and its files say the same as it does.
+    fn confirm(&mut self, id: MemoryId, cx: &mut Context<Self>) {
+        self.ask(MemoryAction::Confirm { memory: id }, cx, |this, reply, cx| match reply {
+            Ok(Reply::Memory(memory)) => {
+                this.replace(*memory);
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(e) => this.report(&e, cx),
+        });
+    }
+
     /// Puts the memory the core sent in place of the one that was shown.
     fn replace(&mut self, memory: Memory) {
         match self.memories.iter_mut().find(|m| m.id == memory.id) {
@@ -429,11 +458,11 @@ impl MemoryPanel {
         cx.notify();
     }
 
-    /// Approves the proposals, or all of those that wait when none is named.
-    fn approve(&mut self, ids: Vec<ProposalId>, cx: &mut Context<Self>) {
+    /// Saves the proposals. One can take the place of a memory.
+    fn approve(&mut self, ids: Vec<ProposalId>, replace: Option<MemoryId>, cx: &mut Context<Self>) {
         self.busy = true;
         cx.notify();
-        self.ask(MemoryAction::Approve { proposals: ids, replace: None }, cx, move |this, reply, cx| {
+        self.ask(MemoryAction::Approve { proposals: ids, replace }, cx, move |this, reply, cx| {
             this.busy = false;
             match reply {
                 Ok(_) => {
@@ -563,6 +592,15 @@ impl MemoryPanel {
                 .selected(self.kind == kind)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
         });
+        let doubts = Doubt::ALL.map(|doubt| {
+            Button::new(SharedString::from(format!("doubt-{doubt:?}")))
+                .small()
+                .ghost()
+                .label(doubt.name())
+                .tooltip(doubt.about())
+                .selected(self.doubt == Some(doubt))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_doubt(doubt, cx)))
+        });
         let scan = Button::new("memory-scan")
             .small()
             .ghost()
@@ -598,8 +636,11 @@ impl MemoryPanel {
             .child(
                 h_flex()
                     .gap_2()
-                    .justify_between()
+                    .flex_wrap()
                     .child(ButtonGroup::new("memory-kinds").ghost().small().children(filters))
+                    .child(div().w_px().h_4().bg(cx.theme().border))
+                    .children(doubts)
+                    .child(div().flex_1())
                     .child(scan),
             )
     }
@@ -734,19 +775,19 @@ impl MemoryPanel {
         let count = self.proposals_count();
         // The tab says of which project.
         let heading = format!("{} to review", pluralize(count, "memory", "memories"));
-        let approve = Button::new("approve-all")
-            .small()
-            .outline()
-            .label("Approve all")
-            .loading(self.busy)
-            .disabled(self.busy)
-            .on_click(cx.listener(|this, _, _, cx| this.approve(vec![], cx)));
+        let approve = similar::save_all("approve-all", &self.proposals).map(|(button, ids)| {
+            button
+                .loading(self.busy)
+                .disabled(self.busy)
+                .on_click(cx.listener(move |this, _, _, cx| this.approve(ids.clone(), None, cx)))
+        });
         let rows = self.proposals.iter().map(|proposal| {
             let id = proposal.id;
             let selected = self.selection == Selection::Proposal(id);
             let title = proposal.draft.title.clone();
             let by = model::who(&proposal.by);
             let kind = model::kind_name(proposal.draft.kind);
+            let like = if proposal.similar.is_empty() { "" } else { " · like one saved" };
             div()
                 .id(SharedString::from(format!("proposal-row-{id}")))
                 .test_support()
@@ -763,7 +804,7 @@ impl MemoryPanel {
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .truncate()
-                        .child(format!("{kind} · {by}")),
+                        .child(format!("{kind} · {by}{like}")),
                 )
         });
         Some(
@@ -779,7 +820,7 @@ impl MemoryPanel {
                         .justify_between()
                         .gap_2()
                         .child(div().text_sm().min_w_0().flex_1().child(heading))
-                        .child(approve),
+                        .children(approve),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -788,8 +829,9 @@ impl MemoryPanel {
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let rows: Vec<_> = self.memories.iter().map(|memory| self.render_row(memory, cx)).collect();
-        let empty = if !self.memories.is_empty() {
+        let shown = self.memories.iter().filter(|memory| self.doubt.is_none_or(|doubt| doubt.is_of(memory)));
+        let rows: Vec<_> = shown.map(|memory| self.render_row(memory, cx)).collect();
+        let empty = if !rows.is_empty() {
             None
         } else if let Loaded::Failed(error) = &self.loaded {
             Some(
@@ -800,6 +842,12 @@ impl MemoryPanel {
                     .text_color(cx.theme().danger)
                     .child(format!("Couldn’t load the memory: {error}")),
             )
+        } else if let Some(doubt) = self.doubt {
+            let text = match doubt {
+                Doubt::FilesChanged => "No memory here names a file that changed.",
+                Doubt::NeverUsed => "No memory here has gone 30 days without being used.",
+            };
+            Some(div().px_3().py_4().text_sm().text_color(muted).child(text))
         } else if !self.searched.trim().is_empty() {
             Some(
                 div()
@@ -842,6 +890,7 @@ impl MemoryPanel {
         let id = memory.id;
         let selected = matches!(self.selection, Selection::Memory(s) | Selection::History(s) if s == id);
         let muted = cx.theme().muted_foreground;
+        let is_stale = Doubt::FilesChanged.is_of(memory);
         let meta = format!(
             "{} · {} · {}",
             model::kind_name(memory.draft.kind),
@@ -870,7 +919,19 @@ impl MemoryPanel {
                     .min_w_0()
                     .flex_1()
                     .child(div().text_sm().truncate().child(memory.draft.title.clone()))
-                    .child(div().text_xs().text_color(muted).truncate().child(meta)),
+                    .child(div().text_xs().text_color(muted).truncate().child(meta))
+                    .when(is_stale, |column| {
+                        let icon = Icon::new(IconName::TriangleAlert).xsmall().text_color(cx.theme().warning);
+                        column.child(
+                            h_flex()
+                                .id(SharedString::from(format!("memory-stale-{id}")))
+                                .test_support()
+                                .gap_1()
+                                .text_xs()
+                                .child(icon)
+                                .child(Doubt::FilesChanged.name()),
+                        )
+                    }),
             )
     }
 
