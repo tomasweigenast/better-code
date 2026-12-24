@@ -25,7 +25,7 @@ impl Bot {
     }
 
     /// The projects that want a topic: a Claude session runs there, something
-    /// waits there, or a turn of it is still to be sent.
+    /// waits there, or a turn of it is still to be sent. Only these get one.
     pub(super) fn wanted(&self, snap: &Snapshot) -> BTreeSet<ProjectId> {
         let mut projects: BTreeSet<ProjectId> = snap
             .sessions
@@ -35,6 +35,15 @@ impl Bot {
             .collect();
         projects.extend(waits_of(snap).iter().map(Wait::project));
         projects.extend(self.outbox.iter().filter_map(|turn| snap.session(&turn.session)).map(|s| s.project));
+        projects.retain(|pid| snap.project(*pid).is_some());
+        projects
+    }
+
+    /// The projects whose topic is kept up to date: the wanted ones, and those
+    /// that have a topic already, whatever happened to their sessions since.
+    pub(super) fn with_topics(&self, snap: &Snapshot) -> BTreeSet<ProjectId> {
+        let mut projects = self.wanted(snap);
+        projects.extend(self.memory.topics.iter().filter(|(_, t)| t.thread.is_some()).map(|(pid, _)| *pid));
         projects.retain(|pid| snap.project(*pid).is_some());
         projects
     }
@@ -50,20 +59,29 @@ impl Bot {
         if working { Icon::Active } else { Icon::Quiet }
     }
 
-    /// Creates the topics that are missing, and renames and re-icons the ones
-    /// that differ from what Telegram has.
+    /// Creates the topics that are wanted and are missing, and renames and
+    /// re-icons every topic that differs from what Telegram has.
     pub(super) fn topics(&mut self, snap: &Snapshot, now: Millis, out: &mut Vec<Effect>) {
-        let mut wanted = vec![(None, "Inbox".to_owned(), Icon::Inbox)];
-        for pid in self.wanted(snap) {
+        let wanted = self.wanted(snap);
+        let mut todo = vec![(None, "Inbox".to_owned(), Icon::Inbox)];
+        for pid in self.with_topics(snap) {
             let Some(project) = snap.project(pid) else { continue };
-            wanted.push((Some(pid), clip(&project.name, 100), self.icon(snap, pid)));
+            // A topic that was never made waits for something to want it.
+            if self.thread(Some(pid)).is_none() && !wanted.contains(&pid) {
+                continue;
+            }
+            todo.push((Some(pid), clip(&project.name, 100), self.icon(snap, pid)));
         }
-        for (key, name, icon) in wanted {
+        for (key, name, icon) in todo {
             let busy = self.busy(|slot| matches!(slot, Slot::Topic { key: k, .. } if *k == key));
             if busy {
                 continue;
             }
             let topic = self.topic_mut(key).clone();
+            // Refused, or lost for good: a topic is tried again after a while.
+            if now < topic.retry_at {
+                continue;
+            }
             match topic.thread {
                 None => {
                     // Twice gone in a row: the user keeps deleting it, so wait a while.
@@ -88,15 +106,16 @@ impl Bot {
     }
 
     /// A topic that Telegram says is not there: it is created again, once at
-    /// a time, and waits a while if it keeps going.
+    /// a time, and waits a while if it keeps going. Its messages went with it.
     pub(super) fn lost_topic(&mut self, key: Option<ProjectId>, now: Millis) {
-        // Its messages went with it: the board and the cards are sent again in the new one.
         match key {
+            // The rings that were delivered there do not ring again.
             None => self.memory.rings.clear(),
             Some(pid) => {
                 if let Some(board) = self.memory.boards.get_mut(&pid) {
                     board.message = None;
                     board.pinned = false;
+                    board.pin_tries = 0;
                 }
                 for card in self.memory.cards.values_mut().filter(|card| card.project == pid) {
                     card.message = None;
@@ -109,6 +128,11 @@ impl Bot {
         if topic.gone >= 2 {
             topic.retry_at = now + TOPIC_RETRY;
         }
+    }
+
+    /// A topic that Telegram refused: tried again after a while, nothing else.
+    pub(super) fn refused_topic(&mut self, key: Option<ProjectId>, now: Millis) {
+        self.topic_mut(key).retry_at = now + TOPIC_RETRY;
     }
 
     /// A call to the topic went through: it is there, so the count starts again.

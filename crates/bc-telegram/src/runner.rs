@@ -469,6 +469,8 @@ impl<'a> Poller<'a> {
     fn report(&mut self, reason: String) {
         if !self.lost {
             self.lost = true;
+            // Connecting says nothing of why: the log does. The reason has no token.
+            self.host.log(&format!("Telegram cannot be reached, retrying: {reason}"));
             let _ = self.inbox.send(Input::Lost { reason, fatal: false });
         }
     }

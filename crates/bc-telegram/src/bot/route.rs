@@ -333,15 +333,39 @@ fn card_reply(snap: &Snapshot, key: &str, text: &str) -> Resolved {
     }
 }
 
-/// What an action would do, for the user to read before it is sent.
+/// What an action would do, for the user to read before it is sent. Names are
+/// in bold; what the user wrote keeps no markup, so that the notice stays as written.
 fn describe(snap: &Snapshot, action: &Action) -> String {
     match action {
         Action::Say { session, text } => {
             let who = snap.session(session).map_or_else(|| session.clone(), render::label);
-            format!("To {who}: {}", clip(text, 300))
+            format!("To **{}**: {}", plain(&who), clip(&plain(text), 300))
         }
-        Action::AnswerQuestion { question, .. } => format!("Answer the question q{question}."),
+        Action::AnswerQuestion { question, answer } => {
+            let asked = snap
+                .question(*question)
+                .map_or_else(|| format!("q{question}"), |q| clip(&plain(&q.text), 160));
+            format!("Answer \"{}\" with: {}", plain(&asked), answer_summary(snap, *question, answer))
+        }
         Action::AnswerPermission { .. } => "Answer a permission.".to_owned(),
-        Action::Interrupt { session } => format!("Stop {session}."),
+        Action::Interrupt { session } => format!("Stop **{}**.", plain(session)),
     }
+}
+
+/// The answer as the user chose it: the options by their text, then the rest.
+fn answer_summary(snap: &Snapshot, question: i64, answer: &Answer) -> String {
+    let options = snap.question(question).and_then(|q| q.choices.as_ref()).map(|c| c.options.clone());
+    let options = options.unwrap_or_default();
+    let mut parts: Vec<String> = answer.selected.iter().filter_map(|i| options.get(*i).cloned()).collect();
+    for rest in [&answer.other, &answer.text] {
+        if !rest.trim().is_empty() {
+            parts.push(rest.trim().to_owned());
+        }
+    }
+    clip(&plain(&parts.join(", ")), 200)
+}
+
+/// Without the characters that make markup in a notice.
+fn plain(text: &str) -> String {
+    text.replace(['*', '`'], "'")
 }

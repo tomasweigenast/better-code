@@ -60,8 +60,9 @@ fn the_token_is_not_in_the_arguments_of_curl_nor_in_an_error() {
     let fake = Fake::start(TOKEN);
     fake.script("sendMessage", Reply::error(400, "Bad Request: echo 123456:TEST-token_abc"));
     let (api, _stop) = client(&fake);
-    let Err(CallError::Failed(text)) = api.perform(42, &send("x")) else {
-        panic!("a 400 is not done");
+    // A 400 is refused for good: it is not tried again.
+    let Err(CallError::Refused(text)) = api.perform(42, &send("x")) else {
+        panic!("a 400 is refused");
     };
     assert!(!text.contains("TEST-token"), "{text}");
     assert!(text.contains("Bad Request"), "{text}");

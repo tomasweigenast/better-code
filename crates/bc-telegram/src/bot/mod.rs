@@ -54,6 +54,8 @@ const OUTBOX: usize = 200;
 const STALE_KEEP: usize = 20;
 /// Topics that keep failing are retried at this pace.
 const TOPIC_RETRY: Millis = 60_000;
+/// A pin that fails this many times is given up: the board still gets its edits.
+const PIN_TRIES: u32 = 3;
 
 /// What survives a restart. Everything else is rebuilt from the core.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -106,6 +108,9 @@ struct BoardMem {
     message: Option<i64>,
     hash: u64,
     pinned: bool,
+    pin_tries: u32,
+    /// The text that Telegram refused: not sent again until it changes.
+    refused: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +127,10 @@ struct CardMem {
     /// What was answered here, and when.
     answered: Option<(String, Millis)>,
     chosen: Vec<usize>,
+    /// A flow, a plan or an agent: solved in the app, never answered here.
+    work: bool,
+    /// The text that Telegram refused: not sent again until it changes.
+    refused: Option<u64>,
 }
 
 /// A Turn that came, and whether it began from Telegram.

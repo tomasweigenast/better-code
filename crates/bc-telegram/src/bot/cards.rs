@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use bc_domain::waits::{self, State, Wait};
 use bc_proto::{Answer, Millis, Session, Snapshot};
 
-use super::{Bot, GRACE, RING_AFTER, RUNG, Slot, clip, data, hash_of, key_of, waits_of};
+use super::{Bot, CardMem, GRACE, RING_AFTER, RUNG, Slot, clip, data, hash_of, key_of, waits_of};
 use crate::{Button, Buttons, Call, Effect, Look, Press, render};
 
 /// What a card says, and its buttons.
@@ -34,6 +34,7 @@ impl Bot {
             card.project = wait.project();
             card.session = wait.session().cloned();
             card.text = view.text.clone();
+            card.work = matches!(wait, Wait::Flow(_) | Wait::Plan(_) | Wait::Agent(_));
             self.post_card(&key, &view.buttons, now, out);
             open.insert(key);
         }
@@ -54,6 +55,10 @@ impl Bot {
         }
         let Some(thread) = self.thread(Some(card.project)) else { return };
         let hash = hash_of(&card.text, buttons);
+        // Telegram refused this text: it is not sent again until it changes.
+        if card.refused == Some(hash) {
+            return;
+        }
         match card.message {
             None => {
                 let call = Call::Send {
@@ -98,20 +103,26 @@ impl Bot {
             self.memory.cards.remove(key);
             return;
         };
-        let how = match &card.answered {
-            Some((how, _)) => how.clone(),
-            None => {
-                let running = match &card.session {
-                    None => true,
-                    Some(id) => snap.session(id).is_some_and(Session::running),
-                };
-                if running { "Answered on the Mac" } else { "No longer needed" }.to_owned()
-            }
-        };
+        let how = Self::settled_how(&card, snap);
         let call = Call::Edit { message, html: render::settled(&card.text, &how), buttons: vec![] };
         let slot =
             Slot::Card { key: key.to_owned(), project: card.project, hash: 0, send: false, settle: true };
         self.call(out, call, slot);
+    }
+
+    /// How a card ended, for the user to read: here, in the app, or not needed any more.
+    pub(super) fn settled_how(card: &CardMem, snap: &Snapshot) -> String {
+        if let Some((how, _)) = &card.answered {
+            return how.clone();
+        }
+        if card.work {
+            return "Solved on the Mac".to_owned();
+        }
+        let running = match &card.session {
+            None => true,
+            Some(id) => snap.session(id).is_some_and(Session::running),
+        };
+        if running { "Answered on the Mac" } else { "No longer needed" }.to_owned()
     }
 
     /// What a wait shows, or nothing when it has no card of its own.

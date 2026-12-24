@@ -266,6 +266,10 @@ pub enum CallError {
     Gone,
     /// The user blocked the bot.
     Blocked,
-    /// It was tried several times.
+    /// It was tried several times, or it is not Telegram's to say: the next
+    /// call may go on.
     Failed(String),
+    /// Telegram refused this call for good (a 4xx that is not one of the above),
+    /// so it is not sent again as it is. Only this item gives up.
+    Refused(String),
 }
