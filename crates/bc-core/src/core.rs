@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::Shutdown;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bc_proto::{
-    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, Snapshot, Stage,
-    UnixStream, now,
+    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, SessionId,
+    Snapshot, Stage, UnixStream, now,
 };
 use bc_store::Store;
 use bc_term::{Palette, Terminal};
@@ -26,6 +26,10 @@ use crate::{Config, env, log};
 /// Changes that a client can be behind before it is dropped. It subscribes
 /// again and gets a new snapshot.
 const EVENT_QUEUE: usize = 1024;
+
+/// Whole turns that a listener may fall behind by. It is dropped after that,
+/// as with [`EVENT_QUEUE`].
+const TURN_QUEUE: usize = 64;
 
 /// The setting that says that terminals are light.
 const LIGHT: &str = "terminal.light";
@@ -51,7 +55,8 @@ pub struct Core {
 struct Subscriber {
     /// `None` is the end: its client left, or the core is stopping.
     events: SyncSender<Option<Event>>,
-    stream: UnixStream,
+    /// The client's connection. A listener inside the core has none.
+    stream: Option<UnixStream>,
 }
 
 impl Subscriber {
@@ -59,12 +64,31 @@ impl Subscriber {
     /// its client notices and starts over with a new snapshot.
     fn send(&self, event: Option<Event>) -> bool {
         let sent = self.events.try_send(event).is_ok();
-        if !sent {
+        if !sent && let Some(stream) = &self.stream {
             // Also ends a write that is waiting for the client.
-            let _ = self.stream.shutdown(Shutdown::Both);
+            let _ = stream.shutdown(Shutdown::Both);
         }
         sent
     }
+}
+
+/// Tells the listeners of turns. Never blocks: one that is full is dropped.
+pub(crate) fn publish_turn(state: &mut State, turn: EndedTurn) {
+    state.turns.retain(|listener| match listener.try_send(turn.clone()) {
+        Ok(()) => true,
+        Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+    });
+}
+
+/// A turn that Claude Code ended, as the Telegram remote control needs it: the
+/// whole answer, not the part that `Live.message` keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EndedTurn {
+    pub session: SessionId,
+    /// What began the turn, as the user typed it, if the core saw it.
+    pub prompt: Option<String>,
+    /// The whole answer, in Markdown. It can be empty.
+    pub text: String,
 }
 
 pub(crate) struct State {
@@ -88,6 +112,11 @@ pub(crate) struct State {
     pub approvals: HashMap<QuestionId, bool>,
     /// Never one that an earlier core used: see [`bc_proto::Request::Hook`].
     pub next_run: u64,
+    /// Never one that an earlier core used, nor another dialog of this one:
+    /// see [`bc_proto::Permission::id`]. It fits in a JSON number.
+    pub next_permission: u64,
+    /// Listeners of the turns that end. Dropped when they fall behind.
+    turns: Vec<SyncSender<EndedTurn>>,
     clients: usize,
     /// Processes that end from now on were not ended by the user.
     pub closing: bool,
@@ -116,6 +145,8 @@ impl State {
             outside: HashMap::new(),
             approvals: HashMap::new(),
             next_run: now() as u64,
+            next_permission: now() as u64,
+            turns: vec![],
             clients: 0,
             closing: false,
             palette,
@@ -143,6 +174,8 @@ pub(crate) struct Process {
     pub remembered: BTreeSet<i64>,
     /// Whether the user or a plan asked it to end.
     pub told_to_end: bool,
+    /// What the last prompt that Claude Code received said, if it said.
+    pub prompt: Option<String>,
 }
 
 /// Counts as a client while it exists.
@@ -227,10 +260,37 @@ impl Core {
         &self,
         stream: UnixStream,
     ) -> (Snapshot, SyncSender<Option<Event>>, Receiver<Option<Event>>) {
+        self.join(Some(stream))
+    }
+
+    /// The same for someone inside the core. It gets [`None`] when the core
+    /// stops. If it falls behind, the receiver disconnects: it calls this again.
+    /// The change to a session is always published before any turn that
+    /// [`Self::turns`] reports for it, both under the state lock.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by the Telegram service, which comes next"))]
+    pub(crate) fn listen(&self) -> (Snapshot, Receiver<Option<Event>>) {
+        let (snapshot, _, events) = self.join(None);
+        (snapshot, events)
+    }
+
+    fn join(
+        &self,
+        stream: Option<UnixStream>,
+    ) -> (Snapshot, SyncSender<Option<Event>>, Receiver<Option<Event>>) {
         let (tx, rx) = sync_channel(EVENT_QUEUE);
         let mut state = self.state();
         state.subscribers.push(Subscriber { events: tx.clone(), stream });
         (state.snapshot.clone(), tx, rx)
+    }
+
+    /// The turns that end from now on. Each comes after the change of its
+    /// session to waiting (see [`Self::listen`]). A listener that falls behind
+    /// is dropped: its receiver disconnects and it calls this again.
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by the Telegram service, which comes next"))]
+    pub(crate) fn turns(&self) -> Receiver<EndedTurn> {
+        let (tx, rx) = sync_channel(TURN_QUEUE);
+        self.state().turns.push(tx);
+        rx
     }
 
     pub(crate) fn set_colors(&self, dark: bool) -> Result<()> {

@@ -81,6 +81,11 @@ pub fn answered(live: &mut Live, denied: bool, now: Millis) {
     enter(live, if denied { Activity::Idle } else { Activity::Working }, now);
 }
 
+/// Claude Code reports no hook for an interruption: the turn just stops.
+pub fn interrupted(live: &mut Live, now: Millis) {
+    enter(live, Activity::Idle, now);
+}
+
 /// Claude Code has not said anything since it started, so it is probably asking
 /// whether to trust a folder: that comes before any hook.
 pub fn silent_start(live: &mut Live, now: Millis) {

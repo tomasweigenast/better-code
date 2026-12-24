@@ -145,8 +145,8 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.send_text(&session, &text, submit)?;
             Reply::Ok
         }
-        Request::AnswerPermission { session, permission: _, answer } => {
-            core.answer_permission(&session, answer)?;
+        Request::AnswerPermission { session, permission, answer } => {
+            core.answer_permission(&session, permission, answer)?;
             Reply::Ok
         }
         Request::Kill { session } => {
