@@ -824,7 +824,7 @@ fn snapshot() -> serde_json::Value {
                 json!({ "state": "working", "since": ago(2), "tool": "Bash: cargo test login" })),
             session("permission", 1, 11, "✳ Migrate the checkout to the new API", "claude", running(),
                 json!({ "state": "permission", "since": ago(4), "permission": {
-                    "tool": "Bash", "summary": "pnpm add @acme/payments@3 && pnpm build",
+                    "id": 1, "tool": "Bash", "summary": "pnpm add @acme/payments@3 && pnpm build",
                     "can_remember": true } })),
             session("waiting", 1, 12, "✳ Review the Terraform plan", "claude", running(),
                 json!({ "state": "waiting", "since": ago(12), "message":

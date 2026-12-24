@@ -299,12 +299,16 @@ impl TelegramForm {
     fn pairing_or_start(&self, bot: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         match &self.pairing {
             Some(pairing) => Some(self.pairing_block(pairing, bot, cx).into_any_element()),
+            // In a row, so that the button keeps its own width.
             None => Some(
-                Button::new("telegram-pair")
-                    .primary()
-                    .small()
-                    .label("Link your account")
-                    .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx)))
+                h_flex()
+                    .child(
+                        Button::new("telegram-pair")
+                            .primary()
+                            .small()
+                            .label("Link your account")
+                            .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
+                    )
                     .into_any_element(),
             ),
         }
