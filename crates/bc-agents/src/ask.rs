@@ -14,6 +14,7 @@ use crate::tail::Tail;
 
 /// It chooses from a list: more than this is a mistake.
 const MAX_BUDGET: &str = "0.10";
+const SETTINGS: &str = r#"{"disableAllHooks":true,"promptCacheTtl":"5m"}"#;
 const ANSWER_MAX: usize = 1 << 20;
 const ERROR_MAX: usize = 160;
 
@@ -51,7 +52,9 @@ fn run(question: &Question) -> Result<Vec<u8>> {
     command.args(["--tools", "", "--no-session-persistence", "--max-budget-usd", MAX_BUDGET]);
     // `--tools` says nothing of the MCP servers of the user, and their tools
     // are most of what the question would cost. Their hooks are not for it either.
-    command.args(["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#]);
+    // Writing to the cache for an hour, as by default, costs more than an
+    // answer that nobody asks again.
+    command.args(["--strict-mcp-config", "--settings", SETTINGS]);
     command.args(["--system-prompt", question.system]);
     command.current_dir(question.cwd).env_clear();
     // Not one of ours: it must not pass for the session that asks.
@@ -139,8 +142,8 @@ mod tests {
             answer.starts_with("Q|none|-p --model haiku --output-format json --tools  --no-session"),
             "{answer}"
         );
-        let own =
-            "--max-budget-usd 0.10 --strict-mcp-config --settings {disableAllHooks:true} --system-prompt S";
+        let own = "--max-budget-usd 0.10 --strict-mcp-config \
+                   --settings {disableAllHooks:true,promptCacheTtl:5m} --system-prompt S";
         assert!(answer.ends_with(own), "{answer}");
         assert_eq!(asked.usage.cost, Usd::from_dollars(0.5));
     }
