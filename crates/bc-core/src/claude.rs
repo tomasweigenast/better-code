@@ -215,6 +215,7 @@ mod tests {
             idle_timeout: Some(std::time::Duration::MAX),
             settle: std::time::Duration::ZERO,
             clear_timeout: std::time::Duration::ZERO,
+            caffeinate: None,
         };
         let mut folders = vec![folder(1, "api"), folder(2, "web"), folder(3, "docs")];
         folders.push(Folder { path: dir.join("missing"), ..folders[0].clone() });

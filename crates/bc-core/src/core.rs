@@ -159,6 +159,22 @@ impl State {
     pub fn is_current(&self, session: &str, run: Option<u64>) -> bool {
         run.is_none_or(|run| self.processes.get(session).is_some_and(|p| p.run == run))
     }
+
+    /// Whether something is still at work: a session that runs, an agent, a
+    /// flow or a plan. Checked on every change, so it stays cheap.
+    pub(crate) fn has_work(&self) -> bool {
+        let going =
+            |stage| matches!(stage, Stage::Checking | Stage::Drafting | Stage::Committing | Stage::Clearing);
+        self.snapshot.sessions.iter().any(Session::running)
+            || !self.work.is_empty()
+            || self.snapshot.flows.iter().any(|flow| going(flow.stage))
+            || Core::plans_at_work(self)
+    }
+
+    /// Whether the core is stopping or closing, so that its threads end.
+    pub(crate) fn stopping(&self) -> bool {
+        self.stop || self.closing
+    }
 }
 
 pub(crate) struct Process {
@@ -381,15 +397,7 @@ impl Core {
         let mut state = self.state();
         let mut idle_since: Option<Instant> = None;
         while !state.stop {
-            let snapshot = &state.snapshot;
-            let going = |stage| {
-                matches!(stage, Stage::Checking | Stage::Drafting | Stage::Committing | Stage::Clearing)
-            };
-            let working = snapshot.sessions.iter().any(Session::running)
-                || !state.work.is_empty()
-                || snapshot.flows.iter().any(|flow| going(flow.stage))
-                || Self::plans_at_work(&state);
-            if state.clients > 0 || working {
+            if state.clients > 0 || state.has_work() {
                 idle_since = None;
                 self.changed.wait(&mut state);
                 continue;
