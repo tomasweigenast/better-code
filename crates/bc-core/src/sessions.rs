@@ -451,7 +451,14 @@ impl Core {
             "session {id} has not started yet: answer what Claude Code asks in the app first"
         );
         let terminal = Arc::clone(&process.terminal);
-        terminal.write(terminal.lock().paste(&text));
+        let paste = terminal.lock().paste(&text);
+        // Without the marks of a paste, each line would be sent by itself, and
+        // the second one could be a command.
+        ensure!(
+            paste.starts_with(b"\x1b[200~") || !text.contains('\n'),
+            "session {id} can't take a message of several lines now: send it in one"
+        );
+        terminal.write(paste);
         self.submit(state, id, text.len())
     }
 
