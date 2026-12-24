@@ -92,7 +92,7 @@ at the Mac.
     long diff is cut, and says so.
   - **Approve** shows the commit message of each repository first. Reply to one of those messages to change it. The
     last one has the button that commits. Files that had already changed before the task are left out, as in the
-    app; to choose others, approve it in the app.
+    app; to choose others, approve it in the app. So must a commit message that is too long for one message.
   - **Send back** asks what should be different. Your reply goes to whoever did the work.
   - If the files changed since the card was sent, nothing is committed: you get a card with what there is now.
 - **A session that stopped** without saying that it finished: **Run checks**, or **Skip checks**, which goes to your

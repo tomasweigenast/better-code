@@ -468,3 +468,48 @@ fn the_buttons_of_work_fit_and_other_people_cannot_press_them() {
     assert!(data::shown(u64::MAX, Verb::Retry(99)).len() <= 64);
     assert!(data::ask(u64::MAX, Choice::Pick(99)).len() <= 64);
 }
+
+#[test]
+fn an_answer_that_the_core_never_took_is_not_said_after_a_restart() {
+    let mut d = started();
+    d.flow(flow(10));
+    d.tap("Approve");
+    d.hold_acts = true;
+    d.tap("Commit in 2 repositories");
+    d.restart();
+    d.hold_acts = false;
+    let mut done = flow(12);
+    done.stage = bc_proto::Stage::Working;
+    d.flow(done);
+    assert!(d.has("Solved on the Mac") && !d.has("Approved here"));
+}
+
+#[test]
+fn a_commit_message_is_approved_only_when_all_of_it_is_shown() {
+    let mut d = started();
+    let mut long = flow(10);
+    long.repos[0].message = "x".repeat(5_000);
+    d.flow(long);
+    d.tap("Approve");
+    d.tap("Commit in 2 repositories");
+    assert!(d.acts.is_empty() && d.last_alert().contains("too long"));
+    let api = d.with("Commit in <b>api</b>");
+    // Telegram is slow to show the new one.
+    let yes = d.data("Commit in 2 repositories");
+    d.hold = true;
+    d.reply(api, "feat: short");
+    d.press(user(), &yes);
+    assert!(d.acts.is_empty());
+    d.release();
+    d.press(user(), &yes);
+    assert_eq!(d.acts.len(), 1);
+}
+
+#[test]
+fn an_empty_reason_is_not_sent() {
+    let mut d = started();
+    d.flow(flow(10));
+    d.tap("Send back");
+    d.reply(d.with("What should be different?"), " \u{200B} ");
+    assert!(d.acts.is_empty() && d.has("That is empty"));
+}

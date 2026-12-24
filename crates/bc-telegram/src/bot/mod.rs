@@ -466,6 +466,7 @@ impl Bot {
     fn throttled_edit(&mut self, key: &str, now: Millis) -> bool {
         let due = self.edited.get(key).is_none_or(|at| now - at >= EDIT_EVERY);
         if due {
+            self.edited.retain(|_, at| now - *at < EDIT_EVERY);
             self.edited.insert(key.to_owned(), now);
         }
         due
@@ -617,7 +618,19 @@ impl Bot {
 
     /// Saves the memory when it changed, and never otherwise.
     fn persist(&mut self, out: &mut Vec<Effect>) {
-        let value = serde_json::to_value(&self.memory).unwrap_or(Value::Null);
+        // What the core has not answered yet may never be done, if this ends
+        // now: it is not kept as answered.
+        let mut memory = self.memory.clone();
+        for slot in self.inflight.values() {
+            let Slot::Act(pending) = slot else { continue };
+            if let Some(card) = pending.card.as_ref().and_then(|key| memory.cards.get_mut(key)) {
+                card.answered = None;
+            }
+            if let Some(ask) = pending.ask.and_then(|id| memory.asks.get_mut(&id)) {
+                ask.answered = None;
+            }
+        }
+        let value = serde_json::to_value(&memory).unwrap_or(Value::Null);
         if self.saved.as_ref() != Some(&value) {
             self.saved = Some(value.clone());
             out.push(Effect::Save(value));

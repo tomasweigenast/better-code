@@ -77,7 +77,16 @@ impl Phone {
         self.at(Stage::Approval)
     }
 
+    /// Answers a message, once the bot knows that it was sent: a person is
+    /// never as fast as a test.
     fn reply(&self, to: i64, text: &str) {
+        let store = bc_store::Store::open(&self.core.path("bc.db")).unwrap();
+        let known = || {
+            let memory: Option<Value> = store.setting("telegram.memory").unwrap();
+            let routes = memory.and_then(|memory| memory["routes"].as_array().cloned()).unwrap_or_default();
+            routes.iter().any(|route| route[0] == to)
+        };
+        wait_until("the bot does not know its message", known);
         let mut update = in_topic(topic_of(&self.fake), text);
         update["message"]["reply_to_message"] = json!({ "message_id": to, "date": date() });
         self.fake.push_update(update);
@@ -104,12 +113,21 @@ impl Phone {
     }
 
     /// Presses a button as it was before, wherever its message is now. It
-    /// waits until the bot has answered it.
+    /// waits until the bot has answered it, and presses again if it says so.
     fn press_old(&self, (message, data, _): &(i64, String, String)) {
-        let answered = self.fake.calls("answerCallbackQuery").len();
-        self.fake.push_update(button_update(next(), &format!("cb{}", next()), *message, data));
-        let done = || self.fake.calls("answerCallbackQuery").len() > answered;
-        wait_until("the button was not answered", done);
+        loop {
+            let query = format!("cb{}", next());
+            self.fake.push_update(button_update(next(), &query, *message, data));
+            let answer = || {
+                let answers = self.fake.calls("answerCallbackQuery").into_iter();
+                answers.map(|call| call.body).find(|body| body["callback_query_id"] == query)
+            };
+            wait_until("the button was not answered", || answer().is_some());
+            let text = answer().unwrap()["text"].as_str().unwrap_or_default().to_owned();
+            if !text.contains("press again") {
+                return;
+            }
+        }
     }
 
     /// The button that confirms what the bot asked last. Other messages have

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use bc_domain::approval::Draft;
+use bc_domain::remote::{self, Line};
 use bc_domain::waits::Wait;
 use bc_proto::{Flow, Millis, ProjectId, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -197,6 +198,10 @@ impl Bot {
             }
             return self.ack(out, query);
         }
+        // What it says is changing: the user decides once they can see it.
+        if self.busy(|slot| matches!(slot, Slot::Ask { id: i, .. } if *i == id)) {
+            return self.alert(out, query, "It is being updated: look at it and press again");
+        }
         let (action, how) = match (&ask.kind, &ask.about, choice) {
             (Kind::Approve { messages }, Subject::Flow { id: flow, revision }, data::Choice::Yes) => {
                 let Some(shown) = snap.flow(flow) else { return self.alert(out, query, "No longer needed") };
@@ -204,6 +209,11 @@ impl Bot {
                 let commits = if commits(snap, shown) { draft.commits(shown) } else { vec![] };
                 if commits.iter().any(|commit| commit.message.trim().is_empty()) {
                     return self.alert(out, query, "Write the commit message first: reply to it");
+                }
+                if !commits.iter().all(|commit| render::shows_whole(&commit.message)) {
+                    let why =
+                        "A commit message is too long to show here: reply with a shorter one, or use the app";
+                    return self.alert(out, query, why);
                 }
                 let action = Action::Approve { flow: flow.clone(), revision: *revision, commits };
                 (action, "Approved here".to_owned())
@@ -284,6 +294,9 @@ impl Bot {
         let ask = ask.cloned().ok_or_else(over)?;
         if self.is_answered(id, now) {
             return Err("It was already answered.".to_owned());
+        }
+        if remote::read(text) == Line::Empty {
+            return Err("That is empty: write it in a reply.".to_owned());
         }
         let text = text.trim();
         match (&ask.kind, &ask.about) {

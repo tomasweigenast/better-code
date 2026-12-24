@@ -291,7 +291,8 @@ impl Bot {
             Some(message) => Call::Edit { message, html, buttons },
             None => Call::Send { topic: thread, reply_to: None, html, buttons, silent: true },
         };
-        self.call(out, call, Slot::Said { route: Route::Session(to.session), lost: None });
+        let lost = Some((thread, "The screen could not be sent.".to_owned()));
+        self.call(out, call, Slot::Said { route: Route::Session(to.session), lost });
     }
 
     /// The beginning of the changes, and a file for each repository with all of them.
@@ -306,7 +307,8 @@ impl Bot {
         let route = Route::Card(key.to_owned());
         let html = render::diff(title, &patches);
         let call = Call::Send { topic: thread, reply_to: None, html, buttons: vec![], silent: true };
-        self.call(out, call, Slot::Said { route: route.clone(), lost: None });
+        let lost = Some((thread, "The beginning of the changes could not be sent.".to_owned()));
+        self.call(out, call, Slot::Said { route: route.clone(), lost });
         for (repo, text) in patches.into_iter().filter(|(_, patch)| !patch.trim().is_empty()) {
             let lost = format!("The file with the changes of **{}** could not be sent.", plain(&repo));
             let call = Call::Document { topic: thread, name: format!("{repo}.diff"), text };

@@ -100,6 +100,11 @@ pub fn commit(repo: &RepoChanges, commit: &RepoCommit) -> String {
     work::commit(repo, commit)
 }
 
+/// Whether [`commit`] shows all of a message.
+pub fn shows_whole(message: &str) -> bool {
+    work::shows_whole(message)
+}
+
 /// The confirmation of an approval that commits nothing.
 pub fn approve(title: &str, commits: bool) -> String {
     work::approve(title, commits)

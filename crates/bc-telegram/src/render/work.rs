@@ -192,6 +192,13 @@ pub(super) fn agent(title: &str, agent: &Agent) -> String {
     fitted(&lines)
 }
 
+const MESSAGE: usize = LIMIT - 600;
+
+pub(super) fn shows_whole(message: &str) -> bool {
+    let message = message.trim();
+    fit(message, MESSAGE).len() == message.len()
+}
+
 /// The commit of a repository, before the user approves it.
 pub(super) fn commit(repo: &RepoChanges, commit: &RepoCommit) -> String {
     let name = literal(&clip(&one_line(&repo.name), 60));
@@ -203,14 +210,16 @@ pub(super) fn commit(repo: &RepoChanges, commit: &RepoCommit) -> String {
         lines.push("⚠ It has no message: reply to this message to write it.".to_owned());
         return fitted(&lines);
     }
-    let shown = fit(message, LIMIT - 600);
+    let shown = fit(message, MESSAGE);
     lines.push(format!("<pre>{}</pre>", literal(shown)));
     if shown.len() < message.len() {
-        lines.push("⚠ The message is longer: this is only its beginning.".to_owned());
+        lines.push("⚠ This is only its beginning: it is too long to approve it from here.".to_owned());
     }
     if approval::message_traces(repo, message).next().is_some() {
         lines.push("⚠ The message names better-code or an AI: it will be refused.".to_owned());
     }
+    let all = repo.files.len() + repo.more_files;
+    lines.push(format!("<i>{}</i>", flow::count(all.saturating_sub(commit.leave_out.len()), "file")));
     if !commit.leave_out.is_empty() {
         let count = flow::count(commit.leave_out.len(), "file");
         lines.push(format!("<i>Left out: {count} that had already changed before the task</i>"));
@@ -253,7 +262,7 @@ pub(super) fn diff(title: &str, patches: &[(String, String)]) -> String {
         let shown = fit(first.trim_end(), room);
         lines.push(title);
         lines.push(format!("<pre>{}</pre>", literal(shown)));
-        if shown.lines().count() < patch.lines().count() {
+        if shown != patch.trim_end() {
             lines.push("<i>It goes on in the file.</i>".to_owned());
         }
     }
