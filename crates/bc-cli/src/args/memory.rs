@@ -69,6 +69,12 @@ pub enum MemoryCommand {
     Ls {
         #[arg(long = "type")]
         kind: Option<Kind>,
+        /// Only those that name files that changed since
+        #[arg(long)]
+        stale: bool,
+        /// Only those that nobody was given, after 30 days
+        #[arg(long)]
+        unused: bool,
         /// Print them as JSON
         #[arg(long)]
         json: bool,

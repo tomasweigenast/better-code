@@ -85,12 +85,20 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
             }
             print_text(&whole)?;
         }
-        MemoryCommand::Ls { kind, json } => {
-            let memories = many(ask(MemoryAction::List { kind: kind.map(Into::into) })?)?;
+        MemoryCommand::Ls { kind, stale, unused, json } => {
+            let mut memories = many(ask(MemoryAction::List { kind: kind.map(Into::into) })?)?;
+            memories.retain(|Memory { trust, .. }| {
+                (!stale || !trust.changed_files.is_empty()) && (!unused || trust.unused)
+            });
             if json {
                 print_json(&memories)?;
             } else {
                 list(&memories)?;
+                if stale && !memories.is_empty() {
+                    say(
+                        "`bcode memory get m1` says which files; `bcode memory confirm m1` if it is still true",
+                    );
+                }
             }
         }
         MemoryCommand::Add { draft, pin } => {

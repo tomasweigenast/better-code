@@ -1,4 +1,4 @@
-use bc_proto::{Found, MemoryAction, ProjectMemory, Proposed, Reply, Request, Settings};
+use bc_proto::{Found, Memory, MemoryAction, ProjectMemory, Proposed, Reply, Request, Settings, Trust};
 use serde_json::{Value, json};
 
 use crate::fake::{Core, bc, memory, run_with_input, snapshot, stderr, stdout};
@@ -81,6 +81,27 @@ m3  convention  pinned  3m   Dates are UTC
 m4  convention          3m   Dates are UTC
 ";
     assert_eq!(Core::new().ok(&["memory", "ls", "--type", "gotcha"]), listed);
+}
+
+#[test]
+fn lists_only_the_doubtful_ones() {
+    let core = Core::answering(|request| match request {
+        Request::Memory { action: MemoryAction::List { .. }, .. } => {
+            let with = |id, trust| Memory { trust, ..memory(id) };
+            let stale = Trust { changed_files: vec!["api/dates.rs".into()], ..Trust::default() };
+            let unused = Trust { unused: true, ..Trust::default() };
+            Some(Reply::Memories(vec![memory(3), with(4, stale), with(5, unused)]))
+        }
+        _ => None,
+    });
+    let ids = |args: &[&str]| {
+        let listed = core.ok(&[&["memory", "ls"], args].concat());
+        listed.lines().skip(1).map(|line| line[..2].to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&[]), ["m3", "m4", "m5"]);
+    assert_eq!(ids(&["--stale"]), ["m4"]);
+    assert_eq!(ids(&["--unused"]), ["m5"]);
+    assert_eq!(core.ok(&["memory", "ls", "--stale", "--unused"]), "no memories\n");
 }
 
 #[test]
