@@ -28,6 +28,8 @@ pub struct Config {
     pub settle: Duration,
     /// How long `/clear` may take. Then we go on as if it had worked.
     pub clear_timeout: Duration,
+    /// The `caffeinate` program that keeps the Mac awake. `None`: never.
+    pub caffeinate: Option<PathBuf>,
 }
 
 impl Config {
@@ -48,6 +50,7 @@ impl Config {
             idle_timeout: None,
             settle: Duration::from_secs(1),
             clear_timeout: Duration::from_secs(8),
+            caffeinate: cfg!(target_os = "macos").then(|| PathBuf::from("/usr/bin/caffeinate")),
         })
     }
 }

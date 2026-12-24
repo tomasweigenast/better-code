@@ -873,6 +873,7 @@ mod tests {
                 idle_timeout: None,
                 settle: Duration::ZERO,
                 clear_timeout: Duration::from_secs(1),
+                caffeinate: None,
             };
             let core = Core::open(config).unwrap();
             let folder = NewFolder { path: api, alias: None };

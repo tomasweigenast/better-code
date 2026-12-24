@@ -52,7 +52,14 @@ impl Core {
             std::fs::create_dir_all(dir.path().join(sub)).unwrap();
         }
         // No test talks to GitHub, not even by mistake.
-        for (name, script) in [("claude", CLAUDE), ("gh", "#!/bin/sh\nexit 1\n")] {
+        // Records each start in `awake`. It is killed when it ends, so a test
+        // checks that the process is gone instead of an end line.
+        let caffeinate = format!(
+            "#!/bin/sh\necho \"$$ $*\" >> '{}'\nexec sleep 1000\n",
+            dir.path().join("awake").display()
+        );
+        for (name, script) in [("claude", CLAUDE), ("gh", "#!/bin/sh\nexit 1\n"), ("caffeinate", &caffeinate)]
+        {
             let path = dir.path().join("bin").join(name);
             std::fs::write(&path, script).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -80,6 +87,7 @@ impl Core {
             idle_timeout: Some(self.idle_timeout),
             settle: Duration::ZERO,
             clear_timeout: self.clear_timeout,
+            caffeinate: Some(self.path("bin/caffeinate")),
         };
         self.thread = Some(thread::spawn(move || bc_core::serve(config, idle_exit)));
     }

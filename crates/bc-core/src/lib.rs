@@ -2,6 +2,7 @@
 //! through a socket; it is the only one that opens the database.
 
 mod agents;
+mod awake;
 mod changes;
 mod claude;
 mod config;
@@ -85,6 +86,7 @@ pub fn serve(config: Config, idle_exit: Duration) -> Result<()> {
     core.restore();
     core.resume_flows();
     core.resume_plans();
+    awake::spawn(&core);
     server::accept(Arc::clone(&core), listener)?;
     core.wait_until_done(idle_exit);
     let _ = std::fs::remove_file(&path);

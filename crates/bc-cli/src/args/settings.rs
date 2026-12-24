@@ -44,6 +44,8 @@ pub enum GeneralKey {
     MemoryModel,
     /// Say when a newer better-code is out (the app asks GitHub once a day)
     CheckUpdates,
+    /// Keep the Mac awake while something runs, if it is plugged in (macOS)
+    KeepAwake,
 }
 
 #[derive(Subcommand)]
