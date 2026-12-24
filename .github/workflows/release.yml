@@ -64,9 +64,9 @@ jobs:
       !cancelled() && (github.ref_type == 'tag' ||
       (needs.tested.result != 'skipped' && needs.tested.outputs.passed != 'true'))
     permissions:
-      # The same checks as ci.yml, reading the repository and its runs only.
-      contents: read
-      actions: read
+      # The same checks as ci.yml, reading only.
+      contents: read # the repository
+      actions: read # the runs of ci.yml
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     with:
       # The job below builds it, signed.
