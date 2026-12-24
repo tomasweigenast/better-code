@@ -7,6 +7,11 @@ mod inline;
 mod markdown;
 mod text;
 
+#[cfg(test)]
+mod check;
+#[cfg(test)]
+mod tests;
+
 pub use bc_domain::waits::label;
 use bc_proto::{Choices, Millis, Permission, ProjectId, SessionId, Snapshot};
 
