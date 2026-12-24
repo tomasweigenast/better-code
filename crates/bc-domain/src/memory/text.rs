@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use super::policy::WEAK_BELOW;
+use super::policy::{PHRASE_MATCH, PHRASE_WORDS, PHRASES_MAX, WEAK_BELOW};
 use crate::redact::redact;
 
 /// Words of a query that are read. The rest of a long query is dropped.
@@ -43,15 +43,83 @@ struct Group {
     variants: Vec<String>,
 }
 
+impl Group {
+    fn is_stopword(&self) -> bool {
+        STOPWORDS.contains(&self.whole.as_str())
+    }
+}
+
+/// A sentence of a request. What a long request is about can be in one of them,
+/// where the words of the others don't hide it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Phrase {
+    pub queries: TextQueries,
+    /// The FTS5 expression of each word that is not a stopword, once each.
+    pub words: Vec<String>,
+}
+
+/// The sentences of a request that say something. The request is redacted
+/// first, as in [`text_queries`].
+pub fn phrases(request: &str) -> Vec<Phrase> {
+    let mut out: Vec<Phrase> = vec![];
+    for sentence in sentences(&redact(request)) {
+        let groups = groups(sentence, MAX_WORDS);
+        let mut words: Vec<String> = vec![];
+        for group in groups.iter().filter(|g| !g.is_stopword()) {
+            let word = or_group(&group.variants);
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        let phrase = Phrase { queries: queries_of(&groups), words };
+        if !phrase.words.is_empty() && !out.contains(&phrase) {
+            out.push(phrase);
+        }
+        if out.len() == PHRASES_MAX {
+            break;
+        }
+    }
+    out
+}
+
+/// A dot inside a word, as in `src/db/mod.rs`, ends nothing.
+fn sentences(text: &str) -> impl Iterator<Item = &str> {
+    text.split(['!', '?', ';', '\n']).flat_map(|line| line.split(". "))
+}
+
+/// How much a word says, if `having` of the `total` memories have it.
+pub fn word_weight(total: usize, having: usize) -> f64 {
+    ((total as f64 + 1.0) / (having as f64 + 0.5)).ln()
+}
+
+/// How much a memory matches a phrase, from 0 to 1, or nothing if it is too
+/// little. `words` has the weight of each word, and whether the memory has it;
+/// `strict` is whether some memory has all of them.
+pub fn phrase_match(words: impl IntoIterator<Item = (f64, bool)>, strict: bool) -> Option<f64> {
+    let (mut common, mut found, mut all) = (0, 0.0, 0.0);
+    for (weight, has) in words {
+        all += weight;
+        if has {
+            common += 1;
+            found += weight;
+        }
+    }
+    let share = if all > 0.0 { found / all } else { 0.0 };
+    ((strict || common >= PHRASE_WORDS) && share >= PHRASE_MATCH).then_some(share)
+}
+
 /// What a search asks of the text queries. The query is redacted first, so
 /// a secret typed into it never reaches the index or a model.
 pub fn text_queries(query: &str) -> TextQueries {
-    let groups = groups(&redact(query), MAX_WORDS);
+    queries_of(&groups(&redact(query), MAX_WORDS))
+}
+
+fn queries_of(groups: &[Group]) -> TextQueries {
     if groups.is_empty() {
         return TextQueries::default();
     }
     let strict = groups.iter().map(|g| or_group(&g.variants)).collect::<Vec<_>>().join(" AND ");
-    let keywords: Vec<&Group> = groups.iter().filter(|g| !STOPWORDS.contains(&g.whole.as_str())).collect();
+    let keywords: Vec<&Group> = groups.iter().filter(|g| !g.is_stopword()).collect();
     let fill = (!keywords.is_empty()).then(|| {
         let mut all: Vec<&str> = vec![];
         for variant in keywords.iter().flat_map(|g| g.variants.iter().map(String::as_str)) {
@@ -262,6 +330,38 @@ mod tests {
         assert_eq!(text_queries("  \u{1F680} ! ").strict, None, "nothing to look for");
     }
 
+    #[test]
+    fn a_request_is_read_by_sentences() {
+        let request = "Arreglá el menú. ¿Y src/db/mod.rs? Es de el. arreglá el menú!\nUsá canary; gracias";
+        let words: Vec<_> = phrases(request).into_iter().map(|p| p.words.join(" ")).collect();
+        assert_eq!(
+            words,
+            [
+                r#""arregla" "menu""#,
+                r#""src" "db" "mod" "rs""#,
+                r#""usa" "canary""#,
+                r#"("gracias" OR "gracia")"#
+            ],
+            "without what says nothing or is repeated"
+        );
+        assert_eq!(phrases("una sola frase").len(), 1);
+        assert_eq!(phrases(&"palabra. otra; ".repeat(100)).len(), 2);
+        let many: String = (0..100).map(|n| format!("frase{n}\n")).collect();
+        assert_eq!(phrases(&many).len(), PHRASES_MAX);
+    }
+
+    #[test]
+    fn a_phrase_matches_by_the_weight_of_its_words() {
+        let (rare, common) = (word_weight(100, 1), word_weight(100, 60));
+        assert!(rare > 4.0 && common < 0.6 && word_weight(1, 1) > 0.0);
+        assert!(phrase_match([(rare, true), (common, true), (common, false)], false).unwrap() > 0.8);
+        assert_eq!(phrase_match([(rare, true), (common, false)], false), None, "one word is not enough");
+        assert!(phrase_match([(rare, true), (common, false)], true).is_some(), "unless some memory has all");
+        let little = [(common, true), (common, true), (rare, false)];
+        assert_eq!(phrase_match(little, true), None, "they say little of the phrase");
+        assert_eq!(phrase_match([], true), None);
+    }
+
     /// No query may break FTS5: outside quotes only the words AND, OR, NOT
     /// and parentheses, and inside quotes only letters and digits.
     #[test]
@@ -293,6 +393,9 @@ mod tests {
         for query in nasty {
             for expr in [text_queries(query).strict, text_queries(query).fill].into_iter().flatten() {
                 assert_fts5_safe(&expr, query);
+            }
+            for word in phrases(query).into_iter().flat_map(|phrase| phrase.words) {
+                assert_fts5_safe(&word, query);
             }
         }
     }

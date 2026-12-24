@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bc_domain::memory::clean_draft;
+use bc_domain::memory::{clean_draft, phrases};
 use bc_proto::{
     Agent, AgentStatus, Live, MemoryKind, MemorySource, PlanRef, Proposed, Session, SessionKind,
     SessionStatus, Usage,
@@ -704,4 +704,28 @@ fn what_was_saved_before_the_keywords_has_none() {
     let s = Store::open(&path).unwrap();
     let kept = &s.memories(1, None).unwrap()[0];
     assert_eq!((&*kept.draft.title, kept.updated_at, &*kept.draft.keywords), ("Canary", 2, ""));
+}
+
+#[test]
+fn a_long_request_is_searched_by_its_sentences() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let add = |project, title: &str, content: &str| {
+        s.add_memory(project, &draft(title, content), false, &by("a")).unwrap()
+    };
+    add(p, "Montos en centavos", "Los importes se guardan como int64.");
+    add(p, "Canary del 5 por ciento", "Cada release pasa primero por ahí.");
+    for i in 0..5 {
+        add(p, &format!("Pantalla {i}"), "El texto del botón.");
+    }
+    add(project(&s, "beta"), "Importes en centavos", "de otro proyecto");
+    let find = |request: &str, limit| s.search_phrases(p, &phrases(request), None, limit).unwrap();
+    let request = "Cambiá el color del menú y agregá una prueba. El release sale con canary mañana. \
+                   Los importes en centavos no se tocan. Contame qué cambiaste.";
+    assert_eq!(titles(&find(request, 8)), ["Montos en centavos", "Canary del 5 por ciento"]);
+    assert_eq!(titles(&find(request, 1)), ["Montos en centavos"], "the best one first");
+    let nothing = "Cambiá el color del menú lateral. Agregá una prueba nueva. Contame qué cambiaste.";
+    assert!(find(nothing, 8).is_empty(), "nothing is better than anything");
+    let fact = s.search_phrases(p, &phrases(request), Some(MemoryKind::Gotcha), 8).unwrap();
+    assert!(fact.is_empty(), "only of the kind");
 }

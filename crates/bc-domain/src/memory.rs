@@ -13,6 +13,6 @@ pub use draft::{
     MAX_CONTENT, MAX_TITLE, MAX_TOPIC, apply, clean_draft, kind_name, normalize_topic, parse_kind, title_key,
 };
 pub use extract::{transcript_tail, worth_extracting};
-pub use model::{Mode, choose_mode, lines, parse_keywords, parse_picks, permutation};
+pub use model::{Mode, choose_mode, lines, merged, parse_keywords, parse_picks, permutation};
 pub use policy::*;
-pub use text::{TextQueries, index_words, is_weak, text_queries};
+pub use text::{Phrase, TextQueries, index_words, is_weak, phrase_match, phrases, text_queries, word_weight};

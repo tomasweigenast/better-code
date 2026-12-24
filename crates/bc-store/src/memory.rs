@@ -6,8 +6,13 @@
 //! they arrive. Every change is one transaction, and the search index moves
 //! with it. Ids of another project are not found.
 
+use std::collections::{HashMap, HashSet};
+
 use anyhow::{Context, Result, bail, ensure};
-use bc_domain::memory::{FILL_BELOW, index_words, kind_name, parse_kind, text_queries, title_key};
+use bc_domain::memory::{
+    FILL_BELOW, PHRASE_RESULTS, Phrase, TextQueries, index_words, kind_name, parse_kind, phrase_match,
+    text_queries, title_key, word_weight,
+};
 use bc_proto::{
     FolderId, Memory, MemoryDraft, MemoryId, MemoryKind, MemoryRevision, MemorySource, Millis, PlanRef,
     ProjectId, ProjectMemory, Proposal, ProposalId, Proposed, Provenance, SessionId, now,
@@ -208,21 +213,53 @@ impl Store {
         kind: Option<MemoryKind>,
         limit: usize,
     ) -> Result<TextSearch> {
-        let queries = text_queries(query);
-        let (Some(strict), true) = (queries.strict, limit > 0) else {
-            return Ok(TextSearch::default());
-        };
+        search(&self.conn.lock(), project, &text_queries(query), kind, limit)
+    }
+
+    /// Finds the memories by the sentences of a request, each on its own. A
+    /// memory is worth its best sentence, and one that matches little of all of
+    /// them is not here. These are the clear ones, often none: a long sentence
+    /// shares few words with what it is about.
+    pub fn search_phrases(
+        &self,
+        project: ProjectId,
+        phrases: &[Phrase],
+        kind: Option<MemoryKind>,
+        limit: usize,
+    ) -> Result<Vec<Memory>> {
         let conn = self.conn.lock();
-        let mut memories = matching(&conn, project, &strict, kind, limit)?;
-        let strict = memories.len();
-        if let (true, Some(fill)) = (strict < FILL_BELOW, queries.fill) {
-            for memory in matching(&conn, project, &fill, kind, limit)? {
-                if memories.len() < limit && !memories.iter().any(|m| m.id == memory.id) {
-                    memories.push(memory);
+        let total: i64 = conn.query_row(
+            "SELECT count(*) FROM memories WHERE project = ?1 AND removed_at IS NULL",
+            [project],
+            |r| r.get(0),
+        )?;
+        let total = usize::try_from(total)?;
+        let mut having: HashMap<&str, HashSet<MemoryId>> = HashMap::new();
+        let mut best: Vec<(Memory, f64)> = vec![];
+        for phrase in phrases {
+            let found = search(&conn, project, &phrase.queries, kind, PHRASE_RESULTS)?;
+            if found.memories.is_empty() {
+                continue;
+            }
+            for word in &phrase.words {
+                if !having.contains_key(word.as_str()) {
+                    having.insert(word, with_word(&conn, project, word)?);
+                }
+            }
+            for memory in found.memories {
+                let words = phrase.words.iter().map(|word| {
+                    let ids = &having[word.as_str()];
+                    (word_weight(total, ids.len()), ids.contains(&memory.id))
+                });
+                let Some(share) = phrase_match(words, found.strict > 0) else { continue };
+                match best.iter_mut().find(|(known, _)| known.id == memory.id) {
+                    Some((_, known)) => *known = known.max(share),
+                    None => best.push((memory, share)),
                 }
             }
         }
-        Ok(TextSearch { memories, strict })
+        best.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        Ok(best.into_iter().take(limit).map(|(memory, _)| memory).collect())
     }
 
     /// Queues a memory for the user to approve. Nothing is saved yet. A title
@@ -848,6 +885,39 @@ fn bump(db: &Connection, project: ProjectId) -> Result<()> {
         [project],
     )?;
     Ok(())
+}
+
+/// The strict search, and the fill one if it found little.
+fn search(
+    db: &Connection,
+    project: ProjectId,
+    queries: &TextQueries,
+    kind: Option<MemoryKind>,
+    limit: usize,
+) -> Result<TextSearch> {
+    let (Some(strict), true) = (&queries.strict, limit > 0) else {
+        return Ok(TextSearch::default());
+    };
+    let mut memories = matching(db, project, strict, kind, limit)?;
+    let strict = memories.len();
+    if let (true, Some(fill)) = (strict < FILL_BELOW, &queries.fill) {
+        for memory in matching(db, project, fill, kind, limit)? {
+            if memories.len() < limit && !memories.iter().any(|m| m.id == memory.id) {
+                memories.push(memory);
+            }
+        }
+    }
+    Ok(TextSearch { memories, strict })
+}
+
+/// The memories of the project that have a word, in any of its forms.
+fn with_word(db: &Connection, project: ProjectId, word: &str) -> Result<HashSet<MemoryId>> {
+    let mut query = db.prepare_cached(
+        "SELECT m.id FROM memory_index JOIN memories m ON m.id = memory_index.rowid
+         WHERE memory_index MATCH ?1 AND m.project = ?2 AND m.removed_at IS NULL",
+    )?;
+    let ids = query.query_map(params![word, project], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
 }
 
 /// Runs a search of the index for the project, best first.

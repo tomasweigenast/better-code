@@ -8,6 +8,14 @@ use std::time::Duration;
 pub const FILL_BELOW: usize = 5;
 /// A search with fewer strict hits than this is weak: a model should look.
 pub const WEAK_BELOW: usize = 3;
+/// The most sentences of a request that are searched one by one.
+pub const PHRASES_MAX: usize = 40;
+/// How many results of the search of one sentence are considered.
+pub const PHRASE_RESULTS: usize = 20;
+/// The words that a memory shares with a sentence, if no memory has them all.
+pub const PHRASE_WORDS: usize = 2;
+/// How much of a sentence a memory has to match, by the weight of its words.
+pub const PHRASE_MATCH: f64 = 0.3;
 /// The largest project (memories) that a model reads as an index.
 pub const INDEX_MAX: usize = 2500;
 /// The most candidates a model reads when the project is above `INDEX_MAX`.

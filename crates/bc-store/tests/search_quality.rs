@@ -6,14 +6,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use bc_domain::memory::{WEAK_BELOW, clean_draft, is_weak};
-use bc_proto::{MemoryDraft, MemoryKind, ProjectId, Provenance};
+use bc_domain::memory::{CONTEXT_RESULTS, WEAK_BELOW, clean_draft, is_weak, merged, phrases};
+use bc_proto::{Memory, MemoryDraft, MemoryKind, ProjectId, Provenance};
 use bc_store::{FolderSpec, Store};
 use rusqlite::Connection;
 use serde::Deserialize;
 
 const MEMORIES: &str = include_str!("search/memories.json");
 const QUERIES: &str = include_str!("search/queries.json");
+/// Requests as somebody writes them to an agent. They were written without
+/// seeing the memories, and labelled before the search ran: don't choose the
+/// values of the policy with them.
+const LONG: &str = include_str!("search/long.json");
+/// The keywords of each memory, written by a model that saw only its text.
+const KEYWORDS: &str = include_str!("search/keywords.json");
 
 /// How many results count as found.
 const TOP: usize = 5;
@@ -57,6 +63,89 @@ fn ours(store: &Store, project: ProjectId, query: &str, keys: &HashMap<i64, Stri
         assert_eq!(m.project, project, "{query:?} found a memory of another project");
     }
     Answer { top: found.memories.iter().map(|m| keys[&m.id].clone()).collect(), strict: Some(found.strict) }
+}
+
+/// A store with the memories of the corpus, the project of each name and the
+/// key of each memory.
+struct Corpus {
+    _dir: tempfile::TempDir,
+    store: Store,
+    projects: BTreeMap<String, ProjectId>,
+    keys: HashMap<i64, String>,
+}
+
+impl Corpus {
+    fn new(entries: &[Entry], with_keywords: bool) -> Self {
+        let keywords: HashMap<String, String> = serde_json::from_str(KEYWORDS).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("bc.db")).unwrap();
+        let mut projects: BTreeMap<String, ProjectId> = BTreeMap::new();
+        let mut keys = HashMap::new();
+        for entry in entries {
+            let project = *projects.entry(entry.project.clone()).or_insert_with(|| {
+                let path = format!("/fixture/{}", entry.project).into();
+                store
+                    .create_project(&entry.project, &[FolderSpec { path, alias: None, repo: None }])
+                    .unwrap()
+                    .id
+            });
+            let draft = clean_draft(MemoryDraft {
+                kind: kind(&entry.kind),
+                title: entry.title.clone(),
+                content: entry.content.clone(),
+                keywords: if with_keywords { keywords[&entry.key].clone() } else { String::new() },
+                ..Default::default()
+            })
+            .unwrap();
+            let memory = store.add_memory(project, &draft, false, &Provenance::default()).unwrap();
+            keys.insert(memory.id, entry.key.clone());
+        }
+        Self { _dir: dir, store, projects, keys }
+    }
+
+    /// The recall of the short queries, by category.
+    fn short(&self, queries: &[Query]) -> BTreeMap<String, f64> {
+        let mut totals: BTreeMap<String, Totals> = BTreeMap::new();
+        for query in queries.iter().filter(|q| !q.relevant.is_empty()) {
+            let top = ours(&self.store, self.projects[&query.project], &query.query, &self.keys).top;
+            totals.entry(query.category.clone()).or_default().add(recall(&query.relevant, &top), 0.0);
+        }
+        totals.into_iter().map(|(category, t)| (category, t.recall / t.n as f64)).collect()
+    }
+
+    /// The recall of the requests that have an answer, and how many memories
+    /// each kind of request brings.
+    fn long(&self, queries: &[Query], find: impl Fn(&Self, ProjectId, &str) -> Vec<Memory>) -> Long {
+        let mut long = Long::default();
+        for query in queries {
+            let found = find(self, self.projects[&query.project], &query.query);
+            let top: Vec<String> = found.iter().map(|m| self.keys[&m.id].clone()).collect();
+            if query.relevant.is_empty() {
+                long.none.add(0.0, top.len() as f64);
+            } else {
+                let recall = recall(&query.relevant, &top);
+                if recall < 1.0 {
+                    long.missed.push(format!("{:?} -> {top:?}", query.relevant));
+                }
+                long.some.add(recall, top.len() as f64);
+            }
+        }
+        long
+    }
+}
+
+/// `mrr` has how many memories came, here.
+#[derive(Default)]
+struct Long {
+    some: Totals,
+    none: Totals,
+    missed: Vec<String>,
+}
+
+impl Long {
+    fn recall(&self) -> f64 {
+        self.some.recall / self.some.n as f64
+    }
 }
 
 /// Plain FTS5: the default unicode61 tokenizer over title, topic and content;
@@ -252,5 +341,56 @@ fn fixture_kinds_are_known() {
     let entries: Vec<Entry> = serde_json::from_str(MEMORIES).unwrap();
     for e in &entries {
         assert!(["decision", "convention", "gotcha", "fact"].contains(&e.kind.as_str()), "{}", e.key);
+    }
+}
+
+#[test]
+fn long_requests_find_their_memories() {
+    let entries: Vec<Entry> = serde_json::from_str(MEMORIES).unwrap();
+    let queries: Vec<Query> = serde_json::from_str(LONG).unwrap();
+    assert!(queries.iter().filter(|q| !q.relevant.is_empty()).count() >= 30);
+    let whole = |c: &Corpus, project, query: &str| {
+        c.store.search_memories(project, query, None, CONTEXT_RESULTS).unwrap().memories
+    };
+    let by_phrase = |c: &Corpus, project, query: &str| {
+        c.store.search_phrases(project, &phrases(query), None, CONTEXT_RESULTS).unwrap()
+    };
+    // What a request gets when no model helps.
+    let both = |c: &Corpus, project, query: &str| {
+        merged(by_phrase(c, project, query), whole(c, project, query), CONTEXT_RESULTS)
+    };
+    let (bare, with) = (Corpus::new(&entries, false), Corpus::new(&entries, true));
+    let (today, best) = (bare.long(&queries, whole), with.long(&queries, both));
+    println!("\nlong requests, top {CONTEXT_RESULTS}: recall, memories that come, and with no answer");
+    for (name, long) in [
+        ("whole request", bare.long(&queries, whole)),
+        ("sentences", bare.long(&queries, by_phrase)),
+        ("whole request, keywords", with.long(&queries, whole)),
+        ("sentences, keywords", with.long(&queries, by_phrase)),
+        ("both", bare.long(&queries, both)),
+        ("both, keywords", with.long(&queries, both)),
+    ] {
+        let mean = |t: &Totals| t.mrr / t.n as f64;
+        println!("{name:<24} {:>5.2} {:>5.1} {:>5.1}", long.recall(), mean(&long.some), mean(&long.none));
+    }
+    for missed in &best.missed {
+        println!("missed {missed}");
+    }
+    // Set before the results were looked at.
+    assert!(best.recall() >= 0.75, "recall {:.2}", best.recall());
+    assert!(best.recall() >= today.recall(), "worse than the whole request without keywords");
+}
+
+/// Keywords are for what the text does not say: they take nothing from the
+/// searches that found it already.
+#[test]
+fn keywords_do_not_make_short_searches_worse() {
+    let entries: Vec<Entry> = serde_json::from_str(MEMORIES).unwrap();
+    let queries: Vec<Query> = serde_json::from_str(QUERIES).unwrap();
+    let before = Corpus::new(&entries, false).short(&queries);
+    let after = Corpus::new(&entries, true).short(&queries);
+    println!("\nshort searches\nbefore {before:.2?}\nafter  {after:.2?}");
+    for (category, before) in before {
+        assert!(after[&category] >= before, "{category}: {} after {before}", after[&category]);
     }
 }

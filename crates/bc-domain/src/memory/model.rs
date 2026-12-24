@@ -133,6 +133,18 @@ fn json_object(answer: &str) -> Result<Value> {
     }
 }
 
+/// The first ones, and then the others that are not among them, up to `limit`.
+pub fn merged(first: Vec<Memory>, then: Vec<Memory>, limit: usize) -> Vec<Memory> {
+    let mut all = first;
+    for memory in then {
+        if !all.iter().any(|known| known.id == memory.id) {
+            all.push(memory);
+        }
+    }
+    all.truncate(limit);
+    all
+}
+
 /// Collapses whitespace; `max` caps it in characters, with an ellipsis.
 fn flat(text: &str, max: Option<usize>) -> String {
     let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -226,6 +238,14 @@ mod tests {
         let long = memory(3, "T", &"x".repeat(300));
         let cut = &lines(Mode::Candidates, &[long])[0];
         assert_eq!(cut, &format!("1 | T | {}…", "x".repeat(200)));
+    }
+
+    #[test]
+    fn merging_keeps_the_order_and_repeats_nothing() {
+        let list = |ids: &[i64]| ids.iter().map(|id| memory(*id, "t", "c")).collect::<Vec<_>>();
+        let ids =
+            |limit| merged(list(&[3, 1]), list(&[1, 2, 4]), limit).iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!((ids(8), ids(3), ids(1)), (vec![3, 1, 2, 4], vec![3, 1, 2], vec![3]));
     }
 
     #[test]
