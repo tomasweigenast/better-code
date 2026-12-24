@@ -44,6 +44,22 @@ It was silent for `agent-idle-minutes` (10 by default), or it printed a usage li
 - If no fallback is left, the agent waits as stalled. `bcode agents switch <agent> --backend <name>` gives the work to another backend, and `bcode agents stop <agent>` ends it.
 - To change the wait, use `bcode config general set agent-idle-minutes <n>`. `0` waits for ever.
 
+## An agent does not see an MCP server or a skill
+
+Agents that only read (`review`, `read`, `explore`, `analyze` and custom checks that do not edit) start without your
+MCP servers and skills, to cost less. A brief that begins with a skill, such as `/my-skill`, does not work in them either.
+Give the work to one that edits: `bcode delegate implement`, or a custom check with **edits** on. With Codex, agents
+that read go without your apps, and keep your MCP servers.
+
+## "Claude Code did not run the hook of better-code"
+
+An agent of a plan changed something, or ran a command, and the hook that keeps it in its folders said nothing. It is
+stopped, and what it changed stays in the worktree of its stage, where you can see it.
+
+- Check that hooks are not turned off in your Claude Code settings (`disableAllHooks`).
+- Then try the stage again: `bcode plan retry <plan> <stage>`.
+- If it happens again after an update of Claude Code, open an issue with the output of `claude --version`.
+
 ## A commit is refused
 
 The guard refuses commit messages, branches and files that name better-code or an AI. Change

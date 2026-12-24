@@ -87,6 +87,8 @@ the work, `bcode delegate` blocks until it finishes, and only its answer enters 
   the same time are enough, and never two that edit the same files.
 - `--backend`, `--model` and `--effort` choose who does it (`bcode backends ls`). Use them if the
   user wants somebody in particular, or for cheap mechanical work.
+- Only `implement` and `tests` have the user's MCP servers and skills. The others have Read, Grep, Glob and
+  read-only commands.
 - An agent can't delegate. If you are one, do the work yourself.
 
 ## Review and tests

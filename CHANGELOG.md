@@ -72,6 +72,9 @@ These are not settings. They are on in every session:
 - Claude's own subagents (the `Agent` tool, `Task` in older versions, and `Workflow`) are refused. Claude delegates with
   `bcode delegate`.
 - Agents of Codex and opencode do not start agents of their own.
+- Agents that only read start without your MCP servers, your skills and Claude Code's automatic memory, and with four
+  tools. With Codex, without your apps. Agents that edit keep them.
+- An agent of a plan is stopped if Claude Code does not run the hook that keeps it in its folders.
 - Claude's editing tools cannot write a `plan.yml` file anywhere, nor anything in better-code's data folder. In a plan
   stage, they cannot write outside the stage's folders.
 

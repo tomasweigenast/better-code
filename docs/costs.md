@@ -34,6 +34,15 @@ Agents report what they used when they end.
 If a backend does not report its usage, the row says `no data`, and it is left out of the
 sums. A missing number never shows as `0`.
 
+## What agents start with
+
+Agents that only read, such as a review, start without your MCP servers, your skills and the tools that they don't
+use. That is less than half of the text that they would read in every turn. They also write to the prompt cache for
+5 minutes instead of an hour, which costs less. Agents that edit keep your MCP servers and skills.
+See [Architecture](architecture.md#where-things-are).
+
+`bcode usage --by version` compares the checks before and after an update.
+
 ## Turn it off
 
 ```sh

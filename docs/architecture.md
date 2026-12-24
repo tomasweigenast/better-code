@@ -42,6 +42,18 @@ Rules that hold across the crates:
   `Workflow`), writes of `plan.yml` files
   anywhere and of anything in the data folder, big reads (the read guard), and commits that name better-code
   or an AI.
+- What an agent of Claude Code starts with depends on its role:
+
+  | | Agents that read | Agents that edit |
+  |---|---|---|
+  | Roles | `review`, `read`, `explore`, `analyze`, custom checks, commit messages, memory | `implement`, `tests`, custom checks that edit, conflicts of a merge |
+  | Tools | `Read`, `Grep`, `Glob` and `Bash`, with the commands of the role | All, except the ones that start agents or ask you, `ScheduleWakeup`, `ListAgents` and `ReportFindings` |
+  | Your MCP servers and skills | No | Yes |
+  | Claude Code's own automatic memory | Off | As you have it |
+
+  `CLAUDE.md` is loaded in both.
+- An agent of a plan that edits gets a hook that keeps it in the folders of its stage. If it uses `Edit`, `Write`,
+  `MultiEdit`, `NotebookEdit` or `Bash` and the hook told the core nothing, it is stopped.
 
 ## Tests
 

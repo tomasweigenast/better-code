@@ -112,6 +112,9 @@ An agent does not start agents of its own, because you would not see them. For `
 deny the `task` tool. If your backend already names `multi_agent` in its `args`, or you already have that variable,
 yours stays.
 
+Codex agents that only read also go without `apps`, the ones that you connected to Codex. If your backend turns `apps`
+on or off in its `args`, yours stays. Your MCP servers of Codex stay.
+
 Choose the backend of the checks with `bcode config checks`, and of a delegation with `--backend`.
 
 ## Stalled agents
