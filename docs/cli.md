@@ -27,6 +27,7 @@ Commands that act on a project use the project of the current folder, or `-p <pr
 | `bcode questions [--json]` | List the open questions. |
 | `bcode dismiss <question>` | Close a question without an answer. |
 | `bcode note add \| ls \| get` | Leave and read short notes for the agents of a project. |
+| `bcode note dismiss <risk> --body "why"` | Say that a risk that the checks found (an id like `R1a2b3c`) is not real. Only for the session or the agent that does the work, while it corrects it. A test that fails cannot be dismissed. The next review checks the reason, and you see it before you approve. |
 | `bcode result ok\|fail <summary>` | Leave the verdict of a check as a note. |
 
 ## Agents and delegation

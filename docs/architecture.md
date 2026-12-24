@@ -68,3 +68,13 @@ has answered them, and a review's verdict is not a test failure, the check passe
 answer is kept as the settled risk. The reviewers are told the settled risks by id, so they
 do not raise the same one again. A failed test is never settled by an answer: it stays a failure.
 A risk that the user did not answer yet stops the plan and waits in the Inbox.
+
+## Dismissed risks
+
+Whoever does the work can say that a risk is not real, with `bcode note dismiss <risk> --body "<why>"`. It is
+the word of the author, not an answer of the user, so it is kept apart (`Flow::dismissed`) and nothing is settled:
+
+- The next review gets the risk and the reason. If it reports the risk again, it is a risk like any other.
+- If it does not, the work goes to the approval, which shows the risk and the reason. With `auto-approve`, or in a
+  stage with `on_done: auto`, it waits for the user.
+- Only an open risk can be dismissed, and not one of a tests check that says that a test fails.

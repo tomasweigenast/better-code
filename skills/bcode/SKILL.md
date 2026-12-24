@@ -41,6 +41,8 @@ bcode ask "What do we call the command?"
 - While a fix has open risks (the findings say `RISK <id>`), say which one the question is about with
   `--risk <id>`, or `--risk none` if it is about something else. A risk is settled only when the user picks
   the option that accepts it, which better-code adds itself: don't offer "leave it" yourself.
+- If a risk that the checks found in your task misreads the code or the request, don't ask and don't change the code:
+  `bcode note dismiss <id> --body "<why, with path:line>"`. The next review and the user see the reason.
 
 ## Read without filling the context
 

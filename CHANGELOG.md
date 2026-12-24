@@ -88,6 +88,8 @@ These two can be turned off per project:
   version of better-code. The costs are estimates from Claude Code. By role and by version it also shows how the
   checks went.
 - `bcode read` prints what is on a session's screen. `bcode diff` shows the changes, in parts when they are long.
+- `bcode note dismiss`: the agent says that a risk of its review is not real, and why. The next review checks the
+  reason, and the approval shows it. With `auto-approve` on, a dismissed risk waits for you.
 - `bcode queue edit`, `move`, and `bcode workflow check`, `skip`, `diff` and `stop`.
 - `bcode config checks` to set the checks of a project, and `bcode config export` and `bcode config import`
   for all settings, backends and prompts in one file.

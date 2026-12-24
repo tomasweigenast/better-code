@@ -43,6 +43,10 @@ bcode config set messages-model sonnet
 
 Use `-p <project>` when you run the command outside the project's folder.
 
+With `auto-approve` on, better-code still asks you when something is not clear: a risk is left after the last round,
+the agent dismissed a risk (it says that it is not real, and why), or a check did not open every file or could not do
+all that it tried.
+
 `compact-above` is looked at when the checks start, and at no other moment: a session in the middle of a task is
 not compacted by better-code. The percentage is of the limit where Claude Code compacts by itself, not of the whole
 context of the model. In the models of 1M that limit is 400,000 tokens, so 50 is about 200,000.

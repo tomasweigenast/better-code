@@ -72,7 +72,8 @@ not run, hand it over to another agent, try it again, or cancel it.
 
 Every stage runs its checks after the agent says it is finished. The default checks
 are a review and the tests. A check can use another backend (`check_agents`). A
-risk that remains after the rounds always waits for you in the Inbox. `on_done: auto`
+risk that remains after the rounds, or that the agent dismissed because it says that it
+is not real, always waits for you in the Inbox. `on_done: auto`
 moves on when the checks pass; `on_done: ask` waits for your approval.
 
 ## The end of the plan
