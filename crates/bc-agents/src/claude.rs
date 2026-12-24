@@ -14,6 +14,8 @@ pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// It must not start agents of its own. Nobody would answer its questions: it
 /// asks with `bcode ask`.
 const REFUSED: &str = "Agent,Task,Workflow,AskUserQuestion";
+/// Of no use to an agent that ends when it answers, and each one is text that it reads.
+const USELESS: &str = "ScheduleWakeup,ListAgents,ReportFindings";
 /// All that an agent that only reads has. `bcode note` and `bcode result` need Bash.
 const READING: &str = "Read,Grep,Glob,Bash";
 
@@ -33,9 +35,11 @@ fn args(attempt: &Attempt) -> Vec<String> {
     // Shows what it does while it works. With -p it needs --verbose.
     add("--output-format", "stream-json");
     add("--append-system-prompt", &attempt.system);
-    add("--disallowedTools", REFUSED);
-    if !role.edits {
+    if role.edits {
+        add("--disallowedTools", &format!("{REFUSED},{USELESS}"));
+    } else {
         add("--tools", READING);
+        add("--disallowedTools", REFUSED);
     }
     add("--model", &attempt.model);
     add("--effort", &attempt.effort);
@@ -295,7 +299,7 @@ mod tests {
         for role in Role::all().into_iter().filter(|role| role.edits) {
             let request = Request::new(role, "B", "/");
             let (name, args) = (&request.role.name, args_of(&request));
-            let refused = "Agent,Task,Workflow,AskUserQuestion";
+            let refused = "Agent,Task,Workflow,AskUserQuestion,ScheduleWakeup,ListAgents,ReportFindings";
             assert_eq!(value(&args, "--disallowedTools"), Some(refused), "{name}");
             for option in ["--tools", "--strict-mcp-config", "--disable-slash-commands"] {
                 assert!(!args.contains(&option.to_owned()), "{name}: {option}");
