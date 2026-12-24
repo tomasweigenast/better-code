@@ -27,6 +27,7 @@ fn serve(home: &std::path::Path) -> thread::JoinHandle<anyhow::Result<()>> {
         settle: Duration::ZERO,
         clear_timeout: Duration::from_secs(8),
         telegram_api: "http://127.0.0.1:9".into(),
+        caffeinate: None,
     };
     let core = thread::spawn(move || bc_core::serve(config, Duration::from_secs(3600)));
     let end = Instant::now() + WAIT;

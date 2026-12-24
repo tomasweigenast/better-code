@@ -164,6 +164,14 @@ fn press(fake: &Fake, data: &str) {
     fake.push_update(button_update(next(), &format!("cb{}", next()), message, &callback));
 }
 
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < end, "{what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Waits until the fake has sent a message with `needle` in its text.
 fn wait_sent(fake: &Fake, needle: &str) {
     let end = Instant::now() + WAIT;
@@ -278,13 +286,20 @@ fn a_button_of_an_old_permission_does_nothing_even_after_a_restart() {
     let session = claude(&mut c, project.folders[0].id);
     let (mut first, old) = open_dialog(&core, &mut c, &session, "ls");
     let old_button = format!("p:{session}:{old}:y");
-    press(&fake, &old_button);
+    // As a phone that still shows the card: the bot takes the buttons away once it is answered.
+    let (message, callback, _) = wait_button(&fake, &old_button);
+    let press_old = || {
+        let answered = fake.calls("answerCallbackQuery").len();
+        fake.push_update(button_update(next(), &format!("cb{}", next()), message, &callback));
+        wait_until("the button was not answered", || fake.calls("answerCallbackQuery").len() > answered);
+    };
+    press_old();
     assert_eq!(decision(&mut first), "allow");
 
     let (_second, now) = open_dialog(&core, &mut c, &session, "rm x");
     assert_ne!(old, now);
-    press(&fake, &old_button);
-    thread::sleep(Duration::from_millis(300));
+    press_old();
+    thread::sleep(Duration::from_millis(100));
     let shown = c.snapshot().session(&session).and_then(|s| s.live.permission.clone());
     assert_eq!(shown.map(|p| p.id), Some(now), "the old button answered the dialog of now");
 
@@ -294,8 +309,8 @@ fn a_button_of_an_old_permission_does_nothing_even_after_a_restart() {
     c.wait(|s| s.telegram.state == TelegramState::Ready);
     let (_third, newest) = open_dialog(&core, &mut c, &session, "git push");
     assert_ne!(newest, now);
-    press(&fake, &old_button);
-    thread::sleep(Duration::from_millis(300));
+    press_old();
+    thread::sleep(Duration::from_millis(100));
     let shown = c.snapshot().session(&session).and_then(|s| s.live.permission.clone());
     assert_eq!(shown.map(|p| p.id), Some(newest), "the old button answered after a restart");
 }
