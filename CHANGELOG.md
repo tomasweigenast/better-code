@@ -93,7 +93,7 @@ These two can be turned off per project:
 - Memories have keywords, that only the search reads: `--keywords` in `bcode memory add`, `edit` and `propose`, and
   `bcode memory keywords --fill` to have a model write the missing ones.
 - A long request is also searched by its sentences, and a session that takes a task gets the memories that a model
-  chose for it, without waiting more than 3 seconds.
+  chose for it, without waiting more than 5 seconds.
 - `bcode queue edit`, `move`, and `bcode workflow check`, `skip`, `diff` and `stop`.
 - `bcode config checks` to set the checks of a project, and `bcode config export` and `bcode config import`
   for all settings, backends and prompts in one file.

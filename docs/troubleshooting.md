@@ -70,7 +70,7 @@ the guard off for a project, `bcode config set read-guard off`.
 ## The model for memory search is slow
 
 Searches time out after 30 seconds, and a search that times out uses the words only. A task waits for it at most
-3 seconds.
+5 seconds.
 Turn the model off with `bcode config general set memory-model-search off`.
 
 ## The app does not open: "cannot be checked for malware"

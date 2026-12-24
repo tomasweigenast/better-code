@@ -56,7 +56,7 @@ A session gets the ones of each task together with the task, also when it takes 
 after `/clear`. It is not told the same memory twice in a conversation.
 
 If the model search is on, the model is asked about a task as soon as a session takes it, while the session gets
-free. The task waits at most 3 seconds more for the answer. Without it, the task starts with what the words found.
+free. The task waits at most 5 seconds more for the answer. Without it, the task starts with what the words found.
 
 `bcode memory pin m12` gives a memory to everything that starts. `bcode memory unpin m12`
 gives it back to the relevant ones only.
@@ -96,5 +96,5 @@ downloaded. A memory belongs to a project and can be about one of its folders.
 ## When it fails
 
 If the memory is slow or fails, the work goes on without it. `bcode memory log` says what happened.
-Timeouts: 30 seconds for `bcode memory search`, 12 seconds when an agent starts, 3 seconds for a task of a
+Timeouts: 30 seconds for `bcode memory search`, 12 seconds when an agent starts, 5 seconds for a task of a
 session, and 10 minutes for an extraction.
