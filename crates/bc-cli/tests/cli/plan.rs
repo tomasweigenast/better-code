@@ -371,6 +371,18 @@ fn says_what_each_stage_waits_for() {
     assert!(failed.contains("  Error: no\n         luck\n  Next: `bcode plan retry m9 api`\n"), "{failed}");
     assert!(failed.contains("\nweb: blocked by one that failed\n"), "{failed}");
 
+    let why = |reason: &str| {
+        status(&|s| {
+            let stage = &mut s.plans[0].stages[0];
+            (stage.status, stage.error) = (StageStatus::Failed, Some("no luck".into()));
+            s.flows = vec![Flow { reason: Some(reason.into()), ..stage_flow("api", Stage::Stopped) }];
+        })
+    };
+    let same = why("no luck");
+    assert!(same.contains("  Error: no luck\n") && !same.contains("Why:"), "it is told once: {same}");
+    let other = why("a check failed");
+    assert!(other.contains("  Why: a check failed\n") && other.contains("  Error: no luck\n"), "{other}");
+
     let draft = status(&|s| s.plans[0].status = PlanStatus::Draft);
     assert!(draft.contains("\nNext: `bcode plan start m9`\n"), "{draft}");
 }

@@ -213,7 +213,9 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
             );
         }
     }
-    if let Some(reason) = flow.and_then(|flow| flow.reason.as_ref()) {
+    // What stopped a stage that failed is also its error, which is told below.
+    let told = |reason: &&String| stage.error.as_ref() != Some(*reason);
+    if let Some(reason) = flow.and_then(|flow| flow.reason.as_ref()).filter(told) {
         field(out, "  Why", reason);
     }
     flow.into_iter().for_each(|flow| dismissed(out, flow));
