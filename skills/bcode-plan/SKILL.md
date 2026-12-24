@@ -154,7 +154,9 @@ one, the project decides who writes it: an agent, the session or the user.
 `pr_title` and `pr_body`.
 
 **`finish`** is what happens once every stage is done, always in this order: `commit`, `merge`,
-`tests`, `push`, `pr`, `clean`. By default, `[commit, merge, tests, clean]`. `pr` implies `push`.
+`tests`, `integrate`, `push`, `pr`, `clean`. By default, `commit`, `merge`, `tests`, `integrate`, `clean`.
+`integrate` gives the merged work to the user's branches. It always comes with `merge`, so don't write it: a plan
+that names it is refused. `pr` implies `push`.
 Only add `push` or `pr` if the user asked for them.
 
 ## What happens then
