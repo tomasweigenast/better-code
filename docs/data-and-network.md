@@ -49,14 +49,15 @@ memories. It does not write there.
 | Memory model (Claude `haiku` by default) | A search, or the start of a task, with a list of memories. Secrets are removed first. | When an agent starts or a session takes a task, for a search that finds little, for `bcode memory keywords --fill`, an extraction or a scan. Off with `memory-model-search off`, or with `--text` for one search. |
 | `gh` (GitHub CLI) | The branch and the text of a pull request. | Only when a plan asks for a pull request (`pr` in its `finish`). Its branch is pushed first, when the plan asks for `push` or `pr`. |
 | GitHub API | One request a day, from the app only, to read the latest release, so it can show that a newer version exists. Nothing about you is sent. | Once a day. Off with `bcode config general set check-updates off`, or in **Settings → Updates**. Nothing is downloaded or installed. |
-| Telegram (`api.telegram.org`), only if you connect a bot | Your prompts, the answers of the sessions, code excerpts, commands, the permission cards (the tool and what it would run), the questions, and the messages that you write to the bot. The token goes only to this address, over HTTPS. | While the bot is connected: from the moment a session runs, and when its turns end or it waits. Off by removing the bot (see [Telegram](telegram.md#unlinking-and-a-lost-phone)). |
+| Telegram (`api.telegram.org`), only if you connect a bot | Your prompts, the answers of the sessions, code excerpts, commands, the permission cards (the tool and what it would run), the questions, the summaries, checks, file names and commit messages of the work to approve, the stages of your plans, the last activity of a stalled agent, and the messages that you write to the bot. Only when you press their button: the screen of a session, and the whole diff of the work to approve, as a file. The token goes only to this address, over HTTPS. | While the bot is connected: from the moment a session runs, and when its turns end or it waits. Off by removing the bot (see [Telegram](telegram.md#unlinking-and-a-lost-phone)). |
 
 Things that stay on your machine:
 
 - The OpenTelemetry listener that receives the cost numbers from Claude Code. It listens only on `127.0.0.1`.
   Off with `bcode config general set telemetry off`.
 - The core's socket, in the data folder.
-- The Telegram bot's memory (which topic is which project, and the messages it has sent), in the database.
+- The Telegram bot's memory (which topic is which project, the messages it has sent, and what it asked you), in the
+  database. A diff is in a temporary file, which only your user can read, while it is sent.
 
 ## The core
 
@@ -92,5 +93,5 @@ Nothing is sent to Telegram before you connect a bot.
 Before text reaches the database, a memory search, a memory model or an extraction, better-code removes what looks
 like a secret: tokens, keys, passwords, and passwords in URLs. The agent itself gets what you wrote.
 
-This removal does not apply to what goes to Telegram. The answers of the sessions and the commands they show are sent
-as they are.
+This removal does not apply to what goes to Telegram. The answers of the sessions, the commands they show, the screen
+of a session and the diffs are sent as they are.

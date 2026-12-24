@@ -16,7 +16,7 @@ A macOS app to run several Claude Code sessions, give them tasks, and approve wh
 - **Agents** do small jobs for a session, with Claude or with Codex, Gemini or opencode.
 - **Plans** split big work into stages that run in parallel, in one or more repositories.
 - **Memory** keeps the decisions and conventions of each project for the next session. It is off by default.
-- **Telegram** lets you follow your sessions, allow their permissions and answer them from your phone. It is off until you connect a bot. [Set it up](docs/telegram.md).
+- **Telegram** lets you follow your sessions, answer them, and approve their work and plans from your phone. It is off until you connect a bot. [Set it up](docs/telegram.md).
 
 ## Install
 

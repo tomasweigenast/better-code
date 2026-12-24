@@ -194,8 +194,9 @@ fn note(cx: &App) -> impl IntoElement + use<> {
         .text_xs()
         .text_color(muted)
         .child(div().child(
-            "From Telegram you can write to the sessions that run, answer their permissions once and \
-             their questions, and stop a turn. You cannot start, configure or delete anything there.",
+            "From Telegram you can answer the sessions that run, approve and commit their work, start or \
+             retry plans, and stop or replace stalled agents. You cannot create sessions, projects or tasks, \
+             change settings, or delete anything there.",
         ))
         .child(div().child("Messages go through Telegram's servers. They are not end-to-end encrypted."))
         .child(div().child(
@@ -236,8 +237,8 @@ impl Render for TelegramForm {
             TelegramState::Off => {
                 body = body
                     .child(div().child(
-                        "From your phone you can continue the sessions and agents that are already running. \
-                         Nothing can be started, configured or deleted from Telegram.",
+                        "From your phone you can go on with the sessions that run, and decide on the work, \
+                         plans and agents that wait for you.",
                     ))
                     .child(names::stand_out(
                         "To get a token, open @BotFather in Telegram, send /newbot, and paste the token that \
