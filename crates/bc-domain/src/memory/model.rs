@@ -118,6 +118,27 @@ pub fn parse_keywords(answer: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The answer `{"1": "word word", ...}` about a numbered list, as positions of
+/// the list with their text. What is not in the list or is empty is dropped.
+pub fn parse_numbered(answer: &str, length: usize) -> Result<Vec<(usize, String)>> {
+    let Value::Object(object) = json_object(answer)? else { bail!("the answer has no JSON object") };
+    let mut out = vec![];
+    for (number, text) in object {
+        let position = number.trim().parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+        let Some(position) = position.filter(|position| *position < length) else { continue };
+        let text = match text {
+            Value::String(text) => text,
+            Value::Array(words) => words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+            _ => continue,
+        };
+        if !text.trim().is_empty() {
+            out.push((position, text));
+        }
+    }
+    out.sort_unstable();
+    Ok(out)
+}
+
 /// The JSON object in an answer, even inside a code fence or some prose.
 fn json_object(answer: &str) -> Result<Value> {
     let (Some(start), Some(end)) = (answer.find('{'), answer.rfind('}')) else {
@@ -218,6 +239,14 @@ mod tests {
             parse_keywords(r#"{"keywords": [" facturación ", "billing", "billing", 3, ""]}"#).unwrap();
         assert_eq!(words, ["facturación", "billing"]);
         assert!(parse_keywords("sin json").is_err());
+    }
+
+    #[test]
+    fn a_numbered_answer_is_read_by_position() {
+        let answer = r#"Sure: {"2": "money price", "1": ["db", "base"], "9": "x", "a": "y", "3": " "}"#;
+        let read = parse_numbered(answer, 3).unwrap();
+        assert_eq!(read, [(0, "db base".to_owned()), (1, "money price".to_owned())]);
+        assert!(parse_numbered("no sé", 3).is_err());
     }
 
     #[test]

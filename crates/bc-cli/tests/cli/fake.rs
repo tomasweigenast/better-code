@@ -9,11 +9,11 @@ use std::thread;
 
 use bc_proto::{
     Agent, AgentStatus, AgentUpdate, BackendInfo, Choices, Cleaned, Flow, Folder, Found, Frame, Hello,
-    HookOutput, Imported, Kept, Live, Memory, MemoryAction, MemoryDraft, MemoryEvent, MemoryKind,
-    MemoryRevision, MemorySource, Note, NoteKind, Plan, PlanCheck, PlanRef, PlanSpec, PlanStage, PlanStatus,
-    Project, PromptInfo, Proposal, Proposed, Provenance, Question, Reply, Request, SearchMethod, Session,
-    SessionKind, SessionStatus, Snapshot, Stage, StageSpec, StageStatus, Task, UnixListener, UnixStream,
-    UsageReport, Usd, now, receive, send,
+    HookOutput, Imported, Kept, Live, Memory, MemoryAction, MemoryDraft, MemoryEvent, MemoryKeywords,
+    MemoryKind, MemoryRevision, MemorySource, Note, NoteKind, Plan, PlanCheck, PlanRef, PlanSpec, PlanStage,
+    PlanStatus, Project, PromptInfo, Proposal, Proposed, Provenance, Question, Reply, Request, SearchMethod,
+    Session, SessionKind, SessionStatus, Snapshot, Stage, StageSpec, StageStatus, Task, UnixListener,
+    UnixStream, UsageReport, Usd, now, receive, send,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -283,6 +283,13 @@ fn remember(action: &MemoryAction) -> Reply {
                 at: now() - 2 * 3_600_000,
             };
             Reply::Revisions(vec![old(1, "Dates are local"), old(2, "Dates are UTC")])
+        }
+        MemoryAction::SuggestKeywords { memories } => {
+            let words = |id: &i64| MemoryKeywords { memory: *id, keywords: format!("words of {id}") };
+            Reply::Keywords(memories.iter().map(words).collect())
+        }
+        MemoryAction::FillKeywords { keywords } => {
+            Reply::Memories(keywords.iter().map(|one| memory(one.memory)).collect())
         }
         MemoryAction::Propose { .. } => Reply::Proposed(Proposed::New(proposal(7).into())),
         MemoryAction::Pending | MemoryAction::EditProposal { .. } => Reply::Proposals(vec![proposal(7)]),

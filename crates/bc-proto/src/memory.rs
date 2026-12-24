@@ -38,6 +38,9 @@ pub struct Memory {
     pub revision: u32,
 }
 
+/// The most memories whose keywords are asked at once.
+pub const KEYWORDS_BATCH: usize = 25;
+
 /// What a memory says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -116,6 +119,13 @@ pub struct MemoryRevision {
     pub draft: MemoryDraft,
     pub author: String,
     pub at: Millis,
+}
+
+/// The keywords for a memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryKeywords {
+    pub memory: MemoryId,
+    pub keywords: String,
 }
 
 /// How the memories of a search were chosen.
@@ -238,6 +248,12 @@ pub enum MemoryAction {
         #[serde(default)]
         query: String,
     },
+    /// Only for the user. A model writes keywords for memories, at most
+    /// [`KEYWORDS_BATCH`]. Nothing is saved. → [`crate::Reply::Keywords`]
+    SuggestKeywords { memories: Vec<MemoryId> },
+    /// Only for the user. Those that have some already stay as they are.
+    /// → [`crate::Reply::Memories`], with the ones that changed.
+    FillKeywords { keywords: Vec<MemoryKeywords> },
     /// Newest first. → [`crate::Reply::MemoryLog`]
     Log { limit: usize },
     /// Only for the user. An agent looks for memories in the files of the

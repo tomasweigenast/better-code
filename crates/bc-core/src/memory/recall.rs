@@ -8,14 +8,18 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use bc_agents::{CLAUDE, Question, ask};
 use bc_domain::memory::{
-    AUTO_TIMEOUT, CACHE_TTL, CANDIDATE_MAX, CONTEXT_RESULTS, Mode, WEAK_BELOW, choose_mode, context_items,
-    is_weak, lines, merged, parse_keywords, parse_picks, permutation, phrases,
+    AUTO_TIMEOUT, CACHE_TTL, CANDIDATE_MAX, CONTEXT_RESULTS, KEYWORDS_TIMEOUT, Mode, WEAK_BELOW, choose_mode,
+    context_items, fit_keywords, is_weak, lines, merged, parse_keywords, parse_numbered, parse_picks,
+    permutation, phrases,
 };
 use bc_domain::redact::redact;
-use bc_proto::{Agent, Found, Memory, MemoryKind, PlanRef, Project, ProjectId, SearchMethod, Stage, Usage};
+use bc_proto::{
+    Agent, Found, KEYWORDS_BATCH, Memory, MemoryId, MemoryKeywords, MemoryKind, PlanRef, Project, ProjectId,
+    SearchMethod, Stage, Usage,
+};
 use bc_store::TextSearch;
 use parking_lot::Mutex;
 use serde_json::json;
@@ -209,6 +213,27 @@ impl Core {
             }
         }
         Ok(found)
+    }
+
+    /// What a model would search these memories with.
+    pub(super) fn suggest_keywords(
+        &self,
+        project: ProjectId,
+        ids: &[MemoryId],
+    ) -> Result<Vec<MemoryKeywords>> {
+        ensure!(ids.len() <= KEYWORDS_BATCH, "at most {KEYWORDS_BATCH} memories at once");
+        let memories = ids.iter().map(|id| self.existing_memory(project, *id)).collect::<Result<Vec<_>>>()?;
+        if memories.is_empty() {
+            return Ok(vec![]);
+        }
+        let system = self.prompts().render("memory.keywords", &[])?;
+        let text = lines(Mode::Full, &memories).join("\n");
+        let until = Instant::now() + KEYWORDS_TIMEOUT;
+        let answer = self.ask_model(project, &system, &text, until, &mut Usage::default())?;
+        let words = parse_numbered(&answer, memories.len())?.into_iter();
+        Ok(words
+            .map(|(i, words)| MemoryKeywords { memory: memories[i].id, keywords: fit_keywords(&words) })
+            .collect())
     }
 
     fn ask_model(

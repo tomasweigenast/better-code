@@ -1,19 +1,22 @@
 //! `bcode memory`: what each project remembers.
 
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::{Client, call};
 use bc_proto::{
-    AgentChoice, FolderId, Found, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryEvent, MemoryKind,
-    MemorySource, Proposal, Proposed, Reply, Request, SearchMethod, now,
+    AgentChoice, FolderId, Found, KEYWORDS_BATCH, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryEvent,
+    MemoryKind, MemorySource, Proposal, Proposed, Reply, Request, SearchMethod, now,
 };
 use serde_json::json;
 
 use crate::args::{self, Draft, DraftChange, MemoryCommand};
 use crate::input::{origin, piped, text};
-use crate::output::{Cell, Style, age, print, print_json, print_table, print_text, say};
+use crate::output::{
+    Cell, Style, age, confirm, print, print_json, print_table, print_text, print_whole_table, say,
+};
 use crate::projects::{current, snapshot};
 use crate::{agents, settings};
 
@@ -141,6 +144,20 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
         MemoryCommand::Reject { proposals, reason, .. } => {
             ask(MemoryAction::Reject { proposals, reason: reason.unwrap_or_default() })?;
         }
+        MemoryCommand::Keywords { fill, yes } => {
+            let mut memories = many(ask(MemoryAction::List { kind: None })?)?;
+            memories.retain(|memory| memory.draft.keywords.is_empty());
+            if !fill || memories.is_empty() {
+                if memories.is_empty() {
+                    say("every memory has keywords");
+                } else {
+                    list(&memories)?;
+                    say("`bcode memory keywords --fill` writes them with a model");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            fill_keywords(&memories, yes, ask)?;
+        }
         MemoryCommand::Scan { focus, backend, model, detach } => {
             let choice = AgentChoice { backend, model, effort: None };
             let mut client = Client::connect_or_start()?;
@@ -174,6 +191,46 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Asks a model for the keywords of these memories, and saves them. The user
+/// says yes before it spends, and after seeing them.
+fn fill_keywords(memories: &[Memory], yes: bool, ask: impl Fn(MemoryAction) -> Result<Reply>) -> Result<()> {
+    ensure!(yes || io::stdin().is_terminal(), "pass --yes to ask a model and save what it writes");
+    let model = snapshot(&mut Client::connect_or_start()?)?.settings.memory.model;
+    let count = match memories.len() {
+        1 => "1 memory".to_owned(),
+        n => format!("{n} memories"),
+    };
+    if !yes && !confirm(&format!("Ask {model} for the keywords of {count}? It costs money."), false)? {
+        return Ok(());
+    }
+    let mut found = vec![];
+    for batch in memories.chunks(KEYWORDS_BATCH) {
+        let ids = batch.iter().map(|memory| memory.id).collect();
+        match ask(MemoryAction::SuggestKeywords { memories: ids }) {
+            Ok(Reply::Keywords(keywords)) => found.extend(keywords),
+            Ok(_) => bail!("unexpected reply"),
+            // What was paid for is not lost.
+            Err(e) if !found.is_empty() => {
+                say(&format!("the rest has none: {e:#}"));
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    ensure!(!found.is_empty(), "the model wrote no keywords");
+    let rows = found.iter().map(|one| {
+        let title = memories.iter().find(|memory| memory.id == one.memory).map(|m| m.draft.title.clone());
+        [format!("m{}", one.memory).into(), title.unwrap_or_default().into(), (&*one.keywords).into()]
+    });
+    print_whole_table(["ID", "TITLE", "KEYWORDS"], rows.collect())?;
+    if !yes && !confirm("Save them?", false)? {
+        return Ok(());
+    }
+    let saved = many(ask(MemoryAction::FillKeywords { keywords: found })?)?.len();
+    say(&format!("saved in {saved} of {count}"));
+    Ok(())
 }
 
 fn request(project: Option<String>, action: MemoryAction) -> Result<Reply> {

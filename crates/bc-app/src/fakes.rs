@@ -453,6 +453,9 @@ impl MemoryStore {
             MemoryAction::Context { .. } => Reply::Text(String::new()),
             MemoryAction::Log { .. } => Reply::MemoryLog(vec![]),
             MemoryAction::Scan { .. } => bail!("The scan is not in this demo"),
+            MemoryAction::SuggestKeywords { .. } | MemoryAction::FillKeywords { .. } => {
+                bail!("The keywords are written with the command")
+            }
         })
     }
 }

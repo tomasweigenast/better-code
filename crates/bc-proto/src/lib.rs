@@ -710,6 +710,7 @@ pub enum Reply {
     Memory(Box<Memory>),
     Memories(Vec<Memory>),
     Revisions(Vec<MemoryRevision>),
+    Keywords(Vec<MemoryKeywords>),
     Proposed(Proposed),
     Proposals(Vec<Proposal>),
     MemoryLog(Vec<MemoryEvent>),

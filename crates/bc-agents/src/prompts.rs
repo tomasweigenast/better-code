@@ -51,6 +51,8 @@ const PROMPTS: &[Prompt] = prompts! {
         "Goes before what an agent is asked, or at the start of a session: what is remembered of the project.",
     "memory.extract" ("transcript", "existing", "folders", "max")
         "Brief of the memory agent, that looks for memories to propose in work that ended.",
+    "memory.keywords" ()
+        "System prompt of the model that writes the keywords of memories that have none (bcode memory keywords --fill). It answers JSON: {\"<number>\": \"...\"}.",
     "memory.pick" ("max")
         "System prompt of the model that chooses the memories relevant to a search. It answers JSON: {\"ids\": [...]}.",
     "memory.pick_user" ("query", "memories")

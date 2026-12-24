@@ -14,8 +14,8 @@ use bc_domain::memory::{
     text_queries, title_key, word_weight,
 };
 use bc_proto::{
-    FolderId, Memory, MemoryDraft, MemoryId, MemoryKind, MemoryRevision, MemorySource, Millis, PlanRef,
-    ProjectId, ProjectMemory, Proposal, ProposalId, Proposed, Provenance, SessionId, now,
+    FolderId, Memory, MemoryDraft, MemoryId, MemoryKeywords, MemoryKind, MemoryRevision, MemorySource,
+    Millis, PlanRef, ProjectId, ProjectMemory, Proposal, ProposalId, Proposed, Provenance, SessionId, now,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -105,6 +105,32 @@ impl Store {
             index(db, id, draft)?;
             bump(db, project)?;
             read_one(db, id, false)
+        })
+    }
+
+    /// Gives keywords to memories that have none, and returns those. What they
+    /// say is the same: it is not a new revision, and they are not newer.
+    pub fn fill_keywords(&self, project: ProjectId, keywords: &[MemoryKeywords]) -> Result<Vec<Memory>> {
+        self.write(|db| {
+            let mut out = vec![];
+            for MemoryKeywords { memory: id, keywords } in keywords {
+                let old = in_project(db, project, *id, false)?;
+                if !old.draft.keywords.is_empty() || keywords.is_empty() {
+                    continue;
+                }
+                db.execute("UPDATE memories SET keywords = ?2 WHERE id = ?1", params![id, keywords])?;
+                db.execute(
+                    "UPDATE memory_revisions SET keywords = ?3 WHERE memory = ?1 AND revision = ?2",
+                    params![id, old.revision, keywords],
+                )?;
+                let new = read_one(db, *id, false)?;
+                index(db, *id, &new.draft)?;
+                out.push(new);
+            }
+            if !out.is_empty() {
+                bump(db, project)?;
+            }
+            Ok(out)
         })
     }
 

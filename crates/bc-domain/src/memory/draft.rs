@@ -60,6 +60,22 @@ pub fn apply(draft: &MemoryDraft, edit: &MemoryEdit) -> Result<MemoryDraft> {
     clean_draft(next)
 }
 
+/// Keywords that nobody can correct, as a model writes them: redacted, in one
+/// line, and without the words that don't fit.
+pub fn fit_keywords(text: &str) -> String {
+    let mut out = String::new();
+    for word in redact(text).split_whitespace() {
+        if out.chars().count() + word.chars().count() >= MAX_KEYWORDS {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
 /// The key that makes two titles the same: case, accents and spaces do not
 /// matter.
 pub fn title_key(title: &str) -> String {
@@ -144,6 +160,15 @@ mod tests {
         let keywords = |n| MemoryDraft { keywords: "k".repeat(n), ..draft("t", "c") };
         assert!(clean_draft(keywords(MAX_KEYWORDS + 1)).is_err());
         assert!(clean_draft(keywords(MAX_KEYWORDS)).is_ok());
+    }
+
+    #[test]
+    fn the_keywords_of_a_model_are_made_to_fit() {
+        assert_eq!(fit_keywords(" base \n de  datos "), "base de datos");
+        assert!(!fit_keywords("clave password=hunter2").contains("hunter2"));
+        let long = fit_keywords(&"palabra ".repeat(100));
+        let draft = MemoryDraft { keywords: long.clone(), ..draft("t", "c") };
+        assert!(long.ends_with("palabra") && clean_draft(draft).is_ok(), "{long}");
     }
 
     #[test]

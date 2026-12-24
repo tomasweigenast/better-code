@@ -33,6 +33,8 @@ pub const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// How long a task waits for the search of its memories, once its session is
 /// free.
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(3);
+/// Bounds one question for the keywords of some memories.
+pub const KEYWORDS_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// Characters of memory injected into a prompt (about 1,500 tokens).
 pub const CONTEXT_BUDGET: usize = 6000;
 /// The most memories that a search injects.

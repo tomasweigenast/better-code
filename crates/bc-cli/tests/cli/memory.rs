@@ -227,3 +227,37 @@ fn an_empty_context_prints_nothing_and_the_log_says_what_happened() {
     let log = core.ok(&["memory", "log", "-n", "5"]);
     assert!(log.contains("recalled  you  dates  2 · model · $0.02 · 1.5s"), "{log}");
 }
+
+#[test]
+fn writes_the_keywords_that_are_missing() {
+    assert_eq!(Core::new().ok(&["memory", "keywords", "--fill", "--yes"]), "", "they all have some");
+    let core = Core::answering(|request| match request {
+        Request::Memory { action: MemoryAction::List { .. }, .. } => {
+            let bare = |id| {
+                let mut memory = memory(id);
+                memory.draft.keywords.clear();
+                memory
+            };
+            Some(Reply::Memories((1..=30).map(bare).chain([memory(31)]).collect()))
+        }
+        _ => None,
+    });
+    let listed = core.ok(&["memory", "keywords"]);
+    assert!(listed.contains("m30 ") && !listed.contains("m31 "), "{listed}");
+    // Nobody is there to say yes: nothing is spent.
+    let error = core.error(&["memory", "keywords", "--fill"]);
+    assert!(error.contains("--yes"), "{error}");
+    let done = |core: &Core, what: &str| -> Vec<Value> {
+        let actions = core.requests().into_iter().map(|request| request["action"].clone());
+        actions.filter(|action| action["do"] == what).collect()
+    };
+    assert!(done(&core, "suggest_keywords").is_empty());
+    let shown = core.ok(&["memory", "keywords", "--fill", "--yes"]);
+    assert!(shown.contains("words of 30"), "{shown}");
+    let asked: Vec<_> =
+        done(&core, "suggest_keywords").iter().map(|a| a["memories"].as_array().unwrap().len()).collect();
+    assert_eq!(asked, [25, 5], "a few at a time");
+    let saved = done(&core, "fill_keywords");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["keywords"].as_array().unwrap().len(), 30);
+}

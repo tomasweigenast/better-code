@@ -657,3 +657,24 @@ JSON
     let found = w.found("otra pregunta sobre el esquema");
     assert_eq!((found.method, found.note.is_some()), (SearchMethod::Text, true));
 }
+
+#[test]
+fn a_model_writes_the_keywords_and_the_user_saves_them() {
+    let mut w = Work::new(json!({}));
+    let bare = w.add("Montos en centavos", "int64");
+    let suggest = || MemoryAction::SuggestKeywords { memories: vec![bare.id] };
+    w.write("model", r#"answer '{\"1\": \"money price\", \"7\": \"x\"}'"#);
+    let session = w.c.start(Place::Directory(w.core.path("api")), SessionKind::Claude, &[]);
+    let of_claude = Origin { session: Some(session.id), ..w.origin() };
+    assert!(w.refused(of_claude, suggest()).contains("without the user"));
+    assert_eq!(w.asked(), 0);
+    let Reply::Keywords(keywords) = w.act(suggest()) else { panic!() };
+    assert_eq!(keywords, [MemoryKeywords { memory: bare.id, keywords: "money price".into() }]);
+    assert!(w.core.read("asked-0").contains("1 | fact | Montos en centavos | int64"));
+    assert!(w.found("price").memories.is_empty(), "nothing is saved yet");
+    let Reply::Memories(saved) = w.act(MemoryAction::FillKeywords { keywords }) else { panic!() };
+    assert_eq!((saved[0].revision, saved[0].updated_at), (bare.revision, bare.updated_at));
+    assert_eq!(titles(&w.found("price").memories), ["Montos en centavos"]);
+    w.write("model", "answer 'no idea'\n");
+    assert!(w.refused(w.origin(), suggest()).contains("no JSON"));
+}

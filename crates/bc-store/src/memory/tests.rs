@@ -729,3 +729,22 @@ fn a_long_request_is_searched_by_its_sentences() {
     let fact = s.search_phrases(p, &phrases(request), Some(MemoryKind::Gotcha), 8).unwrap();
     assert!(fact.is_empty(), "only of the kind");
 }
+
+#[test]
+fn keywords_are_filled_only_where_there_are_none() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let bare = s.add_memory(p, &draft("Montos en centavos", "int64"), false, &by("a")).unwrap();
+    let own = MemoryDraft { keywords: "propias".into(), ..draft("Canary", "x") };
+    let own = s.add_memory(p, &own, false, &by("a")).unwrap();
+    let words = |memory, keywords: &str| MemoryKeywords { memory, keywords: keywords.into() };
+    let filled = s.fill_keywords(p, &[words(bare.id, "money"), words(own.id, "rollout")]).unwrap();
+    let draft = MemoryDraft { keywords: "money".into(), ..bare.draft.clone() };
+    assert_eq!(filled, [Memory { draft, ..bare.clone() }], "nothing else changes");
+    assert_eq!(titles(&s.find_memories(p, "money", None, 5).unwrap()), ["Montos en centavos"]);
+    assert!(s.find_memories(p, "rollout", None, 5).unwrap().is_empty());
+    let revisions = s.memory_revisions(p, bare.id).unwrap();
+    assert_eq!((revisions.len(), &*revisions[0].draft.keywords), (1, "money"));
+    let other = project(&s, "beta");
+    fails(s.fill_keywords(other, &[words(bare.id, "x")]), "there is no memory");
+}

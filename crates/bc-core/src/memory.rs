@@ -9,7 +9,7 @@ mod recall;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use bc_domain::memory::{EXPLICIT_TIMEOUT, apply, clean_draft};
+use bc_domain::memory::{EXPLICIT_TIMEOUT, apply, clean_draft, fit_keywords};
 use bc_domain::redact::redact;
 use bc_proto::{
     Change, Memory, MemoryAction, MemoryEvent, MemorySettings, MemorySource, Origin, ProjectId,
@@ -57,6 +57,8 @@ impl Core {
             | MemoryAction::EditProposal { .. }
             | MemoryAction::Approve { .. }
             | MemoryAction::Reject { .. }
+            | MemoryAction::SuggestKeywords { .. }
+            | MemoryAction::FillKeywords { .. }
             | MemoryAction::Scan { .. } => true,
         };
         if user_only {
@@ -142,6 +144,21 @@ impl Core {
             MemoryAction::Context { query } => {
                 let project = self.store.project(project)?;
                 Ok(Reply::Text(self.memory_block(&project, &query, &who, Model::Within(EXPLICIT_TIMEOUT))))
+            }
+            MemoryAction::SuggestKeywords { memories } => {
+                ensure!(self.memory_settings().enabled, OFF);
+                Ok(Reply::Keywords(self.suggest_keywords(project, &memories)?))
+            }
+            MemoryAction::FillKeywords { mut keywords } => {
+                for one in &mut keywords {
+                    one.keywords = fit_keywords(&one.keywords);
+                }
+                let memories = self.store.fill_keywords(project, &keywords)?;
+                if !memories.is_empty() {
+                    let more = json!({"count": memories.len()});
+                    self.memory_did(project, "keywords", &who, "", more);
+                }
+                Ok(Reply::Memories(memories))
             }
             MemoryAction::Log { limit } => {
                 let events = self.store.events_like(project, LOG, limit.min(MAX_LOG))?;

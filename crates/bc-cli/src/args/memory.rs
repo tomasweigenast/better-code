@@ -135,6 +135,15 @@ pub enum MemoryCommand {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// List the memories without keywords, or have a model write them
+    Keywords {
+        /// Write them with the model of the memory; asks before it spends, and before it saves
+        #[arg(long)]
+        fill: bool,
+        /// Don't ask for confirmation
+        #[arg(short, long, requires = "fill")]
+        yes: bool,
+    },
     /// Have an agent look for memories in the files of the project
     Scan {
         /// What to look at
