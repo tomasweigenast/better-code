@@ -791,6 +791,8 @@ fn memories_of_a_version_seven_database_do_not_change() {
     );
     assert_eq!(s.memory_revisions(1, 1).unwrap().len(), 1);
     assert_eq!(s.memories_without_files(None).unwrap(), kept);
+    let since = s.memory_uses(1).unwrap()[&1].since;
+    assert!(now() - since < 60_000, "nobody counted its uses before: {since}");
 }
 
 #[test]
@@ -865,4 +867,20 @@ fn replacing_the_memory_with_its_topic_is_its_next_revision() {
     let new = s.approve_replacing(p, id, old.id).unwrap();
     assert_eq!((new.id, new.revision, &*new.draft.content), (old.id, 2, "12"));
     assert_eq!(s.memories(p, None).unwrap(), [new]);
+}
+
+#[test]
+fn the_uses_of_a_memory_are_counted_while_they_are_kept() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let add = |title| s.add_memory(p, &draft(title, "x"), false, &by("a")).unwrap();
+    let (used, other) = (add("Usada"), add("Otra"));
+    s.add_memory_uses(&[used.id], MemoryUse::Shown).unwrap();
+    s.add_memory_uses(&[used.id], MemoryUse::Shown).unwrap();
+    s.add_memory_uses(&[other.id], MemoryUse::Opened).unwrap();
+    let uses = s.memory_uses(p).unwrap();
+    assert_eq!((uses[&used.id].shown, uses[&used.id].last.is_some()), (2, true));
+    assert_eq!(uses[&other.id], MemoryUses { shown: 0, last: None, since: other.created_at });
+    s.prune_memory_uses(now() + 1).unwrap();
+    assert_eq!(s.memory_uses(p).unwrap()[&used.id].shown, 0);
 }

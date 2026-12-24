@@ -1,8 +1,18 @@
-//! The files that a memory names: what in its text looks like a path. Whether
-//! it exists is for whoever can look.
+//! Whether a memory can still be trusted: the files that it names, and
+//! whether it is of any use.
+
+use bc_proto::Millis;
+
+use super::policy::UNUSED_AFTER;
+
+/// Whether nobody was given a memory, although it was there for long enough.
+/// `since` is when its uses began to be counted.
+pub fn is_unused(shown: usize, since: Millis, now: Millis) -> bool {
+    shown == 0 && now - since > UNUSED_AFTER.as_millis() as Millis
+}
 
 /// The paths in a text, in order and once each, as they are written. None of
-/// them goes up a folder.
+/// them goes up a folder. Whether they exist is for whoever can look.
 pub fn named_files(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for word in text.split(|c: char| c.is_whitespace() || "`\"'()[]{}<>,;|*“”‘’«»".contains(c)) {
@@ -36,6 +46,14 @@ mod tests {
     fn paths_are_found_as_they_are_written_in_prose() {
         let text = "See `src/db/mod.rs:12`, (docs/api.md#L3) and ./Cargo.toml. The Makefile runs it; src/db/mod.rs too.";
         assert_eq!(named_files(text), ["src/db/mod.rs", "docs/api.md", "Cargo.toml", "Makefile"]);
+    }
+
+    #[test]
+    fn one_without_uses_has_a_month_to_be_used() {
+        let month = UNUSED_AFTER.as_millis() as Millis;
+        assert!(!is_unused(0, 5, 5 + month));
+        assert!(is_unused(0, 5, 6 + month));
+        assert!(!is_unused(1, 5, 6 + month));
     }
 
     #[test]

@@ -6,9 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use bc_domain::memory::{FILE_BYTES, FILES_MAX, Similar, named_files};
-use bc_proto::{Folder, Memory, MemoryId, Project, ProjectId, Proposal};
-use bc_store::MemoryFile;
+use bc_domain::memory::{FILE_BYTES, FILES_MAX, Similar, is_unused, named_files};
+use bc_proto::{Folder, Memory, MemoryId, Project, ProjectId, Proposal, now};
+use bc_store::{MemoryFile, MemoryUse};
 
 use crate::{Core, log};
 
@@ -58,8 +58,28 @@ impl Core {
         Ok(proposals)
     }
 
-    /// Says which files of these memories changed since they were noted.
-    pub(super) fn compare_files(&self, project: ProjectId, memories: &mut [Memory]) -> Result<()> {
+    /// Counts what an agent or a session was told. The work goes on without it.
+    pub(super) fn used(&self, memories: &[MemoryId], how: MemoryUse) {
+        if let Err(e) = self.store.add_memory_uses(memories, how) {
+            log!("counting the uses of the memories: {e:#}");
+        }
+    }
+
+    /// Says whether these memories can still be trusted.
+    pub(super) fn with_trust(&self, project: ProjectId, memories: &mut [Memory]) -> Result<()> {
+        self.compare_files(project, memories)?;
+        let uses = self.store.memory_uses(project)?;
+        for Memory { id, trust, .. } in memories {
+            let Some(uses) = uses.get(id) else { continue };
+            trust.shown = uses.shown;
+            trust.last_shown = uses.last;
+            trust.unused = is_unused(uses.shown, uses.since, now());
+        }
+        Ok(())
+    }
+
+    /// Which of their files changed since they were noted.
+    fn compare_files(&self, project: ProjectId, memories: &mut [Memory]) -> Result<()> {
         let project = self.store.project(project)?;
         for memory in memories {
             memory.trust.changed_files = self.changed_files(&project, memory.id)?;

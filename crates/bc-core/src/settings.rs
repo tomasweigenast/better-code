@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use bc_agents::{Prompts, Registry, presets, validate_name};
+use bc_domain::memory::USES_KEPT;
 use bc_domain::settings as rules;
 use bc_proto::{
     Change, Imported, Origin, Preset, Project, ProjectConfig, PromptInfo, Retention, Settings, now,
@@ -76,6 +77,9 @@ pub(crate) fn retain(store: &Store, settings: &Settings) {
         && let Err(e) = store.forget_agents(now - i64::from(transcript_days) * DAY)
     {
         log!("pruning the agents: {e:#}");
+    }
+    if let Err(e) = store.prune_memory_uses(now - USES_KEPT.as_millis() as i64) {
+        log!("pruning the uses of the memories: {e:#}");
     }
 }
 

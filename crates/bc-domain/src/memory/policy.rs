@@ -28,6 +28,10 @@ pub const SIMILAR_WORDS: usize = 2;
 /// their words. Chosen with half of `similar.json` of the tests of the store,
 /// and checked with the other half.
 pub const SIMILAR_MATCH: f64 = 0.2;
+/// How long a memory waits for its first use before it is one without use.
+pub const UNUSED_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long the uses of the memories are kept.
+pub const USES_KEPT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// The largest project (memories) that a model reads as an index.
 pub const INDEX_MAX: usize = 2500;
 /// The most candidates a model reads when the project is above `INDEX_MAX`.

@@ -514,6 +514,30 @@ fn a_proposal_that_contradicts_a_memory_can_take_its_place() {
     assert!(error.contains(&format!("m{} took the place of m{}", new.id, old.id)), "{error}");
 }
 
+/// Only what somebody that works was given is a use.
+#[test]
+fn the_uses_of_a_memory_are_counted() {
+    let mut w = Work::new(json!({}));
+    let memory = w.add("Facturación en centavos", "Los montos son int64.");
+    let shown = |w: &mut Work| {
+        let Reply::Memories(list) = w.act(MemoryAction::List { kind: None }) else { panic!() };
+        assert_eq!(list[0].trust.last_shown.is_some(), list[0].trust.shown > 0);
+        list[0].trust.shown
+    };
+    w.found("facturacion");
+    w.act(MemoryAction::Context { query: "facturacion".into() });
+    w.act(MemoryAction::Get { memory: memory.id });
+    assert_eq!(shown(&mut w), 0, "the user looked at it");
+
+    let agent = w.start("explore", "cómo es la facturacion");
+    w.ended(&agent.id);
+    assert_eq!(shown(&mut w), 1);
+    let search =
+        MemoryAction::Search { query: "facturacion".into(), kind: None, limit: None, text_only: true };
+    w.c.ask(Request::Memory { origin: w.agent_origin(&agent), action: search });
+    assert_eq!(shown(&mut w), 2);
+}
+
 #[test]
 fn work_that_ends_is_looked_at_once() {
     let mut w = Work::new(json!({"extract": true}));

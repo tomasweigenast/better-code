@@ -16,7 +16,7 @@ use bc_proto::{
     Change, Memory, MemoryAction, MemoryEvent, MemorySettings, MemorySource, Origin, ProjectId,
     ProjectMemory, Proposed, Provenance, Reply,
 };
-use bc_store::StoredEvent;
+use bc_store::{MemoryUse, StoredEvent};
 use serde_json::{Value, json};
 
 use crate::notes::Caller;
@@ -37,6 +37,11 @@ const OFF: &str = "the memory is off: the user turns it on with `bcode memory en
 /// The roles that work for the memory itself.
 pub(crate) const EXTRACTOR: &str = "memory";
 const SCANNER: &str = "memory-scan";
+
+/// Whether it works for the memory, and not for the user.
+fn is_internal(role: &str) -> bool {
+    role == EXTRACTOR || role == SCANNER
+}
 
 impl Core {
     pub(crate) fn memory(self: &Arc<Self>, origin: &Origin, action: MemoryAction) -> Result<Reply> {
@@ -81,18 +86,28 @@ impl Core {
                 let model = if text_only || own { Model::No } else { Model::Within(EXPLICIT_TIMEOUT) };
                 let mut found =
                     self.recall(&Recall { project, query: &query, kind, limit, model, who: &who })?;
-                self.compare_files(project, &mut found.memories)?;
+                self.with_trust(project, &mut found.memories)?;
+                // What the user looks for says nothing about whether it helps.
+                let helps = match &caller.agent {
+                    Some(agent) => !is_internal(&agent.role),
+                    None => caller.session.is_some(),
+                };
+                if helps {
+                    let ids: Vec<_> = found.memories.iter().map(|memory| memory.id).collect();
+                    self.used(&ids, MemoryUse::Shown);
+                }
                 Ok(Reply::Found(found))
             }
             MemoryAction::Get { memory } => {
                 let mut found = [self.existing_memory(project, memory)?];
-                self.compare_files(project, &mut found)?;
+                self.with_trust(project, &mut found)?;
                 let [found] = found;
+                self.used(&[memory], MemoryUse::Opened);
                 Ok(Reply::Memory(Box::new(found)))
             }
             MemoryAction::List { kind } => {
                 let mut memories = self.store.memories(project, kind)?;
-                self.compare_files(project, &mut memories)?;
+                self.with_trust(project, &mut memories)?;
                 Ok(Reply::Memories(memories))
             }
             MemoryAction::History { memory } => {

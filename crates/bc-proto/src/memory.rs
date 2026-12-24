@@ -49,6 +49,11 @@ pub struct Trust {
     /// taken for true, or are gone. With the name of their folder if the
     /// project has several.
     pub changed_files: Vec<String>,
+    /// How many times it was given to an agent or a session, in the last year.
+    pub shown: usize,
+    pub last_shown: Option<Millis>,
+    /// It has been there for a while, and nobody was given it.
+    pub unused: bool,
 }
 
 /// The most memories whose keywords are asked at once.

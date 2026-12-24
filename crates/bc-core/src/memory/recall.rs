@@ -20,11 +20,11 @@ use bc_proto::{
     Agent, Found, KEYWORDS_BATCH, Memory, MemoryId, MemoryKeywords, MemoryKind, PlanRef, Project, ProjectId,
     SearchMethod, Stage, Usage,
 };
-use bc_store::TextSearch;
+use bc_store::{MemoryUse, TextSearch};
 use parking_lot::Mutex;
 use serde_json::json;
 
-use super::{EXTRACTOR, SCANNER};
+use super::is_internal;
 use crate::core::State;
 use crate::flow::next_task;
 use crate::{Core, log};
@@ -270,7 +270,8 @@ impl Core {
         asked.answer
     }
 
-    /// What somebody that starts with this work has to know, or nothing.
+    /// What somebody that starts with this work has to know, or nothing. It is
+    /// not counted as a use: who gives it to somebody does.
     pub(crate) fn memory_block(&self, project: &Project, query: &str, who: &str, model: Model) -> String {
         self.new_memories(project, query, who, model, &BTreeSet::new()).0
     }
@@ -315,7 +316,7 @@ impl Core {
     /// The same for an agent.
     pub(crate) fn agent_memory(&self, agent: &Agent, brief: &str) -> String {
         // They get what there is in another way.
-        if agent.role == EXTRACTOR || agent.role == SCANNER {
+        if is_internal(&agent.role) {
             return String::new();
         }
         let Ok(project) = self.store.project(agent.project) else { return String::new() };
@@ -325,7 +326,11 @@ impl Core {
             true => brief.to_owned(),
             false => format!("{}\n{brief}", agent.title),
         });
-        self.memory_block(&project, &start_of(&about), &agent.role, Model::Within(AUTO_TIMEOUT))
+        let model = Model::Within(AUTO_TIMEOUT);
+        let (text, ids) =
+            self.new_memories(&project, &start_of(&about), &agent.role, model, &BTreeSet::new());
+        self.used(&ids, MemoryUse::Shown);
+        text
     }
 
     /// Asks the model about a task that a session is about to get, so that
@@ -367,6 +372,7 @@ impl Core {
         };
         let Ok(project) = self.store.project(project) else { return String::new() };
         let (text, ids) = self.new_memories(&project, &start_of(work), &redact(&label), Model::Known, &known);
+        self.used(&ids, MemoryUse::Shown);
         if let Some(process) = self.state().processes.get_mut(session).filter(|p| p.run == run) {
             process.remembered.extend(ids);
         }

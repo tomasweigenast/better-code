@@ -26,8 +26,8 @@ use crate::plans::read_plan_ref;
 use crate::projects::no_project;
 use crate::{Store, StoredEvent};
 
-pub use trust::MemoryFile;
 use trust::forget_files;
+pub use trust::{MemoryFile, MemoryUse, MemoryUses};
 
 /// The columns of a memory, in the order [`read_memory`] reads them.
 const MEMORY: &str = "m.id, m.project, m.folder, m.kind, m.title, m.content, m.topic, m.pinned, m.revision,
