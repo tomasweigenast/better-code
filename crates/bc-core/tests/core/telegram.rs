@@ -113,7 +113,7 @@ fn created(fake: &Fake) -> Vec<(i64, String, Value)> {
 }
 
 /// The topic of the project `tienda` (the inbox is another one). It waits for
-/// the bot to create it.
+/// the bot to write in it: before that, the bot may not know its id yet.
 fn topic_of(fake: &Fake) -> i64 {
     let find = || {
         created(fake)
@@ -121,7 +121,8 @@ fn topic_of(fake: &Fake) -> i64 {
             .find(|(_, method, body)| method == "createForumTopic" && body["name"] == "tienda")
             .map(|(id, _, _)| id)
     };
-    wait_until("no topic for tienda", || find().is_some());
+    let written = |topic| fake.calls("sendMessage").iter().any(|r| r.body["message_thread_id"] == topic);
+    wait_until("no topic for tienda", || find().is_some_and(written));
     find().unwrap()
 }
 
@@ -241,13 +242,18 @@ fn pairing_takes_only_the_code_from_the_user() {
     assert_eq!(pairing.code.0.len(), 32);
     assert!(pairing.code.0.bytes().all(|b| b.is_ascii_alphanumeric()));
 
-    // A stranger with the code, a group, and a wrong code are ignored.
-    core_fake.push_update(message(99, 99, "private", &format!("/start {}", pairing.code.0)));
+    // A stranger without the code, a group with it, and a wrong code are ignored.
+    core_fake.push_update(message(99, 99, "private", "/start"));
     core_fake.push_update(message(USER, -100, "supergroup", &format!("/start {}", pairing.code.0)));
     core_fake.push_update(message(USER, USER, "private", "/start nope"));
     core_fake.push_update(message(USER, USER, "private", &format!("/start {}", pairing.code.0)));
     let status = c.wait(|s| s.telegram.state == TelegramState::Ready).telegram;
     assert!(status.user.is_some());
+    // The code works once: later it does not make a stranger the user.
+    core_fake.push_update(message(98, 98, "private", &format!("/start {}", pairing.code.0)));
+    core_fake.push_update(message(USER, USER, "private", "hola"));
+    let answered = |r: &crate::fake::Request| r.body["reply_parameters"].is_object();
+    wait_until("the user got no answer", || core_fake.calls("sendMessage").iter().any(answered));
     // Nothing is said to the stranger or to the group.
     assert!(core_fake.calls("sendMessage").iter().all(|r| r.body["chat_id"] == USER));
 }
