@@ -11,6 +11,12 @@ use crate::transcript::{cut, json, text, tool};
 pub(crate) const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
+/// It must not start agents of its own. Nobody would answer its questions: it
+/// asks with `bcode ask`.
+const REFUSED: &str = "Agent,Task,Workflow,AskUserQuestion";
+/// All that an agent that only reads has. `bcode note` and `bcode result` need Bash.
+const READING: &str = "Read,Grep,Glob,Bash";
+
 /// The brief goes to stdin.
 fn args(attempt: &Attempt) -> Vec<String> {
     let request = attempt.request;
@@ -27,9 +33,10 @@ fn args(attempt: &Attempt) -> Vec<String> {
     // Shows what it does while it works. With -p it needs --verbose.
     add("--output-format", "stream-json");
     add("--append-system-prompt", &attempt.system);
-    // It must not start agents of its own. Nobody would answer its questions:
-    // it asks with `bcode ask`.
-    add("--disallowedTools", "Agent,Task,Workflow,AskUserQuestion");
+    add("--disallowedTools", REFUSED);
+    if !role.edits {
+        add("--tools", READING);
+    }
     add("--model", &attempt.model);
     add("--effort", &attempt.effort);
     add("--allowedTools", &allowed(request).join(","));
@@ -39,8 +46,18 @@ fn args(attempt: &Attempt) -> Vec<String> {
     let mut settings = request.claude_settings.clone();
     // Nothing about tools in the user's history.
     settings.insert("attribution".into(), json!({"commit": "", "pr": "", "sessionUrl": false}));
+    if !role.edits {
+        // It gets the memory of better-code. And it ends soon: writing to the
+        // cache for an hour costs more than what it saves.
+        settings.insert("autoMemoryEnabled".into(), false.into());
+        settings.insert("promptCacheTtl".into(), "5m".into());
+    }
     add("--settings", &Value::Object(settings).to_string());
     args.extend(["--verbose".into(), "--no-session-persistence".into()]);
+    if !role.edits {
+        // The MCP servers and the skills of the user are for the agents that do work.
+        args.extend(["--strict-mcp-config".into(), "--disable-slash-commands".into()]);
+    }
     args
 }
 
@@ -237,7 +254,6 @@ mod tests {
         request.effort = Some("high".into());
         let args = args_of(&request);
         assert_eq!(args[..3], ["-p", "--output-format", "stream-json"]);
-        assert_eq!(value(&args, "--disallowedTools"), Some("Agent,Task,Workflow,AskUserQuestion"));
         assert_eq!(value(&args, "--model"), Some("sonnet"));
         assert_eq!(value(&args, "--effort"), Some("high"));
         assert_eq!(value(&args, "--permission-mode"), Some("acceptEdits"));
@@ -248,6 +264,48 @@ mod tests {
 
         request.role = Role::find("review").unwrap();
         assert_eq!(value(&args_of(&request), "--permission-mode"), Some("default"));
+    }
+
+    fn settings_of(args: &[String]) -> Value {
+        serde_json::from_str(value(args, "--settings").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn who_reads_gets_only_what_it_needs() {
+        for role in Role::all().into_iter().filter(|role| !role.edits) {
+            let mut request = Request::new(role, "B", "/");
+            request.claude_settings.insert("hooks".into(), json!({"Stop": []}));
+            let (name, args) = (&request.role.name, args_of(&request));
+            assert_eq!(value(&args, "--tools"), Some("Read,Grep,Glob,Bash"), "{name}");
+            assert_eq!(value(&args, "--disallowedTools"), Some("Agent,Task,Workflow,AskUserQuestion"));
+            for option in ["--strict-mcp-config", "--disable-slash-commands"] {
+                assert!(args.contains(&option.to_owned()), "{name}: {option}");
+            }
+            let settings = settings_of(&args);
+            assert_eq!(settings["autoMemoryEnabled"], false, "{name}");
+            assert_eq!(settings["promptCacheTtl"], "5m", "{name}");
+            assert_eq!(settings["hooks"], json!({"Stop": []}), "{name}");
+            let has = |tool: &String| READING.split(',').any(|has| tool.split('(').next() == Some(has));
+            assert!(request.role.allowed.iter().all(has), "{name} is allowed a tool that it does not have");
+        }
+    }
+
+    #[test]
+    fn who_edits_keeps_what_the_user_has() {
+        for role in Role::all().into_iter().filter(|role| role.edits) {
+            let request = Request::new(role, "B", "/");
+            let (name, args) = (&request.role.name, args_of(&request));
+            let refused = "Agent,Task,Workflow,AskUserQuestion";
+            assert_eq!(value(&args, "--disallowedTools"), Some(refused), "{name}");
+            for option in ["--tools", "--strict-mcp-config", "--disable-slash-commands"] {
+                assert!(!args.contains(&option.to_owned()), "{name}: {option}");
+            }
+            let settings = settings_of(&args);
+            assert_eq!(
+                (&settings["autoMemoryEnabled"], &settings["promptCacheTtl"]),
+                (&Value::Null, &Value::Null)
+            );
+        }
     }
 
     #[test]
@@ -268,15 +326,14 @@ mod tests {
 
     #[test]
     fn directories_and_settings() {
-        let mut request = Request::new(Role::default(), "B", "/");
+        let mut request = Request::new(Role { edits: true, ..Role::default() }, "B", "/");
         request.add_dirs = vec!["/web".into(), "/my docs".into()];
         request.claude_settings.insert("hooks".into(), json!({"Stop": []}));
         request.claude_settings.insert("attribution".into(), "x".into());
         let args = args_of(&request);
         assert_eq!(args[1..5], ["--add-dir", "/web", "--add-dir", "/my docs"]);
-        let settings: Value = serde_json::from_str(value(&args, "--settings").unwrap()).unwrap();
         assert_eq!(
-            settings,
+            settings_of(&args),
             json!({"hooks": {"Stop": []}, "attribution": {"commit": "", "pr": "", "sessionUrl": false}})
         );
         assert_eq!(value(&args, "--append-system-prompt"), None, "a role without a prompt");
