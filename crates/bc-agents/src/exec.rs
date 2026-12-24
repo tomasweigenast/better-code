@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::process::{Framing, Message};
 use crate::progress::progress;
 use crate::response::Response;
-use crate::run::{Run, RunError};
+use crate::run::{Request, Run, RunError};
 use crate::spec::{ExecSpec, Format, Input};
 use crate::subagents;
 use crate::tail::Tail;
@@ -33,7 +33,8 @@ pub(crate) fn run(spec: &ExecSpec, run: &mut Run) -> Result<String, RunError> {
     let framing = if format == Format::Jsonl { Framing::Lines } else { Framing::Text };
     let attempt = run.attempt;
     let (mut args, env) = (attempt.exec_args(spec), attempt.env(Some(spec)));
-    subagents::add_args(spec, &env, &attempt.cwd, attempt.request.kill_grace, &mut args);
+    let Request { role, kill_grace, .. } = attempt.request;
+    subagents::add_args(spec, role.edits, &env, &attempt.cwd, *kill_grace, &mut args);
     let mut process = run.spawn(&spec.command, &args, env, framing)?;
     if spec.input != Some(Input::Argument) {
         process.write(attempt.prompt().into_bytes());

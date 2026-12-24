@@ -94,17 +94,28 @@ echo "$@" > args
 #[test]
 fn codex_starts_no_agents() {
     let list = "printf '%s\n' 'apps  stable  true' 'multi_agent  deprecated  true' 'multi_agent_v2  stable  true'; exit";
-    let fake = Fake::new().backend("codex", &codex_with(list), preset("codex"));
+    let mut fake = Fake::new().backend("codex", &codex_with(list), preset("codex"));
+    fake.request.role = Role::find("implement").unwrap();
     assert_eq!(fake.run().text(), "Finished");
     let args = "exec --disable multi_agent --disable multi_agent_v2 --json --ephemeral -";
     assert_eq!(fake.read("args"), args);
     assert_eq!(fake.run().text(), "Finished");
     assert_eq!((fake.read("args").as_str(), fake.read("asks").as_str()), (args, "asked"), "it is asked once");
+    // Who only reads goes without the apps too.
+    fake.request.role = Role::find("review").unwrap();
+    assert_eq!(fake.run().text(), "Finished");
+    let args = "exec --disable apps --disable multi_agent --disable multi_agent_v2 --json --ephemeral -";
+    assert_eq!((fake.read("args").as_str(), fake.read("asks").as_str()), (args, "asked"));
 }
 
 #[test]
 fn codex_is_not_told_to_disable_what_it_does_not_have() {
-    for list in ["echo 'apps  stable  true'; exit", "echo 'multi_agent  stable  false'; exit", "exit 2"] {
+    for list in [
+        "echo 'other  stable  true'; exit",
+        "echo 'apps  stable  false'; exit",
+        "echo 'multi_agent  stable  false'; exit",
+        "exit 2",
+    ] {
         let fake = Fake::new().backend("codex", &codex_with(list), preset("codex"));
         assert_eq!(fake.run().text(), "Finished", "{list}");
         assert_eq!(fake.read("args"), "exec --json --ephemeral -", "{list}");
@@ -113,14 +124,19 @@ fn codex_is_not_told_to_disable_what_it_does_not_have() {
 
 #[test]
 fn the_arguments_that_the_user_chose_stay() {
-    let mut spec = preset("codex");
-    spec["args"] = json!(["exec", "--enable", "multi_agent", "--json", "-"]);
-    let fake = Fake::new().backend("codex", &codex_with("exit"), spec);
-    assert_eq!(fake.run().text(), "Finished");
-    assert_eq!(
-        (fake.read("args").as_str(), fake.read("asks").as_str()),
-        ("exec --enable multi_agent --json -", "")
-    );
+    let list = "printf '%s\\n' 'apps  stable  true' 'multi_agent  stable  true'; exit";
+    for (own, asks, expected) in [
+        (vec!["multi_agent", "--enable", "apps"], "", "--enable multi_agent --enable apps"),
+        (vec!["multi_agent"], "asked", "--disable apps --enable multi_agent"),
+        (vec!["apps"], "asked", "--disable multi_agent --enable apps"),
+    ] {
+        let mut spec = preset("codex");
+        spec["args"] = json!([&["exec", "--enable"], &own[..], &["--json", "-"]].concat());
+        let fake = Fake::new().backend("codex", &codex_with(list), spec);
+        assert_eq!(fake.run().text(), "Finished");
+        let expected = format!("exec {expected} --json -");
+        assert_eq!((fake.read("args"), fake.read("asks").as_str()), (expected, asks));
+    }
 }
 
 #[test]
