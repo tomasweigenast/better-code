@@ -71,7 +71,11 @@ fn enter(live: &mut Live, state: Activity, now: Millis) {
 /// Shows the permission dialog on the screen.
 pub fn ask(live: &mut Live, permission: &Permission, now: Millis) {
     if live.permission.as_ref() != Some(permission) {
+        let before = live.since;
         enter(live, Activity::Permission, now);
+        // Also when it comes right after another one: it is a new wait, and
+        // clients tell waits apart by when they began.
+        live.since = now.max(before + 1);
         live.permission = Some(permission.clone());
     }
 }
@@ -182,6 +186,18 @@ mod tests {
 
     fn bash(command: &str) -> Value {
         json!({"tool_name": "Bash", "tool_input": {"command": command, "description": "d"}})
+    }
+
+    #[test]
+    fn each_dialog_is_a_wait_of_its_own() {
+        let mut live = Live::default();
+        let dialog = |id| Permission { id, tool: "Bash".into(), summary: "ls".into(), can_remember: false };
+        ask(&mut live, &dialog(1), 10);
+        let first = live.since;
+        ask(&mut live, &dialog(1), 20);
+        assert_eq!(live.since, first, "the same dialog");
+        ask(&mut live, &dialog(2), 10);
+        assert!(live.since > first, "another one, even at the same moment");
     }
 
     #[test]
