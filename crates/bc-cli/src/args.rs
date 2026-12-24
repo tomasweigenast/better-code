@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::input::{duration, note_id, question_id, task_id};
+use crate::input::{duration, note_id, question_id, risk_id, task_id};
 
 pub use memory::*;
 pub use settings::*;
@@ -264,6 +264,18 @@ pub enum Note {
         /// Project (name or id); by default, the one of the session or the directory
         #[arg(short, long)]
         project: Option<String>,
+    },
+    /// Say that a risk that the checks found in your work is not real
+    ///
+    /// Only for whoever does the work, while it corrects what the checks found.
+    /// The next review is told why, and the user sees it before they approve.
+    Dismiss {
+        /// The risk by its own id, e.g. R1a2b3c: not the one of its note
+        #[arg(value_parser = risk_id)]
+        risk: String,
+        /// Why it is not real, with path:line; - reads it from the standard input
+        #[arg(short, long, allow_hyphen_values = true)]
+        body: String,
     },
     /// List the notes of the project, oldest first; [+] marks those with a body
     Ls {

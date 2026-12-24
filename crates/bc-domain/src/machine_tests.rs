@@ -760,6 +760,10 @@ fn a_dismissed_risk_that_is_repeated_is_a_risk_again() {
         let actions = m.checked("review", false, risks(&[&again]), &config);
         assert!(matches!(actions[..], [Action::Send(Message::Fix { .. })]), "{actions:?}");
         assert_eq!((m.flow().dismissed.len(), m.open_risks().len()), (0, 1), "{again}");
+        // It can be dismissed again, by the id that it has now.
+        let id = m.open_risks()[0].id.clone();
+        m.dismiss(&id, "it is freed").unwrap();
+        assert!(!m.flow().dismissed[0].title.contains(&lock_id()));
     }
 }
 

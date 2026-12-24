@@ -121,6 +121,15 @@ pub fn note_id(text: &str) -> Result<i64, String> {
     id(text, 'n')
 }
 
+/// The id of a risk, which is not the one of its note.
+pub fn risk_id(text: &str) -> Result<String, String> {
+    let digits = text.strip_prefix(['R', 'r']).filter(|digits| digits.len() == 6);
+    match digits.is_some_and(|digits| digits.chars().all(|c| c.is_ascii_hexdigit())) {
+        true => Ok(text.to_owned()),
+        false => Err("a risk is an R and 6 digits, as in \"RISK R1a2b3c\"".into()),
+    }
+}
+
 pub fn task_id(text: &str) -> Result<i64, String> {
     id(text, 't')
 }

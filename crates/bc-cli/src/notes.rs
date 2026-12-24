@@ -23,6 +23,12 @@ pub fn run(command: args::Note) -> Result<()> {
             };
             add(kind, &title, body, project)
         }
+        args::Note::Dismiss { risk, body } => {
+            let reason = if body == "-" { stdin()? } else { body };
+            ensure!(!reason.trim().is_empty(), "say why it is not a risk in --body");
+            call(&Request::DismissRisk { origin: origin(None)?, risk: risk.clone(), reason })?;
+            print(&format!("{risk} dismissed: the next review and the user see why\n"))
+        }
         args::Note::Ls { kind, json, project } => ls(kind, json, project),
         args::Note::Get { note, project } => {
             let notes = notes(Request::Notes { origin: origin(project)? })?;

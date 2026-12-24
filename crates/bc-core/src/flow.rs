@@ -37,6 +37,9 @@ const RECEIVE_TIME: Duration = Duration::from_secs(30);
 /// How long a git that an earlier core started has to end.
 pub(crate) const OLD_GIT_TIME: Duration = Duration::from_secs(60);
 
+/// Of why a risk is not real, in characters.
+const REASON_MAX: usize = 2000;
+
 const NO_TASK: &str = "the session has no task";
 const TOO_MANY_OLD: &str = "too many files had changed before the task to show them all: \
     commit them, or have git ignore them, first";
@@ -298,6 +301,25 @@ impl Core {
         let missing = self.without_message(&id)?;
         let flow = flow_of(&self.state(), &id)?;
         Ok((flow, missing))
+    }
+
+    /// Whoever does the work says that a risk of its checks is not real. An
+    /// agent that only checks it, or the user, cannot.
+    pub(crate) fn dismiss_risk(self: &Arc<Self>, origin: &Origin, risk: &str, reason: &str) -> Result<()> {
+        let length = reason.trim().chars().count();
+        ensure!(
+            length <= REASON_MAX,
+            "the reason has {length} characters, at most {REASON_MAX}: say it shorter"
+        );
+        let Caller { agent, session, .. } = self.caller(origin)?;
+        let mut state = self.state();
+        let id = match (&agent, &session) {
+            (Some(agent), _) => state.agent_flow(&agent.id),
+            (None, Some(session)) => state.session_flow(&session.id),
+            (None, None) => None,
+        };
+        let id = id.context("only who does the work can dismiss a risk of it")?;
+        self.step(&mut state, &id, |flow, _| flow.machine.dismiss(risk.trim(), reason).map(|()| vec![]))
     }
 
     /// The repositories with changes whose commit message is up to the session,
@@ -980,6 +1002,7 @@ impl Core {
             ("summary", flow.flow().summary.clone().unwrap_or_default()),
             ("tests_by", self.tests_by(flow.flow()).to_owned()),
             ("settled", flow.machine.settled_brief()),
+            ("dismissed", flow.machine.dismissed_brief()),
         ];
         Ok(About { variables, to_read })
     }
@@ -993,6 +1016,7 @@ impl Core {
     ) -> Result<Agent> {
         let known = |name: &str| match name {
             "tests_by" => step.kind == StepKind::Tests,
+            "dismissed" => step.kind == StepKind::Review,
             _ => true,
         };
         let mut variables: Vec<_> = context

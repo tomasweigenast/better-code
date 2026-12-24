@@ -893,7 +893,13 @@ impl Machine {
                 check.findings.iter().any(|note| note.kind == NoteKind::Risk && risk_id(note) == risk.id)
             });
         ensure!(!of_failing, "{id} is of a test that fails: correct the code, or the test if it is wrong");
-        self.flow.dismissed.push(Dismissed { id: risk.id, title: risk.title, reason: reason.to_owned() });
+        // Without the id that it had in other words: its own one goes next to it.
+        let title: Vec<_> = risk.title.split_whitespace().filter(|word| !is_id(word)).collect();
+        self.flow.dismissed.push(Dismissed {
+            id: risk.id,
+            title: title.join(" "),
+            reason: reason.to_owned(),
+        });
         Ok(())
     }
 

@@ -436,6 +436,13 @@ pub enum Request {
         origin: Origin,
         note: NewNote,
     },
+    /// Whoever does some work says that a risk that its checks found (`R1a2b3c`)
+    /// is not real, and why.
+    DismissRisk {
+        origin: Origin,
+        risk: String,
+        reason: String,
+    },
     /// The notes of the project, oldest first. → [`Reply::Notes`]
     Notes {
         origin: Origin,

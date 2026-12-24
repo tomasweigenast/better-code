@@ -86,3 +86,28 @@ fn says_why_the_core_refuses() {
     assert_eq!(core.error(&["note", "ls"]), "not in any project");
     assert_eq!(core.error(&["note", "add", "x"]), "not in any project");
 }
+
+#[test]
+fn dismisses_a_risk_with_a_reason() {
+    let core = Core::new();
+    let dismissed = "R1a2b3c dismissed: the next review and the user see why\n";
+    assert_eq!(core.ok(&["note", "dismiss", "R1a2b3c", "--body", "a.rs:9 frees it"]), dismissed);
+    let output =
+        run_with_input(bc(core.home.path(), &["note", "dismiss", "R1a2b3c", "--body", "-"]), b"in a.rs:9\n");
+    assert_eq!(stdout(&output), dismissed);
+    let requests = core.requests();
+    let sent: Vec<_> = requests.iter().map(|r| (&r["op"], &r["risk"], &r["reason"])).collect();
+    let (op, risk) = (json!("dismiss_risk"), json!("R1a2b3c"));
+    let (first, second) = (json!("a.rs:9 frees it"), json!("in a.rs:9\n"));
+    assert_eq!(sent, [(&op, &risk, &first), (&op, &risk, &second)]);
+}
+
+#[test]
+fn a_risk_is_not_dismissed_without_a_reason_or_by_its_note() {
+    let core = Core::new();
+    assert!(core.error(&["note", "dismiss", "R1a2b3c", "--body", " "]).contains("say why"));
+    for args in [&["note", "dismiss", "R1a2b3c"][..], &["note", "dismiss", "n12", "--body", "no"]] {
+        assert!(!bc(core.home.path(), args).output().unwrap().status.success(), "{args:?}");
+    }
+    assert_eq!(core.requests(), [] as [Value; 0]);
+}

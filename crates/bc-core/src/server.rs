@@ -202,6 +202,10 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         }
         Request::Memory { origin, action } => core.memory(&origin, action)?,
         Request::AddNote { origin, note } => Reply::Notes(vec![core.add_note(&origin, note)?]),
+        Request::DismissRisk { origin, risk, reason } => {
+            core.dismiss_risk(&origin, &risk, &reason)?;
+            Reply::Ok
+        }
         Request::Notes { origin } => Reply::Notes(core.notes(&origin)?),
         Request::AddTask { project, text, session } => {
             Reply::Task(core.add_task(project, &text, session.as_deref())?)

@@ -28,3 +28,9 @@ Risks that the user already accepted in this work. Don't report them as new: if 
 note with the id at the start of the title (for example `R1a2b3c api/a.rs:3 ...`), with the same file:
 {{ settled }}
 {% endif %}
+{% if dismissed %}
+
+Risks of an earlier review that the author says are not real, with the reason. Check the reason in the code. If it is wrong,
+report the risk again with its id at the start of the title; if it is right, leave it out:
+{{ dismissed }}
+{% endif %}
