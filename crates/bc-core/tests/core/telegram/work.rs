@@ -130,10 +130,10 @@ impl Phone {
         }
     }
 
-    /// The button that confirms what the bot asked last. Other messages have
-    /// buttons that end the same.
+    /// The button that confirms what the bot asked last. Its number is a time,
+    /// so the id of a session does not look like it.
     fn yes(&self) -> (i64, String, String) {
-        let (message, data, text) = wait_button(&self.fake, "k:");
+        let (message, data, text) = wait_button(&self.fake, "k:1");
         let ask = data.rsplit_once(':').unwrap().0;
         (message, format!("{ask}:y"), text)
     }
@@ -220,6 +220,7 @@ fn work_that_is_approved_on_the_mac_is_over_on_the_phone() {
     p.c.ok(Request::Approve { origin, flow, revision, commits: vec![commit] });
     p.press_old(&yes);
     p.message("Solved on the Mac");
+    wait_until("no commit", || p.log().len() == 2);
     assert_eq!(p.log(), ["feat: from the Mac", "first"]);
 }
 
