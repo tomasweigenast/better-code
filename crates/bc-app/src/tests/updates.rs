@@ -8,6 +8,9 @@ use bc_proto::Settings;
 use super::*;
 use crate::updates::{Fetcher, RELEASES_FOR_TESTS};
 
+/// Newer than any version of the app, so the tests still pass after a release.
+const NEWER: &str = "v999.0.0";
+
 /// A fetcher that counts its calls and answers with `body`.
 fn fetcher(body: Result<String, &'static str>) -> (Fetcher, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -25,7 +28,7 @@ fn release(tag: &str) -> String {
 
 #[gpui_kit::test]
 async fn a_newer_release_is_offered_once_and_can_be_dismissed(cx: &mut TestAppContext) {
-    let (fetch, calls) = fetcher(Ok(release("v1.0.0")));
+    let (fetch, calls) = fetcher(Ok(release(NEWER)));
     let mut ui = Ui::new(cx, Arc::default()).await;
     ui.cx.update(|cx| cx.set_global(fetch));
     ui.snapshot(vec![]);
@@ -40,7 +43,7 @@ async fn a_newer_release_is_offered_once_and_can_be_dismissed(cx: &mut TestAppCo
     assert!(!ui.sees("update-open"));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let saved = ui.link.release_check.lock().clone().unwrap();
-    assert_eq!(saved["dismissed"], "1.0.0");
+    assert_eq!(saved["dismissed"], "999.0.0");
 }
 
 #[gpui_kit::test]
@@ -54,7 +57,7 @@ async fn an_older_public_release_is_no_news(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn nothing_is_asked_when_the_user_turned_it_off(cx: &mut TestAppContext) {
-    let (fetch, calls) = fetcher(Ok(release("v1.0.0")));
+    let (fetch, calls) = fetcher(Ok(release(NEWER)));
     let mut ui = Ui::new(cx, Arc::default()).await;
     ui.cx.update(|cx| cx.set_global(fetch));
     let settings = Settings { check_updates: false, ..Settings::default() };
@@ -77,8 +80,8 @@ async fn a_failed_check_says_nothing(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_release_that_is_not_ours_to_link_is_not_shown(cx: &mut TestAppContext) {
-    let body = r#"{"tag_name":"v1.0.0","html_url":"https://evil.example/x","draft":false}"#;
-    let (fetch, _) = fetcher(Ok(body.to_owned()));
+    let body = format!(r#"{{"tag_name":"{NEWER}","html_url":"https://evil.example/x","draft":false}}"#);
+    let (fetch, _) = fetcher(Ok(body));
     let mut ui = Ui::new(cx, Arc::default()).await;
     ui.cx.update(|cx| cx.set_global(fetch));
     ui.snapshot(vec![]);
