@@ -36,12 +36,16 @@ bcode config set clear on            # clear the conversation after the commit
 bcode config set next on             # take the next task of the queue
 bcode config set read-guard 350      # bigger files are not read whole; `off` turns it off
 bcode config set guard off           # the guard that refuses commits naming bcode or an AI
-bcode config set compact-above 50    # compact a session above this percentage of context
+bcode config set compact-above 50    # compact a session when its checks start, above this percentage
 bcode config set messages agent      # who writes commit messages: agent, session or user
 bcode config set messages-model sonnet
 ```
 
 Use `-p <project>` when you run the command outside the project's folder.
+
+`compact-above` is looked at when the checks start, and at no other moment: a session in the middle of a task is
+not compacted by better-code. The percentage is of the limit where Claude Code compacts by itself, not of the whole
+context of the model. In the models of 1M that limit is 400,000 tokens, so 50 is about 200,000.
 
 ## Checks
 

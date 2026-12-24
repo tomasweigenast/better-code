@@ -270,8 +270,9 @@ better-code makes Claude read less, and spend less on the big jobs.
 - **Delegate the big reads.** `bcode delegate read --path <file> --brief "<question>"` sends a question to a
   read agent, which returns only the answer. It runs on `sonnet` with low effort by default. For a
   cheaper model, add `--model haiku`.
-- **Compact long conversations.** A session is compacted when its context passes `compact-above`, 50 %
-  by default. Change it with `bcode config set compact-above 70`, or turn it off with
+- **Compact long conversations.** A session is compacted when its checks start, if its context passed
+  `compact-above`, 50 % by default. That is a percentage of the limit where Claude Code compacts by itself: with
+  400,000 tokens, as in the models of 1M, 50 is about 200,000. Change it with `bcode config set compact-above 70`, or turn it off with
   `bcode config set compact-above off`.
 
 To see what the work cost, see [Costs](docs/costs.md).
