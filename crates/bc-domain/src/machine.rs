@@ -305,6 +305,13 @@ impl Machine {
         self.unsent.as_ref()
     }
 
+    /// Our message, if that is what this prompt of the session is.
+    pub fn arriving(&self, prompt: &str) -> Option<&Message> {
+        let prompt = prompt.trim();
+        let ours = !prompt.is_empty() && !is_command(prompt) && Self::is_turn(self.flow.stage);
+        self.unsent.as_ref().filter(|_| ours)
+    }
+
     fn enter(&mut self, stage: Stage) {
         self.flow.stage = stage;
         self.flow.revision += 1;
@@ -327,11 +334,12 @@ impl Machine {
     /// The session received a prompt: ours if there is one on its way, or else
     /// one of the user.
     pub fn prompted(&mut self, prompt: &str) -> Vec<Action> {
-        let prompt = prompt.trim();
-        if prompt.is_empty() || is_command(prompt) {
+        if self.arriving(prompt).is_some() {
+            self.unsent = None;
             return vec![];
         }
-        if Self::is_turn(self.flow.stage) && self.unsent.take().is_some() {
+        let prompt = prompt.trim();
+        if prompt.is_empty() || is_command(prompt) {
             return vec![];
         }
         self.ready = false;

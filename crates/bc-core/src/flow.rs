@@ -135,6 +135,14 @@ impl FlowState {
         self.machine.flow()
     }
 
+    /// The task that the session gets with a prompt, if it is one.
+    pub fn arriving_task(&self, payload: &Value) -> Option<String> {
+        match self.machine.arriving(payload["prompt"].as_str()?)? {
+            Message::Task(task) => Some(task.clone()),
+            _ => None,
+        }
+    }
+
     /// Empty if nobody has it.
     fn session(&self) -> &str {
         self.flow().session.as_deref().unwrap_or_default()
@@ -1325,7 +1333,7 @@ fn free_session(state: &State, id: &str) -> Result<ProjectId> {
 }
 
 /// The first one that the session can take.
-fn next_task(state: &State, project: ProjectId, session: &str) -> Option<(i64, String)> {
+pub(crate) fn next_task(state: &State, project: ProjectId, session: &str) -> Option<(i64, String)> {
     let mut tasks = state.snapshot.tasks(project);
     let task = tasks.find(|task| task.session.as_deref().is_none_or(|only| only == session))?;
     Some((task.id, task.text.clone()))

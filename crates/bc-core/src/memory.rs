@@ -22,7 +22,7 @@ use crate::notes::Caller;
 use crate::{Core, claude, log};
 
 pub(crate) use extract::Extractions;
-pub(crate) use recall::{Answers, Recall};
+pub(crate) use recall::{Answers, Recall, starting_work};
 
 /// What this module says in the activity log starts with this.
 const LOG: &str = "memory.";

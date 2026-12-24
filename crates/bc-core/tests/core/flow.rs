@@ -99,6 +99,20 @@ impl Work {
         self.c.hook(&self.session.clone(), event, payload);
     }
 
+    /// The same with what Claude is told.
+    #[track_caller]
+    fn told(&mut self, event: &str, payload: Value) -> String {
+        let session = self.session.clone();
+        let Reply::Hook(output) =
+            self.c.ask(Request::Hook { session, run: None, event: event.into(), payload })
+        else {
+            panic!("no answer")
+        };
+        let Some(output) = output.stdout else { return String::new() };
+        assert_eq!(output["hookSpecificOutput"]["hookEventName"], event);
+        output["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned()
+    }
+
     /// The session receives a message with this text.
     #[track_caller]
     fn receives(&mut self, text: &str) {
@@ -1108,4 +1122,50 @@ fn the_session_can_propose_the_messages() {
     w.approves();
     w.at(Stage::Clearing);
     assert_eq!((w.log("api")[0].as_str(), w.log("web")[0].as_str()), ("feat: api", "feat: web"));
+}
+
+#[test]
+fn each_task_comes_with_its_own_memories() {
+    let mut w = Work::with(ProjectConfig { checks: vec![], ..Default::default() });
+    let changes = json!({"memory": {"enabled": true, "extract": false, "model_search": false}});
+    assert!(matches!(
+        w.c.ask(Request::ChangeSettings { origin: Origin::default(), changes }),
+        Reply::Settings(_)
+    ));
+    for title in ["Invoices use cents", "Login needs tokens"] {
+        let draft =
+            MemoryDraft { title: title.into(), content: format!("{title} always."), ..Default::default() };
+        let origin = Origin { directory: w.core.path("api"), ..Origin::default() };
+        let action = MemoryAction::Add { draft, pinned: false };
+        assert!(matches!(w.c.ask(Request::Memory { origin, action }), Reply::Memory(_)));
+    }
+    let has = |text: &str| (text.contains("Invoices use cents"), text.contains("Login needs tokens"));
+    w.queue("invoices");
+    w.queue("login");
+    w.start(FlowStart::Next);
+    w.typed("invoices");
+    assert_eq!(has(&w.told("UserPromptSubmit", json!({"prompt": "invoices"}))), (true, false));
+    assert_eq!(w.told("UserPromptSubmit", json!({"prompt": "login too"})), "", "it is not our message");
+
+    w.write("api/src/new.txt", "new\n");
+    w.finishes("did it");
+    w.proposes(&[("api", "feat: add new")]);
+    w.approves();
+    w.at(Stage::Clearing);
+    w.typed("/clear");
+    assert_eq!(w.told("SessionStart", json!({"source": "clear"})), "", "the next task is about to come");
+    w.typed("login");
+    assert_eq!(has(&w.told("UserPromptSubmit", json!({"prompt": "login"}))), (false, true));
+
+    w.write("api/src/newer.txt", "new\n");
+    w.finishes("did it too");
+    w.proposes(&[("api", "feat: add newer")]);
+    w.approves();
+    w.at(Stage::Clearing);
+    let recent = w.told("SessionStart", json!({"source": "clear"}));
+    assert_eq!(has(&recent), (true, true), "nothing else is coming");
+    w.closed();
+    w.start(FlowStart::Text("invoices again".into()));
+    w.typed("invoices again");
+    assert_eq!(w.told("UserPromptSubmit", json!({"prompt": "invoices again"})), "", "it has them already");
 }

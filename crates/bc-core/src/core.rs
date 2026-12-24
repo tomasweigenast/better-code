@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -139,6 +139,8 @@ pub(crate) struct Process {
     /// Whether any hook ran.
     pub hooked: bool,
     pub permissions: Queue,
+    /// The memories that its conversation was given.
+    pub remembered: BTreeSet<i64>,
     /// Whether the user or a plan asked it to end.
     pub told_to_end: bool,
 }

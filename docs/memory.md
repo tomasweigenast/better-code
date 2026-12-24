@@ -41,6 +41,9 @@ Agents propose in two ways:
 New sessions, agents and plan stages start with the pinned memories and with the ones
 that look relevant to their work. They arrive as notes, and each note says it can be out of date.
 
+A session gets the ones of each task together with the task, also when it takes the next one of the queue
+after `/clear`. It is not told the same memory twice in a conversation.
+
 `bcode memory pin m12` gives a memory to everything that starts. `bcode memory unpin m12`
 gives it back to the relevant ones only.
 

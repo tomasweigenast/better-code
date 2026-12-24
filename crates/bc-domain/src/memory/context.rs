@@ -8,11 +8,11 @@ use bc_proto::{FolderId, Memory};
 use super::draft::kind_name;
 use super::policy::CONTEXT_BUDGET;
 
-/// The lines of a context block and how many memories they are.
+/// The lines of a context block and the memories that they are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextItems {
     pub text: String,
-    pub count: usize,
+    pub ids: Vec<i64>,
 }
 
 /// The memories of a context, in the order they are given except that the
@@ -23,7 +23,7 @@ pub fn context_items(memories: &[Memory], folder_name: impl Fn(FolderId) -> Opti
     ordered.sort_by_key(|m| !m.pinned);
     let mut seen = BTreeSet::new();
     let mut text = String::new();
-    let mut count = 0;
+    let mut ids = vec![];
     for memory in ordered {
         if !seen.insert(memory.id) {
             continue;
@@ -33,9 +33,9 @@ pub fn context_items(memories: &[Memory], folder_name: impl Fn(FolderId) -> Opti
             break;
         }
         text.push_str(&line);
-        count += 1;
+        ids.push(memory.id);
     }
-    ContextItems { text: text.trim_end().to_owned(), count }
+    ContextItems { text: text.trim_end().to_owned(), ids }
 }
 
 /// One memory as a bullet: `- [pinned · gotcha] title: content (m12 · author · date · folder)`.
@@ -113,7 +113,7 @@ mod tests {
             items.text,
             "- [pinned · gotcha] Regla de fijado: siempre usar la rama main (m12 · claude/sonnet · 2027-01-15 · api)"
         );
-        assert_eq!(items.count, 1);
+        assert_eq!(items.ids, [12]);
     }
 
     #[test]
@@ -126,7 +126,7 @@ mod tests {
         let items = context_items(&[memory(1, "Uno", "a"), pinned.clone(), memory(1, "Uno", "a")], |_| None);
         let titles: Vec<&str> = items.text.lines().collect();
         assert!(titles[0].contains("Fijada") && titles[1].contains("Uno"), "{items:?}");
-        assert_eq!(items.count, 2);
+        assert_eq!(items.ids, [9, 1]);
     }
 
     /// The budget holds
@@ -137,7 +137,7 @@ mod tests {
             (0..40).map(|i| memory(i, &format!("Hecho {i}"), &"contenido largo ".repeat(40))).collect();
         let items = context_items(&many, |_| None);
         assert!(items.text.chars().count() <= CONTEXT_BUDGET, "{}", items.text.chars().count());
-        assert!(items.count > 0 && items.count < 40);
+        assert!(!items.ids.is_empty() && items.ids.len() < 40);
         let first = items.text.lines().next().unwrap();
         assert!(first.len() < 700 && first.contains('…'), "content cut to 400 characters: {first}");
     }
@@ -146,7 +146,7 @@ mod tests {
     fn the_lines_are_exactly_the_counted_ones() {
         let many: Vec<Memory> = (0..40).map(|i| memory(i, "Hecho", &"x".repeat(400))).collect();
         let items = context_items(&many, |_| None);
-        assert_eq!(items.text.lines().count(), items.count);
+        assert_eq!(items.text.lines().count(), items.ids.len());
         assert!(items.text.lines().all(|l| l.starts_with("- [gotcha] Hecho: ")));
     }
 

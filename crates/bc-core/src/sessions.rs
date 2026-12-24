@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::agents::Work;
 use crate::core::{Process, State};
+use crate::memory::starting_work;
 use crate::permission::Queue;
 use crate::{Core, claude, env, live, log};
 
@@ -213,6 +215,7 @@ impl Core {
             prompts: 0,
             hooked: false,
             permissions: Queue::default(),
+            remembered: BTreeSet::new(),
             told_to_end: false,
         };
         state.processes.insert(session.id.clone(), process);
@@ -528,7 +531,18 @@ impl Core {
                 _ => {}
             }
             dialog = process.permissions.current().cloned();
+            if event == "SessionStart" {
+                // It has nothing of the earlier conversation, or only a summary.
+                process.remembered.clear();
+            }
         }
+        // Before the flow goes on: what it says now is about this moment.
+        let work = match event {
+            // One that is resumed knows it already.
+            "SessionStart" if payload["source"] != "resume" => starting_work(&state, id),
+            "UserPromptSubmit" => state.flows.get(id).and_then(|flow| flow.arriving_task(payload)),
+            _ => None,
+        };
         self.update(&mut state, id, |s| {
             // It changes with /clear and /resume.
             if event == "SessionStart"
@@ -544,17 +558,13 @@ impl Core {
         });
         self.flow_hook(&mut state, id, event, payload);
         drop(state);
-        match event {
+        if event == "SessionEnd" && payload["reason"] == "clear" {
             // The conversation ends, and the session goes on with another.
-            "SessionEnd" if payload["reason"] == "clear" => {
-                self.remember_session(id, payload["transcript_path"].as_str().map(PathBuf::from));
-            }
-            // One that is resumed knows it already.
-            "SessionStart" if payload["source"] != "resume" => {
-                let block = self.session_memory(id);
-                return Ok(if block.is_empty() { HookOutput::default() } else { start_with(&block) });
-            }
-            _ => {}
+            self.remember_session(id, payload["transcript_path"].as_str().map(PathBuf::from));
+        }
+        if let Some(work) = work {
+            let block = self.session_memory(id, &work);
+            return Ok(if block.is_empty() { HookOutput::default() } else { tell(event, &block) });
         }
         Ok(answer.and_then(|a| a.recv().ok()).unwrap_or_default())
     }
@@ -606,9 +616,9 @@ impl Core {
     }
 }
 
-/// What Claude knows from the start.
-fn start_with(context: &str) -> HookOutput {
-    let output = json!({"hookEventName": "SessionStart", "additionalContext": context});
+/// What Claude knows from this event on.
+fn tell(event: &str, context: &str) -> HookOutput {
+    let output = json!({"hookEventName": event, "additionalContext": context});
     HookOutput { stdout: Some(json!({ "hookSpecificOutput": output })) }
 }
 

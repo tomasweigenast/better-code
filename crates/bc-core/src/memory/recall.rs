@@ -1,6 +1,7 @@
 //! Finding what is relevant: by the words first, and by asking a model if they
 //! say little. And telling it to whoever starts.
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
@@ -12,13 +13,14 @@ use bc_domain::memory::{
     is_weak, lines, parse_keywords, parse_picks, permutation,
 };
 use bc_domain::redact::redact;
-use bc_proto::{Agent, Found, Memory, MemoryKind, PlanRef, Project, ProjectId, SearchMethod, Usage};
+use bc_proto::{Agent, Found, Memory, MemoryKind, PlanRef, Project, ProjectId, SearchMethod, Stage, Usage};
 use bc_store::TextSearch;
 use parking_lot::Mutex;
 use serde_json::json;
 
 use super::{EXTRACTOR, SCANNER};
 use crate::core::State;
+use crate::flow::next_task;
 use crate::{Core, log};
 
 /// The model that chooses, if the one of the settings is of another backend.
@@ -226,26 +228,41 @@ impl Core {
         who: &str,
         timeout: Option<Duration>,
     ) -> String {
-        let block = || -> Result<String> {
+        self.new_memories(project, query, who, timeout, &BTreeSet::new()).0
+    }
+
+    /// The same without the ones that it knows, and which ones they are.
+    fn new_memories(
+        &self,
+        project: &Project,
+        query: &str,
+        who: &str,
+        timeout: Option<Duration>,
+        known: &BTreeSet<i64>,
+    ) -> (String, Vec<i64>) {
+        let block = || -> Result<(String, Vec<i64>)> {
             if !self.memory_settings().enabled {
-                return Ok(String::new());
+                return Ok(Default::default());
             }
             let mut memories = self.store.memories(project.id, None)?;
             memories.retain(|memory| memory.pinned);
             let wanted =
                 Recall { project: project.id, query, kind: None, limit: CONTEXT_RESULTS, timeout, who };
             memories.extend(self.recall(&wanted)?.memories);
+            memories.retain(|memory| !known.contains(&memory.id));
             let alias = |id| project.folders.iter().find(|folder| folder.id == id).map(|f| f.alias.clone());
             let items = context_items(&memories, alias);
-            if items.count == 0 {
-                return Ok(String::new());
+            if items.ids.is_empty() {
+                return Ok(Default::default());
             }
-            let count = items.count.to_string();
-            self.prompts().render("memory.context", &[("items", &items.text), ("count", &count)])
+            let count = items.ids.len().to_string();
+            let text =
+                self.prompts().render("memory.context", &[("items", &items.text), ("count", &count)])?;
+            Ok((text, items.ids))
         };
         block().unwrap_or_else(|e| {
             log!("the memory of {}: {e:#}", project.name);
-            String::new()
+            Default::default()
         })
     }
 
@@ -266,18 +283,42 @@ impl Core {
         self.memory_block(&project, &start, &agent.role, Some(AUTO_TIMEOUT))
     }
 
-    /// The same for a session, which Claude Code waits for: no model is asked.
-    pub(crate) fn session_memory(&self, session: &str) -> String {
-        let (project, work, label) = {
+    /// The same for a session about its work, without what its conversation was
+    /// already given. Claude Code waits for it: no model is asked.
+    pub(crate) fn session_memory(&self, session: &str, work: &str) -> String {
+        let (project, label, run, known) = {
             let state = self.state();
             let Some(found) = state.snapshot.session(session) else { return String::new() };
-            let stage = found.plan.as_ref().and_then(|of| stage_request(&state, of));
-            let task = || state.snapshot.session_flow(session)?.task.clone();
-            (found.project, stage.or_else(task).unwrap_or_default(), found.label().to_owned())
+            let Some(process) = state.processes.get(session) else { return String::new() };
+            (found.project, found.label().to_owned(), process.run, process.remembered.clone())
         };
         let Ok(project) = self.store.project(project) else { return String::new() };
         let start: String = work.chars().take(QUERY).collect();
-        self.memory_block(&project, &start, &redact(&label), None)
+        let (text, ids) = self.new_memories(&project, &start, &redact(&label), None, &known);
+        if let Some(process) = self.state().processes.get_mut(session).filter(|p| p.run == run) {
+            process.remembered.extend(ids);
+        }
+        text
+    }
+}
+
+/// What a session that starts a conversation has to do: nothing if it is not
+/// known. `None` if it is about to be told.
+pub(crate) fn starting_work(state: &State, session: &str) -> Option<String> {
+    let of = state.snapshot.session(session).and_then(|found| found.plan.as_ref());
+    if let Some(request) = of.and_then(|of| stage_request(state, of)) {
+        return Some(request);
+    }
+    match state.flows.get(session) {
+        // Its task is over. The next one comes with its own memories.
+        Some(flow) if flow.flow().stage == Stage::Clearing => {
+            let next = state.config(flow).is_ok_and(|config| config.next)
+                && next_task(state, flow.flow().project, session).is_some();
+            (!next).then(String::new)
+        }
+        _ => {
+            Some(state.snapshot.session_flow(session).and_then(|flow| flow.task.clone()).unwrap_or_default())
+        }
     }
 }
 
