@@ -106,11 +106,26 @@ fn is_clean(path: &str) -> bool {
     path == "/" || relative.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+/// Whether a file is only of tests, by its name and in the languages where that
+/// is the custom.
+fn is_test_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some((stem, extension)) = name.rsplit_once('.') else { return false };
+    let ends = |endings: &[&str]| endings.iter().any(|ending| stem.ends_with(ending));
+    match extension {
+        "go" | "rs" | "dart" => ends(&["_test"]),
+        "py" => ends(&["_test"]) || stem.starts_with("test_"),
+        "rb" => ends(&["_test", "_spec"]),
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => ends(&[".test", ".spec"]),
+        "java" | "kt" | "cs" | "php" | "swift" => ends(&["Test", "Tests"]),
+        _ => false,
+    }
+}
+
 /// Whether `path` is a test file, that exists or can be created, and that is
 /// really inside `root` after following links.
 fn is_test_within(root: &Path, path: &str) -> bool {
-    const SUFFIX: &str = "_test.go";
-    if !path.ends_with(SUFFIX) || !is_clean(path) {
+    if !is_test_name(path) || !is_clean(path) {
         return false;
     }
     let Ok(real_root) = fs::canonicalize(root) else { return false };
@@ -120,7 +135,7 @@ fn is_test_within(root: &Path, path: &str) -> bool {
         match fs::canonicalize(path) {
             Ok(real) if !real.starts_with(&real_root) => return false,
             Ok(real) if depth > 0 => return real.is_dir(),
-            Ok(real) => return real.is_file() && real.to_str().is_some_and(|real| real.ends_with(SUFFIX)),
+            Ok(real) => return real.is_file() && real.to_str().is_some_and(is_test_name),
             // Neither what we cannot read nor a broken link, which would be
             // created wherever it points to.
             Err(e) if e.kind() != ErrorKind::NotFound => return false,
@@ -212,6 +227,58 @@ mod tests {
         assert_eq!(decide(&case, AcpPolicy::Strict, edit(through)), Decision::Allow);
         let by_path = json!({"kind": "edit", "rawInput": {"path": "new_test.go"}});
         assert_eq!(decide(&case, AcpPolicy::Strict, by_path), Decision::Allow);
+    }
+
+    #[test]
+    fn tests_are_known_by_their_name_in_every_language() {
+        for path in [
+            "a_test.go",
+            "a_test.py",
+            "a_test.rs",
+            "a_test.rb",
+            "a_test.dart",
+            "test_a.py",
+            "a_spec.rb",
+            "a.test.ts",
+            "a.test.tsx",
+            "a.spec.js",
+            "a.spec.jsx",
+            "a.test.mjs",
+            "a.spec.cjs",
+            "ATest.java",
+            "ATests.kt",
+            "ATests.cs",
+            "ATest.php",
+            "src/deep/ATests.swift",
+        ] {
+            assert!(is_test_name(path), "{path}");
+        }
+        for path in [
+            "",
+            "a_test",
+            "a.go",
+            "test_a.go",
+            "a_spec.py",
+            "a_test.ts",
+            "test.ts",
+            "a.test.py",
+            "a.test.ts.sh",
+            "latest.php",
+            "contest.java",
+            "Test/a.java",
+            "a_test.go/b.go",
+            "test_a.py/run.py",
+            "conftest.py",
+        ] {
+            assert!(!is_test_name(path), "{path}");
+        }
+        let case = case();
+        assert_eq!(decide(&case, AcpPolicy::Strict, edit("web/a.test.ts")), Decision::Allow);
+        assert_eq!(decide(&case, AcpPolicy::Strict, edit("escape/a.test.ts")), Decision::Deny);
+        assert_eq!(decide(&case, AcpPolicy::Strict, edit("../outside/test_a.py")), Decision::Deny);
+        // By its real name too.
+        symlink("app.go", case.root.join("app.test.ts")).unwrap();
+        assert_eq!(decide(&case, AcpPolicy::Strict, edit("app.test.ts")), Decision::Deny);
     }
 
     #[test]

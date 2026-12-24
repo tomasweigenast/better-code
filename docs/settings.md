@@ -100,7 +100,8 @@ To write one, give its spec as JSON on standard input to `bcode backends add <na
   `match`, `take`.
 - `fallback`: backends that take over, in order, when this one fails.
 - `transport: acp`, `acp_policy` (`auto`, `manual`, `strict`), `acp_allow_commands`: for backends that speak
-  the Agent Client Protocol.
+  the Agent Client Protocol. With `auto` and `strict`, the tests agent edits test files without asking. They are known
+  by their name, such as `a_test.go`, `test_a.py`, `a_spec.rb`, `a.test.ts` or `ATest.java`.
 
 An agent does not start agents of its own, because you would not see them. For `codex exec`, better-code turns off
 `multi_agent` and `multi_agent_v2` when it says that they are on. For opencode it sets `OPENCODE_CONFIG_CONTENT` to

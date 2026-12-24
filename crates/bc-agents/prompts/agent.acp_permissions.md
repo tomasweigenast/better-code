@@ -1,4 +1,4 @@
-Permissions of this task. To look at the project, use the tools that read, search and list. Edits of *_test.go files inside the worktree are approved automatically.
+Permissions of this task. To look at the project, use the tools that read, search and list. Edits of test files inside the worktree are approved automatically. They are known by their name: *_test.* (go, py, rs, rb, dart), test_*.py, *_spec.rb, *.test.* and *.spec.* (ts, tsx, js, jsx, mjs, cjs), *Test.* and *Tests.* (java, kt, cs, php, swift).
 {% if commands %}
 Commands approved in advance, from the root of the worktree (copy the exact command):
 {{ commands }}
