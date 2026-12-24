@@ -80,6 +80,9 @@ struct Memory {
     routes: VecDeque<(i64, Route)>,
     /// The session the user chose for a project.
     chosen: BTreeMap<ProjectId, SessionId>,
+    /// The next id of a message that was too old. Never used twice, so that a
+    /// button from before a restart does not send another message.
+    next_stale: u32,
     /// When a session was last written to or ended a turn.
     used: BTreeMap<SessionId, Millis>,
 }
@@ -187,6 +190,8 @@ enum Slot {
         key: String,
     },
     Turn {
+        /// The [`turns::OutTurn`] it is a part of.
+        turn: u64,
         session: SessionId,
         project: ProjectId,
         total: usize,
@@ -240,7 +245,6 @@ pub struct Bot {
     edited: BTreeMap<String, Millis>,
     outbox: VecDeque<turns::OutTurn>,
     stale: BTreeMap<u32, Stale>,
-    next_stale: u32,
 }
 
 impl Bot {
@@ -275,7 +279,6 @@ impl Bot {
             edited: BTreeMap::new(),
             outbox: VecDeque::new(),
             stale: BTreeMap::new(),
-            next_stale: 0,
         }
     }
 

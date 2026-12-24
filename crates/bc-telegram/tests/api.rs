@@ -138,20 +138,23 @@ fn a_send_whose_answer_was_lost_is_not_sent_again_but_an_edit_is() {
     fake.script("sendMessage", Reply::Drop);
     fake.script("editMessageText", Reply::Drop);
     let (api, _stop) = client(&fake);
-    assert!(matches!(api.perform(42, &send("once")), Err(CallError::Failed(_))));
-    assert_eq!(fake.count("sendMessage"), 1, "a message sent twice is worse than one lost");
+    assert!(matches!(api.perform(42, &send("once")), Err(CallError::Unknown(_))));
+    assert_eq!(fake.count("sendMessage"), 1, "the bot decides if it may be sent twice");
     let edit = Call::Edit { message: 3, html: "again".into(), buttons: Buttons::new() };
     assert_eq!(api.perform(42, &edit), Ok(Outcome::Ok));
     assert_eq!(fake.count("editMessageText"), 2);
 }
 
 #[test]
-fn a_server_error_is_tried_again() {
+fn a_server_error_is_tried_again_only_if_it_can_not_do_it_twice() {
     let fake = Fake::start(TOKEN);
     fake.script("sendMessage", Reply::error(500, "Internal Server Error"));
+    fake.script("deleteMessage", Reply::error(500, "Internal Server Error"));
     let (api, _stop) = client(&fake);
-    assert!(matches!(api.perform(42, &send("again")), Ok(Outcome::Message(_))));
-    assert_eq!(fake.count("sendMessage"), 2);
+    assert!(matches!(api.perform(42, &send("once")), Err(CallError::Unknown(_))));
+    assert_eq!(fake.count("sendMessage"), 1);
+    assert_eq!(api.perform(42, &Call::Delete { message: 1 }), Ok(Outcome::Ok));
+    assert_eq!(fake.count("deleteMessage"), 2);
 }
 
 #[test]

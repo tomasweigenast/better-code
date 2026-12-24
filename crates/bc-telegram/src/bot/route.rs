@@ -126,8 +126,8 @@ impl Bot {
         snap: &Snapshot,
         out: &mut Vec<Effect>,
     ) {
-        let id = self.next_stale;
-        self.next_stale += 1;
+        let id = self.memory.next_stale;
+        self.memory.next_stale = id.wrapping_add(1);
         self.stale.insert(id, Stale { action: action.clone(), thread });
         while self.stale.len() > STALE_KEEP {
             self.stale.pop_first();
@@ -333,13 +333,17 @@ fn card_reply(snap: &Snapshot, key: &str, text: &str) -> Resolved {
     }
 }
 
+/// How much of a late message is shown before it is sent: nearly all that
+/// fits, because the user decides with it.
+const SHOWN: usize = 3_000;
+
 /// What an action would do, for the user to read before it is sent. Names are
 /// in bold; what the user wrote keeps no markup, so that the notice stays as written.
 fn describe(snap: &Snapshot, action: &Action) -> String {
     match action {
         Action::Say { session, text } => {
             let who = snap.session(session).map_or_else(|| session.clone(), render::label);
-            format!("To **{}**: {}", plain(&who), clip(&plain(text), 300))
+            format!("To **{}**: {}", plain(&who), clip(&plain(text), SHOWN))
         }
         Action::AnswerQuestion { question, answer } => {
             let asked = snap
@@ -362,7 +366,7 @@ fn answer_summary(snap: &Snapshot, question: i64, answer: &Answer) -> String {
             parts.push(rest.trim().to_owned());
         }
     }
-    clip(&plain(&parts.join(", ")), 200)
+    clip(&plain(&parts.join(", ")), SHOWN)
 }
 
 /// Without the characters that make markup in a notice.

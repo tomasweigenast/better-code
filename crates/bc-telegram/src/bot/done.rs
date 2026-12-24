@@ -17,6 +17,9 @@ impl Bot {
             Err(CallError::Gone) => self.gone(slot, now),
             Err(CallError::Blocked) => self.blocked = true,
             Err(CallError::Failed(_)) => self.failed(slot, now),
+            // Better twice than lost, except for a ring: it stays as rung.
+            Err(CallError::Unknown(_)) if matches!(slot, Slot::Ring { .. }) => self.backoff(now),
+            Err(CallError::Unknown(_)) => self.failed(slot, now),
             Err(CallError::Refused(_)) => self.refused(slot, now),
         }
     }
@@ -63,9 +66,9 @@ impl Bot {
             Slot::Unring { key } => {
                 self.memory.rings.remove(&key);
             }
-            Slot::Turn { session, total, .. } => {
+            Slot::Turn { turn, session, total, .. } => {
                 // The part is skipped; the rest of the turn goes on.
-                self.turn_part_sent(None, &session, total);
+                self.turn_part_sent(None, turn, &session, total);
             }
         }
     }
@@ -129,12 +132,12 @@ impl Bot {
             Slot::Unring { key } => {
                 self.memory.rings.remove(&key);
             }
-            Slot::Turn { session, project, total } => {
+            Slot::Turn { turn, session, project, total } => {
                 let message = match outcome {
                     Outcome::Message(id) => Some(id),
                     _ => None,
                 };
-                self.turn_part_sent(message, &session, total);
+                self.turn_part_sent(message, turn, &session, total);
                 self.topic_ok(Some(project));
             }
         }

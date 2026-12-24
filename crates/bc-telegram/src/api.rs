@@ -158,15 +158,22 @@ impl Api {
                 return Err(CallError::Refused(description.clone()));
             }
             let retry = match &failure {
-                Failure::Telegram { status, .. } => *status >= 500,
-                // A message whose answer was lost may be sent twice: only a
-                // failure before the request left is retried for it.
+                // A message whose answer was lost, or that broke halfway in
+                // Telegram, may be sent twice: only a failure before the
+                // request left is retried for it.
+                Failure::Telegram { status, .. } => *status >= 500 && is_repeatable(call),
                 Failure::Network { before_send, .. } => *before_send || is_repeatable(call),
                 _ => false,
             };
             if !retry || tries >= RETRIES {
                 return match failure {
                     Failure::Stopped => Err(CallError::Failed("stopped".into())),
+                    Failure::Telegram { status, .. } if status >= 500 && !is_repeatable(call) => {
+                        Err(CallError::Unknown(describe(&failure)))
+                    }
+                    Failure::Network { before_send: false, .. } | Failure::Bad(_) => {
+                        Err(CallError::Unknown(describe(&failure)))
+                    }
                     other => Err(CallError::Failed(describe(&other))),
                 };
             }
@@ -431,11 +438,16 @@ impl Api {
 }
 
 /// Reads a pipe to its end, on a thread of its own.
+/// Far more than 100 updates of Telegram can take. Whoever answers must not
+/// be able to fill the memory of the core.
+const MAX_ANSWER: u64 = 16 * 1024 * 1024;
+
 fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<Vec<u8>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
+        if let Some(pipe) = pipe {
+            // Past the limit the pipe closes, and curl ends with an error.
+            let _ = pipe.take(MAX_ANSWER).read_to_end(&mut bytes);
         }
         bytes
     })
@@ -590,7 +602,8 @@ pub fn parse_updates(result: &Value) -> Option<(Vec<Incoming>, Option<i64>)> {
         let Some(id) = update.get("update_id").and_then(Value::as_i64) else {
             continue;
         };
-        next = Some(next.map_or(id + 1, |n: i64| n.max(id + 1)));
+        let after = id.saturating_add(1);
+        next = Some(next.map_or(after, |n: i64| n.max(after)));
         items.extend(parse_update(update));
     }
     Some((items, next))

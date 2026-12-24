@@ -57,6 +57,8 @@ pub(super) struct Tg {
     refuse: u32,
     fail: u32,
     fail_loud: u32,
+    /// The next loud sends that arrive, but whose answer is lost.
+    lose_loud: u32,
     /// The next pins that fail, and how many pins and sends were asked for.
     fail_pins: u32,
     pin_attempts: u32,
@@ -119,6 +121,10 @@ impl Tg {
                     pinned: false,
                 };
                 self.messages.insert(id, msg);
+                if !silent && self.lose_loud > 0 {
+                    self.lose_loud -= 1;
+                    return Err(CallError::Unknown("no answer".into()));
+                }
                 Ok(Outcome::Message(id))
             }
             Call::Edit { message, html, buttons } => {
@@ -703,6 +709,47 @@ fn an_old_message_asks_before_it_is_sent() {
     let send = data::stale(0, true);
     d.press(user(), &send);
     assert!(matches!(d.acts.last(), Some(Action::Say { text, .. }) if text == "late"));
+}
+
+#[test]
+fn an_old_send_button_does_not_send_another_message_after_a_restart() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let thread = project_thread(&d);
+    d.say_at(user(), Some(thread), None, Some("first"), d.now - 6 * 60_000);
+    d.restart();
+    d.say_at(user(), Some(thread), None, Some("second"), d.now - 6 * 60_000);
+    d.press(user(), &data::stale(0, true));
+    assert!(d.acts.is_empty(), "the first is forgotten, and the second was not confirmed: {:?}", d.acts);
+    d.press(user(), &data::stale(1, true));
+    assert!(matches!(d.acts.last(), Some(Action::Say { text, .. }) if text == "second"));
+}
+
+#[test]
+fn a_turn_is_not_lost_when_the_session_of_the_one_before_goes_away() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    d.change(Change::Session(Box::new(session("aaa2", 1, Activity::Waiting, 20))));
+    let thread = project_thread(&d);
+    d.hold = true;
+    d.turn("aaa1", None, "from the first");
+    d.turn("aaa2", None, "from the second");
+    d.change(Change::SessionRemoved("aaa1".into()));
+    d.tick(61_000);
+    d.release();
+    d.tick(5_000);
+    assert_eq!(d.tg.count_in(thread, "from the second"), 1);
+}
+
+#[test]
+fn a_ring_whose_answer_was_lost_does_not_ring_again() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    d.tg.lose_loud = 1;
+    d.change(Change::Session(Box::new(with_permission(session("aaa1", 1, Activity::Permission, 20), 5))));
+    d.tick(31_000);
+    d.tick(120_000);
+    assert_eq!(d.tg.loud, 1);
 }
 
 // ---------- cards and buttons ----------
