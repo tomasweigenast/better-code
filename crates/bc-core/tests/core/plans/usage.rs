@@ -148,11 +148,9 @@ stages:
     let expected = Usd(250_000_000 * count + 500_000_000);
     assert_eq!(plan_row(&shown, &plan.id), Some(expected), "the plan is the sum of its parts");
 
-    // Removing what the plan used keeps its money.
-    if w.c.snapshot().session(&session.id).is_some_and(|s| s.running()) {
-        w.c.ok(Request::Kill { session: session.id.clone() });
-        w.c.wait(|s| s.session(&session.id).is_some_and(|x| !x.running()));
-    }
+    // Removing what the plan used keeps its money. The session of a stage that
+    // is done ends by itself.
+    w.c.wait_session(&session.id, |s| !s.running());
     w.c.ok(Request::RemoveSession { session: session.id.clone() });
     let agent = w.c.snapshot().agents.iter().find(|a| of_plan(&a.plan)).map(|a| a.id.clone()).unwrap();
     w.c.ok(Request::RemoveAgent { agent });
