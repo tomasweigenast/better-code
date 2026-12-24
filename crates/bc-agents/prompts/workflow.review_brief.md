@@ -19,7 +19,7 @@ Original prompt:
 {% endif %}
 {% if summary %}
 
-Summary of the agent when it finished:
+What the author says it did. Check it against the diff, it is not a fact:
 {{ summary }}
 {% endif %}
 {% if settled %}

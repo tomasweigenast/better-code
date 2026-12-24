@@ -3,7 +3,10 @@ To see the changes use `bcode diff`, not git: alone it lists the files of every 
 `bcode diff <file>...` shows the changes of those files. Open that way every file that is not generated, even if you then read
 the whole file: it is recorded which ones you looked at. Run each command alone, without chaining it with others or
 redirecting its output: chained ones are refused. Look for bugs, edge cases, concurrency, security, missing tests and
-deviations from the brief. Don't edit files.
+deviations from the brief. Report everything that could cause incorrect behavior, a failing test or a misleading result, and
+leave out style and naming. It is a risk only if you can name the input, state or path that goes wrong and you checked it in
+the code; otherwise it is info, with what you could not check. If nothing is wrong, `bcode result ok` without notes is a
+valid result. Don't edit files.
 
 How to report (other agents read it, not a person): for each finding, run
 `bcode note add --kind risk|nit|info "<file:line>: <what and why, one sentence>"`

@@ -9,6 +9,7 @@ don't duplicate the ones that exist.
 If the change already has tests, don't duplicate them: fill the gaps.
 {% endif %}
 End with `bcode result ok|fail`: fail if any test fails.
+Each new test asserts an expected value: printing it is not a check.
 {% if repos %}
 
 The project has several repositories, look at the changes of all of them:
@@ -28,7 +29,7 @@ Original prompt:
 {% endif %}
 {% if summary %}
 
-Summary of the agent when it finished:
+What the author says it did. Check it against the diff, it is not a fact:
 {{ summary }}
 {% endif %}
 {% if settled %}

@@ -314,7 +314,7 @@ mod tests {
             "{brief}"
         );
         assert!(
-            brief.ends_with("Original prompt:\ndo X\n\nSummary of the agent when it finished:\ndid X"),
+            brief.ends_with("Original prompt:\ndo X\n\nWhat the author says it did. Check it against the diff, it is not a fact:\ndid X"),
             "{brief}"
         );
         assert!(brief.contains("`bcode diff <file>"), "{brief}");
