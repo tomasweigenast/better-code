@@ -11,7 +11,8 @@ its name.
 {% endif %}
 How to go through it: start with README, CLAUDE.md or AGENTS.md, the documentation, the manifests, and the build and CI
 configuration. Go on with the folder structure, the central modules and some tests. Look at `git log` to see decisions and
-repeated fixes.
+repeated fixes. If the repo keeps decision records (docs/adr, docs/decisions or similar), read the accepted ones, and
+leave out those that were proposed, rejected or superseded.
 
 What to propose:
 - decision: what was chosen and why, only if the reason is written in the repo or in a commit.
