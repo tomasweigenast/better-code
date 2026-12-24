@@ -6,6 +6,7 @@ use bc_proto::{Folder, Project, ProjectId};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
+use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::setting::{
@@ -243,10 +244,36 @@ fn backends_page(form: Entity<backends::BackendsForm>) -> SettingPage {
 
 /// The prompts: one editor, which keeps what is typed while the page is open.
 fn prompts_page(form: Entity<prompts::PromptsForm>) -> SettingPage {
-    let item = row("What agents are told", move |_, _| form.clone())
-        .layout(gpui_kit::Axis::Vertical)
-        .description("Your text replaces the default, which you can get back.");
-    SettingPage::new("Prompts").icon(IconName::MessageCircle).group(SettingGroup::new().item(item))
+    let item = SettingItem::render(move |_, _, _| fill_page(form.clone())).keywords([
+        "prompts",
+        "what agents are told",
+        "default",
+    ]);
+    SettingPage::new("Prompts")
+        .icon(IconName::MessageCircle)
+        .description("What agents are told. Your text replaces the default, which you can get back.")
+        .group(SettingGroup::new().variant(GroupBoxVariant::Normal).item(item))
+}
+
+/// A view as tall as what is in sight of its page, so that the page does not
+/// scroll, except in a window that is too short for the view. A page gives its items all the height they ask for, so the view is
+/// laid out once the place of the page is known.
+fn fill_page<V: Render>(view: Entity<V>) -> impl IntoElement {
+    let least = rems(18.);
+    canvas(
+        move |place, window, cx| {
+            let page = window.content_mask().bounds;
+            // The margins of the page are the same on every side.
+            let margin = place.left() - page.left();
+            let height = (page.size.height - margin * 2.).max(least.to_pixels(window.rem_size()));
+            let mut view = view.into_any_element();
+            view.prepaint_as_root(place.origin, size(place.size.width, height).into(), window, cx);
+            view
+        },
+        |_, mut view, window, cx| view.paint(window, cx),
+    )
+    .w_full()
+    .h(least)
 }
 
 fn shortcuts() -> SettingPage {

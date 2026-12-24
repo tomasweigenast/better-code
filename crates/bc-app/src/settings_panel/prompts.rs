@@ -1,18 +1,20 @@
-//! Settings > Prompts: what the agents are told. The default is beside what the
-//! user wrote; the text that is not saved yet is kept until it is.
+//! Settings > Prompts: what the agents are told. One editor, always in sight,
+//! has the text that is used; the one that is not saved yet is kept until it is.
 
 use std::collections::HashMap;
 
 use bc_proto::{PromptInfo, Reply, Request};
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants};
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, StyledExt, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::config::origin;
 use crate::core::Core;
-use crate::prose::prose;
 
 /// The prompts of the core, and the text of each editor.
 pub struct PromptsForm {
@@ -70,7 +72,7 @@ impl PromptsForm {
         let key = prompt.key.clone();
         match self.editors.get(&key).cloned() {
             None => {
-                let editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 24));
+                let editor = cx.new(|cx| TextareaState::new(window, cx));
                 editor.update(cx, |text, cx| text.set_value(saved.clone(), window, cx));
                 self.editors.insert(key.clone(), editor.clone());
                 self.synced.insert(key, saved);
@@ -123,33 +125,72 @@ impl PromptsForm {
         self.send(key, None, cx);
     }
 
+    /// Asks before what the user wrote is lost.
+    fn confirm_restore(&self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (form, restored) = (form.clone(), key.clone());
+            alert
+                .confirm()
+                .title(format!("Restore the default of “{key}”?"))
+                .description("Your text is lost.")
+                .ok_text("Restore")
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    let _ = form.update(cx, |form, cx| form.restore(restored.clone(), window, cx));
+                    true
+                })
+        });
+    }
+
     fn choose(&mut self, key: String, cx: &mut Context<Self>) {
         self.selected = Some(key);
         cx.notify();
     }
 
-    fn render_list(&self, open: Option<&str>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        v_flex().w_56().flex_shrink_0().gap_1().children(self.prompts.iter().map(|prompt| {
+    fn render_list(&self, open: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        let rows = self.prompts.iter().map(|prompt| {
             let key = prompt.key.clone();
-            let dirty = self
-                .editors
-                .get(&prompt.key)
-                .is_some_and(|e| e.read(cx).value() != saved_text(prompt).as_str());
-            let label = if dirty { format!("{} •", prompt.key) } else { prompt.key.clone() };
-            let selected = open == Some(prompt.key.as_str());
-            div()
-                .id(SharedString::from(format!("prompt-{}", prompt.key)))
+            let saved = saved_text(prompt);
+            let text =
+                self.editors.get(&key).map_or_else(|| saved.clone(), |e| e.read(cx).value().to_string());
+            h_flex()
+                .id(SharedString::from(format!("prompt-{key}")))
                 .test_support()
+                .flex_shrink_0()
+                .gap_2()
                 .px_2()
                 .py_1()
                 .rounded(cx.theme().radius)
                 .text_sm()
                 .cursor_pointer()
-                .when(selected, |row| row.bg(cx.theme().list_active))
+                .when(open == key, |row| row.bg(cx.theme().list_active))
                 .hover(|row| row.bg(cx.theme().list_hover))
-                .child(label)
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().min_w_0().truncate().child(key.clone()))
+                        .when(text != saved, |name| name.child("•")),
+                )
+                .when(modified(prompt, &text), |row| {
+                    row.child(Icon::new(IconName::Pencil).xsmall().text_color(muted))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(key.clone(), cx)))
-        }))
+        });
+        // The space at the right is for the scrollbar.
+        let rows = v_flex().size_full().gap_1().pr_3().children(rows);
+        div()
+            .id("prompt-list")
+            .test_support()
+            .w_1_3()
+            .min_w_24()
+            .max_w_56()
+            .h_full()
+            .flex_shrink_0()
+            .child(rows.overflow_y_scrollbar())
     }
 
     fn render_editor(
@@ -160,59 +201,34 @@ impl PromptsForm {
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let editor = self.editor(prompt, window, cx);
-        let dirty = editor.read(cx).value() != saved_text(prompt).as_str();
+        let text = editor.read(cx).value().to_string();
+        let dirty = text != saved_text(prompt);
+        let modified = modified(prompt, &text);
         let key = prompt.key.clone();
         let variables =
             prompt.variables.iter().map(|name| format!("{{{{ {name} }}}}")).collect::<Vec<_>>().join("  ");
-        let error = self.errors.get(&prompt.key).cloned();
-        let save_key = key.clone();
-        let restore_key = key.clone();
+        let error = self.errors.get(&key).cloned();
+        let (save_key, restore_key) = (key.clone(), key.clone());
         v_flex()
             .flex_1()
             .min_w_0()
+            .h_full()
             .gap_3()
+            .child(h_flex().gap_2().child(div().font_semibold().child(key.clone())).when(modified, |row| {
+                let tag = Tag::secondary().small().child("Modified");
+                row.child(div().id("prompt-modified").test_support().child(tag))
+            }))
             .child(div().text_sm().text_color(muted).child(prompt.description.clone()))
             .when(!variables.is_empty(), |col| {
                 col.child(div().text_xs().text_color(muted).child(format!("You can use {variables}")))
             })
             .child(
-                h_flex()
-                    .items_start()
-                    .gap_4()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().text_xs().text_color(muted).child("Default"))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("prompt-default-{key}")))
-                                    .test_support()
-                                    .p_3()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .text_sm()
-                                    .child(prose(
-                                        SharedString::from(format!("default-{key}")),
-                                        prompt.default.clone(),
-                                    )),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().text_xs().text_color(muted).child("Yours"))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("prompt-yours-{key}")))
-                                    .test_support()
-                                    .child(Textarea::new(&editor).aria_label("Your text")),
-                            ),
-                    ),
+                div()
+                    .id(SharedString::from(format!("prompt-text-{key}")))
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .child(Textarea::new(&editor).h(relative(1.)).aria_label("Text of the prompt")),
             )
             .children(prompt.problem.clone().map(|problem| {
                 div().text_sm().text_color(cx.theme().warning).child(format!(
@@ -224,6 +240,7 @@ impl PromptsForm {
             }))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .items_center()
                     .child(
@@ -234,16 +251,17 @@ impl PromptsForm {
                             .disabled(!dirty)
                             .on_click(cx.listener(move |this, _, _, cx| this.save(save_key.clone(), cx))),
                     )
-                    .child(
-                        Button::new("prompt-restore")
-                            .small()
-                            .outline()
-                            .label("Use the default")
-                            .disabled(prompt.text.is_none() && !dirty)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.restore(restore_key.clone(), window, cx)
-                            })),
-                    )
+                    .when(modified, |row| {
+                        row.child(
+                            Button::new("prompt-restore")
+                                .small()
+                                .outline()
+                                .label("Restore default…")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.confirm_restore(restore_key.clone(), window, cx)
+                                })),
+                        )
+                    })
                     .when(dirty, |row| row.child(div().text_xs().text_color(muted).child("Not saved yet"))),
             )
     }
@@ -252,6 +270,11 @@ impl PromptsForm {
 /// What the core uses for the prompt: the text the user wrote, else the default.
 fn saved_text(prompt: &PromptInfo) -> String {
     prompt.text.clone().unwrap_or_else(|| prompt.default.clone())
+}
+
+/// Whether the text of a prompt, saved or not, is one of the user.
+fn modified(prompt: &PromptInfo, text: &str) -> bool {
+    prompt.text.is_some() || text != prompt.default
 }
 
 impl Render for PromptsForm {
@@ -265,9 +288,10 @@ impl Render for PromptsForm {
         };
         let open = prompt.key.clone();
         h_flex()
+            .size_full()
             .items_start()
             .gap_4()
-            .child(self.render_list(Some(&open), cx))
+            .child(self.render_list(&open, cx))
             .child(self.render_editor(&prompt, window, cx))
             .into_any_element()
     }
