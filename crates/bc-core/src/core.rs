@@ -185,6 +185,8 @@ pub(crate) struct Process {
     pub run: u64,
     /// Prompts that Claude Code said it received.
     pub prompts: u64,
+    /// The same, with the commands that it took.
+    pub taken: u64,
     /// Whether any hook ran.
     pub hooked: bool,
     pub permissions: Queue,

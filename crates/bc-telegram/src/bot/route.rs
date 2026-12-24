@@ -1,12 +1,19 @@
 //! What the user writes and presses. Each path that asks the core for
 //! something goes through `emit_act`, which checks the user first.
 
+use bc_domain::waits::plan::broken;
 use bc_domain::waits::{self, State, Wait};
-use bc_proto::{Answer, Millis, ProjectId, Question, Snapshot};
+use bc_proto::{Answer, Millis, PlanStatus, ProjectId, Question, SessionId, Snapshot, Stage};
 
+use super::asks::{Kind, card_of};
 use super::cards::answered_text;
-use super::{Bot, Pending, Route, STALE_AFTER, STALE_KEEP, Stale, clip, data, key_of, waits_of};
-use crate::{Action, Button, Call, Effect, Look, Press, Sender, render};
+use super::data::Verb;
+use super::subject::Subject;
+use super::{
+    Bot, Pending, Route, STALE_AFTER, STALE_KEEP, ScreenTo, Slot, Stale, clip, commands, data, key_of,
+    waits_of,
+};
+use crate::{Action, Button, Call, Command, Effect, Look, Press, Sender, render};
 
 /// A text or other message from the user.
 pub(super) struct Message {
@@ -17,11 +24,20 @@ pub(super) struct Message {
     pub text: Option<String>,
 }
 
+/// A button that the user pressed.
+pub(super) struct Pressed<'a> {
+    pub query: String,
+    pub message: Option<i64>,
+    pub data: &'a str,
+}
+
 /// What a text of the user means.
 enum Resolved {
     /// Said back to the user, and nothing is done.
     Explain(String),
     Act(Action),
+    /// A command for a session.
+    Command(SessionId, Command),
 }
 
 impl Bot {
@@ -44,14 +60,35 @@ impl Bot {
             Ok(project) => project,
             Err(explain) => return self.notice(out, topic, Some(id), explain),
         };
-        match self.resolve(snap, project, reply_to, &text) {
-            Resolved::Explain(explain) => self.notice(out, topic, Some(id), &explain),
-            Resolved::Act(action) if now - at > STALE_AFTER => self.confirm(action, topic, id, snap, out),
-            Resolved::Act(action) => {
-                let pending = Pending { thread: topic, reply_to: Some(id), ..Pending::default() };
-                self.emit_act(from, action, pending, now, out);
+        let mut pending = Pending { thread: topic, reply_to: Some(id), ..Pending::default() };
+        let action = if let Some(Route::Ask { id: ask, part }) = reply_to.and_then(|id| self.route(id)) {
+            match self.reply_to_ask(ask, part, &text, snap, now) {
+                Err(explain) => return self.notice(out, topic, Some(id), &explain),
+                Ok(None) => return,
+                Ok(Some((action, answers))) => {
+                    pending = Pending { reply_to: Some(id), ..answers };
+                    action
+                }
             }
+        } else {
+            match self.resolve(snap, project, reply_to, &text) {
+                Resolved::Explain(explain) => return self.notice(out, topic, Some(id), &explain),
+                Resolved::Act(action) => action,
+                Resolved::Command(session, command) => {
+                    let conversation = snap.session(&session).and_then(|s| s.claude_id.clone());
+                    if command == Command::Clear {
+                        // Always confirmed, so it does not matter how old the message is.
+                        let about = Subject::Conversation { session, id: conversation };
+                        return self.ask(about, Kind::Clear, snap, now);
+                    }
+                    Action::Command { session, conversation, command }
+                }
+            }
+        };
+        if now - at > STALE_AFTER {
+            return self.confirm(action, pending, snap, out);
         }
+        self.emit_act(from, action, pending, now, out);
     }
 
     /// The project of a topic: `None` inside a project topic is the Inbox.
@@ -84,6 +121,7 @@ impl Bot {
             return match route {
                 Route::Session(sid) => self.say_to(snap, &sid, text),
                 Route::Card(key) => card_reply(snap, &key, text),
+                Route::Ask { .. } => Resolved::Explain("That is over.".to_owned()),
             };
         }
         let Some(pid) = project else {
@@ -92,6 +130,10 @@ impl Bot {
         let Some(active) = self.active(snap, pid) else {
             return Resolved::Explain("No Claude session is running in this project.".to_owned());
         };
+        // A command is never the answer of a question, unless it replies to it.
+        if commands::read(text).is_some() {
+            return self.say_to(snap, &active.id, text);
+        }
         // Only the turn's own message of a session is not pending; a session that asks is.
         let pending: Vec<Wait> = waits_of(snap)
             .into_iter()
@@ -113,22 +155,23 @@ impl Bot {
         if waits::state(session) == State::Permission {
             return Resolved::Explain("It waits for a permission: answer on its card.".to_owned());
         }
-        Resolved::Act(Action::Say { session: session.id.clone(), text: text.to_owned() })
+        match commands::read(text) {
+            Some(Err(why)) => Resolved::Explain(why),
+            Some(Ok(_)) if !matches!(waits::state(session), State::Idle | State::Waiting) => {
+                Resolved::Explain("It is working: wait until it ends, or stop it first.".to_owned())
+            }
+            Some(Ok(command)) => Resolved::Command(session.id.clone(), command),
+            None => Resolved::Act(Action::Say { session: session.id.clone(), text: text.to_owned() }),
+        }
     }
 
     /// A message that was too old: it is shown, with what it would do, and
     /// only sent when the user presses Send.
-    fn confirm(
-        &mut self,
-        action: Action,
-        thread: Option<i64>,
-        reply_to: i64,
-        snap: &Snapshot,
-        out: &mut Vec<Effect>,
-    ) {
+    fn confirm(&mut self, action: Action, pending: Pending, snap: &Snapshot, out: &mut Vec<Effect>) {
+        let (thread, reply_to) = (pending.thread, pending.reply_to);
         let id = self.memory.next_stale;
         self.memory.next_stale = id.wrapping_add(1);
-        self.stale.insert(id, Stale { action: action.clone(), thread });
+        self.stale.insert(id, Stale { action: action.clone(), pending });
         while self.stale.len() > STALE_KEEP {
             self.stale.pop_first();
         }
@@ -139,7 +182,7 @@ impl Bot {
         ]];
         self.call(
             out,
-            Call::Send { topic: thread, reply_to: Some(reply_to), html, buttons, silent: true },
+            Call::Send { topic: thread, reply_to, html, buttons, silent: true },
             super::Slot::Quiet,
         );
     }
@@ -149,12 +192,12 @@ impl Bot {
     pub(super) fn button(
         &mut self,
         from: &Sender,
-        query: String,
-        data: &str,
+        pressed: Pressed<'_>,
         snap: &Snapshot,
         now: Millis,
         out: &mut Vec<Effect>,
     ) {
+        let Pressed { query, message, data } = pressed;
         let Some(cmd) = data::parse(data) else {
             return self.alert(out, query, "Out of date");
         };
@@ -245,7 +288,7 @@ impl Bot {
                 let thread = self.thread(snap.session(&session).map(|s| s.project));
                 self.emit_act(
                     from,
-                    Action::Interrupt { session },
+                    Action::Interrupt { session, since },
                     Pending { thread, ..Pending::default() },
                     now,
                     out,
@@ -268,19 +311,112 @@ impl Bot {
                     return self.ack(out, query);
                 }
                 self.ack(out, query);
-                let pending = Pending { thread: stale.thread, ..Pending::default() };
-                self.emit_act(from, stale.action, pending, now, out);
+                self.emit_act(from, stale.action, stale.pending, now, out);
+            }
+            data::Cmd::Shown { id, verb } => self.decide(from, query, id, verb, snap, now, out),
+            data::Cmd::Ask { id, choice } => self.answer_ask(from, query, id, choice, snap, now, out),
+            data::Cmd::Screen { session, again } => {
+                let Some(s) = snap.session(&session).filter(|s| s.running()) else {
+                    return self.alert(out, query, "No longer running");
+                };
+                self.ack(out, query);
+                let screen =
+                    ScreenTo { session: session.clone(), edit: message.filter(|_| again), said: None };
+                let thread = self.thread(Some(s.project));
+                let pending = Pending { thread, screen: Some(screen), ..Pending::default() };
+                self.emit_act(from, Action::ReadScreen { session }, pending, now, out);
             }
         }
     }
 
+    /// A button of the card of some work. It does something only while what the
+    /// card showed is still so.
+    #[expect(clippy::too_many_arguments, reason = "what every button needs")]
+    fn decide(
+        &mut self,
+        from: &Sender,
+        query: String,
+        id: u64,
+        verb: Verb,
+        snap: &Snapshot,
+        now: Millis,
+        out: &mut Vec<Effect>,
+    ) {
+        let Some(about) = self.shown(id) else { return self.alert(out, query, "Out of date") };
+        let Some(key) = card_of(&about, snap).filter(|_| about.holds(snap)) else {
+            return self.alert(out, query, about.ended(snap, "No longer needed"));
+        };
+        if self.is_held(&key, now) {
+            return self.alert(out, query, "Already answered");
+        }
+        let thread = self.memory.cards.get(&key).and_then(|card| self.thread(Some(card.project)));
+        let wait = waits_of(snap).into_iter().find(|wait| key_of(wait) == key);
+        let title = wait.map(|wait| wait.title(snap)).unwrap_or_default();
+        let (action, how) = match (&about, verb) {
+            (Subject::Flow { id: flow, revision }, Verb::Diff) => {
+                self.ack(out, query);
+                let asked = |slot: &Slot| matches!(slot, Slot::Act(p) if p.diff.as_ref().is_some_and(|(card, _)| *card == key));
+                if self.busy(asked) {
+                    return;
+                }
+                let action = Action::ReadDiff { flow: flow.clone(), revision: *revision };
+                let pending = Pending { thread, diff: Some((key, title)), ..Pending::default() };
+                return self.emit_act(from, action, pending, now, out);
+            }
+            (Subject::Flow { .. }, Verb::Approve) => {
+                self.ack(out, query);
+                return self.ask(about, Kind::Approve { messages: vec![] }, snap, now);
+            }
+            (Subject::Flow { .. }, Verb::Reject) => {
+                self.ack(out, query);
+                return self.ask(about, Kind::Reject, snap, now);
+            }
+            (Subject::Flow { id: flow, revision }, Verb::RunChecks | Verb::SkipChecks) => {
+                let run = verb == Verb::RunChecks;
+                let how = if run { "Checks started here" } else { "Went on without checks, from here" };
+                (Action::DecideChecks { flow: flow.clone(), revision: *revision, run }, how)
+            }
+            (Subject::Plan { id: plan, mark }, Verb::StartPlan) => {
+                (Action::StartPlan { plan: plan.clone(), mark: *mark }, "Started here")
+            }
+            (Subject::Plan { id, mark }, Verb::Retry(index)) => {
+                let Some(plan) = snap.plan(id) else { return self.alert(out, query, "Out of date") };
+                // The mark says that they are the same stages, in the same order.
+                let stage = broken(plan).nth(index).map(|stage| stage.id.clone());
+                if stage.is_none() && plan.status == PlanStatus::Running {
+                    return self.alert(out, query, "Out of date");
+                }
+                (Action::RetryPlan { plan: id.clone(), stage, mark: *mark }, "Tried again from here")
+            }
+            (Subject::Agent { .. }, Verb::StopAgent) => {
+                self.ack(out, query);
+                return self.ask(about, Kind::StopAgent, snap, now);
+            }
+            (Subject::Agent { .. }, Verb::HandOver) => {
+                self.ack(out, query);
+                let pending = Pending { thread, hand_over: Some(about), ..Pending::default() };
+                return self.emit_act(from, Action::Backends, pending, now, out);
+            }
+            _ => return self.alert(out, query, "Out of date"),
+        };
+        self.ack(out, query);
+        let pending = Pending { thread, card: Some(key), how: Some(how), ..Pending::default() };
+        self.emit_act(from, action, pending, now, out);
+    }
+
+    /// Whether a card was answered here a moment ago, or the core still has the answer.
+    fn is_held(&self, key: &str, now: Millis) -> bool {
+        let answered = self.memory.cards.get(key).and_then(|card| card.answered.as_ref());
+        self.is_deciding(key) || answered.is_some_and(|(_, at)| now - at < super::ANSWER_HOLD)
+    }
+
     /// Answers a button with nothing: its spinner goes away.
-    fn ack(&mut self, out: &mut Vec<Effect>, query: String) {
+    pub(super) fn ack(&mut self, out: &mut Vec<Effect>, query: String) {
         self.call(out, Call::AnswerButton { query, text: None, alert: false }, super::Slot::Quiet);
     }
 
     /// Answers a button with a short alert.
-    fn alert(&mut self, out: &mut Vec<Effect>, query: String, text: &str) {
+    pub(super) fn alert(&mut self, out: &mut Vec<Effect>, query: String, text: &str) {
         self.call(
             out,
             Call::AnswerButton { query, text: Some(text.to_owned()), alert: true },
@@ -291,10 +427,10 @@ impl Bot {
     /// Marks a card as answered here. Err if it already was, so pressing twice
     /// does nothing.
     fn hold(&mut self, key: &str, how: &str, now: Millis) -> Result<(), ()> {
-        let Some(card) = self.memory.cards.get_mut(key) else { return Err(()) };
-        if card.answered.as_ref().is_some_and(|(_, at)| now - at < super::ANSWER_HOLD) {
+        if self.is_held(key, now) {
             return Err(());
         }
+        let Some(card) = self.memory.cards.get_mut(key) else { return Err(()) };
         card.answered = Some((how.to_owned(), now));
         Ok(())
     }
@@ -328,6 +464,10 @@ fn card_reply(snap: &Snapshot, key: &str, text: &str) -> Resolved {
         Some(Wait::Question(q)) => {
             Resolved::Act(Action::AnswerQuestion { question: q.id, answer: Answer::text(text) })
         }
+        Some(Wait::Flow(flow)) if flow.stage == Stage::Approval => Resolved::Explain(
+            "Press Approve to see and change the commit messages, or Send back to say what should be different."
+                .to_owned(),
+        ),
         Some(_) => Resolved::Explain("Use the buttons on this card.".to_owned()),
         None => Resolved::Explain("That is over.".to_owned()),
     }
@@ -352,7 +492,17 @@ fn describe(snap: &Snapshot, action: &Action) -> String {
             format!("Answer \"{}\" with: {}", plain(&asked), answer_summary(snap, *question, answer))
         }
         Action::AnswerPermission { .. } => "Answer a permission.".to_owned(),
-        Action::Interrupt { session } => format!("Stop **{}**.", plain(session)),
+        Action::Interrupt { session, .. } => format!("Stop **{}**.", plain(session)),
+        Action::Command { session, command: Command::Compact { instructions }, .. } => {
+            let who = snap.session(session).map_or_else(|| session.clone(), render::label);
+            let what = clip(&plain(instructions), SHOWN);
+            format!("Compact the conversation of **{}**. {what}", plain(&who))
+        }
+        Action::Reject { feedback, .. } => {
+            format!("Send the work back with: {}", clip(&plain(feedback), SHOWN))
+        }
+        // These are only done with buttons, which are not late.
+        _ => "Do it now?".to_owned(),
     }
 }
 
@@ -370,6 +520,6 @@ fn answer_summary(snap: &Snapshot, question: i64, answer: &Answer) -> String {
 }
 
 /// Without the characters that make markup in a notice.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     text.replace(['*', '`'], "'")
 }

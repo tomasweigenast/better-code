@@ -84,19 +84,30 @@ impl Bot {
                 })
                 .collect();
         }
-        // Any Claude turn that works can be stopped from here, whoever began it.
-        if let Some(s) = active
-            && waits::state(s) == State::Working
-        {
-            let stop = Button {
-                text: "Stop".into(),
-                does: Press::Data(data::stop(&s.id, s.live.since)),
-                look: Look::Bad,
-            };
-            rows.push(vec![stop]);
+        if let Some(s) = active {
+            rows.push(screen_buttons(s, false));
         }
         (text, rows)
     }
+}
+
+/// To look at the screen of a session, and to stop its turn: any Claude turn
+/// that works can be stopped, whoever began it. `again` is for a message that
+/// shows the screen already.
+pub(super) fn screen_buttons(s: &Session, again: bool) -> Vec<Button> {
+    let mut row = vec![Button {
+        text: if again { "Refresh" } else { "Screen" }.into(),
+        does: Press::Data(data::screen(&s.id, again)),
+        look: Look::Plain,
+    }];
+    if waits::state(s) == State::Working {
+        row.push(Button {
+            text: "Stop".into(),
+            does: Press::Data(data::stop(&s.id, s.live.since)),
+            look: Look::Bad,
+        });
+    }
+    row
 }
 
 /// The Claude sessions of a project that run, oldest first.

@@ -69,6 +69,7 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         usage: Usage::default(),
         started_at: 1,
         ended_at,
+        stalled_at: None,
     }
 }
 

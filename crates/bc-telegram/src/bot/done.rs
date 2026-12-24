@@ -1,9 +1,11 @@
 //! What comes back from Telegram and from the core, and what it changes.
 
-use bc_proto::Millis;
+use bc_proto::{Millis, Snapshot};
 
-use super::{BoardMem, Bot, PIN_TRIES, Pending, Route, Slot, TopicMem};
-use crate::{CallError, Outcome};
+use super::board::screen_buttons;
+use super::route::plain;
+use super::{BoardMem, Bot, PIN_TRIES, Route, ScreenTo, Slot, TopicMem};
+use crate::{Call, CallError, Effect, Got, Outcome, render};
 
 impl Bot {
     pub(super) fn done(&mut self, tag: u64, result: Result<Outcome, CallError>, now: Millis) {
@@ -38,6 +40,10 @@ impl Bot {
                 self.memory.rung.retain(|rung| *rung != key);
                 self.backoff(now);
             }
+            Slot::Said { lost, .. } => {
+                self.later.extend(lost);
+                self.backoff(now);
+            }
             _ => self.backoff(now),
         }
     }
@@ -46,6 +52,11 @@ impl Bot {
     fn refused(&mut self, slot: Slot, now: Millis) {
         match slot {
             Slot::Quiet | Slot::Act(_) | Slot::Ring { .. } => {}
+            Slot::Said { lost, .. } => self.later.extend(lost),
+            // Nothing is decided about what could not be shown.
+            Slot::Ask { id, .. } => {
+                self.memory.asks.remove(&id);
+            }
             Slot::Topic { key, .. } => self.refused_topic(key, now),
             Slot::Board { project, hash, .. } => {
                 let board = self.memory.boards.entry(project).or_default();
@@ -76,6 +87,26 @@ impl Bot {
     fn succeeded(&mut self, slot: Slot, outcome: Outcome) {
         match slot {
             Slot::Quiet | Slot::Act(_) => {}
+            Slot::Said { route, .. } => {
+                if let Outcome::Message(id) = outcome {
+                    self.remember(id, route);
+                }
+            }
+            Slot::Ask { id, over: true, .. } => {
+                self.memory.asks.remove(&id);
+            }
+            Slot::Ask { id, part, project, hash, .. } => {
+                if let Outcome::Message(message) = outcome {
+                    self.remember(message, Route::Ask { id, part });
+                }
+                if let Some(part) = self.memory.asks.get_mut(&id).and_then(|ask| ask.parts.get_mut(part)) {
+                    part.hash = hash;
+                    if let Outcome::Message(message) = outcome {
+                        part.message = Some(message);
+                    }
+                }
+                self.topic_ok(Some(project));
+            }
             Slot::Topic { key, name, icon, create } => {
                 let topic: &mut TopicMem = self.topic_mut(key);
                 if let (true, Outcome::Topic(id)) = (create, outcome) {
@@ -145,7 +176,11 @@ impl Bot {
 
     fn gone(&mut self, slot: Slot, now: Millis) {
         match slot {
-            Slot::Quiet | Slot::Act(_) => {}
+            Slot::Quiet | Slot::Act(_) | Slot::Said { .. } => {}
+            // The user deleted it, which is an answer: they can press the button of the card again.
+            Slot::Ask { id, .. } => {
+                self.memory.asks.remove(&id);
+            }
             Slot::Topic { key, .. } => self.lost_topic(key, now),
             Slot::Board { project, send, .. } => {
                 if send {
@@ -181,24 +216,103 @@ impl Bot {
     }
 
     /// The core answered an action. Its error is for the user, in the topic.
-    pub(super) fn acted(&mut self, tag: u64, result: Result<(), String>, out: &mut Vec<crate::Effect>) {
+    pub(super) fn acted(
+        &mut self,
+        tag: u64,
+        result: Result<Got, String>,
+        snap: &Snapshot,
+        now: Millis,
+        out: &mut Vec<Effect>,
+    ) {
         let Some(Slot::Act(pending)) = self.inflight.remove(&tag) else { return };
-        let Pending { thread, reply_to, card, say } = pending;
-        match result {
-            Ok(()) => {
-                if let Some(say) = say.as_ref().and_then(|sid| self.memory.says.get_mut(sid)) {
-                    say.acked = true;
-                }
-            }
+        let got = match result {
+            Ok(got) => got,
             Err(message) => {
-                if let Some(sid) = &say {
+                if let Some(sid) = &pending.say {
                     self.memory.says.remove(sid);
                 }
-                if let Some(card) = card.as_ref().and_then(|key| self.memory.cards.get_mut(key)) {
+                if let Some(card) = pending.card.as_ref().and_then(|key| self.memory.cards.get_mut(key)) {
                     card.answered = None;
                 }
-                self.notice(out, thread, reply_to, &message);
+                if let Some(ask) = pending.ask.and_then(|id| self.memory.asks.get_mut(&id)) {
+                    ask.answered = None;
+                }
+                return self.notice(out, pending.thread, pending.reply_to, &message);
             }
+        };
+        // What changes in the core may come a little after this, and it may have
+        // taken long: it stays answered from now.
+        let card = pending.card.as_ref().and_then(|key| self.memory.cards.get_mut(key));
+        if let Some((_, at)) = card.and_then(|card| card.answered.as_mut()) {
+            *at = now;
+        }
+        let ask = pending.ask.and_then(|id| self.memory.asks.get_mut(&id));
+        if let Some((_, at)) = ask.and_then(|ask| ask.answered.as_mut()) {
+            *at = now;
+        }
+        if let Some(say) = pending.say.as_ref().and_then(|sid| self.memory.says.get_mut(sid)) {
+            say.acked = true;
+        }
+        if let Some((session, doing)) = pending.command {
+            self.doing.insert(session, doing);
+        }
+        match got {
+            Got::Ok => {}
+            Got::Screen(text) => {
+                if let Some(to) = pending.screen {
+                    self.send_screen(to, pending.thread, &text, snap, out);
+                }
+            }
+            Got::Diff(patches) => {
+                if let Some((key, title)) = pending.diff {
+                    self.send_diff(&key, &title, pending.thread, patches, out);
+                }
+            }
+            Got::Backends(names) => {
+                if let Some(about) = pending.hand_over {
+                    self.ask_backend(about, names, snap, now);
+                }
+            }
+        }
+    }
+
+    fn send_screen(
+        &mut self,
+        to: ScreenTo,
+        thread: Option<i64>,
+        text: &str,
+        snap: &Snapshot,
+        out: &mut Vec<Effect>,
+    ) {
+        let Some(session) = snap.session(&to.session) else { return };
+        let html = render::screen(to.said.as_deref(), &render::label(session), text);
+        let buttons = vec![screen_buttons(session, true)];
+        let call = match to.edit {
+            Some(message) => Call::Edit { message, html, buttons },
+            None => Call::Send { topic: thread, reply_to: None, html, buttons, silent: true },
+        };
+        let lost = Some((thread, "The screen could not be sent.".to_owned()));
+        self.call(out, call, Slot::Said { route: Route::Session(to.session), lost });
+    }
+
+    /// The beginning of the changes, and a file for each repository with all of them.
+    fn send_diff(
+        &mut self,
+        key: &str,
+        title: &str,
+        thread: Option<i64>,
+        patches: Vec<(String, String)>,
+        out: &mut Vec<Effect>,
+    ) {
+        let route = Route::Card(key.to_owned());
+        let html = render::diff(title, &patches);
+        let call = Call::Send { topic: thread, reply_to: None, html, buttons: vec![], silent: true };
+        let lost = Some((thread, "The beginning of the changes could not be sent.".to_owned()));
+        self.call(out, call, Slot::Said { route: route.clone(), lost });
+        for (repo, text) in patches.into_iter().filter(|(_, patch)| !patch.trim().is_empty()) {
+            let lost = format!("The file with the changes of **{}** could not be sent.", plain(&repo));
+            let call = Call::Document { topic: thread, name: format!("{repo}.diff"), text };
+            self.call(out, call, Slot::Said { route: route.clone(), lost: Some((thread, lost)) });
         }
     }
 }

@@ -2,14 +2,16 @@
 //! is no setting for it, because the user wants to hear it even when the
 //! window is in front.
 
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::*;
 
-/// Short and discreet.
-const SOUND: &str = "/System/Library/Sounds/Tink.aiff";
+/// Two short notes, like a drop. Inside the binary, so that it is there also
+/// without the bundle of the app.
+const SOUND: &[u8] = include_bytes!("../assets/drop.wav");
 
 /// Whether a sound is playing now. A second one while it plays is dropped:
 /// a batch of waits is one sound, and they must not stack up.
@@ -29,7 +31,7 @@ pub fn ring(cx: &App) {
     }
 }
 
-/// Plays the system sound on a background task, without waiting for it.
+/// Plays the sound on a background task, without waiting for it.
 pub fn system(cx: &App) {
     if PLAYING.swap(true, Ordering::SeqCst) {
         return;
@@ -42,10 +44,14 @@ pub fn system(cx: &App) {
     .detach();
 }
 
-/// Runs `afplay` and waits for it, so that the child is reaped.
+/// Runs `afplay` and waits for it, so that the child is reaped. It only plays
+/// files, so the sound is in one of this user while it plays.
 fn afplay() -> std::io::Result<()> {
+    let mut file = tempfile::Builder::new().prefix("better-code-").suffix(".wav").tempfile()?;
+    file.write_all(SOUND)?;
+    file.flush()?;
     let mut child = Command::new("/usr/bin/afplay")
-        .arg(SOUND)
+        .arg(file.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -58,4 +64,19 @@ fn afplay() -> std::io::Result<()> {
 #[cfg(feature = "driver")]
 pub fn silent() -> Alert {
     Alert(Arc::new(|_| {}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SOUND;
+
+    /// 16 bits, mono, 44100 Hz, 0.4 seconds.
+    #[test]
+    fn the_sound_is_the_whole_wav() {
+        let number = |at: usize| u32::from_le_bytes(SOUND[at..at + 4].try_into().unwrap());
+        assert_eq!((&SOUND[..4], &SOUND[8..12]), (&b"RIFF"[..], &b"WAVE"[..]));
+        assert_eq!((SOUND[22], number(24), SOUND[34]), (1, 44_100, 16));
+        assert_eq!(number(40) as usize, 17_640 * 2);
+        assert_eq!(SOUND.len(), 44 + 17_640 * 2);
+    }
 }

@@ -32,7 +32,7 @@ Rules that hold across the crates:
 - `bc-domain` does not touch files, sockets or processes. That keeps its rules testable.
 - Agents are separate processes. A stalled one is stopped by its process group.
 - `bc-telegram` cannot reach the core's state or its sessions. It only asks for the actions of its closed `Action` enum
-  (say, answer a permission or a question, interrupt), and the core checks each one again.
+  (such as say, answer, approve or interrupt), and the core checks each one again.
 
 ## Telegram
 
@@ -44,6 +44,15 @@ The core hangs it on: `bc-core/src/telegram.rs` implements the `Host` trait (wha
 what the app shows), and keeps the bot's memory in the database. The core stays running while the bot is connected.
 The one limit of the bot is the `Action` enum in `crates/bc-telegram/src/lib.rs`: a new thing that Telegram can do
 needs a new variant there, and a check in the core. See [Telegram](telegram.md).
+
+A decision names what the user was shown, and the core compares it under its lock before it does anything: the
+`revision` of a flow, the `mark` of a plan (`bc_domain::waits::plan::mark`), the `stalled_at` of an agent, the `since`
+of a turn, the `claude_id` of a conversation. A button only carries a number: what it stands for is in the memory of the
+bot (`bot/subject.rs`), and numbers are never used again. What the bot asks before it acts is in `bot/asks.rs`.
+
+What the core does for the app and for Telegram is the same function, and what an approval commits by default is
+`bc_domain::approval::Draft` in both. Reading a diff, approving and starting a plan may take a while, so they run in a
+thread of their own.
 
 ## Where things are
 

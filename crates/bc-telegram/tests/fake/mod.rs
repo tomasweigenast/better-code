@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-/// One request, as the fake got it. A body that is not JSON is `null`.
+/// One request, as the fake got it. A body that is not JSON is its text.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub method: String,
@@ -244,7 +244,8 @@ fn serve(mut stream: TcpStream, state: &Mutex<State>, token: &str) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let Some((path, body)) = read_request(&stream) else { return };
     let method = path.rsplit('/').next().unwrap_or("").to_owned();
-    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let body: Value = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()));
     let scripted = {
         let mut st = state.lock().expect("the fake state is not poisoned");
         if st.down {
@@ -301,6 +302,11 @@ fn answer(state: &Mutex<State>, method: &str, body: &Value) -> Reply {
                 "has_topics_enabled": true,
             });
             Reply::ok(me.unwrap_or(default))
+        }
+        "sendDocument" => {
+            let mut st = state.lock().expect("the fake state is not poisoned");
+            st.next_id += 1;
+            Reply::ok(json!({ "message_id": st.next_id }))
         }
         "sendMessage" => {
             let mut st = state.lock().expect("the fake state is not poisoned");

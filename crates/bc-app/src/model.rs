@@ -4,8 +4,9 @@ pub mod checks;
 pub mod flow;
 pub mod memory;
 pub mod plan;
-pub mod review;
 pub mod usage;
+
+pub use bc_domain::approval as review;
 
 use std::path::{Path, PathBuf};
 
@@ -290,6 +291,7 @@ pub mod tests {
             usage: Default::default(),
             started_at: 1,
             ended_at: None,
+            stalled_at: None,
         }
     }
 

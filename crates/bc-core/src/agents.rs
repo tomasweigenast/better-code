@@ -15,8 +15,8 @@ use bc_agents::{
     handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, PlanRef, Project, SessionId, Settings,
-    StallReason, StartAgent, Usage, What, now,
+    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Millis, PlanRef, Project, SessionId,
+    Settings, StallReason, StartAgent, Usage, What, now,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -244,6 +244,7 @@ impl Core {
             usage: Usage::default(),
             started_at: now(),
             ended_at: None,
+            stalled_at: None,
         };
         self.store.add_agent(&agent, &brief)?;
         let stint = Stint { task, ..Stint::default() };
@@ -427,6 +428,8 @@ impl Core {
         error: RunError,
     ) -> Result<(Agent, AgentChoice, Registry, Cancel), AgentStatus> {
         let mut state = self.state();
+        // Once: it wakes up here for whatever changes, and that is not another stall.
+        let stalled_at = now();
         loop {
             let closing = state.closing;
             let work = state.work.get_mut(id).ok_or(AgentStatus::Stopped)?;
@@ -446,6 +449,7 @@ impl Core {
                         model: choice.model.clone(),
                         effort: choice.effort.clone(),
                         doing: None,
+                        stalled_at: None,
                         // What the run used is already shown: only its unknown cost is new.
                         usage: previous.usage + unknown_run(&row),
                         ..previous.clone()
@@ -469,8 +473,9 @@ impl Core {
                 RunError::Cancelled => return Err(AgentStatus::Stopped),
             };
             self.update_agent(&mut state, id, |agent| {
+                // The last thing it did stays: the user decides with it.
                 agent.status = AgentStatus::Stalled { reason, detail: detail.clone() };
-                agent.doing = None;
+                agent.stalled_at = Some(stalled_at);
             });
             self.changed.wait(&mut state);
         }
@@ -551,6 +556,7 @@ impl Core {
         let agent = Agent {
             status,
             doing: None,
+            stalled_at: None,
             ended_at: Some(now()),
             // What the run used is already shown: only its unknown cost is new.
             usage: agent.usage + unknown_run(&row),
@@ -584,19 +590,38 @@ impl Core {
     }
 
     pub(crate) fn stop_agent(&self, id: &str) -> Result<()> {
-        self.order(id, Order::Stop)
+        self.order(id, None, Order::Stop)
     }
 
-    pub(crate) fn switch_agent(&self, id: &str, choice: AgentChoice) -> Result<()> {
+    /// The same for an agent that the user saw stalled, and only while it is.
+    pub(crate) fn stop_stalled(&self, id: &str, stalled_at: Millis) -> Result<()> {
+        self.order(id, Some(stalled_at), Order::Stop)
+    }
+
+    /// With `stalled_at`, only while it is stalled since then.
+    pub(crate) fn switch_agent(
+        &self,
+        id: &str,
+        choice: AgentChoice,
+        stalled_at: Option<Millis>,
+    ) -> Result<()> {
         let choice = clean(choice);
         let registry = self.registry()?;
         registry.check(choice.backend.as_deref().unwrap_or(CLAUDE), choice.effort.as_deref())?;
-        self.order(id, Order::Switch(choice, registry))
+        self.order(id, stalled_at, Order::Switch(choice, registry))
     }
 
-    fn order(&self, id: &str, order: Order) -> Result<()> {
+    fn order(&self, id: &str, stalled_at: Option<Millis>, order: Order) -> Result<()> {
         self.existing_agent(id)?;
         let mut state = self.state();
+        if stalled_at.is_some() {
+            let now = state.snapshot.agent(id).and_then(|agent| agent.stalled_at);
+            let ordered = state.work.get(id).is_some_and(|work| work.order.is_some());
+            ensure!(
+                now == stalled_at && !ordered,
+                "agent {id} is not stopped there any more: nothing was done"
+            );
+        }
         let work = state.work.get_mut(id).with_context(|| format!("agent {id} is not working any more"))?;
         let stopping = matches!(work.order, Some(Order::Stop));
         ensure!(!stopping || matches!(order, Order::Stop), "agent {id} is being stopped");

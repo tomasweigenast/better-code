@@ -20,6 +20,7 @@ pub fn step(plan: &mut Plan, kind: FinishKind, state: StepState, detail: Option<
     }
     if let Some(step) = plan.finish.iter_mut().find(|step| step.kind == kind) {
         (step.state, step.detail) = (state, detail);
+        step.failed_at = (state == StepState::Failed).then_some(now);
     }
     if plan.finish.iter().all(|step| step.state == StepState::Done) {
         plan.status = PlanStatus::Done;
@@ -32,7 +33,13 @@ pub fn step(plan: &mut Plan, kind: FinishKind, state: StepState, detail: Option<
 pub fn merge_again(plan: &mut Plan) {
     use FinishKind::{Integrate, Merge, Tests};
     for step in plan.finish.iter_mut().filter(|step| matches!(step.kind, Merge | Tests | Integrate)) {
-        *step = FinishStep { kind: step.kind, state: StepState::Pending, detail: None, agent: None };
+        *step = FinishStep {
+            kind: step.kind,
+            state: StepState::Pending,
+            detail: None,
+            agent: None,
+            failed_at: None,
+        };
     }
     for repo in &mut plan.repos {
         (repo.result, repo.problem) = (None, None);
@@ -48,7 +55,7 @@ pub fn retry_end(plan: &mut Plan) -> Result<()> {
     }
     ensure!(plan.failed_step().is_some(), "\"{}\" is still ending: nothing failed", plan.label());
     for step in plan.finish.iter_mut().filter(|step| step.state == StepState::Failed) {
-        (step.state, step.detail) = (StepState::Pending, None);
+        (step.state, step.detail, step.failed_at) = (StepState::Pending, None, None);
     }
     plan.repos.iter_mut().for_each(|repo| repo.problem = None);
     Ok(())

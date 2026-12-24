@@ -398,6 +398,7 @@ fn shows_the_end_in_each_repository() {
             state,
             detail: detail.map(Into::into),
             agent: None,
+            failed_at: None,
         };
         plan.finish = vec![
             step(FinishKind::Merge, StepState::Done, Some("2 stages")),

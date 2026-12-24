@@ -375,7 +375,8 @@ pub mod tests {
             pr: None,
             problem: None,
         };
-        let step = |kind| FinishStep { kind, state: StepState::Pending, detail: None, agent: None };
+        let step =
+            |kind| FinishStep { kind, state: StepState::Pending, detail: None, agent: None, failed_at: None };
         Plan {
             id: id.into(),
             project: 1,

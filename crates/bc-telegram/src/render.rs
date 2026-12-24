@@ -6,6 +6,7 @@ mod cards;
 mod inline;
 mod markdown;
 mod text;
+mod work;
 
 #[cfg(test)]
 mod check;
@@ -13,7 +14,9 @@ mod check;
 mod tests;
 
 pub use bc_domain::waits::label;
-use bc_proto::{Choices, Millis, Permission, ProjectId, SessionId, Snapshot};
+use bc_proto::{
+    Agent, Choices, Flow, Millis, Permission, Plan, ProjectId, RepoChanges, RepoCommit, SessionId, Snapshot,
+};
 
 /// What fits in a message, with some room. Telegram counts the text without
 /// the tags, in UTF-16 units and up to 4096; the HTML is counted here, tags
@@ -70,4 +73,49 @@ pub fn notice(text: &str) -> String {
 /// The board of a project: its sessions, plans and agents, and what they do.
 pub fn board(snapshot: &Snapshot, project: ProjectId, active: Option<&SessionId>, now: Millis) -> String {
     board::board(snapshot, project, active, now)
+}
+
+/// Work that waits for an approval: its summary, checks and files.
+pub fn approval(title: &str, flow: &Flow) -> String {
+    work::approval(title, flow)
+}
+
+/// Work whose session stopped without finishing, and what it said last.
+pub fn stopped(title: &str, flow: &Flow, said: Option<&str>) -> String {
+    work::stopped(title, flow, said)
+}
+
+/// A plan that waits: its stages if it is a draft, or what failed.
+pub fn plan(plan: &Plan) -> String {
+    work::plan(plan)
+}
+
+/// An agent that stalled: why, and its last activity.
+pub fn agent(title: &str, agent: &Agent) -> String {
+    work::agent(title, agent)
+}
+
+/// What would be committed in a repository, before it is approved.
+pub fn commit(repo: &RepoChanges, commit: &RepoCommit) -> String {
+    work::commit(repo, commit)
+}
+
+/// Whether [`commit`] shows all of a message.
+pub fn shows_whole(message: &str) -> bool {
+    work::shows_whole(message)
+}
+
+/// The confirmation of an approval that commits nothing.
+pub fn approve(title: &str, commits: bool) -> String {
+    work::approve(title, commits)
+}
+
+/// The beginning of the patch of each repository.
+pub fn diff(title: &str, patches: &[(String, String)]) -> String {
+    work::diff(title, patches)
+}
+
+/// The bottom of the terminal of a session, as text.
+pub fn screen(said: Option<&str>, who: &str, text: &str) -> String {
+    work::screen(said, who, text)
 }

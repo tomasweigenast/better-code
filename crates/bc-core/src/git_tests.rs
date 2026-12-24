@@ -109,6 +109,19 @@ fn tells_what_changed_since_the_task_started() {
 }
 
 #[test]
+fn the_patch_of_what_is_committed_has_no_file_that_is_left_out() {
+    let t = Test::new();
+    t.write("a.txt", "changed\n");
+    t.write("[b].txt", "new\n");
+    let changes = t.changes();
+    let patch = changes.patch_without(&["a.txt".into()]).unwrap();
+    assert!(patch.contains("+new") && !patch.contains("+changed"), "{patch}");
+    let all = ["a.txt".to_owned(), "[b].txt".to_owned()];
+    assert_eq!(changes.patch_without(&all).unwrap(), "");
+    assert_eq!(changes.patch_without(&[]).unwrap(), changes.patch(None).unwrap());
+}
+
+#[test]
 fn looking_leaves_nothing_in_the_repository() {
     let t = Test::new();
     t.write("a.txt", "staged\n");

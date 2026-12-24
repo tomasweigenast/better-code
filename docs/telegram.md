@@ -7,23 +7,26 @@ The bot is off until you connect one. Nothing is sent to Telegram before that.
 
 ## What it does and what it does not
 
-The rule: **from Telegram you go on with what is running, and unblock it. You never start, set up or delete anything.**
+The rule: **from Telegram you go on with what is there, and unblock it. You never create, set up or delete anything.**
 
 You can:
 
 - Write to a Claude session that is running. The text becomes its next prompt.
 - Allow once, or deny, a permission that a session asks for. There is no "always".
 - Answer the questions of a session, with its options or with text.
-- Stop the turn of a session, also one that began at the Mac.
+- See the screen of a session, and stop its turn, also one that began at the Mac.
+- Approve the work of a session or of a stage, which commits it, or send it back with a reason.
+- Run the checks of a session that stopped, or go on without them.
+- Start a plan that is ready, and retry what failed in one.
+- Stop an agent that stalled, or hand its work over to another one.
+- Send `/compact` and `/clear` to a session.
 - Read what the sessions answer, and the state of each project.
 
 You cannot, and the bot never offers it:
 
-- Start a session, create a project, add a task, start a plan, or change a setting.
+- Start or resume a session, create a project, add a task, write a plan, or change a setting.
 - Delete anything, in better-code or in your repositories.
-- Approve work, approve a plan, or deal with a stalled agent. The bot tells you that these wait, and that they
-  are solved in the app.
-- Write to a shell. Only Claude sessions take messages.
+- Write to a shell, or use the terminal. Only Claude sessions take messages, and their screen is only to look at.
 
 ## Setting it up
 
@@ -50,9 +53,11 @@ other one.
   or delete topics. If you delete one, better-code creates it again. After two deletes in a row it waits a minute
   before it tries again.
 - **The board.** Each topic has a board: a pinned message with the sessions of the project, its plans and its
-  agents, and what waits. It is kept up to date. You can only read it, with two exceptions: when more
-  than one session runs, the board has a button for each one, and the chosen one takes your plain messages; and a
-  **Stop** button, while the session that takes your messages works.
+  agents, and what waits. It is kept up to date. When more than one session
+  runs, the board has a button for each one, and the chosen one takes your plain messages. **Screen** shows the screen
+  of that session, and **Stop** stops its turn while it works.
+- **The screen.** **Screen** sends the last 25 lines of the terminal, as text and without its frames. **Refresh**
+  updates the same message. Nothing is typed.
 - **Where a message goes.** A reply to a message of a session goes to that session. A plain message goes to the
   chosen session of the topic, or else to the session that was used or changed last. If no Claude session runs in
   the project, the bot says so and does nothing.
@@ -75,10 +80,41 @@ other one.
   once, and is not repeated in the Inbox.
 - **The app plays a short sound** each time something new waits for you. There is no switch for it.
 
+## Work, plans and agents
+
+Each one has a card in the topic of its project. A button only decides on what its card shows. If that changed
+since, also while you confirm it, the button does nothing and there is a new card. The same happens if it was solved
+at the Mac.
+
+- **Work to approve.** The card has the summary, the checks and the files that changed in each repository, with their
+  added and removed lines.
+  - **See the changes** sends the beginning of the diff, and a `.diff` file for each repository with all of it. A very
+    long diff is cut, and says so.
+  - **Approve** shows the commit message of each repository first. Reply to one of those messages to change it. The
+    last one has the button that commits. Files that had already changed before the task are left out, as in the
+    app; to choose others, approve it in the app. So must a commit message that is too long for one message.
+  - **Send back** asks what should be different. Your reply goes to whoever did the work.
+  - If the files changed since the card was sent, nothing is committed: you get a card with what there is now.
+- **A session that stopped** without saying that it finished: **Run checks**, or **Skip checks**, which goes to your
+  approval.
+- **A plan that is ready.** The card shows its stages, and **Start** starts it. When a stage fails, or the end of the
+  plan does, **Try again** retries it. If several stages failed, there is a button for each one.
+- **An agent that stalled.** The card says why, and the last thing it did. **Stop** asks you to confirm.
+  **Hand over** lets you choose another agent that is set up, which goes on with its default model.
+
+## Commands of Claude Code
+
+Only two can be sent, to a session that is not working:
+
+- `/compact`, with what to keep after it if you want. The bot says when it ended, and shows the screen.
+- `/clear`, which asks you to confirm. It is refused while the session has work that is not finished.
+
+Any other message that starts with `/`, and all those that start with `!`, are refused, and the bot says why. A reply
+to a question is only its answer, whatever it starts with.
+
 ### Messages that the bot refuses
 
-- A message that starts with `!` or `/` is refused. It would run a command directly, or end the session. Write it
-  in the app.
+- A command that is not `/compact` or `/clear`, or one for a session that is working.
 - A message to a session that is asking for a permission is refused: answer on its card.
 - A message to a session that has ended is refused.
 - A message to a session that has not started yet is refused. Answer what Claude Code asks in the app first.
@@ -98,7 +134,7 @@ not sent at once. The bot shows it with what it would do, and asks you to press 
   the sessions, code excerpts, permission cards and commands all pass through them. Do not connect a bot if that
   is not acceptable for the project.
 - **Whoever controls your Telegram account can write to the sessions that run.** They can allow permissions and
-  answer questions too. A card for a file change shows the path, not the change: look at it in the app if in doubt. Turn on two-step verification in Telegram. Only run, in the sessions, what you would let
+  answer questions, commit work, start plans, and see diffs and screens too. A card for a file change shows the path, not the change: look at it in the app if in doubt. Turn on two-step verification in Telegram. Only run, in the sessions, what you would let
   that account run. Treat that account as the owner of the sessions.
 - **The token** is in a file in the data folder, `~/.bc/telegram.token`, which only your user can read (mode `0600`).
   It is never shown again in the app, it is not in `bcode config export`, and it is not written to the log. Anyone

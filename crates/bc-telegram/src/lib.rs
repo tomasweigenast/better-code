@@ -1,8 +1,9 @@
 //! The remote control of what is going on, through a Telegram bot: one topic
 //! for each project, in the private chat of the bot with its user.
 //!
-//! It goes on with what runs and unblocks it. It never starts, sets up or
-//! deletes anything: everything that it can ask of the core is an [`Action`].
+//! It goes on with what is there and unblocks it. It never creates sessions,
+//! projects or tasks, changes settings or deletes anything: everything that it
+//! can ask of the core is an [`Action`].
 //!
 //! - `bot` decides. It has no I/O: an [`Input`] gives [`Effect`]s.
 //! - `render` writes the messages, in the HTML of Telegram.
@@ -19,7 +20,10 @@ mod runner;
 #[path = "../tests/fake/mod.rs"]
 mod fake;
 
-use bc_proto::{Answer, Event, Millis, QuestionId, Secret, SessionId, Snapshot, TelegramStatus};
+use bc_proto::{
+    AgentId, Answer, Event, FlowId, Millis, PlanId, QuestionId, RepoCommit, Secret, SessionId, Snapshot,
+    StageId, TelegramStatus,
+};
 use serde_json::Value;
 
 pub use runner::{Handle, start};
@@ -43,16 +47,104 @@ pub enum Action {
         question: QuestionId,
         answer: Answer,
     },
-    /// Stops the turn of a session that works.
+    /// Stops the turn of a session that works, if it is the one since `since`.
     Interrupt {
         session: SessionId,
+        since: Millis,
     },
+    /// What the terminal of a Claude session shows. → [`Got::Screen`]
+    ReadScreen {
+        session: SessionId,
+    },
+    /// One of the few commands of Claude Code that need no terminal. Refused if
+    /// `conversation` is not the one that the session has now.
+    Command {
+        session: SessionId,
+        conversation: Option<String>,
+        command: Command,
+    },
+    /// For a session that stopped without finishing: runs its checks, or not.
+    DecideChecks {
+        flow: FlowId,
+        revision: u64,
+        run: bool,
+    },
+    /// What would be committed, if it is still what the user was shown.
+    /// → [`Got::Diff`]
+    ReadDiff {
+        flow: FlowId,
+        revision: u64,
+    },
+    Approve {
+        flow: FlowId,
+        revision: u64,
+        commits: Vec<RepoCommit>,
+    },
+    /// Sends the work back, with what should be different.
+    Reject {
+        flow: FlowId,
+        revision: u64,
+        feedback: String,
+    },
+    /// `mark` is the one of the plan that the user was shown: see
+    /// [`bc_domain::waits::plan::mark`].
+    StartPlan {
+        plan: PlanId,
+        mark: u64,
+    },
+    /// Without a stage, the step of the end that failed.
+    RetryPlan {
+        plan: PlanId,
+        stage: Option<StageId>,
+        mark: u64,
+    },
+    /// Refused if the agent did not stall at `stalled_at`.
+    StopAgent {
+        agent: AgentId,
+        stalled_at: Millis,
+    },
+    /// Hands its work over to another backend, with its default model.
+    SwitchAgent {
+        agent: AgentId,
+        stalled_at: Millis,
+        backend: String,
+    },
+    /// The backends that are set up. → [`Got::Backends`]
+    Backends,
+}
+
+impl Action {
+    /// Whether it may take a while: it reads or changes repositories.
+    fn is_slow(&self) -> bool {
+        matches!(self, Self::ReadDiff { .. } | Self::Approve { .. } | Self::StartPlan { .. })
+    }
+}
+
+/// The commands of Claude Code that can be sent. The core writes them: what
+/// the user wrote is never typed as a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// What to keep, if the user said it.
+    Compact {
+        instructions: String,
+    },
+    Clear,
+}
+
+/// What came out of an [`Action`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Got {
+    Ok,
+    Screen(String),
+    /// The patch of each repository, by its name.
+    Diff(Vec<(String, String)>),
+    Backends(Vec<String>),
 }
 
 /// What the core does for the bot.
 pub trait Host: Send + Sync + 'static {
     /// The error is for the user.
-    fn act(&self, action: &Action) -> Result<(), String>;
+    fn act(&self, action: &Action) -> Result<Got, String>;
     /// Keeps the memory of the bot, which gets it back in [`Config::saved`].
     fn save(&self, saved: &Value) -> Result<(), String>;
     fn status(&self, status: TelegramStatus);
@@ -102,7 +194,7 @@ pub enum Input {
     /// How a [`Effect::Act`] went.
     Acted {
         tag: u64,
-        result: Result<(), String>,
+        result: Result<Got, String>,
     },
     /// Every second.
     Tick,
@@ -200,6 +292,12 @@ pub enum Call {
         message: i64,
         html: String,
         buttons: Buttons,
+    },
+    /// A file with a text. → [`Outcome::Message`]
+    Document {
+        topic: Option<i64>,
+        name: String,
+        text: String,
     },
     Delete {
         message: i64,

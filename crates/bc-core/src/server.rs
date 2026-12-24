@@ -188,7 +188,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             Reply::Ok
         }
         Request::SwitchAgent { agent, choice } => {
-            core.switch_agent(&agent, choice)?;
+            core.switch_agent(&agent, choice, None)?;
             Reply::Ok
         }
         Request::RemoveAgent { agent } => {
@@ -268,7 +268,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             Reply::Plan(Box::new(core.submit_plan(&origin, source, start)?))
         }
         Request::StartPlan { origin, plan } => {
-            core.start_plan(&origin, &plan)?;
+            core.start_plan(&origin, &plan, None)?;
             Reply::Ok
         }
         Request::CancelPlan { origin, plan, stage } => {
@@ -276,7 +276,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             Reply::Ok
         }
         Request::RetryPlan { origin, plan, stage } => {
-            core.retry_plan(&origin, &plan, stage.as_deref())?;
+            core.retry_plan(&origin, &plan, stage.as_deref(), None)?;
             Reply::Ok
         }
         Request::EditStage { origin, plan, stage } => {

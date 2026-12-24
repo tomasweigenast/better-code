@@ -40,6 +40,10 @@ pub struct Agent {
     pub usage: Usage,
     pub started_at: Millis,
     pub ended_at: Option<Millis>,
+    /// Since when it can't go on, while it is stalled. The next stall of the
+    /// same agent is another one.
+    #[serde(default)]
+    pub stalled_at: Option<Millis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

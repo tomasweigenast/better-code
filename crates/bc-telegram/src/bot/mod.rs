@@ -6,11 +6,14 @@
 //! event, a failed call or a restart only delays what is shown; it does not
 //! duplicate it.
 
+mod asks;
 mod board;
 mod cards;
+mod commands;
 mod data;
 mod done;
 mod route;
+mod subject;
 mod topics;
 mod turns;
 
@@ -26,6 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::render;
+use asks::Ask;
+use subject::Subject;
+
 use crate::{Action, BotInfo, Buttons, Call, Effect, Icon, Incoming, Input, Sender};
 
 /// The layout of [`Memory`]. Another version starts clean.
@@ -85,6 +91,12 @@ struct Memory {
     next_stale: u32,
     /// When a session was last written to or ended a turn.
     used: BTreeMap<SessionId, Millis>,
+    /// The last number that [`Bot::new_id`] gave.
+    next_id: u64,
+    /// What the buttons of the cards are about, by their number.
+    shown: VecDeque<(u64, Subject)>,
+    /// What the bot asked and is not over, by its number.
+    asks: BTreeMap<u64, Ask>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,8 +142,8 @@ struct CardMem {
     /// What was answered here, and when.
     answered: Option<(String, Millis)>,
     chosen: Vec<usize>,
-    /// A flow, a plan or an agent: solved in the app, never answered here.
-    work: bool,
+    /// A flow, a plan or an agent, as it was shown.
+    about: Option<Subject>,
     /// The text that Telegram refused: not sent again until it changes.
     refused: Option<u64>,
 }
@@ -155,6 +167,11 @@ struct Say {
 enum Route {
     Session(SessionId),
     Card(String),
+    /// One of the messages of something that the bot asked.
+    Ask {
+        id: u64,
+        part: usize,
+    },
 }
 
 /// What is still on the way to Telegram, and whom it is about.
@@ -196,8 +213,22 @@ enum Slot {
         project: ProjectId,
         total: usize,
     },
+    /// A message of something that the bot asked.
+    Ask {
+        id: u64,
+        part: usize,
+        project: ProjectId,
+        hash: u64,
+        over: bool,
+    },
+    /// A message that the user asked for, and what a reply to it is about.
+    Said {
+        route: Route,
+        /// Said if it can't be sent, with the topic.
+        lost: Option<(Option<i64>, String)>,
+    },
     /// Given to the core; its answer comes back as [`Input::Acted`].
-    Act(Pending),
+    Act(Box<Pending>),
 }
 
 /// What an answer from the core is about.
@@ -205,15 +236,36 @@ enum Slot {
 struct Pending {
     thread: Option<i64>,
     reply_to: Option<i64>,
+    /// The card that this answers.
     card: Option<String>,
+    /// What the bot asked, that this answers.
+    ask: Option<u64>,
+    /// What the card and the ask say if it works.
+    how: Option<&'static str>,
     say: Option<SessionId>,
+    command: Option<(SessionId, commands::Doing)>,
+    screen: Option<ScreenTo>,
+    /// The card whose changes were asked for, and its title.
+    diff: Option<(String, String)>,
+    /// The agent whose work is handed over to one of the backends.
+    hand_over: Option<Subject>,
+}
+
+/// Where a screen goes.
+#[derive(Clone, Debug)]
+struct ScreenTo {
+    session: SessionId,
+    /// The message that shows it already.
+    edit: Option<i64>,
+    /// What goes before it.
+    said: Option<String>,
 }
 
 /// A message that was too old to be sent when it came.
 #[derive(Clone, Debug)]
 struct Stale {
     action: Action,
-    thread: Option<i64>,
+    pending: Pending,
 }
 
 struct Pairing {
@@ -245,6 +297,10 @@ pub struct Bot {
     edited: BTreeMap<String, Millis>,
     outbox: VecDeque<turns::OutTurn>,
     stale: BTreeMap<u32, Stale>,
+    /// The commands that were sent and did not end yet.
+    doing: BTreeMap<SessionId, commands::Doing>,
+    /// What is said as soon as something can be sent, by topic.
+    later: Vec<(Option<i64>, String)>,
 }
 
 impl Bot {
@@ -279,6 +335,8 @@ impl Bot {
             edited: BTreeMap::new(),
             outbox: VecDeque::new(),
             stale: BTreeMap::new(),
+            doing: BTreeMap::new(),
+            later: vec![],
         }
     }
 
@@ -325,7 +383,7 @@ impl Bot {
                 }
             }
             Input::Done { tag, result } => self.done(tag, result, now),
-            Input::Acted { tag, result } => self.acted(tag, result, &mut out),
+            Input::Acted { tag, result } => self.acted(tag, result, &snap, now, &mut out),
             Input::Tick => {}
         }
         self.step(&snap, now, &mut out);
@@ -357,6 +415,11 @@ impl Bot {
         self.topics(snap, now, out);
         self.boards(snap, now, out);
         self.cards(snap, now, out);
+        self.commands(snap, now, out);
+        self.asks(snap, now, out);
+        for (thread, text) in std::mem::take(&mut self.later) {
+            self.notice(out, thread, None, &text);
+        }
         self.rings(snap, now, out);
         self.send_turns(snap, now, out);
     }
@@ -366,6 +429,7 @@ impl Bot {
         self.memory.topics.retain(|pid, _| snap.project(*pid).is_some());
         self.memory.boards.retain(|pid, _| snap.project(*pid).is_some());
         self.memory.cards.retain(|_, card| snap.project(card.project).is_some());
+        self.memory.asks.retain(|_, ask| snap.project(ask.project).is_some());
         self.memory
             .chosen
             .retain(|pid, sid| snap.session(sid).is_some_and(|s| s.running() && s.project == *pid));
@@ -402,6 +466,7 @@ impl Bot {
     fn throttled_edit(&mut self, key: &str, now: Millis) -> bool {
         let due = self.edited.get(key).is_none_or(|at| now - at >= EDIT_EVERY);
         if due {
+            self.edited.retain(|_, at| now - *at < EDIT_EVERY);
             self.edited.insert(key.to_owned(), now);
         }
         due
@@ -441,12 +506,12 @@ impl Bot {
                 let message = route::Message { id, topic, reply_to, at, text };
                 self.message(&from, message, snap, now, out);
             }
-            Incoming::Button { from, query, message: _, data } => {
+            Incoming::Button { from, query, message, data } => {
                 if !self.is_user(&from) {
                     return;
                 }
                 self.blocked = false;
-                self.button(&from, query, &data, snap, now, out);
+                self.button(&from, route::Pressed { query, message, data: &data }, snap, now, out);
             }
         }
     }
@@ -481,12 +546,15 @@ impl Bot {
     /// Topics, boards and everything else that is in the chat of a former user.
     fn forget_chat(&mut self) {
         let offset = self.memory.offset;
-        let version = self.memory.version;
-        self.memory = Memory { version, offset, ..Memory::default() };
+        let Memory { version, next_id, next_stale, .. } = self.memory;
+        // The numbers go on, so that no button of the old chat has one that is used again.
+        self.memory = Memory { version, offset, next_id, next_stale, ..Memory::default() };
         self.inflight.clear();
         self.outbox.clear();
         self.stale.clear();
         self.edited.clear();
+        self.doing.clear();
+        self.later.clear();
         self.failures = 0;
         self.retry_at = 0;
     }
@@ -509,9 +577,13 @@ impl Bot {
             self.memory.used.insert(session.clone(), now);
             pending.say = Some(session.clone());
         }
+        pending.command = commands::following(from, &action, pending.thread, now);
+        if let Some(how) = pending.how {
+            self.mark_answered(&pending, how, now);
+        }
         self.next_tag += 1;
         let tag = self.next_tag;
-        self.inflight.insert(tag, Slot::Act(pending));
+        self.inflight.insert(tag, Slot::Act(Box::new(pending)));
         out.push(Effect::Act { tag, action });
     }
 
@@ -546,7 +618,19 @@ impl Bot {
 
     /// Saves the memory when it changed, and never otherwise.
     fn persist(&mut self, out: &mut Vec<Effect>) {
-        let value = serde_json::to_value(&self.memory).unwrap_or(Value::Null);
+        // What the core has not answered yet may never be done, if this ends
+        // now: it is not kept as answered.
+        let mut memory = self.memory.clone();
+        for slot in self.inflight.values() {
+            let Slot::Act(pending) = slot else { continue };
+            if let Some(card) = pending.card.as_ref().and_then(|key| memory.cards.get_mut(key)) {
+                card.answered = None;
+            }
+            if let Some(ask) = pending.ask.and_then(|id| memory.asks.get_mut(&id)) {
+                ask.answered = None;
+            }
+        }
+        let value = serde_json::to_value(&memory).unwrap_or(Value::Null);
         if self.saved.as_ref() != Some(&value) {
             self.saved = Some(value.clone());
             out.push(Effect::Save(value));

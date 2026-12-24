@@ -1,6 +1,6 @@
 //! How the work on a task is said.
 
-use bc_proto::{CheckState, Flow, Session, Stage};
+use bc_proto::{Check, CheckState, Flow, LineCount, NoteKind, RepoChanges, Session, Stage};
 
 use super::{State, first_line, plain, state};
 
@@ -68,4 +68,53 @@ pub fn count(n: usize, what: &str) -> String {
         1 => format!("1 {what}"),
         n => format!("{n} {what}s"),
     }
+}
+
+/// How many times the checks sent it back, if they did.
+pub fn round(flow: &Flow) -> Option<String> {
+    (flow.round > 0).then(|| match flow.max_rounds {
+        0 => format!("Round {}", flow.round),
+        max => format!("Round {} of {max}", flow.round),
+    })
+}
+
+/// How the checks went, all of them together.
+pub fn checks_result(checks: &[Check]) -> String {
+    let count = |state| checks.iter().filter(|c| c.state == state).count();
+    let all = checks.len();
+    match (count(CheckState::Passed), count(CheckState::Failed), count(CheckState::Error)) {
+        _ if all == 0 => "Not checked".into(),
+        (passed, ..) if passed == all => match all {
+            1 => format!("{} passed", checks[0].name),
+            _ => "All checks passed".into(),
+        },
+        (_, 0, 0) => "Not all checks ran".into(),
+        (_, 0, errors) => format!("{errors} of {all} checks could not run"),
+        (_, failed, _) => format!("{failed} of {all} checks found problems"),
+    }
+}
+
+pub fn risks(flow: &Flow) -> usize {
+    let findings = flow.checks.iter().flat_map(|c| &c.findings);
+    findings.filter(|note| note.kind == NoteKind::Risk).count()
+}
+
+/// What there is to approve, e.g. "3 files in api and web".
+pub fn changes(repos: &[RepoChanges]) -> String {
+    let changed = |repo: &&RepoChanges| !repo.files.is_empty() || repo.more_files > 0;
+    let repos: Vec<_> = repos.iter().filter(changed).collect();
+    let files: usize = repos.iter().map(|r| r.files.len() + r.more_files).sum();
+    let place = match repos.as_slice() {
+        [] => return "No changes".into(),
+        [one] => one.name.clone(),
+        [one, other] => format!("{} and {}", one.name, other.name),
+        all => format!("{} repositories", all.len()),
+    };
+    format!("{} in {place}", count(files, "file"))
+}
+
+/// How many lines were added and removed, without the zeros.
+pub fn lines(lines: LineCount) -> (Option<String>, Option<String>) {
+    let shown = |sign: &str, n: usize| (n > 0).then(|| format!("{sign}{n}"));
+    (shown("+", lines.added), shown("−", lines.removed))
 }

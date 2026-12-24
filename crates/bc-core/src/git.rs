@@ -410,6 +410,27 @@ impl Changes {
         Ok(cut(self.text(&args)?))
     }
 
+    /// Of the files that are not left out.
+    pub fn patch_without(&self, leave_out: &[String]) -> Result<String> {
+        if leave_out.is_empty() {
+            return self.patch(None);
+        }
+        let chosen: Vec<String> = self.chosen(leave_out).map(Change::name).collect();
+        let mut patch = String::new();
+        // Not all at once: a command line has a limit.
+        for paths in chosen.chunks(200) {
+            let mut args = PATCH.to_vec();
+            args.extend([&self.since, "--"]);
+            args.extend(paths.iter().map(String::as_str));
+            patch.push_str(&self.text(&args)?);
+            patch.push('\n');
+            if patch.len() > PATCH_MAX {
+                break;
+            }
+        }
+        Ok(cut(patch))
+    }
+
     /// What the guard finds in the files that are not left out.
     pub fn traces(&self, leave_out: &[String]) -> Result<Vec<Trace>> {
         let patch = self.output(&[&PATCH[..], &["-U0", &self.since]].concat())?;

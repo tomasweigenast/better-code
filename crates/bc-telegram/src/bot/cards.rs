@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 
 use bc_domain::waits::{self, State, Wait};
-use bc_proto::{Answer, Millis, Session, Snapshot};
+use bc_proto::{Answer, Millis, PlanStage, PlanStatus, Session, Snapshot, Stage};
 
+use super::data::Verb;
+use super::subject::Subject;
 use super::{Bot, CardMem, GRACE, RING_AFTER, RUNG, Slot, clip, data, hash_of, key_of, waits_of};
 use crate::{Button, Buttons, Call, Effect, Look, Press, render};
 
@@ -34,7 +36,7 @@ impl Bot {
             card.project = wait.project();
             card.session = wait.session().cloned();
             card.text = view.text.clone();
-            card.work = matches!(wait, Wait::Flow(_) | Wait::Plan(_) | Wait::Agent(_));
+            card.about = Subject::of(wait);
             self.post_card(&key, &view.buttons, now, out);
             open.insert(key);
         }
@@ -95,7 +97,8 @@ impl Bot {
     /// A card whose wait is over: edited with how it ended, and no buttons.
     fn settle(&mut self, key: &str, snap: &Snapshot, out: &mut Vec<Effect>) {
         let busy = self.busy(|slot| matches!(slot, Slot::Card { key: k, .. } if k.as_str() == key));
-        if busy {
+        // It says how it ended once the core has answered.
+        if busy || self.is_deciding(key) {
             return;
         }
         let Some(card) = self.memory.cards.get(key).cloned() else { return };
@@ -115,8 +118,8 @@ impl Bot {
         if let Some((how, _)) = &card.answered {
             return how.clone();
         }
-        if card.work {
-            return "Solved on the Mac".to_owned();
+        if let Some(about) = &card.about {
+            return about.ended(snap, "Solved on the Mac").to_owned();
         }
         let running = match &card.session {
             None => true,
@@ -126,7 +129,13 @@ impl Bot {
     }
 
     /// What a wait shows, or nothing when it has no card of its own.
-    pub(super) fn view(&self, snap: &Snapshot, wait: &Wait, now: Millis, chosen: &[usize]) -> Option<View> {
+    pub(super) fn view(
+        &mut self,
+        snap: &Snapshot,
+        wait: &Wait,
+        now: Millis,
+        chosen: &[usize],
+    ) -> Option<View> {
         match wait {
             Wait::Session(s) => {
                 if waits::state(s) == State::Permission
@@ -189,8 +198,77 @@ impl Bot {
                 let text = render::question(&who, &q.text, Some(choices), chosen);
                 Some(View { text, buttons })
             }
-            _ => Some(in_the_app(&wait.title(snap), &wait.message())),
+            Wait::Flow(_) | Wait::Plan(_) | Wait::Agent(_) => self.work_view(snap, wait, now),
         }
+    }
+
+    /// The card of work that waits for a decision, and what can be decided.
+    fn work_view(&mut self, snap: &Snapshot, wait: &Wait, now: Millis) -> Option<View> {
+        let title = wait.title(snap);
+        let Some(about) = Subject::of(wait) else {
+            return Some(in_the_app(&title, &wait.message()));
+        };
+        let id = self.show(about, now);
+        let button = |text: &str, verb, look| Button {
+            text: text.to_owned(),
+            does: Press::Data(data::shown(id, verb)),
+            look,
+        };
+        let (text, buttons) = match wait {
+            Wait::Flow(flow) if flow.stage == Stage::Approval => {
+                let mut rows = vec![];
+                if !flow.repos.is_empty() {
+                    rows.push(vec![button("See the changes", Verb::Diff, Look::Plain)]);
+                }
+                rows.push(vec![
+                    button("Approve", Verb::Approve, Look::Good),
+                    button("Send back", Verb::Reject, Look::Bad),
+                ]);
+                (render::approval(&title, flow), rows)
+            }
+            Wait::Flow(flow) => {
+                let session = flow.session.as_ref().and_then(|id| snap.session(id));
+                let said = session.and_then(|session| session.live.message.as_deref());
+                let rows = vec![vec![
+                    button("Run checks", Verb::RunChecks, Look::Good),
+                    button("Skip checks", Verb::SkipChecks, Look::Plain),
+                ]];
+                (render::stopped(&title, flow, said), rows)
+            }
+            Wait::Plan(plan) => {
+                let rows = match plan.status {
+                    PlanStatus::Draft => vec![vec![button("Start", Verb::StartPlan, Look::Good)]],
+                    PlanStatus::Running => {
+                        let broken: Vec<_> = waits::plan::broken(plan).collect();
+                        let row = |(i, stage): (usize, &&PlanStage)| {
+                            let text = if broken.len() == 1 {
+                                "Try again".to_owned()
+                            } else {
+                                clip(&format!("Try again: {}", waits::plan::title(plan, &stage.id)), 60)
+                            };
+                            vec![button(&text, Verb::Retry(i), Look::Good)]
+                        };
+                        broken.iter().enumerate().map(row).collect()
+                    }
+                    _ => vec![vec![button("Try again", Verb::Retry(0), Look::Good)]],
+                };
+                (render::plan(plan), rows)
+            }
+            Wait::Agent(agent) => {
+                let rows = vec![vec![
+                    button("Hand over", Verb::HandOver, Look::Plain),
+                    button("Stop", Verb::StopAgent, Look::Bad),
+                ]];
+                (render::agent(&title, agent), rows)
+            }
+            Wait::Session(_) | Wait::Question(_) => return None,
+        };
+        Some(View { text, buttons })
+    }
+
+    /// Whether the core was given an answer to this card, and did not say yet how it went.
+    pub(super) fn is_deciding(&self, key: &str) -> bool {
+        self.busy(|slot| matches!(slot, Slot::Act(pending) if pending.card.as_deref() == Some(key)))
     }
 
     /// A ring for each wait that is still there after [`RING_AFTER`]. Once only.
