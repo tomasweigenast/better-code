@@ -98,11 +98,13 @@ not sent at once. The bot shows it with what it would do, and asks you to press 
   the sessions, code excerpts, permission cards and commands all pass through them. Do not connect a bot if that
   is not acceptable for the project.
 - **Whoever controls your Telegram account can write to the sessions that run.** They can allow permissions and
-  answer questions too. Turn on two-step verification in Telegram. Only run, in the sessions, what you would let
+  answer questions too. A card for a file change shows the path, not the change: look at it in the app if in doubt. Turn on two-step verification in Telegram. Only run, in the sessions, what you would let
   that account run. Treat that account as the owner of the sessions.
 - **The token** is in a file in the data folder, `~/.bc/telegram.token`, which only your user can read (mode `0600`).
   It is never shown again in the app, it is not in `bcode config export`, and it is not written to the log. Anyone
   with the token can take over the bot.
+- **Claude sessions and agents cannot set up the bot** with `bcode`. This stops mistakes, not a hostile program: what
+  runs with your macOS user can read your files, the token too.
 
 ## Unlinking and a lost phone
 
