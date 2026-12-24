@@ -112,13 +112,17 @@ fn created(fake: &Fake) -> Vec<(i64, String, Value)> {
     out
 }
 
-/// The topic of the project `tienda` (the inbox is another one).
+/// The topic of the project `tienda` (the inbox is another one). It waits for
+/// the bot to create it.
 fn topic_of(fake: &Fake) -> i64 {
-    created(fake)
-        .into_iter()
-        .find(|(_, method, body)| method == "createForumTopic" && body["name"] == "tienda")
-        .map(|(id, _, _)| id)
-        .expect("a topic")
+    let find = || {
+        created(fake)
+            .into_iter()
+            .find(|(_, method, body)| method == "createForumTopic" && body["name"] == "tienda")
+            .map(|(id, _, _)| id)
+    };
+    wait_until("no topic for tienda", || find().is_some());
+    find().unwrap()
 }
 
 /// The message of a button whose callback data contains `data`, with its id and

@@ -814,11 +814,6 @@ fn force_kill(terminal: &Terminal) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::sync::mpsc::RecvTimeoutError;
-
-    use crate::Config;
-    use bc_proto::{NewFolder, Snapshot};
 
     #[test]
     fn ids_are_short_and_free() {
@@ -843,6 +838,17 @@ mod tests {
         }
         assert_eq!(message("ls /tmp; /x").unwrap(), "ls /tmp; /x");
     }
+}
+
+/// With a fake Claude Code, which is a shell script.
+#[cfg(all(test, unix))]
+mod remote_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::mpsc::RecvTimeoutError;
+
+    use crate::Config;
+    use bc_proto::{NewFolder, Snapshot};
 
     /// A core with a project, and a fake Claude Code that writes what it gets
     /// to `input`, unchanged: its terminal is raw, so Enter arrives as "\r".
