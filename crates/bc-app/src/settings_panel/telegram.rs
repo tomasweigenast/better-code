@@ -152,7 +152,8 @@ impl TelegramForm {
                 .into_any_element();
         }
         let minutes = (left + MINUTE - 1) / MINUTE;
-        let text = format!("Send this code to {bot} in Telegram. It works for {minutes} more minutes.");
+        let more = if minutes == 1 { "1 more minute".into() } else { format!("{minutes} more minutes") };
+        let text = format!("Send this code to {bot} in Telegram. It works for {more}.");
         box_.child(names::stand_out(text, &[bot], cx))
             .child(
                 h_flex()
@@ -270,25 +271,23 @@ impl Render for TelegramForm {
                 let text = format!("Linked to {user} through {bot}.");
                 body = body.child(names::stand_out(text, &[user.as_str(), bot.as_str()], cx));
                 body = body.children(self.pairing.as_ref().map(|p| self.pairing_block(p, &bot, cx)));
-                body = body.child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("telegram-link-another")
-                                .outline()
-                                .small()
-                                .label("Link another account")
-                                .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
-                        )
-                        .child(
-                            Button::new("telegram-disconnect")
-                                .ghost()
-                                .small()
-                                .label("Disconnect")
-                                .on_click(cx.listener(|this, _, window, cx| this.disconnect(window, cx))),
-                        ),
-                );
             }
+        }
+        // Whatever its state, a bot that was set up can be taken away.
+        if status.state != TelegramState::Off {
+            let another = (status.state == TelegramState::Ready).then(|| {
+                Button::new("telegram-link-another")
+                    .outline()
+                    .small()
+                    .label("Link another account")
+                    .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx)))
+            });
+            let disconnect = Button::new("telegram-disconnect")
+                .ghost()
+                .small()
+                .label("Disconnect")
+                .on_click(cx.listener(|this, _, window, cx| this.disconnect(window, cx)));
+            body = body.child(h_flex().gap_2().children(another).child(disconnect));
         }
         body.child(note(cx)).into_any_element()
     }

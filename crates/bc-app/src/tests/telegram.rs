@@ -151,3 +151,15 @@ async fn a_code_goes_when_the_remote_control_is_removed(cx: &mut TestAppContext)
     ui.settle();
     assert!(!ui.sees("telegram-pairing"));
 }
+
+#[gpui_kit::test]
+async fn a_bot_can_be_taken_away_in_every_state_but_off(cx: &mut TestAppContext) {
+    let mut ui = telegram_ui(cx, status(TelegramState::Off, None, false)).await;
+    assert!(!ui.sees("telegram-disconnect"));
+    let failed = TelegramState::Failed { reason: "no".into() };
+    for state in [TelegramState::Connecting, TelegramState::Unpaired, failed, TelegramState::Ready] {
+        ui.link.change(Change::Telegram(status(state.clone(), None, true)));
+        ui.settle();
+        assert!(ui.sees("telegram-disconnect"), "{state:?}");
+    }
+}
