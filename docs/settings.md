@@ -82,7 +82,7 @@ bcode config prompts reset workflow.fix
 ```
 
 A prompt that would not work is not saved, and better-code says why. Prompts are also in
-**Settings > Prompts**.
+**Settings > Prompts**, which marks the ones you modified. **Restore default…** drops your text, after asking.
 
 ## Backends
 

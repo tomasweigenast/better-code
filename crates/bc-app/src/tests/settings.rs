@@ -13,13 +13,48 @@ async fn settings_ui(cx: &mut TestAppContext) -> Ui<'_> {
 }
 
 #[gpui_kit::test]
-async fn a_prompt_shows_its_default_beside_what_the_user_wrote(cx: &mut TestAppContext) {
+async fn a_prompt_says_that_it_is_modified_only_when_it_is(cx: &mut TestAppContext) {
     let mut ui = settings_ui(cx).await;
     ui.show_settings(Page::Prompts);
-    ui.click("prompt-memory.extract");
-    assert!(ui.sees("prompt-default-memory.extract"), "the default is beside the text");
-    assert!(ui.sees("prompt-yours-memory.extract"), "what the user wrote is beside it");
+    ui.click("prompt-hooks.deny_ask");
     assert!(ui.disabled("prompt-save"), "nothing to save before the user writes");
+    assert!(!ui.sees("prompt-modified"), "it is the default");
+    assert!(!ui.sees("prompt-restore"), "there is nothing to restore");
+    ui.click("prompt-text-hooks.deny_ask");
+    ui.input(" Changed.");
+    assert!(ui.sees("prompt-modified") && ui.sees("prompt-restore"), "modified before it is saved");
+    ui.click("prompt-save");
+    assert!(ui.disabled("prompt-save"), "it is saved");
+    assert!(ui.sees("prompt-modified") && ui.sees("prompt-restore"), "and still modified");
+}
+
+/// Where an element is, from the top of the window.
+fn place(ui: &mut Ui, id: &'static str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    ui.act(|window, _| window.find(element(window, id)).bounds())
+}
+
+#[gpui_kit::test]
+async fn the_editor_stays_in_sight_while_the_list_scrolls(cx: &mut TestAppContext) {
+    let link = Arc::new(Fake::default());
+    let mut store = ConfigStore::sample();
+    let sample = store.prompts[0].clone();
+    store.prompts[0].default = "A line.\n".repeat(300);
+    store
+        .prompts
+        .extend((0..80).map(|n| bc_proto::PromptInfo { key: format!("more.p{n}"), ..sample.clone() }));
+    *link.config.lock() = store;
+    let mut ui = Ui::new(cx, link).await;
+    ui.show_settings(Page::Prompts);
+    let (text, save) = (place(&mut ui, "prompt-text-memory.extract"), place(&mut ui, "prompt-save"));
+    assert!(text.size.height > px(200.), "the editor takes the height there is: {text:?}");
+    assert!(save.bottom() <= px(800.), "the buttons are in sight: {save:?}");
+    let first = place(&mut ui, "prompt-memory.extract");
+    let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.)));
+    ui.act(|window, cx| window.scroll("prompt-list", down, cx));
+    assert!(place(&mut ui, "prompt-memory.extract").top() < first.top(), "the list scrolls");
+    assert_eq!(place(&mut ui, "prompt-text-memory.extract"), text, "the editor does not move");
+    ui.act(|window, cx| window.scroll("prompt-text-memory.extract", down, cx));
+    assert_eq!(place(&mut ui, "prompt-save"), save, "the page does not scroll with the text");
 }
 
 #[gpui_kit::test]
@@ -27,7 +62,7 @@ async fn a_prompt_text_that_is_not_saved_is_kept_when_the_user_moves_about(cx: &
     let mut ui = settings_ui(cx).await;
     ui.show_settings(Page::Prompts);
     ui.click("prompt-memory.extract");
-    ui.click("prompt-yours-memory.extract");
+    ui.click("prompt-text-memory.extract");
     ui.input(" Be short.");
     assert!(!ui.disabled("prompt-save"), "the change can be saved");
     ui.click("prompt-hooks.deny_ask");
@@ -37,11 +72,11 @@ async fn a_prompt_text_that_is_not_saved_is_kept_when_the_user_moves_about(cx: &
 }
 
 #[gpui_kit::test]
-async fn saving_a_prompt_sends_the_text_and_the_default_comes_back_with_restore(cx: &mut TestAppContext) {
+async fn saving_a_prompt_sends_the_text(cx: &mut TestAppContext) {
     let mut ui = settings_ui(cx).await;
     ui.show_settings(Page::Prompts);
     ui.click("prompt-hooks.deny_ask");
-    ui.click("prompt-yours-hooks.deny_ask");
+    ui.click("prompt-text-hooks.deny_ask");
     ui.input(" Use bcode ask.");
     ui.click("prompt-save");
     ui.settle();
@@ -57,7 +92,7 @@ async fn a_text_that_the_core_refuses_shows_why_and_keeps_what_was_written(cx: &
     let mut ui = settings_ui(cx).await;
     ui.show_settings(Page::Prompts);
     ui.click("prompt-memory.pick");
-    ui.click("prompt-yours-memory.pick");
+    ui.click("prompt-text-memory.pick");
     ui.input(" Mention {{ secret }}.");
     ui.click("prompt-save");
     ui.settle();
@@ -66,18 +101,26 @@ async fn a_text_that_the_core_refuses_shows_why_and_keeps_what_was_written(cx: &
 }
 
 #[gpui_kit::test]
-async fn restore_sends_no_text_so_the_default_is_used_again(cx: &mut TestAppContext) {
+async fn restore_asks_and_then_the_default_is_used_again(cx: &mut TestAppContext) {
     let mut ui = settings_ui(cx).await;
     ui.show_settings(Page::Prompts);
     ui.click("prompt-hooks.deny_ask");
-    ui.click("prompt-yours-hooks.deny_ask");
+    ui.click("prompt-text-hooks.deny_ask");
     ui.input(" Changed.");
     ui.click("prompt-save");
     ui.settle();
+    ui.link.asked();
     ui.click("prompt-restore");
-    ui.settle();
+    assert!(ui.act(|window, cx| window.has_active_dialog(cx)), "it asks first");
+    ui.click("cancel");
+    assert!(ui.link.asked().is_empty(), "cancelled: nothing changes");
+    assert!(ui.sees("prompt-modified"), "and the text stays");
+    ui.click("prompt-restore");
+    ui.click("ok");
     let asked = ui.link.asked();
-    assert_eq!(asked.last().map(|r| r["text"].clone()), Some(Value::Null), "{asked:?}");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["text"], Value::Null, "{asked:?}");
+    assert!(!ui.sees("prompt-modified") && !ui.sees("prompt-restore"), "it is the default again");
 }
 
 #[gpui_kit::test]
