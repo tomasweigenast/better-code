@@ -184,6 +184,12 @@ pub fn risks(flow: &Flow) -> usize {
     findings.filter(|note| note.kind == NoteKind::Risk).count()
 }
 
+/// Where a risk is, if its title starts with that: `src/a.rs:3`.
+pub fn risk_place(title: &str) -> Option<&str> {
+    let place = title.split_whitespace().next()?.trim_end_matches(':');
+    place.contains(['.', '/']).then_some(place)
+}
+
 pub fn count(n: usize, what: &str) -> String {
     match n {
         1 => format!("1 {what}"),
@@ -422,5 +428,12 @@ pub mod tests {
         assert_eq!(changes(&[web.clone(), repo("infra", vec![])]), "1 file in web");
         assert_eq!(changes(&[api.clone(), web.clone()]), "6 files in api and web");
         assert_eq!(changes(&[api.clone(), web, api]), "11 files in 3 repositories");
+    }
+
+    #[test]
+    fn a_risk_says_its_place_first() {
+        assert_eq!(risk_place("src/a.rs:3 it leaks"), Some("src/a.rs:3"));
+        assert_eq!(risk_place("a.rs:3: it leaks"), Some("a.rs:3"));
+        assert_eq!(risk_place("it leaks in a.rs"), None);
     }
 }

@@ -216,6 +216,7 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
     if let Some(reason) = flow.and_then(|flow| flow.reason.as_ref()) {
         field(out, "  Why", reason);
     }
+    flow.into_iter().for_each(|flow| dismissed(out, flow));
     stage.warnings.iter().for_each(|warning| field(out, "  Warning", warning));
     if let Some(error) = &stage.error {
         field(out, "  Error", error);
@@ -228,6 +229,13 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
             field(out, "  Next", &format!("`bcode plan retry {plan} {id}`"));
         }
         _ => {}
+    }
+}
+
+/// The risks that whoever did the work says are not real, and why.
+fn dismissed(out: &mut String, flow: &Flow) {
+    for risk in &flow.dismissed {
+        field(out, "  Dismissed by the agent", &format!("{}\n{}", risk.title, risk.reason));
     }
 }
 
@@ -268,6 +276,7 @@ fn end(out: &mut String, snapshot: &Snapshot, plan: &Plan) {
         if let Some(reason) = &flow.reason {
             field(out, "  Why", reason);
         }
+        dismissed(out, flow);
         decide(out, flow, &plan.id, END);
     }
     if plan.failed_step().is_some() {
@@ -390,11 +399,15 @@ pub mod tests {
         let work = PlanRef { plan: "m9".into(), stage: None };
         let mut flow = crate::workflow::report::tests::flow(vec![]);
         (flow.id, flow.plan, flow.reason) = (work.flow(), Some(work), Some("Not all is well.".into()));
+        let (id, title, reason) = ("R1a2b3c".into(), "a.rs:3 it leaks".into(), "b.rs:9 frees it".into());
+        flow.dismissed = vec![bc_proto::Dismissed { id, title, reason }];
         let snapshot = Snapshot { flows: vec![flow], ..Snapshot::default() };
         assert_eq!(waits(&snapshot, &plan), ["your approval (end)"]);
         let mut out = String::new();
         end(&mut out, &snapshot, &plan);
         assert!(out.contains("Why: Not all is well."), "{out}");
+        assert!(out.contains("Dismissed by the agent: a.rs:3 it leaks\n"), "{out}");
+        assert!(out.contains(" b.rs:9 frees it\n"), "{out}");
         assert!(
             out.contains("`bcode plan approve m9 end` or `bcode plan reject m9 end <feedback>`"),
             "{out}"

@@ -13,7 +13,7 @@ use super::stage::{commit_list, scrolls};
 use super::{alert, detail_header};
 use crate::checks_view::ChecksView;
 use crate::core::Core;
-use crate::flow_view::{boxed, go_to_agent, named, section};
+use crate::flow_view::{boxed, dismissed_section, go_to_agent, named, section};
 use crate::model::plan;
 use crate::names;
 use crate::state_icon::step_icon;
@@ -174,6 +174,7 @@ impl Render for EndView {
             .gap_6()
             .max_w(rems(56.))
             .children(reason)
+            .children(flow.and_then(|flow| dismissed_section(flow, cx)))
             .child(section("Steps", cx).child(self.render_steps(&plan, cx)))
             .children(checks)
             .child(section("Repositories", cx).children(repos));

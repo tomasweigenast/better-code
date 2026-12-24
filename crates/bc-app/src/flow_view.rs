@@ -10,6 +10,8 @@ use gpui_kit::*;
 
 use crate::core::{Core, show_error};
 use crate::model;
+use crate::names;
+use crate::prose::prose;
 use crate::state_icon::check_icon;
 use crate::workspace::Workspace;
 
@@ -136,6 +138,35 @@ pub fn section(title: impl Into<SharedString>, cx: &App) -> Div {
     v_flex()
         .gap_2()
         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(muted).child(title.into()))
+}
+
+/// The risks that whoever did the work says are not real, all of it at sight:
+/// nobody else said so.
+pub fn dismissed_section(flow: &Flow, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    let risks = flow.dismissed.iter().map(|risk| {
+        let (title, reason) = (model::plain(&risk.title), risk.reason.clone());
+        let place = model::flow::risk_place(&title).unwrap_or_default().to_owned();
+        h_flex()
+            .id(named("dismissed", &risk.id))
+            .test_support()
+            .aria_label(format!("Dismissed risk: {title}. {}", model::plain(&reason)))
+            .items_start()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .text_sm()
+            .child(Icon::new(IconName::TriangleAlert).small().text_color(theme.warning).mt(rems(0.2)))
+            .child(
+                v_flex().flex_1().min_w_0().gap_1().child(names::stand_out(title, &[&place], cx)).child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(prose(named("dismissed-reason", &risk.id), reason)),
+                ),
+            )
+    });
+    let risks: Vec<_> = risks.collect();
+    (!risks.is_empty()).then(|| section("Dismissed by the agent", cx).child(boxed(cx).children(risks)))
 }
 
 /// What belongs together.

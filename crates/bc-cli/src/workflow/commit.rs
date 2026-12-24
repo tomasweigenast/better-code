@@ -135,7 +135,11 @@ fn describe(flow: &Flow, commits: &[RepoCommit]) -> String {
             None => out.push_str(&format!("{}: nothing is committed\n", repo.name)),
         }
     }
-    if out.is_empty() { "nothing is committed\n".into() } else { out }
+    if out.is_empty() {
+        out.push_str("nothing is committed\n");
+    }
+    report::dismissed(&mut out, flow);
+    out
 }
 
 /// The states of the flow of a session from now on. None when it is over.

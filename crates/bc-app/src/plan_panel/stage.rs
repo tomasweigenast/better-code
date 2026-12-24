@@ -22,7 +22,8 @@ use crate::checks_view::ChecksView;
 use crate::core::Core;
 use crate::diff_pane::DiffPane;
 use crate::flow_view::{
-    boxed, change_look, go_to, lines_changed, named, review_button, section, stopped_buttons,
+    boxed, change_look, dismissed_section, go_to, lines_changed, named, review_button, section,
+    stopped_buttons,
 };
 use crate::menus::{stage_menu, switch_stage_menu};
 use crate::model::plan::{self, Doing};
@@ -404,6 +405,7 @@ impl StageView {
             .when(error.is_some() || reason.is_some() || !warnings.is_empty(), |v| {
                 v.child(v_flex().gap_2().children(error).children(reason).children(warnings))
             })
+            .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
             .children(prompt)
             .children(commits);

@@ -22,7 +22,7 @@ use serde_json::json;
 use crate::checks_view::ChecksView;
 use crate::core::{Core, show_error};
 use crate::diff_pane::DiffPane;
-use crate::flow_view::{boxed, button, change_look, go_to_owner, lines_changed, section};
+use crate::flow_view::{boxed, button, change_look, dismissed_section, go_to_owner, lines_changed, section};
 use crate::menus::flow_menu;
 use crate::model::review::{self, Draft};
 use crate::model::{self, flow, plan};
@@ -624,6 +624,7 @@ impl ReviewPanel {
             .children(reason)
             .children(task)
             .children(summary)
+            .children(dismissed_section(flow, cx))
             .children(checks)
             .child(changes);
         div()

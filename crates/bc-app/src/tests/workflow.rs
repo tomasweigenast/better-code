@@ -1,6 +1,8 @@
 //! The queue, the approvals and the settings of what happens in between.
 
-use bc_proto::{Before, CheckState, Flow, MessagesBy, NoteKind, ProjectConfig, Stage, StepKind, Task};
+use bc_proto::{
+    Before, CheckState, Dismissed, Flow, MessagesBy, NoteKind, ProjectConfig, Stage, StepKind, Task,
+};
 
 use super::*;
 use crate::model::flow::tests::{check, file, flow, note, repo, task};
@@ -444,6 +446,18 @@ async fn who_writes_the_commit_messages_is_chosen(cx: &mut TestAppContext) {
     assert!(ui.sees("messages-agent"));
     ui.click("commit-1");
     assert!(ui.disabled("messages-user-1") && !ui.sees("messages-agent"));
+}
+
+#[gpui_kit::test]
+async fn an_approval_shows_the_risks_that_the_agent_dismissed(cx: &mut TestAppContext) {
+    let mut ui = reviewing(cx).await;
+    assert!(!ui.sees("dismissed-R1a2b3c"));
+    let risk =
+        Dismissed { id: "R1a2b3c".into(), title: "web/b:3 it leaks".into(), reason: "`c` frees it".into() };
+    ui.flow(Flow { revision: 8, dismissed: vec![risk], ..approval() });
+    let label = ui.label("dismissed-R1a2b3c");
+    assert_eq!(label.as_deref(), Some("Dismissed risk: web/b:3 it leaks. c frees it"));
+    assert!(!ui.disabled("approve"), "it is not in the way");
 }
 
 #[gpui_kit::test]

@@ -176,9 +176,9 @@ impl InboxPanel {
         if approval {
             facts.push(model::flow::changes(&flow.repos));
             facts.push(model::flow::checks_result(&flow.checks));
-            facts.extend(
-                Some(model::flow::risks(flow)).filter(|n| *n > 0).map(|n| model::flow::count(n, "risk")),
-            );
+            let count = |n: usize, what| (n > 0).then(|| model::flow::count(n, what));
+            facts.extend(count(model::flow::risks(flow), "risk"));
+            facts.extend(count(flow.dismissed.len(), "dismissed risk"));
         }
         let said = match approval {
             true => flow.summary.clone(),

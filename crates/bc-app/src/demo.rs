@@ -499,6 +499,10 @@ fn flows() -> serde_json::Value {
                         the test flaky.",
             "round": 2, "max_rounds": 2,
             "reason": "The review still finds a risk after 2 rounds",
+            "dismissed": [{
+                "id": "R4c81e7", "title": "src/session/store.rs:56 The file is synced on every request",
+                "reason": "Only `login` calls `save` (src/login.rs:31), once for each session.",
+            }],
             "checks": [
                 check("review", 0, json!("a1"), "failed", json!("One risk is still there."), json!([
                     note(1, "nit", "`MAX_RETRIES` could be in the config", ""),

@@ -56,11 +56,23 @@ pub fn whole(snapshot: &Snapshot, flow: &Flow) -> String {
         out.push_str("Checks:\n");
         flow.checks.iter().for_each(|c| check(&mut out, c));
     }
+    dismissed(&mut out, flow);
     for changes in &flow.repos {
         out.push('\n');
         repo(&mut out, changes, &changes.message, |_| false);
     }
     out
+}
+
+/// The risks that whoever did the work says are not real, and why.
+pub fn dismissed(out: &mut String, flow: &Flow) {
+    if !flow.dismissed.is_empty() {
+        out.push_str("Dismissed by the agent:\n");
+    }
+    for risk in &flow.dismissed {
+        field(out, &format!("  {}", risk.id), &risk.title);
+        field(out, "    Why", &risk.reason);
+    }
 }
 
 /// What to do with one that stopped without having finished.
@@ -172,7 +184,7 @@ pub fn short(commit: &str) -> String {
 
 #[cfg(test)]
 pub mod tests {
-    use bc_proto::{LineCount, Note};
+    use bc_proto::{Dismissed, LineCount, Note};
 
     use super::*;
 
@@ -256,6 +268,11 @@ pub mod tests {
         let flow = Flow {
             summary: Some("It checks the token".into()),
             reason: Some("a check failed".into()),
+            dismissed: vec![Dismissed {
+                id: "R1a2b3c".into(),
+                title: "b.rs:7 it leaks".into(),
+                reason: "c.rs:9 frees it,\nalways".into(),
+            }],
             checks: vec![check("review", CheckState::Failed, Some("1 risk"), vec![note]), tests],
             ..flow(vec![api, web])
         };
@@ -283,6 +300,10 @@ Checks:
              and 2 more
            Was not allowed to do:
              Bash: make
+Dismissed by the agent:
+  R1a2b3c: b.rs:7 it leaks
+    Why: c.rs:9 frees it,
+         always
 
 api on main: 6 files
   M +8 -2      notes.txt  (from before the task)
