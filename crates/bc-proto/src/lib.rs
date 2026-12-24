@@ -12,6 +12,7 @@ mod plan;
 mod question;
 mod settings;
 mod state;
+mod telegram;
 mod transcript;
 mod usage;
 mod wire;
@@ -29,13 +30,14 @@ pub use plan::*;
 pub use question::*;
 pub use settings::*;
 pub use state::*;
+pub use telegram::*;
 pub use transcript::*;
 pub use usage::*;
 pub use wire::*;
 pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// The folder of the data, in the home directory of the user.
 pub const HOME_DIR: &str = ".bc";
@@ -281,8 +283,11 @@ pub enum Request {
         text: String,
         submit: bool,
     },
+    /// Refused if `permission` is not the one that the session shows.
     AnswerPermission {
         session: SessionId,
+        /// [`Permission::id`]
+        permission: u64,
         answer: PermissionAnswer,
     },
     /// Ends the process; the session stays listed as ended.
@@ -669,6 +674,12 @@ pub enum Request {
         payload: Value,
     },
 
+    /// Only for the user: sets up the remote control.
+    Telegram {
+        origin: Origin,
+        action: TelegramAction,
+    },
+
     /// The colors that terminals have from now on, also the ones that run.
     SetColors {
         dark: bool,
@@ -740,6 +751,7 @@ pub enum Reply {
     Agents(Vec<Agent>),
     Names(Vec<String>),
     Value(Option<Value>),
+    TelegramPairing(TelegramPairing),
 }
 
 /// What `bcode hook` must print for Claude Code, if anything.

@@ -96,6 +96,38 @@ The app starts with a minimal PATH, the one that Finder gives, and it reads the 
 shell for the programs it runs. Check that `claude --version` works in Terminal. If it does
 and the app still cannot find it, say so in an issue, with the output of `which claude`.
 
+## Telegram does not send anything: the topics are off
+
+Telegram sends nothing to a bot without topics. **Settings > Telegram** shows **Turn on topics for the bot** when
+they are off. better-code tries to turn them on by itself; if Telegram does not accept it, do it yourself: in
+@BotFather, open your bot, go to **Bot Settings**, and turn on **Threaded Mode**. The app goes on by itself once
+Telegram accepts it.
+
+## Telegram says another program uses the bot
+
+Telegram gives a bot to one program at a time. Another program with the same token (another copy of better-code,
+or a script) takes the updates. better-code keeps retrying, **Settings > Telegram** stays in "Connecting to
+Telegram", and the reason is in the log of the core. Stop the other program, or give it its own bot with
+its own token.
+
+## Telegram does not answer while the Mac sleeps
+
+The bot runs in the core, and the core needs the Mac awake. When it sleeps, the bot does not answer, and nothing
+reaches your phone. Turn on **Keep the Mac awake** in **Settings > General** (it works only while the Mac is plugged
+in), or keep the Mac awake another way. Closing the lid still sleeps it. After a restart of the Mac, open the app or
+run any `bcode` command.
+
+## Telegram does not answer, and the bot is blocked
+
+If you blocked the bot in Telegram, it stops sending until you write to it again. Unblock the bot in its chat, and
+write to it: the next message wakes it.
+
+## Telegram does not accept the token
+
+**Settings > Telegram** says **Telegram does not accept the token** when the token is wrong, or when it was revoked
+in @BotFather. Copy the token again from @BotFather (`/token`), or create a new bot with `/newbot`, and paste it in
+**Token from BotFather**.
+
 ## Getting help
 
 Open an issue at <https://github.com/tomasweigenast/better-code/issues>. Include the version

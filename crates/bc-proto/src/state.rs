@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Agent, AgentId, Flow, FlowId, Plan, PlanId, PlanRef, ProjectConfig, ProjectMemory, Question, QuestionId,
-    Settings, Task, Usage,
+    Settings, Task, TelegramStatus, Usage,
 };
 
 pub type ProjectId = i64;
@@ -143,6 +143,8 @@ pub struct Live {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Permission {
+    /// Never used again, not even by another core.
+    pub id: u64,
     pub tool: String,
     /// What it wants to do, e.g. the command.
     pub summary: String,
@@ -173,6 +175,8 @@ pub struct Snapshot {
     pub memory: Vec<ProjectMemory>,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub telegram: TelegramStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,6 +215,7 @@ pub enum Change {
     PlanRemoved(PlanId),
     Memory(ProjectMemory),
     Settings(Settings),
+    Telegram(TelegramStatus),
 }
 
 impl Snapshot {
@@ -292,6 +297,7 @@ impl Snapshot {
             }
             Change::Memory(m) => upsert(&mut self.memory, m, |a, b| a.project == b.project),
             Change::Settings(settings) => self.settings = settings,
+            Change::Telegram(status) => self.telegram = status,
         }
     }
 }

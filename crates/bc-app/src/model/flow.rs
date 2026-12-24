@@ -1,50 +1,12 @@
 //! What the UI shows about the work on a task, and who can do it.
 
+pub use bc_domain::waits::flow::{count, leads, shown_stage, stage, stage_sentence, title};
 use bc_proto::{
     Activity, Before, ChangedFile, Check, CheckState, Flow, LineCount, Note, NoteKind, ProjectId,
-    RepoChanges, Session, SessionKind, Snapshot, Stage, Task,
+    RepoChanges, Session, SessionKind, Snapshot, Task,
 };
 
-use super::{State, first_line, label, plain, state};
-
-/// What a stage is called where there is room for a word or two.
-pub fn stage(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Working => "On its task",
-        Stage::Fixing => "Fixing",
-        Stage::Continuing => "Continuing",
-        Stage::Stopped => "Not finished?",
-        Stage::Checking => "Checking",
-        Stage::Drafting => "Writing the message",
-        Stage::Approval => "To approve",
-        Stage::Committing => "Committing",
-        Stage::Clearing => "Clearing",
-    }
-}
-
-/// The same in a sentence.
-pub fn stage_sentence(flow: &Flow) -> String {
-    match flow.stage {
-        Stage::Working => "Works on the task".into(),
-        Stage::Fixing if flow.round > 0 => "Fixes what the checks found".into(),
-        Stage::Fixing => "Fixes what you asked for".into(),
-        Stage::Continuing => "Goes on after it had finished, because you wrote to it".into(),
-        Stage::Stopped => "Ended its turn without saying that it finished".into(),
-        Stage::Checking => match running_checks(flow) {
-            names if names.is_empty() => "Waits for the checks".into(),
-            names => format!("Being checked: {names}"),
-        },
-        Stage::Drafting => "An agent writes the commit message".into(),
-        Stage::Approval => "Its changes wait for your approval".into(),
-        Stage::Committing => "Commits the changes".into(),
-        Stage::Clearing => "Clears its conversation".into(),
-    }
-}
-
-fn running_checks(flow: &Flow) -> String {
-    let running = flow.checks.iter().filter(|c| c.state == CheckState::Running);
-    running.map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
-}
+use super::{first_line, label, plain};
 
 /// How many times the checks sent it back, if they did.
 pub fn round(flow: &Flow) -> Option<String> {
@@ -52,26 +14,6 @@ pub fn round(flow: &Flow) -> Option<String> {
         0 => format!("Round {}", flow.round),
         max => format!("Round {} of {max}", flow.round),
     })
-}
-
-/// Whether the stage says more about a session than what the session does.
-pub fn leads(stage: Stage) -> bool {
-    !matches!(stage, Stage::Working | Stage::Fixing | Stage::Continuing)
-}
-
-/// The stage to show instead of the state of a session. What the session
-/// can't do without the user goes first.
-pub fn shown_stage(session: &Session, flow: Option<&Flow>) -> Option<Stage> {
-    let stage = flow.map(|flow| flow.stage).filter(|stage| leads(*stage))?;
-    (session.running() && state(session) != State::Permission).then_some(stage)
-}
-
-/// What a flow is about, in a line.
-pub fn title(flow: &Flow) -> String {
-    match flow.task.as_deref().map(plain).filter(|task| !task.is_empty()) {
-        Some(task) => first_line(&task).to_owned(),
-        None => "Changes that were already there".into(),
-    }
 }
 
 /// A task in a line, for the places that have no more.
@@ -190,13 +132,6 @@ pub fn risk_place(title: &str) -> Option<&str> {
     place.contains(['.', '/']).then_some(place)
 }
 
-pub fn count(n: usize, what: &str) -> String {
-    match n {
-        1 => format!("1 {what}"),
-        n => format!("{n} {what}s"),
-    }
-}
-
 /// What there is to approve, e.g. "3 files in api and web".
 pub fn changes(repos: &[RepoChanges]) -> String {
     let changed = |repo: &&RepoChanges| !repo.files.is_empty() || repo.more_files > 0;
@@ -224,6 +159,7 @@ pub fn lines(lines: LineCount) -> (Option<String>, Option<String>) {
 
 #[cfg(test)]
 pub mod tests {
+    use bc_proto::Stage;
     use bc_proto::{FileChange, SessionStatus};
 
     use super::super::tests::session;

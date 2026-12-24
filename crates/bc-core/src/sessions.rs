@@ -13,10 +13,11 @@ use bc_proto::{
     Project, Question, Session, SessionKind, SessionStatus, Size, StartSession, Usage, now,
 };
 use bc_term::{Event as TermEvent, GridSize, Spawn, Terminal};
+use parking_lot::MutexGuard;
 use serde_json::{Value, json};
 
 use crate::agents::Work;
-use crate::core::{Process, State};
+use crate::core::{EndedTurn, Process, State, publish_turn};
 use crate::memory::starting_work;
 use crate::permission::Queue;
 use crate::{Core, claude, env, live, log};
@@ -32,6 +33,9 @@ const KILL_AFTER: Duration = Duration::from_secs(3);
 /// Claude Code misses Enter if it comes while it is busy starting up.
 const SUBMIT_RETRY: Duration = Duration::from_millis(1500);
 const SUBMIT_TRIES: usize = 4;
+
+/// What Claude Code gets when the user presses Escape.
+const ESCAPE: &[u8] = b"\x1b";
 
 pub(crate) fn grid(s: Size) -> GridSize {
     let ok = Size::default();
@@ -217,6 +221,7 @@ impl Core {
             permissions: Queue::default(),
             remembered: BTreeSet::new(),
             told_to_end: false,
+            prompt: None,
         };
         state.processes.insert(session.id.clone(), process);
         if session.kind == SessionKind::Claude {
@@ -418,27 +423,118 @@ impl Core {
         if !submit {
             return Ok(());
         }
+        self.submit(self.state(), id, text.len())
+    }
+
+    /// Sends a message from the remote control. It is refused unless the
+    /// session runs Claude Code and shows no dialog, and it never answers a
+    /// dialog or runs a command. Check and paste happen under the state lock,
+    /// so that a dialog cannot come in between.
+    pub(crate) fn remote_say(self: &Arc<Self>, id: &str, text: &str) -> Result<()> {
+        let text = message(text)?;
         let state = self.state();
+        let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
+        ensure!(session.running(), "session {id} is not running");
+        ensure!(
+            session.kind == SessionKind::Claude,
+            "session {id} is a shell: only Claude sessions take messages"
+        );
+        ensure!(
+            !dialog_open(&state, id),
+            "session {id} is asking for permission: answer it in the app first"
+        );
+        let process = state.processes.get(id).context("the session has no terminal")?;
+        // Claude Code may be asking whether to trust the folder, and Enter would say yes.
+        ensure!(
+            process.hooked,
+            "session {id} has not started yet: answer what Claude Code asks in the app first"
+        );
+        let terminal = Arc::clone(&process.terminal);
+        let paste = terminal.lock().paste(&text);
+        // Without the marks of a paste, each line would be sent by itself, and
+        // the second one could be a command.
+        ensure!(
+            paste.starts_with(b"\x1b[200~") || !text.contains('\n'),
+            "session {id} can't take a message of several lines now: send it in one"
+        );
+        terminal.write(paste);
+        self.submit(state, id, text.len())
+    }
+
+    /// Stops the turn of a Claude session that works. Claude Code runs no hook
+    /// for it, so the session is idle from here.
+    pub(crate) fn interrupt(&self, id: &str) -> Result<()> {
+        let mut state = self.state();
+        let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
+        ensure!(session.running(), "session {id} is not running");
+        ensure!(
+            session.kind == SessionKind::Claude,
+            "session {id} is a shell: only Claude sessions can be interrupted"
+        );
+        ensure!(
+            !dialog_open(&state, id),
+            "session {id} is asking for permission: answer it in the app first"
+        );
+        ensure!(
+            matches!(session.live.state, Activity::Working | Activity::Compacting),
+            "session {id} is not working, so there is nothing to interrupt"
+        );
+        let terminal = state.processes.get(id).map(|p| Arc::clone(&p.terminal));
+        let terminal = terminal.context("the session has no terminal")?;
+        // One Escape: two open something else in Claude Code.
+        terminal.write(ESCAPE);
+        self.update(&mut state, id, |s| live::interrupted(&mut s.live, now()));
+        Ok(())
+    }
+
+    /// Presses Enter after a paste of `length` bytes, and maybe again. Only
+    /// the first Enter comes if Claude Code is working: it takes a prompt
+    /// that comes meanwhile later, and no hook says so.
+    fn submit(self: &Arc<Self>, state: MutexGuard<'_, State>, id: &str, length: usize) -> Result<()> {
         let is_claude = find(&state, id)?.kind == SessionKind::Claude;
-        let before = state.processes.get(id).map(|p| (p.run, p.prompts));
+        let waiting = matches!(
+            state.snapshot.session(id).map(|s| s.live.state),
+            Some(Activity::Idle | Activity::Waiting)
+        );
+        let process = state.processes.get(id).context("the session has no terminal")?;
+        let (run, prompts) = (process.run, process.prompts);
+        let retry = is_claude && waiting;
         drop(state);
-        let (core, id, length) = (Arc::clone(self), id.to_owned(), text.len());
+        let (core, id) = (Arc::clone(self), id.to_owned());
         thread::spawn(move || {
             // Enter counts as part of the paste if it comes before Claude Code
             // has taken it in, which takes longer for longer ones.
             thread::sleep(Duration::from_millis(150 + (length as u64 / 20).min(850)));
-            terminal.write("\r");
+            if !core.press(&id, run, None) || !retry {
+                return;
+            }
             for _ in 1..SUBMIT_TRIES {
                 thread::sleep(SUBMIT_RETRY);
-                // An extra Enter on an empty prompt does nothing.
-                let now = core.state().processes.get(&id).map(|p| (p.run, p.prompts));
-                if !is_claude || now != before {
+                if !core.press(&id, run, Some(prompts)) {
                     return;
                 }
-                terminal.write("\r");
             }
         });
         Ok(())
+    }
+
+    /// Presses Enter if no dialog is open, since Enter would answer it. With
+    /// `prompts`, only while Claude Code has taken none since. The check and
+    /// the key are under the state lock, so nothing comes in between. False if
+    /// Enter was not pressed.
+    fn press(&self, id: &str, run: u64, prompts: Option<u64>) -> bool {
+        let state = self.state();
+        let Some(process) = state.processes.get(id).filter(|p| p.run == run) else { return false };
+        if prompts.is_some_and(|prompts| prompts != process.prompts) {
+            return false;
+        }
+        if dialog_open(&state, id) {
+            // The text stays typed in Claude Code, for the user to see.
+            log!("session {id}: Enter not sent while a dialog is open");
+            return false;
+        }
+        process.terminal.write("\r");
+        true
     }
 
     /// Notes what keys do that Claude Code does not report.
@@ -455,13 +551,23 @@ impl Core {
         self.after_dialog(&mut state, id, denied, next);
     }
 
-    pub(crate) fn answer_permission(&self, id: &str, answer: PermissionAnswer) -> Result<()> {
+    pub(crate) fn answer_permission(
+        &self,
+        id: &str,
+        permission: u64,
+        answer: PermissionAnswer,
+    ) -> Result<()> {
         let mut state = self.state();
         find(&state, id)?;
         let queue = state.processes.get_mut(id).map(|p| &mut p.permissions);
         let Some((queue, current)) = queue.and_then(|q| q.current().cloned().map(|c| (q, c))) else {
             bail!("session {id} is not asking for permission, or it can only be answered in its terminal");
         };
+        // A button of an earlier dialog must not answer this one.
+        ensure!(
+            current.id == permission,
+            "permission {permission} is over: session {id} is asking about another one now"
+        );
         ensure!(
             answer != PermissionAnswer::AllowAlways || current.can_remember,
             "this permission can only be given once"
@@ -510,6 +616,9 @@ impl Core {
         if !state.is_current(id, run) {
             return Ok(HookOutput::default());
         }
+        // Not one that an earlier dialog had, nor an earlier core.
+        let permission_id = state.next_permission;
+        state.next_permission += 1;
         let mut answer = None;
         let mut dialog = None;
         if let Some(process) = state.processes.get_mut(id) {
@@ -520,11 +629,12 @@ impl Core {
             let queue = &mut process.permissions;
             match event {
                 "PermissionRequest" if payload["tool_name"] != "AskUserQuestion" => {
-                    answer = Some(queue.push(payload, live::summary(&payload["tool_input"])));
+                    answer = Some(queue.push(permission_id, payload, live::details(&payload["tool_input"])));
                 }
                 "PostToolUse" => queue.tool_ran(payload),
                 "UserPromptSubmit" => {
                     process.prompts += 1;
+                    process.prompt = payload["prompt"].as_str().map(str::to_owned);
                     queue.clear();
                 }
                 "SessionStart" | "SessionEnd" | "Stop" => queue.clear(),
@@ -556,6 +666,13 @@ impl Core {
                 None => live::hook(&mut s.live, event, payload, now()),
             }
         });
+        // After the change to waiting that the update published, so that a
+        // listener finds the session waiting when it gets the turn.
+        if event == "Stop" {
+            let prompt = state.processes.get_mut(id).and_then(|p| p.prompt.take());
+            let text = payload["last_assistant_message"].as_str().unwrap_or_default().to_owned();
+            publish_turn(&mut state, EndedTurn { session: id.to_owned(), prompt, text });
+        }
         self.flow_hook(&mut state, id, event, payload);
         drop(state);
         if event == "SessionEnd" && payload["reason"] == "clear" {
@@ -632,6 +749,33 @@ pub(crate) fn deny(reason: &str) -> HookOutput {
     }
 }
 
+/// Whether a permission dialog is on the screen, which Enter would answer.
+fn dialog_open(state: &State, id: &str) -> bool {
+    state.snapshot.session(id).is_some_and(|s| s.live.state == Activity::Permission)
+        || state.processes.get(id).is_some_and(|p| p.permissions.current().is_some())
+}
+
+/// What the remote control types. Control characters are dropped, so that no
+/// escape sequence reaches the terminal, and nothing that runs a command or
+/// ends the session is let through.
+fn message(text: &str) -> Result<String> {
+    let clean: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    let text = clean.trim();
+    ensure!(!text.is_empty(), "the message is empty");
+    // What can't be seen does not hide the first character.
+    let unseen = |c: char| {
+        c.is_whitespace()
+            || matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    let seen = text.trim_start_matches(unseen);
+    ensure!(!seen.is_empty(), "the message is empty");
+    ensure!(
+        !seen.starts_with(['!', '/']),
+        "a message that starts with ! or / would run a command or end the session: write it in the app"
+    );
+    Ok(text.to_owned())
+}
+
 fn find(state: &State, id: &str) -> Result<Session> {
     state.snapshot.session(id).cloned().with_context(|| format!("there is no session {id}"))
 }
@@ -669,7 +813,7 @@ fn force_kill(terminal: &Terminal) {
 
 #[cfg(test)]
 mod tests {
-    use super::new_id;
+    use super::*;
 
     #[test]
     fn ids_are_short_and_free() {
@@ -680,5 +824,281 @@ mod tests {
         });
         assert_eq!(id.len(), 4);
         assert_eq!((tried.len(), tried.last()), (3, Some(&id)));
+    }
+
+    #[test]
+    fn messages_keep_only_text() {
+        assert_eq!(message("  hola\r\n\tchau\x1b[201~ ").unwrap(), "hola\n\tchau[201~");
+        assert_eq!(message("\x07 hola").unwrap(), "hola");
+        for text in ["", " \n\t", "\x1b"] {
+            assert!(message(text).unwrap_err().to_string().contains("empty"), "{text:?}");
+        }
+        for text in ["/clear", " !ls", "\n/compact", "\u{200B}/clear", "\u{FEFF} \u{2060}!ls"] {
+            assert!(message(text).unwrap_err().to_string().contains("would run"), "{text:?}");
+        }
+        assert_eq!(message("ls /tmp; /x").unwrap(), "ls /tmp; /x");
+    }
+}
+
+/// With a fake Claude Code, which is a shell script.
+#[cfg(all(test, unix))]
+mod remote_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::mpsc::RecvTimeoutError;
+
+    use crate::Config;
+    use bc_proto::{NewFolder, Snapshot};
+
+    /// A core with a project, and a fake Claude Code that writes what it gets
+    /// to `input`, unchanged: its terminal is raw, so Enter arrives as "\r".
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        home: PathBuf,
+        core: Arc<Core>,
+        project: bc_proto::Project,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let (home, api) = (dir.path().join("home"), dir.path().join("api"));
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::create_dir_all(&api).unwrap();
+            let claude = dir.path().join("claude");
+            let script = format!(
+                "#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004hready'\nexec tee '{}'\n",
+                home.join("input").display()
+            );
+            std::fs::write(&claude, script).unwrap();
+            std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let config = Config {
+                home: home.clone(),
+                claude: vec![claude.display().to_string()],
+                claude_dir: dir.path().join("claude-dir"),
+                shell: "/bin/sh".into(),
+                bc: dir.path().join("bcode"),
+                env: Some(vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())]),
+                // Nothing waits for the user in these tests, unless they say so.
+                silent_start: Duration::from_secs(3600),
+                idle_timeout: None,
+                settle: Duration::ZERO,
+                clear_timeout: Duration::from_secs(1),
+                caffeinate: None,
+                telegram_api: String::new(),
+            };
+            let core = Core::open(config).unwrap();
+            let folder = NewFolder { path: api, alias: None };
+            let project = core.create_project("tienda", vec![folder]).unwrap();
+            Self { _dir: dir, home, core, project }
+        }
+
+        fn start(&self, kind: SessionKind, args: &[&str]) -> Session {
+            let start = StartSession {
+                place: Place::Folder(self.project.folders[0].id),
+                kind,
+                name: None,
+                args: args.iter().map(|s| s.to_string()).collect(),
+                size: Size::default(),
+            };
+            let session = self.core.start_session(start).unwrap();
+            if kind == SessionKind::Claude {
+                // Raw mode comes first in the script: wait for it, or the input waits for a newline.
+                wait_for(|| self.core.terminal(&session.id).unwrap().lock().text(0).contains("ready"));
+            }
+            session
+        }
+
+        /// Starts Claude Code and its first hook, so that it is ready for text.
+        fn claude(&self) -> Session {
+            let session = self.start(SessionKind::Claude, &[]);
+            self.core.hook(&session.id, None, "SessionStart", &json!({"session_id": "c"})).unwrap();
+            session
+        }
+
+        fn input(&self) -> String {
+            std::fs::read_to_string(self.home.join("input")).unwrap_or_default()
+        }
+
+        fn snapshot(&self) -> Snapshot {
+            self.core.state().snapshot.clone()
+        }
+
+        fn live(&self, id: &str) -> Live {
+            self.snapshot().session(id).unwrap().live.clone()
+        }
+
+        fn hook(&self, id: &str, event: &str, payload: Value) {
+            self.core.hook(id, None, event, &payload).unwrap();
+        }
+
+        /// What Claude Code shows when it asks for permission, without waiting for an answer.
+        fn dialog(&self, id: &str) {
+            let payload = json!({"notification_type": "permission_prompt", "message": "needs permission"});
+            self.hook(id, "Notification", payload);
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            self.core.close();
+        }
+    }
+
+    fn wait_for(what: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !what() {
+            assert!(Instant::now() < end, "timed out");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn enters(input: &str) -> usize {
+        input.matches('\r').count()
+    }
+
+    #[test]
+    fn only_running_claude_sessions_that_were_started_take_messages() {
+        let f = Fixture::new();
+        let shell = f.start(SessionKind::Shell, &["cat"]);
+        let error = f.core.remote_say(&shell.id, "hola").unwrap_err().to_string();
+        assert!(error.contains("is a shell"), "{error}");
+
+        let claude = f.start(SessionKind::Claude, &[]);
+        let error = f.core.remote_say(&claude.id, "hola").unwrap_err().to_string();
+        assert!(error.contains("has not started yet"), "{error}");
+        assert_eq!(f.input(), "");
+
+        f.hook(&claude.id, "SessionStart", json!({"session_id": "c"}));
+        f.dialog(&claude.id);
+        let error = f.core.remote_say(&claude.id, "hola").unwrap_err().to_string();
+        assert!(error.contains("asking for permission"), "{error}");
+        f.hook(&claude.id, "UserPromptSubmit", json!({}));
+
+        let ended = f.start(SessionKind::Shell, &["true"]);
+        wait_for(|| !f.snapshot().session(&ended.id).unwrap().running());
+        let error = f.core.remote_say(&ended.id, "hola").unwrap_err().to_string();
+        assert!(error.contains("is not running"), "{error}");
+        assert_eq!(f.input(), "");
+    }
+
+    #[test]
+    fn a_message_is_pasted_and_submitted_once_when_claude_waits() {
+        let f = Fixture::new();
+        let s = f.claude();
+        f.core.remote_say(&s.id, "hola\x1b[31m\r\nchau").unwrap();
+        wait_for(|| f.input().ends_with('\r'));
+        // Escape sequences are not sent, only the markers of the paste.
+        assert_eq!(f.input(), "\x1b[200~hola[31m\rchau\x1b[201~\r");
+        // Claude Code took no prompt, so the Enter is tried again.
+        wait_for(|| enters(&f.input()) == 2);
+    }
+
+    #[test]
+    fn no_enter_when_a_dialog_comes_between_the_paste_and_the_enter() {
+        let f = Fixture::new();
+        let s = f.claude();
+        f.core.remote_say(&s.id, "hola").unwrap();
+        f.dialog(&s.id);
+        thread::sleep(Duration::from_millis(600));
+        assert_eq!(f.input(), "\x1b[200~hola\x1b[201~");
+        // The dialog is still there, and nothing else was sent.
+        assert_eq!(f.live(&s.id).state, Activity::Permission);
+    }
+
+    #[test]
+    fn no_retry_of_enter_when_a_dialog_comes_after_the_first_one() {
+        let f = Fixture::new();
+        let s = f.claude();
+        f.core.remote_say(&s.id, "hola").unwrap();
+        wait_for(|| enters(&f.input()) == 1);
+        f.dialog(&s.id);
+        // The retry would come after this, if the dialog did not stop it.
+        thread::sleep(SUBMIT_RETRY + Duration::from_millis(400));
+        assert_eq!(enters(&f.input()), 1);
+    }
+
+    #[test]
+    fn a_message_to_a_working_claude_is_submitted_once() {
+        let f = Fixture::new();
+        let s = f.claude();
+        f.hook(&s.id, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "sleep 9"}}));
+        assert_eq!(f.live(&s.id).state, Activity::Working);
+        f.core.remote_say(&s.id, "hola").unwrap();
+        wait_for(|| enters(&f.input()) == 1);
+        thread::sleep(SUBMIT_RETRY * 2);
+        assert_eq!(enters(&f.input()), 1);
+    }
+
+    #[test]
+    fn interrupt_writes_one_escape_and_leaves_claude_idle() {
+        let f = Fixture::new();
+        let s = f.claude();
+        let shell = f.start(SessionKind::Shell, &["cat"]);
+        let error = f.core.interrupt(&s.id).unwrap_err().to_string();
+        assert!(error.contains("nothing to interrupt"), "{error}");
+        let error = f.core.interrupt(&shell.id).unwrap_err().to_string();
+        assert!(error.contains("is a shell"), "{error}");
+
+        f.hook(&s.id, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "sleep 9"}}));
+        f.dialog(&s.id);
+        let error = f.core.interrupt(&s.id).unwrap_err().to_string();
+        assert!(error.contains("asking for permission"), "{error}");
+        assert_eq!(f.input(), "");
+
+        f.hook(&s.id, "PostToolUse", json!({"tool_name": "Bash", "tool_input": {}}));
+        f.hook(&s.id, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "sleep 9"}}));
+        f.core.interrupt(&s.id).unwrap();
+        wait_for(|| f.input() == "\x1b");
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(f.input(), "\x1b");
+        assert_eq!(f.live(&s.id).state, Activity::Idle);
+        assert!(f.core.interrupt(&s.id).is_err());
+    }
+
+    #[test]
+    fn whole_turns_come_after_the_change_to_waiting() {
+        let f = Fixture::new();
+        let s = f.claude();
+        let turns = f.core.turns();
+        let (_, events) = f.core.listen();
+        f.hook(&s.id, "UserPromptSubmit", json!({"prompt": "resume el repo"}));
+        let answer = "x".repeat(1000);
+        f.hook(&s.id, "Stop", json!({"last_assistant_message": answer}));
+
+        let turn = turns.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(turn.session, s.id);
+        assert_eq!(turn.prompt.as_deref(), Some("resume el repo"));
+        assert_eq!(turn.text, answer);
+        // The change was published before the turn was sent.
+        let waiting = events
+            .try_iter()
+            .flatten()
+            .any(|e| matches!(&e.change, Change::Session(s) if s.live.state == Activity::Waiting));
+        assert!(waiting);
+        assert!(f.live(&s.id).message.unwrap().chars().count() <= 300);
+
+        // The prompt belongs to one turn only.
+        f.hook(&s.id, "Stop", json!({"last_assistant_message": "otra"}));
+        assert_eq!(turns.recv_timeout(Duration::from_secs(5)).unwrap().prompt, None);
+    }
+
+    #[test]
+    fn a_turn_listener_that_falls_behind_is_dropped() {
+        let f = Fixture::new();
+        let s = f.claude();
+        let turns = f.core.turns();
+        for _ in 0..200 {
+            f.hook(&s.id, "Stop", json!({"last_assistant_message": "hola"}));
+        }
+        let mut received = 0;
+        loop {
+            match turns.recv_timeout(Duration::from_secs(5)) {
+                Ok(_) => received += 1,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert!(received < 200, "{received}");
     }
 }

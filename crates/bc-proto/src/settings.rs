@@ -16,6 +16,9 @@ pub struct Settings {
     /// Say when a newer better-code is out. The app asks GitHub once a day;
     /// nothing else is sent.
     pub check_updates: bool,
+    /// While something runs, the computer does not go to sleep by itself if it
+    /// is plugged in.
+    pub keep_awake: bool,
 }
 
 /// 0 keeps it for ever.
@@ -50,6 +53,7 @@ impl Default for Settings {
             retention: Retention::default(),
             memory: MemorySettings::default(),
             check_updates: true,
+            keep_awake: false,
         }
     }
 }

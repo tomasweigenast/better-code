@@ -71,7 +71,11 @@ fn enter(live: &mut Live, state: Activity, now: Millis) {
 /// Shows the permission dialog on the screen.
 pub fn ask(live: &mut Live, permission: &Permission, now: Millis) {
     if live.permission.as_ref() != Some(permission) {
+        let before = live.since;
         enter(live, Activity::Permission, now);
+        // Also when it comes right after another one: it is a new wait, and
+        // clients tell waits apart by when they began.
+        live.since = now.max(before + 1);
         live.permission = Some(permission.clone());
     }
 }
@@ -79,6 +83,11 @@ pub fn ask(live: &mut Live, permission: &Permission, now: Millis) {
 /// The permission dialog was answered: Claude goes on, or stops if denied.
 pub fn answered(live: &mut Live, denied: bool, now: Millis) {
     enter(live, if denied { Activity::Idle } else { Activity::Working }, now);
+}
+
+/// Claude Code reports no hook for an interruption: the turn just stops.
+pub fn interrupted(live: &mut Live, now: Millis) {
+    enter(live, Activity::Idle, now);
 }
 
 /// Claude Code has not said anything since it started, so it is probably asking
@@ -126,14 +135,23 @@ fn tool(name: &str, input: &Value) -> String {
     }
 }
 
-/// The most telling part of a tool's input.
+/// The most telling part of a tool's input, short.
 pub fn summary(input: &Value) -> String {
+    telling(input, 500)
+}
+
+/// The same for a permission: long, because the user decides with it.
+pub fn details(input: &Value) -> String {
+    telling(input, 3_000)
+}
+
+fn telling(input: &Value, max: usize) -> String {
     const KEYS: [&str; 9] =
         ["command", "file_path", "notebook_path", "url", "pattern", "path", "query", "description", "prompt"];
     let Some(map) = input.as_object().filter(|m| !m.is_empty()) else { return String::new() };
     match KEYS.iter().filter_map(|k| map.get(*k)?.as_str()).find(|s| !s.is_empty()) {
-        Some(s) => clip(s, 500),
-        None => clip(&input.to_string(), 300),
+        Some(s) => clip(s, max),
+        None => clip(&input.to_string(), max),
     }
 }
 
@@ -180,6 +198,25 @@ mod tests {
     }
 
     #[test]
+    fn a_permission_shows_much_more_of_the_command() {
+        let input = serde_json::json!({ "command": "x".repeat(2_000) });
+        assert_eq!(details(&input).chars().count(), 2_000);
+        assert_eq!(summary(&input).chars().count(), 500);
+    }
+
+    #[test]
+    fn each_dialog_is_a_wait_of_its_own() {
+        let mut live = Live::default();
+        let dialog = |id| Permission { id, tool: "Bash".into(), summary: "ls".into(), can_remember: false };
+        ask(&mut live, &dialog(1), 10);
+        let first = live.since;
+        ask(&mut live, &dialog(1), 20);
+        assert_eq!(live.since, first, "the same dialog");
+        ask(&mut live, &dialog(2), 10);
+        assert!(live.since > first, "another one, even at the same moment");
+    }
+
+    #[test]
     fn a_turn() {
         let mut events = vec![("SessionStart", json!({"source": "startup"}))];
         assert_eq!(after(&events).state, Activity::Idle);
@@ -202,7 +239,7 @@ mod tests {
 
     #[test]
     fn permissions() {
-        let permission = Permission { tool: "Bash".into(), summary: "ls".into(), can_remember: false };
+        let permission = Permission { id: 1, tool: "Bash".into(), summary: "ls".into(), can_remember: false };
         let mut live = after(&[("PreToolUse", bash("ls"))]);
         ask(&mut live, &permission, 5);
         ask(&mut live, &permission, 6);

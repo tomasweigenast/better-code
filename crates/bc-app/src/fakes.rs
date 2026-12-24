@@ -8,7 +8,8 @@ use bc_domain::memory::Similar;
 use bc_proto::{
     CheckCounts, Found, Memory, MemoryAction, MemoryDraft, MemoryEdit, MemoryId, MemoryKind, MemoryRevision,
     MemorySource, Millis, PlanRef, ProjectId, ProjectMemory, Proposal, Proposed, Provenance, Reply,
-    SearchMethod, Tokens, Usage, UsageBy, UsageFilter, UsageReport, UsageRow, Usd,
+    SearchMethod, Secret, TelegramAction, TelegramPairing, TelegramState, TelegramStatus, Tokens, Usage,
+    UsageBy, UsageFilter, UsageReport, UsageRow, Usd, now,
 };
 
 const DAY: Millis = 86_400_000;
@@ -886,4 +887,89 @@ mod tests {
     fn search(query: &str, text_only: bool) -> MemoryAction {
         MemoryAction::Search { query: query.into(), kind: None, limit: None, text_only }
     }
+}
+
+/// The bot of the remote control, as Telegram would answer: a token that has
+/// the shape of one is accepted, and a pairing is a new code.
+#[derive(Default)]
+pub struct TelegramBot {
+    status: TelegramStatus,
+    codes: u32,
+}
+
+/// The name of the bot that the fakes have.
+pub const BOT: &str = "better_code_demo_bot";
+/// The name of the account that the demo links.
+#[cfg(feature = "driver")]
+const USER: &str = "demo_user";
+
+impl TelegramBot {
+    #[cfg(any(test, feature = "driver"))]
+    pub fn with(status: TelegramStatus) -> Self {
+        Self { status, codes: 0 }
+    }
+
+    pub fn status(&self) -> TelegramStatus {
+        self.status.clone()
+    }
+
+    /// The answer to an action of the user, which changes the status.
+    pub fn handle(&mut self, action: &TelegramAction) -> Result<Reply> {
+        match action {
+            TelegramAction::SetToken { token } => {
+                let shaped = token.0.split_once(':').is_some_and(|(id, secret)| {
+                    !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) && secret.len() > 10
+                });
+                if !shaped {
+                    bail!("That is not a token of @BotFather: it looks like 123456:ABC-DEF…");
+                }
+                let needs_topics = self.status.needs_topics;
+                self.status = TelegramStatus {
+                    state: TelegramState::Unpaired,
+                    bot: Some(BOT.into()),
+                    user: None,
+                    needs_topics,
+                };
+                Ok(Reply::Ok)
+            }
+            TelegramAction::Pair => {
+                if matches!(self.status.state, TelegramState::Off | TelegramState::Failed { .. }) {
+                    bail!("Connect a bot first");
+                }
+                self.codes += 1;
+                let code = format!("{:06}", 482_913 + self.codes);
+                Ok(Reply::TelegramPairing(TelegramPairing {
+                    link: Secret(format!("https://t.me/{BOT}?start={code}")),
+                    code: Secret(code),
+                    until: now() + 10 * 60_000,
+                }))
+            }
+            TelegramAction::Remove => {
+                self.status = TelegramStatus::default();
+                Ok(Reply::Ok)
+            }
+        }
+    }
+}
+
+/// The status that the demo starts with: `BC_DEMO_TELEGRAM` picks one of
+/// `off`, `connecting`, `failed`, `topics`, `unpaired`, and `ready` (the
+/// default).
+#[cfg(feature = "driver")]
+pub fn demo_telegram(which: &str) -> TelegramStatus {
+    let bot = Some(BOT.to_owned());
+    let (state, bot, user, needs_topics) = match which {
+        "off" => (TelegramState::Off, None, None, false),
+        "connecting" => (TelegramState::Connecting, None, None, false),
+        "failed" => (
+            TelegramState::Failed { reason: "Unauthorized: the token was revoked.".into() },
+            None,
+            None,
+            false,
+        ),
+        "topics" => (TelegramState::Unpaired, bot, None, true),
+        "unpaired" => (TelegramState::Unpaired, bot, None, false),
+        _ => (TelegramState::Ready, bot, Some(USER.to_owned()), false),
+    };
+    TelegramStatus { state, bot, user, needs_topics }
 }

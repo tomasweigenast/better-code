@@ -817,6 +817,7 @@ dependencies = [
  "bc-domain",
  "bc-proto",
  "bc-store",
+ "bc-telegram",
  "bc-term",
  "libc",
  "parking_lot 0.13.0",
@@ -858,6 +859,18 @@ dependencies = [
  "bc-proto",
  "parking_lot 0.13.0",
  "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "bc-telegram"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bc-domain",
+ "bc-proto",
  "serde",
  "serde_json",
  "tempfile",

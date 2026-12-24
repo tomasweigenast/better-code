@@ -66,6 +66,7 @@ fn pointer(key: GeneralKey) -> &'static str {
         GeneralKey::MemoryBackend => "/memory/backend",
         GeneralKey::MemoryModel => "/memory/model",
         GeneralKey::CheckUpdates => "/check_updates",
+        GeneralKey::KeepAwake => "/keep_awake",
     }
 }
 
@@ -199,5 +200,27 @@ mod tests {
         let error = |key, text| parse(key, text).unwrap_err().to_string();
         assert_eq!(error(GeneralKey::Telemetry, "maybe"), "\"maybe\" is not on or off");
         assert_eq!(error(GeneralKey::LogDays, "-1"), "\"-1\" is not a number, like 30");
+    }
+
+    #[test]
+    fn every_on_or_off_setting_has_a_key() {
+        fn flags(path: String, value: &Value, found: &mut Vec<String>) {
+            match value {
+                Value::Bool(_) => found.push(path),
+                Value::Object(map) => {
+                    map.iter().for_each(|(name, value)| flags(format!("{path}/{name}"), value, found))
+                }
+                _ => {}
+            }
+        }
+        let mut found = vec![];
+        flags(String::new(), &serde_json::to_value(Settings::default()).unwrap(), &mut found);
+        assert!(found.contains(&"/keep_awake".to_owned()), "the test looks at the right settings");
+        for path in found {
+            assert!(
+                GeneralKey::value_variants().iter().any(|key| pointer(*key) == path),
+                "{path} has no key"
+            );
+        }
     }
 }

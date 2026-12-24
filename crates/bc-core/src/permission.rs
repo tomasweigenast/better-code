@@ -22,9 +22,10 @@ struct Request {
 }
 
 impl Queue {
-    /// Adds a dialog. The hook gets its output from what this returns, or an
-    /// error if it was answered in the terminal.
-    pub fn push(&mut self, payload: &Value, summary: String) -> Receiver<HookOutput> {
+    /// Adds a dialog with the id that no other dialog has. The hook gets its
+    /// output from what this returns, or an error if it was answered in the
+    /// terminal.
+    pub fn push(&mut self, id: u64, payload: &Value, summary: String) -> Receiver<HookOutput> {
         let (answer, output) = channel();
         // Not the ones that change the permission mode, which is much more
         // than what "always allow" says.
@@ -37,6 +38,7 @@ impl Queue {
             .collect();
         self.0.push_back(Request {
             permission: Permission {
+                id,
                 tool: payload["tool_name"].as_str().unwrap_or("a tool").to_owned(),
                 summary,
                 can_remember: !remember.is_empty(),
@@ -113,8 +115,8 @@ mod tests {
     #[test]
     fn answers_go_to_the_dialog_on_the_screen() {
         let mut queue = Queue::default();
-        let first = queue.push(&request("Bash", "a"), "a".into());
-        let second = queue.push(&request("Bash", "b"), "b".into());
+        let first = queue.push(1, &request("Bash", "a"), "a".into());
+        let second = queue.push(2, &request("Bash", "b"), "b".into());
         assert_eq!(queue.current().unwrap().summary, "a");
         assert!(queue.answer(PermissionAnswer::Allow));
         assert_eq!(decision(&first), json!({"behavior": "allow"}));
@@ -127,21 +129,21 @@ mod tests {
     #[test]
     fn always_does_not_change_the_permission_mode() {
         let mut queue = Queue::default();
-        let output = queue.push(&request("Bash", "a"), String::new());
+        let output = queue.push(1, &request("Bash", "a"), String::new());
         assert!(queue.current().unwrap().can_remember);
         queue.answer(PermissionAnswer::AllowAlways);
         let updates = decision(&output)["updatedPermissions"].clone();
         assert_eq!((updates.as_array().unwrap().len(), &updates[0]["type"]), (1, &json!("addRules")));
 
         let mode = json!({"tool_name": "Edit", "permission_suggestions": [{"type": "setMode"}]});
-        let _output = queue.push(&mode, String::new());
+        let _output = queue.push(2, &mode, String::new());
         assert!(!queue.current().unwrap().can_remember);
     }
 
     #[test]
     fn a_plan_is_approved_with_its_input() {
         let mut queue = Queue::default();
-        let output = queue.push(&request("ExitPlanMode", "plan"), String::new());
+        let output = queue.push(1, &request("ExitPlanMode", "plan"), String::new());
         queue.answer(PermissionAnswer::Allow);
         assert_eq!(decision(&output)["updatedInput"], json!({"command": "plan"}));
     }
@@ -149,8 +151,8 @@ mod tests {
     #[test]
     fn dialogs_answered_in_the_terminal_release_their_hooks() {
         let mut queue = Queue::default();
-        let first = queue.push(&request("Bash", "a"), "a".into());
-        let second = queue.push(&request("Bash", "b"), "b".into());
+        let first = queue.push(1, &request("Bash", "a"), "a".into());
+        let second = queue.push(2, &request("Bash", "b"), "b".into());
         queue.tool_ran(&request("Bash", "otro"));
         assert_eq!(queue.current().unwrap().summary, "a");
         queue.tool_ran(&request("Bash", "b"));

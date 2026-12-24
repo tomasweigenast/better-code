@@ -28,6 +28,10 @@ pub struct Config {
     pub settle: Duration,
     /// How long `/clear` may take. Then we go on as if it had worked.
     pub clear_timeout: Duration,
+    /// The `caffeinate` program that keeps the Mac awake. `None`: never.
+    pub caffeinate: Option<PathBuf>,
+    /// Where the Telegram bot talks to. Tests use a fake.
+    pub telegram_api: String,
 }
 
 impl Config {
@@ -48,6 +52,17 @@ impl Config {
             idle_timeout: None,
             settle: Duration::from_secs(1),
             clear_timeout: Duration::from_secs(8),
+            caffeinate: cfg!(target_os = "macos").then(|| PathBuf::from("/usr/bin/caffeinate")),
+            telegram_api: telegram_api(var("BC_TELEGRAM_API")),
         })
+    }
+}
+
+/// The address of Telegram. Another one is only for trying the app against a
+/// fake, and only in debug builds, on this machine.
+fn telegram_api(given: Option<String>) -> String {
+    match given {
+        Some(api) if cfg!(debug_assertions) && api.starts_with("http://127.0.0.1:") => api,
+        _ => "https://api.telegram.org".into(),
     }
 }

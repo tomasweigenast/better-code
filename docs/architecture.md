@@ -21,6 +21,7 @@ The core starts when a client needs it, and keeps running when the app closes.
 | `bc-domain` | The rules of the workflow, plans, memory, guards and settings, without I/O. |
 | `bc-agents` | The programs that run agents (backends), their roles and their prompts. |
 | `bc-core` | The background process. It does what `bc-domain` says. |
+| `bc-telegram` | The Telegram remote control: it decides what goes to the bot and to whom, and talks to Telegram. Used by the core only. |
 | `bc-client` | The connection to the core, the event stream, and the terminal of a remote session. |
 | `bc-cli` | The `bcode` command. `bcode core` runs the core in its process. |
 | `bc-app` | The macOS app, built with gpui. |
@@ -30,11 +31,25 @@ Rules that hold across the crates:
 - The core decides. Clients send requests and show what the core says.
 - `bc-domain` does not touch files, sockets or processes. That keeps its rules testable.
 - Agents are separate processes. A stalled one is stopped by its process group.
+- `bc-telegram` cannot reach the core's state or its sessions. It only asks for the actions of its closed `Action` enum
+  (say, answer a permission or a question, interrupt), and the core checks each one again.
+
+## Telegram
+
+`bc-telegram` depends only on `bc-proto` and `bc-domain`. It has three parts: `bot` (a state machine without I/O: an
+input gives effects), `render` (the texts, in Telegram's HTML) and `api` (the calls to Telegram, with `curl`). Its
+threads are in `runner`.
+
+The core hangs it on: `bc-core/src/telegram.rs` implements the `Host` trait (what the bot may ask, what it may save and
+what the app shows), and keeps the bot's memory in the database. The core stays running while the bot is connected.
+The one limit of the bot is the `Action` enum in `crates/bc-telegram/src/lib.rs`: a new thing that Telegram can do
+needs a new variant there, and a check in the core. See [Telegram](telegram.md).
 
 ## Where things are
 
 - Data: `BC_HOME` if set, else `~/.bc`. Everything the core writes goes there: the database,
-  the socket, the worktrees of plans and the prompts and backends that the user changed.
+  the socket, the worktrees of plans, the prompts and backends that the user changed, and the
+  Telegram token (`telegram.token`, mode `0600`).
 - Skills: the core gives Claude Code a plugin with the `bcode`, `bcode-plan` and `bcode-memory`
   skills. Nothing is written into your repositories.
 - Hooks: each session gets its hooks on the command line (`--settings`). They refuse Claude's questions

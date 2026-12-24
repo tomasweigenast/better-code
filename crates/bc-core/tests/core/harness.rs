@@ -36,29 +36,51 @@ answer() { printf '{"type":"result","result":"%s"}\n' "$1"; }
 wait_for() { until [ -e "$BC_HOME/$1" ]; do [ -d "$BC_HOME" ] || exit; sleep 0.02; done; }
 "#;
 
+/// Where Telegram is, for a test that does not ask for a fake: nothing listens there.
+const NO_TELEGRAM: &str = "http://127.0.0.1:9";
+
 pub struct Core {
     pub dir: TempDir,
     /// Of agents, from the next start.
     pub idle_timeout: Duration,
     pub clear_timeout: Duration,
+    /// Of Telegram, from the next start.
+    pub telegram_api: String,
     thread: Option<JoinHandle<anyhow::Result<()>>>,
 }
 
 impl Core {
     pub fn new() -> Self {
+        Self::with_telegram(NO_TELEGRAM)
+    }
+
+    /// A core whose bot talks to `telegram_api`, such as a [`crate::fake::Fake`].
+    pub fn with_telegram(telegram_api: &str) -> Self {
         // In /tmp because socket paths must be short.
         let dir = tempfile::Builder::new().prefix("bc").tempdir_in("/tmp").unwrap();
         for sub in ["api/src", "web", "claude/projects/x", "bin"] {
             std::fs::create_dir_all(dir.path().join(sub)).unwrap();
         }
         // No test talks to GitHub, not even by mistake.
-        for (name, script) in [("claude", CLAUDE), ("gh", "#!/bin/sh\nexit 1\n")] {
+        // Records each start in `awake`. It is killed when it ends, so a test
+        // checks that the process is gone instead of an end line.
+        let caffeinate = format!(
+            "#!/bin/sh\necho \"$$ $*\" >> '{}'\nexec sleep 1000\n",
+            dir.path().join("awake").display()
+        );
+        for (name, script) in [("claude", CLAUDE), ("gh", "#!/bin/sh\nexit 1\n"), ("caffeinate", &caffeinate)]
+        {
             let path = dir.path().join("bin").join(name);
             std::fs::write(&path, script).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut core =
-            Self { dir, idle_timeout: Duration::from_secs(60), clear_timeout: WAIT * 2, thread: None };
+        let mut core = Self {
+            dir,
+            idle_timeout: Duration::from_secs(60),
+            clear_timeout: WAIT * 2,
+            telegram_api: telegram_api.into(),
+            thread: None,
+        };
         core.start(Duration::from_secs(3600));
         core
     }
@@ -80,6 +102,8 @@ impl Core {
             idle_timeout: Some(self.idle_timeout),
             settle: Duration::ZERO,
             clear_timeout: self.clear_timeout,
+            caffeinate: Some(self.path("bin/caffeinate")),
+            telegram_api: self.telegram_api.clone(),
         };
         self.thread = Some(thread::spawn(move || bc_core::serve(config, idle_exit)));
     }
@@ -96,6 +120,21 @@ impl Core {
 
     pub fn join(&mut self) {
         self.thread.take().unwrap().join().unwrap().unwrap();
+    }
+
+    /// Whether the core has ended by itself, without a request to stop.
+    pub fn finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Waits for the core to end by itself, and takes its result.
+    pub fn wait_finished(&mut self) {
+        let end = Instant::now() + WAIT;
+        while !self.finished() {
+            assert!(Instant::now() < end, "the core did not end");
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.join();
     }
 
     pub fn path(&self, sub: &str) -> PathBuf {
@@ -130,6 +169,13 @@ impl Core {
     pub fn restart(&mut self) {
         self.stop();
         self.start(Duration::from_secs(3600));
+    }
+
+    /// Like [`Self::restart`], but the core ends by itself after `idle_exit`
+    /// without clients.
+    pub fn restart_idle(&mut self, idle_exit: Duration) {
+        self.stop();
+        self.start(idle_exit);
     }
 
     /// Writes the script of an agent, and returns the backend that runs it.

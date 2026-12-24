@@ -109,9 +109,9 @@ fn claude_reports_what_it_does() {
     assert_eq!(now.live.model.as_deref(), Some("Opus"));
 
     // Two dialogs, whose hooks wait in their own connections.
-    let answer = |answer| Request::AnswerPermission { session: id.into(), answer };
+    let answer = |permission, answer| Request::AnswerPermission { session: id.into(), permission, answer };
     let live = |c: &mut Client| c.snapshot().session(id).unwrap().live.clone();
-    assert!(c.error(answer(PermissionAnswer::Allow)).contains("not asking"));
+    assert!(c.error(answer(0, PermissionAnswer::Allow)).contains("not asking"));
     let tool = |command: &str| json!({"tool_name": "Bash", "tool_input": {"command": command}});
     let mut ask = |command: &str| {
         let mut hook = core.connect();
@@ -125,10 +125,11 @@ fn claude_reports_what_it_does() {
         let what = |s: &Session| s.live.permission.as_ref().is_some_and(|p| p.summary == "ls");
         c.wait_session(id, what);
         thread::sleep(Duration::from_millis(50));
-        hook
+        let shown = c.snapshot().session(id).unwrap().live.permission.clone();
+        (hook, shown.unwrap().id)
     };
-    let mut first = ask("ls");
-    let mut second = ask("rm x");
+    let (mut first, first_id) = ask("ls");
+    let (mut second, _) = ask("rm x");
     let output = |hook: &mut Client| match receive(&mut hook.0).unwrap() {
         Some(Reply::Hook(output)) => output.stdout,
         other => panic!("{other:?}"),
@@ -137,10 +138,16 @@ fn claude_reports_what_it_does() {
     // Another tool, running at the same time, does not hide them.
     c.hook(id, "PostToolUse", tool("sleep 1"));
     assert_eq!(live(&mut c).state, Activity::Permission);
-    assert!(c.error(answer(PermissionAnswer::AllowAlways)).contains("only be given once"));
-    c.ok(answer(PermissionAnswer::Allow));
+    assert!(c.error(answer(first_id, PermissionAnswer::AllowAlways)).contains("only be given once"));
+    c.ok(answer(first_id, PermissionAnswer::Allow));
     assert_eq!(output(&mut first).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
+    let second_id = live(&mut c).permission.unwrap().id;
+    assert_ne!(first_id, second_id);
     assert_eq!(live(&mut c).permission.unwrap().summary, "rm x");
+    // A button of the dialog that is over does not answer this one.
+    let error = c.error(answer(first_id, PermissionAnswer::Allow));
+    assert!(error.contains("is over"), "{error}");
+    assert_eq!(live(&mut c).permission.unwrap().id, second_id);
     // The second one is answered in the terminal: its hook has nothing to say.
     let mut terminal = core.connect().attach(id, 80, 24);
     terminal.write("1");
@@ -152,6 +159,42 @@ fn claude_reports_what_it_does() {
     c.wait_session(id, |s| !s.running());
     c.hook(id, "PermissionRequest", json!({"tool_name": "Bash"}));
     assert_eq!(c.snapshot().session(id).unwrap().live.state, Activity::Idle);
+}
+
+/// Opens a dialog with a hook that waits in its own connection. Returns the
+/// connection, which must stay open, and the id of the dialog.
+fn open_dialog(core: &Core, c: &mut Client, session: &str, command: &str) -> (Client, u64) {
+    let mut hook = core.connect();
+    let payload = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+    let request =
+        Request::Hook { session: session.into(), run: None, event: "PermissionRequest".into(), payload };
+    send(&mut hook.0, &request).unwrap();
+    let shown = c.wait_session(session, |s| s.live.permission.as_ref().is_some_and(|p| p.summary == command));
+    (hook, shown.live.permission.unwrap().id)
+}
+
+#[test]
+fn permission_ids_are_never_reused_even_after_a_restart() {
+    let mut core = Core::new();
+    core.project();
+    let mut c = core.connect();
+    let id = c.start(directory(core.path("api")), SessionKind::Claude, &[]).id;
+    c.hook(&id, "SessionStart", json!({}));
+    let (old_hook, old) = open_dialog(&core, &mut c, &id, "ls");
+    assert!(old < 1 << 53, "{old} does not fit in a JSON number");
+    drop(old_hook);
+    c.ok(Request::AnswerPermission { session: id.clone(), permission: old, answer: PermissionAnswer::Deny });
+    drop(c);
+    core.restart();
+
+    let mut c = core.connect();
+    let (_hook, new) = open_dialog(&core, &mut c, &id, "ls");
+    assert_ne!(old, new);
+    assert!(new < 1 << 53, "{new} does not fit in a JSON number");
+    // The old button does nothing for the dialog of now.
+    let error =
+        c.error(Request::AnswerPermission { session: id, permission: old, answer: PermissionAnswer::Allow });
+    assert!(error.contains("is over"), "{error}");
 }
 
 #[test]

@@ -26,6 +26,7 @@ use crate::workflow_form::{self, ChecksForm};
 mod backends;
 mod config;
 mod prompts;
+mod telegram;
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "settings";
@@ -35,6 +36,7 @@ pub const PANEL_NAME: &str = "settings";
 pub enum Page {
     General,
     Memory,
+    Telegram,
     Backends,
     Prompts,
     Projects,
@@ -54,6 +56,8 @@ pub struct SettingsPanel {
     prompts: Entity<prompts::PromptsForm>,
     /// The backends, with the one that is being set up.
     backends: Entity<backends::BackendsForm>,
+    /// The remote control, with the token that is being typed.
+    telegram: Entity<telegram::TelegramForm>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -74,7 +78,16 @@ impl SettingsPanel {
         }
         let prompts = cx.new(prompts::PromptsForm::new);
         let backends = cx.new(backends::BackendsForm::new);
-        Self { core, state, checks: HashMap::new(), prompts, backends, _subscriptions: subscriptions }
+        let telegram = cx.new(|cx| telegram::TelegramForm::new(window, cx));
+        Self {
+            core,
+            state,
+            checks: HashMap::new(),
+            prompts,
+            backends,
+            telegram,
+            _subscriptions: subscriptions,
+        }
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -332,11 +345,13 @@ impl Render for SettingsPanel {
         let running = model::running(snapshot);
         // In the order of `Page`.
         let memory = config::memory(&snapshot.settings, &core.backends);
+        let telegram = telegram::page(self.telegram.clone());
         let prompts = prompts_page(self.prompts.clone());
         let backends = backends_page(self.backends.clone());
         let pages = [
             general(&snapshot.settings, cx),
             memory,
+            telegram,
             backends,
             prompts,
             projects(&snapshot.projects),
@@ -373,6 +388,7 @@ pub fn more_menu(menu: component::menu::PopupMenu) -> component::menu::PopupMenu
     };
     menu.menu("Command palette…", Box::new(CommandPalette))
         .item(page("Manage projects", Page::Projects))
+        .item(page("Telegram remote control", Page::Telegram))
         .item(page("Keyboard shortcuts", Page::Shortcuts))
         .item(page("About better-code", Page::About))
         .separator()

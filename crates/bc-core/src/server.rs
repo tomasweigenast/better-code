@@ -145,8 +145,8 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.send_text(&session, &text, submit)?;
             Reply::Ok
         }
-        Request::AnswerPermission { session, answer } => {
-            core.answer_permission(&session, answer)?;
+        Request::AnswerPermission { session, permission, answer } => {
+            core.answer_permission(&session, permission, answer)?;
             Reply::Ok
         }
         Request::Kill { session } => {
@@ -302,6 +302,7 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::AgentHook { agent, event, payload } => {
             Reply::Hook(core.agent_hook(&agent, &event, &payload)?)
         }
+        Request::Telegram { origin, action } => core.telegram_request(&origin, action)?,
         Request::SetColors { dark } => {
             core.set_colors(dark)?;
             Reply::Ok

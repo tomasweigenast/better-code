@@ -38,6 +38,7 @@ use crate::review_panel::{self, ReviewPanel};
 use crate::session_panel::{self, SessionPanel};
 use crate::settings_panel::{self, Page, SettingsPanel};
 use crate::sidebar::{Selected, Sidebar};
+use crate::sound;
 use crate::tasks_panel::{self, TasksPanel};
 use crate::usage_panel::{self, UsagePanel};
 
@@ -710,6 +711,10 @@ impl Workspace {
         let seen = if active { self.seen(cx) } else { vec![] };
         let in_inbox =
             active && self.current(cx).is_some_and(|id| self.panel::<InboxPanel>(id, cx).is_some());
+        // The sound is for every new wait, also for those that are being looked at.
+        if inbox.iter().any(|wait| !before.contains(&wait.key())) {
+            sound::ring(cx);
+        }
         let new: Vec<_> = inbox
             .iter()
             .filter(|wait| !in_inbox && !before.contains(&wait.key()) && !seen.contains(&wait.key().0))
