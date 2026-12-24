@@ -20,7 +20,7 @@ use crate::{Store, StoredEvent};
 
 /// The columns of a memory, in the order [`read_memory`] reads them.
 const MEMORY: &str = "m.id, m.project, m.folder, m.kind, m.title, m.content, m.topic, m.pinned, m.revision,
-    m.author, m.source, m.session, m.agent, m.plan, m.stage, m.created_at, m.updated_at";
+    m.author, m.source, m.session, m.agent, m.plan, m.stage, m.created_at, m.updated_at, m.keywords";
 
 /// The result of a text search. `strict` is how many memories the strict
 /// search found, before it was filled: fewer than `WEAK_BELOW` is weak.
@@ -163,7 +163,7 @@ impl Store {
         let conn = self.conn.lock();
         in_project(&conn, project, id, true)?;
         let mut query = conn.prepare_cached(
-            "SELECT r.revision, r.folder, r.kind, r.title, r.content, r.topic, r.author, r.at
+            "SELECT r.revision, r.folder, r.kind, r.title, r.content, r.topic, r.author, r.at, r.keywords
              FROM memory_revisions r WHERE r.memory = ?1 ORDER BY r.revision",
         )?;
         let mut rows = query.query([id])?;
@@ -177,6 +177,7 @@ impl Store {
                     title: r.get(3)?,
                     content: r.get(4)?,
                     topic: r.get(5)?,
+                    keywords: r.get(8)?,
                 },
                 author: r.get(6)?,
                 at: r.get(7)?,
@@ -275,7 +276,8 @@ impl Store {
                 bail!("it is already saved as m{saved}");
             }
             db.execute(
-                "UPDATE memory_proposals SET folder = ?2, kind = ?3, title = ?4, title_key = ?5, content = ?6, topic = ?7
+                "UPDATE memory_proposals SET folder = ?2, kind = ?3, title = ?4, title_key = ?5, content = ?6, topic = ?7,
+                     keywords = ?8
                  WHERE id = ?1",
                 params![
                     id,
@@ -284,7 +286,8 @@ impl Store {
                     draft.title,
                     title_key(&draft.title),
                     draft.content,
-                    draft.topic
+                    draft.topic,
+                    draft.keywords
                 ],
             )?;
             bump(db, project)?;
@@ -495,7 +498,7 @@ struct Stored {
 }
 
 const PROPOSAL: &str = "q.id, q.project, q.folder, q.kind, q.title, q.content, q.topic, q.author, q.source,
-    q.session, q.agent, q.plan, q.stage, q.at";
+    q.session, q.agent, q.plan, q.stage, q.at, q.keywords";
 
 /// Saves a draft: the next revision of its topic if there is one, else a new memory.
 fn save(
@@ -517,8 +520,8 @@ fn save(
     }
     db.execute(
         "INSERT INTO memories (project, folder, kind, title, title_key, content, topic, pinned, revision, author, source,
-                               session, agent, plan, stage, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
+                               session, agent, plan, stage, created_at, updated_at, keywords)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15, ?16)",
         params![
             project,
             draft.folder,
@@ -535,6 +538,7 @@ fn save(
             by.plan.as_ref().map(|p| &p.plan),
             by.plan.as_ref().and_then(|p| p.stage.as_ref()),
             at,
+            draft.keywords,
         ],
     )?;
     let id = db.last_insert_rowid();
@@ -556,7 +560,7 @@ fn update(
     db.execute(
         "UPDATE memories SET folder = ?2, kind = ?3, title = ?4, title_key = ?5, content = ?6, topic = ?7, pinned = ?8,
              revision = ?9, author = ?10, source = ?11, session = ?12, agent = ?13, plan = ?14, stage = ?15,
-             updated_at = ?16
+             updated_at = ?16, keywords = ?17
          WHERE id = ?1",
         params![
             id,
@@ -575,6 +579,7 @@ fn update(
             by.plan.as_ref().map(|p| &p.plan),
             by.plan.as_ref().and_then(|p| p.stage.as_ref()),
             at,
+            draft.keywords,
         ],
     )?;
     Ok(())
@@ -589,8 +594,8 @@ fn write_revision(
     at: Millis,
 ) -> Result<()> {
     db.execute(
-        "INSERT INTO memory_revisions (memory, revision, folder, kind, title, content, topic, author, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO memory_revisions (memory, revision, folder, kind, title, content, topic, author, at, keywords)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             memory,
             revision,
@@ -600,7 +605,8 @@ fn write_revision(
             draft.content,
             draft.topic,
             author,
-            at
+            at,
+            draft.keywords
         ],
     )?;
     Ok(())
@@ -609,7 +615,7 @@ fn write_revision(
 /// Puts the words of a memory in the index, under its id.
 fn index(db: &Connection, id: MemoryId, draft: &MemoryDraft) -> Result<()> {
     let topic = draft.topic.as_deref().unwrap_or_default();
-    let words = index_words(&draft.title, topic, &draft.content);
+    let words = index_words(&draft.title, topic, &draft.content, &draft.keywords);
     db.execute("DELETE FROM memory_index WHERE rowid = ?1", [id])?;
     db.execute(
         "INSERT INTO memory_index (rowid, title, topic, content, words) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -662,8 +668,8 @@ fn insert_proposal(
 ) -> Result<ProposalId> {
     db.execute(
         "INSERT INTO memory_proposals (project, folder, kind, title, title_key, content, topic, author, source, session,
-                                       agent, plan, stage, at, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'pending')",
+                                       agent, plan, stage, at, keywords, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'pending')",
         params![
             project,
             draft.folder,
@@ -679,6 +685,7 @@ fn insert_proposal(
             by.plan.as_ref().map(|p| &p.plan),
             by.plan.as_ref().and_then(|p| p.stage.as_ref()),
             at,
+            draft.keywords,
         ],
     )?;
     Ok(db.last_insert_rowid())
@@ -715,7 +722,7 @@ fn stored_proposal(db: &Connection, project: ProjectId, id: ProposalId) -> Resul
     let Some(r) = rows.next()? else {
         return Ok(None);
     };
-    Ok(Some(Stored { proposal: read_proposal_row(r)?, status: r.get(14)?, memory: r.get(15)? }))
+    Ok(Some(Stored { proposal: read_proposal_row(r)?, status: r.get(15)?, memory: r.get(16)? }))
 }
 
 fn read_proposal(db: &Connection, id: ProposalId) -> Result<Proposal> {
@@ -736,6 +743,7 @@ fn read_proposal_row(r: &Row) -> Result<Proposal> {
             title: r.get(4)?,
             content: r.get(5)?,
             topic: r.get(6)?,
+            keywords: r.get(14)?,
         },
         by: provenance(r, 7)?,
         at: r.get(13)?,
@@ -878,6 +886,7 @@ fn read_memory(r: &Row) -> Result<Memory> {
             title: r.get(4)?,
             content: r.get(5)?,
             topic: r.get(6)?,
+            keywords: r.get(17)?,
         },
         pinned: r.get(7)?,
         revision: r.get(8)?,

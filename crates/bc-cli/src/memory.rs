@@ -68,6 +68,7 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
                 return print_json(&value).map(|()| ExitCode::SUCCESS);
             }
             let mut whole = format!("{}\n{}\n\n{}\n", head(&found), found.draft.title, found.draft.content);
+            whole += &keywords(&found.draft);
             for old in history.iter().flatten().filter(|old| old.revision != found.revision) {
                 let ago = age(now() - old.at);
                 let what = format!("revision {} · {} · {ago} ago", old.revision, old.author);
@@ -88,16 +89,20 @@ pub fn run(args: args::Memory) -> Result<ExitCode> {
             saved(one(ask(MemoryAction::Add { draft, pinned: pin })?)?)?;
         }
         MemoryCommand::Edit { memory, change } => {
-            let DraftChange { kind, title, topic, folder } = change;
+            let DraftChange { kind, title, topic, folder, keywords } = change;
             let folder = match folder.as_deref() {
                 None => None,
                 Some("") => Some(0),
                 Some(folder) => Some(folder_id(args.project.clone(), folder)?),
             };
-            let named = kind.is_some() || title.is_some() || topic.is_some() || folder.is_some();
+            let named = kind.is_some()
+                || title.is_some()
+                || topic.is_some()
+                || folder.is_some()
+                || keywords.is_some();
             let content = piped()?.map(|text| text.trim().to_owned());
             ensure!(named || content.is_some(), "nothing to change: see `bcode memory edit --help`");
-            let edit = MemoryEdit { kind: kind.map(Into::into), title, content, topic, folder };
+            let edit = MemoryEdit { kind: kind.map(Into::into), title, content, topic, folder, keywords };
             saved(one(ask(MemoryAction::Edit { memory, edit })?)?)?;
         }
         MemoryCommand::Rm { memory } => drop(ask(MemoryAction::Remove { memory })?),
@@ -198,6 +203,7 @@ fn draft(project: Option<String>, draft: Draft) -> Result<MemoryDraft> {
         content: content.trim().into(),
         topic: draft.topic,
         folder,
+        keywords: draft.keywords.unwrap_or_default(),
     })
 }
 
@@ -283,6 +289,14 @@ fn head(memory: &Memory) -> String {
     parts.join(" · ")
 }
 
+/// The line of the keywords, if there are any.
+fn keywords(draft: &MemoryDraft) -> String {
+    match &*draft.keywords {
+        "" => String::new(),
+        keywords => format!("Keywords: {keywords}\n"),
+    }
+}
+
 fn saved(memory: Memory) -> Result<()> {
     print(&format!("m{}\n", memory.id))?;
     if memory.revision > 1 {
@@ -326,7 +340,7 @@ fn pending(proposals: &[Proposal]) -> Result<()> {
             kind_name(*kind),
             proposal.by.author
         );
-        format!("{head}\n{title}\n{content}\n")
+        format!("{head}\n{title}\n{content}\n{}", keywords(&proposal.draft))
     });
     print_text(&whole.collect::<Vec<_>>().join("\n"))?;
     say("`bcode memory approve p1 p2` saves them, or --all; `bcode memory reject` discards them");

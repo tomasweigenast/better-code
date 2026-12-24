@@ -64,6 +64,7 @@ fn prints_one_with_what_it_said_before() {
     let core = Core::new();
     let now = core.ok(&["memory", "get", "m3"]);
     assert!(now.contains("m3 · ") && !now.contains("revision"), "{now}");
+    assert!(now.ends_with("See dates.rs\nKeywords: timezone zona horaria\n"), "{now}");
     let all = core.ok(&["memory", "get", "3", "--history"]);
     assert!(
         all.ends_with("--- revision 1 · you · 2h ago\nDates are local\n\nEverywhere.\nSee dates.rs\n"),
@@ -85,16 +86,32 @@ m4  convention          3m   Dates are UTC
 #[test]
 fn saves_and_changes_them() {
     let core = Core::new();
-    let add =
-        ["memory", "add", "--type", "gotcha", "--title", "T", "--topic", "a/b", "--folder", "WEB", "--pin"];
+    let add = [
+        "memory",
+        "add",
+        "--type",
+        "gotcha",
+        "--title",
+        "T",
+        "--topic",
+        "a/b",
+        "--folder",
+        "WEB",
+        "--keywords",
+        "k w",
+        "--pin",
+    ];
     assert_eq!(stdout(&with_input(&core, &add, " one\ntwo\n")), "m4\n");
-    let draft = json!({"kind": "gotcha", "title": "T", "content": "one\ntwo", "topic": "a/b", "folder": 2});
+    let draft = json!({"kind": "gotcha", "title": "T", "content": "one\ntwo", "topic": "a/b", "folder": 2, "keywords": "k w"});
     assert_eq!(action(&core), json!({"do": "add", "draft": draft, "pinned": true}));
 
     let output = with_input(&core, &["memory", "edit", "m3", "--topic", "", "--folder", ""], "");
     assert!(stderr(&output).contains("revision 2"));
-    let edit = json!({"kind": null, "title": null, "content": null, "topic": "", "folder": 0});
+    let edit =
+        json!({"kind": null, "title": null, "content": null, "topic": "", "folder": 0, "keywords": null});
     assert_eq!(action(&core), json!({"do": "edit", "memory": 3, "edit": edit}));
+    with_input(&core, &["memory", "edit", "m3", "--keywords", ""], "");
+    assert_eq!(action(&core)["edit"]["keywords"], "");
     with_input(&core, &["memory", "edit", "m3"], "new\n");
     assert_eq!(action(&core)["edit"]["content"], "new");
 

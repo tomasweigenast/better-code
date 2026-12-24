@@ -51,6 +51,9 @@ pub struct MemoryDraft {
     pub topic: Option<String>,
     /// The folder of the project that it is about, if it is only one.
     pub folder: Option<FolderId>,
+    /// Words that somebody would search it with and that its text does not
+    /// have. Only the search reads them. Empty if there are none.
+    pub keywords: String,
 }
 
 /// What changes in a memory or a proposal; the rest stays.
@@ -64,6 +67,8 @@ pub struct MemoryEdit {
     pub topic: Option<String>,
     /// 0 for all of the project.
     pub folder: Option<FolderId>,
+    /// Empty removes them.
+    pub keywords: Option<String>,
 }
 
 /// Where a memory comes from.

@@ -40,6 +40,7 @@ fn draft(kind: MemoryKind, title: &str, content: &str, topic: Option<&str>) -> M
         content: content.into(),
         topic: topic.map(str::to_owned),
         folder: None,
+        keywords: String::new(),
     }
 }
 
@@ -77,6 +78,7 @@ impl MemoryStore {
             Some("db/engine"),
         );
         decision.folder = Some(10);
+        decision.keywords = "database engine sql base de datos motor".into();
         add(&mut store, decision, by("you", MemorySource::User, None), true, 60 * 24 * 12);
         add(
             &mut store,
@@ -269,6 +271,9 @@ impl MemoryStore {
         }
         if let Some(folder) = edit.folder {
             draft.folder = (folder != 0).then_some(folder);
+        }
+        if let Some(keywords) = &edit.keywords {
+            draft.keywords = keywords.clone();
         }
     }
 

@@ -12,6 +12,8 @@ pub const MAX_TITLE: usize = 200;
 pub const MAX_CONTENT: usize = 8000;
 /// Characters of a topic, after it is normalized.
 pub const MAX_TOPIC: usize = 120;
+/// Characters of the keywords. One line.
+pub const MAX_KEYWORDS: usize = 300;
 
 /// Redacts, trims and checks a draft. Every draft goes through here before
 /// it is saved or proposed: the store keeps what it is given.
@@ -27,11 +29,14 @@ pub fn clean_draft(draft: MemoryDraft) -> Result<MemoryDraft> {
         "content: {length} characters, the limit is {MAX_CONTENT}; make it shorter or split it"
     );
     let topic = draft.topic.as_deref().map(|t| normalize_topic(&redact(t))).filter(|t| !t.is_empty());
-    Ok(MemoryDraft { kind: draft.kind, title, content, topic, folder: draft.folder })
+    let keywords = one_line(&redact(&draft.keywords));
+    ensure!(keywords.chars().count() <= MAX_KEYWORDS, "keywords: more than {MAX_KEYWORDS} characters");
+    Ok(MemoryDraft { kind: draft.kind, title, content, topic, folder: draft.folder, keywords })
 }
 
 /// The draft with the fields of `edit` changed, cleaned like any draft.
-/// An empty topic removes it; folder 0 means the whole project.
+/// An empty topic removes it, and so do empty keywords; folder 0 means the
+/// whole project.
 pub fn apply(draft: &MemoryDraft, edit: &MemoryEdit) -> Result<MemoryDraft> {
     let mut next = draft.clone();
     if let Some(kind) = edit.kind {
@@ -48,6 +53,9 @@ pub fn apply(draft: &MemoryDraft, edit: &MemoryEdit) -> Result<MemoryDraft> {
     }
     if let Some(folder) = edit.folder {
         next.folder = (folder != 0).then_some(folder);
+    }
+    if let Some(keywords) = &edit.keywords {
+        next.keywords = keywords.clone();
     }
     clean_draft(next)
 }
@@ -133,6 +141,9 @@ mod tests {
         assert!(clean_draft(draft(&"t".repeat(MAX_TITLE + 1), "c")).is_err());
         assert!(clean_draft(draft(&"t".repeat(MAX_TITLE), "c")).is_ok());
         assert!(clean_draft(draft("t", &"é".repeat(MAX_CONTENT))).is_ok(), "limits count characters");
+        let keywords = |n| MemoryDraft { keywords: "k".repeat(n), ..draft("t", "c") };
+        assert!(clean_draft(keywords(MAX_KEYWORDS + 1)).is_err());
+        assert!(clean_draft(keywords(MAX_KEYWORDS)).is_ok());
     }
 
     #[test]
@@ -153,10 +164,12 @@ mod tests {
             )
             .into(),
             topic: Some(concat!("Conv/token=", "sk-", "abcdefghijklmnopqrstuvwx").into()),
+            keywords: "acceso\n password=hunter2".into(),
             ..Default::default()
         })
         .unwrap();
-        let text = format!("{} {} {:?}", dirty.title, dirty.content, dirty.topic);
+        let text = format!("{} {} {:?} {}", dirty.title, dirty.content, dirty.topic, dirty.keywords);
+        assert!(dirty.keywords.starts_with("acceso password="), "one line: {}", dirty.keywords);
         for leak in [
             "hunter2",
             concat!("AKIA", "IOSFODNN7EXAMPLE"),
@@ -185,15 +198,20 @@ mod tests {
             content: "contenido".into(),
             topic: Some("db".into()),
             folder: Some(4),
+            keywords: "motor".into(),
         };
         let edit = MemoryEdit { title: Some("Después".into()), ..Default::default() };
         let after = apply(&before, &edit).unwrap();
         assert_eq!(after, MemoryDraft { title: "Después".into(), ..before.clone() });
 
-        let cleared =
-            apply(&before, &MemoryEdit { topic: Some(String::new()), folder: Some(0), ..Default::default() })
-                .unwrap();
-        assert_eq!((cleared.topic, cleared.folder), (None, None));
+        let edit = MemoryEdit {
+            topic: Some(String::new()),
+            folder: Some(0),
+            keywords: Some(String::new()),
+            ..Default::default()
+        };
+        let cleared = apply(&before, &edit).unwrap();
+        assert_eq!((cleared.topic, cleared.folder, &*cleared.keywords), (None, None, ""));
     }
 
     #[test]

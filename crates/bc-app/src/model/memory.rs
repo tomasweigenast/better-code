@@ -67,6 +67,9 @@ pub fn changed_fields(before: &MemoryDraft, after: &MemoryDraft) -> Vec<&'static
     if before.folder != after.folder {
         changed.push("folder");
     }
+    if before.keywords != after.keywords {
+        changed.push("keywords");
+    }
     changed
 }
 
@@ -147,6 +150,8 @@ mod tests {
             MemoryDraft { title: "Use Postgres".into(), content: "Since 2024".into(), ..Default::default() };
         let after = MemoryDraft { content: "Since 2025".into(), ..before.clone() };
         assert_eq!(changed_fields(&before, &after), ["content"]);
+        let after = MemoryDraft { keywords: "database".into(), ..before.clone() };
+        assert_eq!(changed_fields(&before, &after), ["keywords"]);
         assert!(changed_fields(&before, &before).is_empty());
     }
 

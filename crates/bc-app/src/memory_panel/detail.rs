@@ -1,6 +1,6 @@
 //! The reading pane of a memory, its history, and the review of a proposal.
 
-use bc_proto::{Memory, MemoryId, MemoryRevision, MemorySource, Proposal, ProposalId, now};
+use bc_proto::{Memory, MemoryDraft, MemoryId, MemoryRevision, MemorySource, Proposal, ProposalId, now};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -272,6 +272,7 @@ fn provenance_rows(memory: &Memory) -> Vec<(&'static str, String)> {
     if memory.by.source != MemorySource::User {
         rows.push(("Source", model::source_name(memory.by.source).to_owned()));
     }
+    rows.extend(keywords_row(&memory.draft));
     rows.push((
         "Changed",
         format!("{} · revision {}", crate::model::when(now(), memory.updated_at), memory.revision),
@@ -280,12 +281,18 @@ fn provenance_rows(memory: &Memory) -> Vec<(&'static str, String)> {
 }
 
 fn proposal_provenance(proposal: &Proposal, cx: &App) -> impl IntoElement + use<> {
-    let rows = [
+    let mut rows = vec![
         ("Proposed by", model::who(&proposal.by)),
         ("Source", model::source_name(proposal.by.source).to_owned()),
-        ("Proposed", crate::model::when(now(), proposal.at)),
     ];
+    rows.extend(keywords_row(&proposal.draft));
+    rows.push(("Proposed", crate::model::when(now(), proposal.at)));
     definitions(rows, cx)
+}
+
+/// What else the search finds it with. Agents are not told.
+fn keywords_row(draft: &MemoryDraft) -> Option<(&'static str, String)> {
+    (!draft.keywords.is_empty()).then(|| ("Keywords", draft.keywords.clone()))
 }
 
 fn definitions<I>(rows: I, cx: &App) -> impl IntoElement + use<I>
@@ -334,7 +341,7 @@ fn revision_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bc_proto::{MemoryDraft, MemorySource, Provenance};
+    use bc_proto::{MemorySource, Provenance};
 
     fn memory_by(source: MemorySource) -> Memory {
         Memory {

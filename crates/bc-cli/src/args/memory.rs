@@ -173,6 +173,9 @@ pub struct Draft {
     /// The folder of the project that it is about, if it is only one
     #[arg(long)]
     pub folder: Option<String>,
+    /// Words that somebody would search it with and that its text doesn't have
+    #[arg(long)]
+    pub keywords: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -187,6 +190,9 @@ pub struct DraftChange {
     /// The folder that it is about; "" for all
     #[arg(long)]
     pub folder: Option<String>,
+    /// The words that it is also found with; "" for none
+    #[arg(long)]
+    pub keywords: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

@@ -38,6 +38,7 @@ pub struct MemoryForm {
     title: Entity<InputState>,
     content: Entity<TextareaState>,
     topic: Entity<InputState>,
+    keywords: Entity<InputState>,
     /// `None` is the whole project.
     folder: Option<FolderId>,
     /// The revision of the memory when the form opened it.
@@ -66,10 +67,13 @@ impl MemoryForm {
                 .auto_grow(3, 12)
         });
         let topic = cx.new(|cx| InputState::new(window, cx).placeholder("Optional, e.g. db/engine"));
+        let keywords =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Optional, e.g. database, base de datos"));
         let subscriptions = vec![
             cx.observe(&title, |_, _, cx| cx.notify()),
             cx.observe(&content, |_, _, cx| cx.notify()),
             cx.observe(&topic, |_, _, cx| cx.notify()),
+            cx.observe(&keywords, |_, _, cx| cx.notify()),
         ];
         let mut form = Self {
             project,
@@ -78,6 +82,7 @@ impl MemoryForm {
             title,
             content,
             topic,
+            keywords,
             folder: draft.folder,
             base,
             changed_to: None,
@@ -109,6 +114,7 @@ impl MemoryForm {
         self.title.update(cx, |input, cx| input.set_value(title, window, cx));
         self.content.update(cx, |text, cx| text.set_value(content, window, cx));
         self.topic.update(cx, |input, cx| input.set_value(topic.unwrap_or_default(), window, cx));
+        self.keywords.update(cx, |input, cx| input.set_value(draft.keywords.clone(), window, cx));
     }
 
     pub fn draft(&self, cx: &App) -> MemoryDraft {
@@ -119,6 +125,7 @@ impl MemoryForm {
             content: self.content.read(cx).value().trim().to_owned(),
             topic: (!topic.is_empty()).then_some(topic),
             folder: self.folder,
+            keywords: self.keywords.read(cx).value().trim().to_owned(),
         }
     }
 
@@ -161,8 +168,8 @@ impl MemoryForm {
         Request::Memory { origin, action }
     }
 
-    /// Every field, because the form shows all of them: an empty topic
-    /// removes it, and folder 0 is the whole project.
+    /// Every field, because the form shows all of them: an empty topic or no
+    /// keywords removes them, and folder 0 is the whole project.
     fn edit(&self, draft: &MemoryDraft) -> MemoryEdit {
         MemoryEdit {
             kind: Some(draft.kind),
@@ -170,6 +177,7 @@ impl MemoryForm {
             content: Some(draft.content.clone()),
             topic: Some(draft.topic.clone().unwrap_or_default()),
             folder: Some(draft.folder.unwrap_or(0)),
+            keywords: Some(draft.keywords.clone()),
         }
     }
 
@@ -336,6 +344,23 @@ impl Render for MemoryForm {
                             ),
                     )
                     .child(self.folder_button(cx)),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Keywords · only for the search"),
+                    )
+                    .child(
+                        Input::new(&self.keywords)
+                            .id("memory-keywords")
+                            .aria_label("Keywords")
+                            .small()
+                            .disabled(self.saving),
+                    ),
             )
             .children(changed)
             .children(error)

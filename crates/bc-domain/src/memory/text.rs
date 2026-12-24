@@ -65,13 +65,15 @@ pub fn text_queries(query: &str) -> TextQueries {
 }
 
 /// The words of a text that the tokenizer does not give by itself, for the
-/// `words` column of the index. Title, topic and content are read together.
-pub fn index_words(title: &str, topic: &str, content: &str) -> String {
+/// `words` column of the index, and its keywords, which are only there. Title,
+/// topic and content are read together.
+pub fn index_words(title: &str, topic: &str, content: &str, keywords: &str) -> String {
     let texts = [title, topic, content];
-    let groups: Vec<Group> = texts.iter().flat_map(|t| groups(t, usize::MAX)).collect();
-    let own: BTreeSet<&str> = groups.iter().map(|g| g.whole.as_str()).collect();
+    let own_groups: Vec<Group> = texts.iter().flat_map(|t| groups(t, usize::MAX)).collect();
+    let own: BTreeSet<&str> = own_groups.iter().map(|g| g.whole.as_str()).collect();
+    let keywords = groups(keywords, usize::MAX);
     let mut extra = BTreeSet::new();
-    for group in &groups {
+    for group in own_groups.iter().chain(&keywords) {
         for variant in &group.variants {
             if !own.contains(variant.as_str()) {
                 extra.insert(variant.as_str());
@@ -222,12 +224,13 @@ mod tests {
 
     #[test]
     fn index_words_keep_only_what_the_tokenizer_does_not_give() {
-        let words = index_words("Usar camelCase", "db/engine", "los archivos en src/db/mod.rs");
+        let words = index_words("Usar camelCase", "db/engine", "los archivos en src/db/mod.rs", "Módulos db");
         let set: BTreeSet<&str> = words.split(' ').collect();
         assert!(set.contains("camel") && set.contains("case"), "{words}");
         assert!(set.contains("archivo"), "{words}");
         assert!(!set.contains("src") && !set.contains("db"), "tokens are not repeated: {words}");
         assert!(!set.contains("camelcase"), "{words}");
+        assert!(set.contains("modulos") && set.contains("modulo"), "keywords come with their forms: {words}");
     }
 
     #[test]

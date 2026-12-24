@@ -109,10 +109,13 @@ async fn a_memory_is_written_and_then_shown(cx: &mut TestAppContext) {
     ui.input("Usamos Redis para las sesiones");
     ui.click("memory-content");
     ui.input("Las sesiones caducan a las 12 horas.");
+    ui.click("memory-keywords");
+    ui.input("cache session ");
     ui.click("form-save");
     let added = ui.memory_actions();
     assert_eq!(added[0]["do"], "add");
     assert_eq!(added[0]["draft"]["title"], "Usamos Redis para las sesiones");
+    assert_eq!(added[0]["draft"]["keywords"], "cache session");
     assert!(ui.sees("memory-edit"), "the saved one is read at once");
 }
 

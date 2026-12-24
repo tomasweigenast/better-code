@@ -662,3 +662,46 @@ fn events_of_a_kind_prefix_are_listed_newest_first() {
     assert_eq!(got[0].data, json!({"n": 2}));
     assert_eq!(s.events_like(a, "memory.", 1).unwrap().len(), 1);
 }
+
+#[test]
+fn a_memory_is_found_by_its_keywords_and_keeps_them() {
+    let (_dir, s) = store();
+    let p = project(&s, "alpha");
+    let with = |title: &str, keywords: &str| {
+        clean_draft(MemoryDraft { keywords: keywords.into(), ..draft(title, "x") }).unwrap()
+    };
+    let m = s.add_memory(p, &with("Montos en centavos", "facturación prices"), false, &by("a")).unwrap();
+    assert_eq!(m.draft.keywords, "facturación prices");
+    for query in ["facturacion", "price"] {
+        assert_eq!(s.find_memories(p, query, None, 5).unwrap(), std::slice::from_ref(&m), "{query}");
+    }
+    let edited = s.edit_memory(p, m.id, &with("Montos en centavos", "billing"), "b").unwrap();
+    assert_eq!((edited.revision, &*edited.draft.keywords), (2, "billing"));
+    assert!(s.find_memories(p, "price", None, 5).unwrap().is_empty());
+    let revisions = s.memory_revisions(p, m.id).unwrap();
+    let said: Vec<_> = revisions.iter().map(|r| &*r.draft.keywords).collect();
+    assert_eq!(said, ["facturación prices", "billing"]);
+
+    let id = proposal_id(s.propose(p, &with("Canary", "rollout"), &by("a")).unwrap());
+    s.edit_proposal(p, id, &with("Canary", "rollout gradual")).unwrap();
+    assert_eq!(s.proposal(p, id).unwrap().unwrap().draft.keywords, "rollout gradual");
+    s.approve(p, &[id]).unwrap();
+    assert_eq!(titles(&s.find_memories(p, "gradual", None, 5).unwrap()), ["Canary"]);
+}
+
+#[test]
+fn what_was_saved_before_the_keywords_has_none() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("bc.db");
+    let old = db::open(&path, &MIGRATIONS[..6]).unwrap();
+    old.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO memories (project, kind, title, title_key, content, author, source, created_at, updated_at)
+         VALUES (1, 'fact', 'Canary', 'canary', 'x', 'a', 'user', 1, 2);",
+    )
+    .unwrap();
+    drop(old);
+    let s = Store::open(&path).unwrap();
+    let kept = &s.memories(1, None).unwrap()[0];
+    assert_eq!((&*kept.draft.title, kept.updated_at, &*kept.draft.keywords), ("Canary", 2, ""));
+}

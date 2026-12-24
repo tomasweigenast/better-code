@@ -313,6 +313,7 @@ pub fn memory(id: i64) -> Memory {
             content: "Everywhere.\nSee dates.rs".into(),
             topic: Some("api/dates".into()),
             folder: None,
+            keywords: "timezone zona horaria".into(),
         },
         pinned: false,
         by: Provenance { author: "review (codex)".into(), ..Provenance::default() },
