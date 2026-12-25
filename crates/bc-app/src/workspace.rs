@@ -712,7 +712,7 @@ impl Workspace {
         let in_inbox =
             active && self.current(cx).is_some_and(|id| self.panel::<InboxPanel>(id, cx).is_some());
         // The sound is for every new wait, also for those that are being looked at.
-        if inbox.iter().any(|wait| !before.contains(&wait.key())) {
+        if snapshot.settings.sound && inbox.iter().any(|wait| !before.contains(&wait.key())) {
             sound::ring(cx);
         }
         let new: Vec<_> = inbox

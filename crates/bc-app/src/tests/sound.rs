@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bc_proto::{Change, Snapshot};
+use bc_proto::{Change, Settings, Snapshot};
 
 use super::*;
 use crate::model::tests::question;
@@ -75,6 +75,19 @@ async fn a_wait_that_goes_away_does_not_ring(cx: &mut TestAppContext) {
     ui.link.change(Change::QuestionClosed(1));
     ui.settle();
     assert_eq!(plays.load(Ordering::SeqCst), 1);
+}
+
+#[gpui_kit::test]
+async fn nothing_rings_when_the_sound_is_off(cx: &mut TestAppContext) {
+    let plays = counted(cx);
+    let mut ui = Ui::new(cx, Arc::default()).await;
+    let settings = Settings { sound: false, ..Settings::default() };
+    ui.link.update(Update::Snapshot(Snapshot { settings, ..Snapshot::default() }));
+    ui.settle();
+    ui.link.change(Change::Question(question(1, None, None)));
+    ui.settle();
+    assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
+    assert_eq!(plays.load(Ordering::SeqCst), 0);
 }
 
 #[gpui_kit::test]

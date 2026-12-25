@@ -78,7 +78,8 @@ other one.
   seconds, if nobody has solved it by then, and the message has an **Open** button that goes to the topic of the
   project. The message is removed when the item is solved. An answer to something you asked from Telegram rings at
   once, and is not repeated in the Inbox.
-- **The app plays a short sound** each time something new waits for you. There is no switch for it.
+- **The app plays a short sound** each time something new waits for you. To turn it off, use
+  **Play a sound** in **Settings > General**.
 
 ## Work, plans and agents
 

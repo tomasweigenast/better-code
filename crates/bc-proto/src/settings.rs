@@ -19,6 +19,8 @@ pub struct Settings {
     /// While something runs, the computer does not go to sleep by itself if it
     /// is plugged in.
     pub keep_awake: bool,
+    /// The app plays a short sound when something new waits for the user.
+    pub sound: bool,
 }
 
 /// 0 keeps it for ever.
@@ -54,6 +56,7 @@ impl Default for Settings {
             memory: MemorySettings::default(),
             check_updates: true,
             keep_awake: false,
+            sound: true,
         }
     }
 }
