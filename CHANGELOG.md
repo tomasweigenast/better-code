@@ -5,6 +5,45 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.2.0](https://github.com/tomasweigenast/better-code/compare/v1.1.0...v1.2.0) (2026-12-25)
+
+
+### Features
+
+* **app:** a plan can wait for your OK after every stage ([90858aa](https://github.com/tomasweigenast/better-code/commit/90858aa74f8233abd1b8dfccb8b1253c45f79ab0))
+* **app:** a question covers the terminal of its session until it is answered ([5479938](https://github.com/tomasweigenast/better-code/commit/547993869ff41426678bac656a951e18f2783b9a))
+* **app:** a stage that waits for your OK is marked in the graph ([332f40b](https://github.com/tomasweigenast/better-code/commit/332f40b002e239ec3b5c235cb5c367f77e952ac6))
+* **app:** About this plan sets whether stages wait for your OK ([534a1ec](https://github.com/tomasweigenast/better-code/commit/534a1ecd30ae2781c3f900c3f54471edfcdae917))
+* **app:** every text of the inbox can be selected ([cb3894c](https://github.com/tomasweigenast/better-code/commit/cb3894c21f981cff5dca69fe71899ddc552a6c16))
+* **app:** stage cards show the checks that ran and the model in use ([93dc898](https://github.com/tomasweigenast/better-code/commit/93dc898b4eb2c6c64b5301382fb2c2a4e8d1ad70))
+* **app:** stage cards show their branch, agent and checks ([7b3e9af](https://github.com/tomasweigenast/better-code/commit/7b3e9af592117525710a745cbfa4282ae2484367))
+* **app:** the criteria of a plan are edited one row each, and Start saves them first ([7b23340](https://github.com/tomasweigenast/better-code/commit/7b23340a53df11293156e62913e6ca6c37a1d473))
+* **app:** the criteria of a plan are read and corrected in one sheet, and show what checked them ([957337f](https://github.com/tomasweigenast/better-code/commit/957337f76364b92d262b1bcc1bae685f6841014d))
+* **app:** the criteria of a stage have their own tab, and long ones are read whole ([ab6b274](https://github.com/tomasweigenast/better-code/commit/ab6b274352ae3be4a2293cc0c6d0c7d1baf5d47c))
+* **app:** the header and the graph say where the plan waits for your OK ([2d529ca](https://github.com/tomasweigenast/better-code/commit/2d529cafb18b4aa913398f67feba9bc2f320c817))
+* **core:** keep the checks of a stage and the model its agent used ([d5c0472](https://github.com/tomasweigenast/better-code/commit/d5c0472c94a0b6a73c6329cbd1fb3d89eb295ddd))
+* **plan:** a stage has acceptance criteria, and a review says whether each one is met ([4306606](https://github.com/tomasweigenast/better-code/commit/4306606c9b3413d728e21636c923dea1b6f13ced))
+* **plan:** a stage keeps the on_done it began with ([4986e50](https://github.com/tomasweigenast/better-code/commit/4986e504a7710507c05fed6adeb60347bc5ccb1e))
+* **plan:** the criteria of all the stages are one sheet that can be corrected at once ([b936e68](https://github.com/tomasweigenast/better-code/commit/b936e68c387a44e708069990ef39d15a94d1341c))
+* **plan:** the stages of a plan have acceptance criteria ([59751f7](https://github.com/tomasweigenast/better-code/commit/59751f7a782335bf7ecf55a758c2e6684d559597))
+* **prompts:** each stage runs only the tests of what it changes, and the whole suite runs at the end ([88d03a0](https://github.com/tomasweigenast/better-code/commit/88d03a0e245e99b1a13815ab651074faa94a349b))
+* questions over their session, and plans whose criteria are approved before they start ([a888726](https://github.com/tomasweigenast/better-code/commit/a8887269e46f56868eb49002ade0bb5a1bf6fec7))
+* the sound of the app can be turned off ([41b918c](https://github.com/tomasweigenast/better-code/commit/41b918c810fe0df930f938652d90b0a13b7ad013))
+
+
+### Bug Fixes
+
+* a session that ended its turn stops waiting once the user looks at it ([11382f1](https://github.com/tomasweigenast/better-code/commit/11382f1c7776c4ba8ebbcb24e2ef14d406038abf))
+* **app:** a long prompt no longer makes the scroll of a stage slow ([2d324e2](https://github.com/tomasweigenast/better-code/commit/2d324e24ab0e95c011aa17c2cef4054d3a51760b))
+* **app:** the effort of a stage fits in its card ([bca7287](https://github.com/tomasweigenast/better-code/commit/bca7287563a509510df14cdd5fce5a9f99cf15bc))
+* **plan:** a new round of checks forgets every proof of the stage, tests too ([814cce2](https://github.com/tomasweigenast/better-code/commit/814cce2ea66d7e20dffb503531d82af3e02c2f02))
+* **plan:** the later checks of a round keep what the review said of the criteria ([6afee71](https://github.com/tomasweigenast/better-code/commit/6afee71eef76201aac6faeb320453763687afbf2))
+
+
+### Performance Improvements
+
+* **prompts:** the correction of a stage does not repeat the risk rules ([927123e](https://github.com/tomasweigenast/better-code/commit/927123e6d554faab702e6fa30baa8f993f62f62a))
+
 ## [1.1.0](https://github.com/tomasweigenast/better-code/compare/v1.0.0...v1.1.0) (2026-12-25)
 
 
