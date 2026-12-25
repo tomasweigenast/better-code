@@ -125,8 +125,9 @@ impl AboutView {
             }));
         row(
             "Wait for my OK after every stage",
-            "Each stage waits for your OK once its checks pass, before the next one starts. \
-             A stage that sets its own choice keeps it. Stages that already run keep theirs.",
+            "Each stage waits for your OK once its checks pass, before the next one starts, \
+             running ones included. A stage that sets its own choice keeps it. Turning it off \
+             does not approve a stage that is already waiting.",
             control.into_any_element(),
             cx,
         )

@@ -80,9 +80,10 @@ moves on when the checks pass; `on_done: ask` waits for your approval.
 
 In `defaults`, `on_done` is the plan's default for the stages that do not set their own.
 In the app, *About this plan* has the switch "Wait for my OK after every stage", which sets it
-to `ask`. A stage that has begun keeps the choice it began with, and a stage with its own
-`on_done` keeps it too, so the switch reaches only the stages that have not started. The last
-stage waits as well: the end of the plan starts once every stage is approved.
+to `ask`. The default is read again when a stage's checks end, so turning it on also stops the
+stages that are already running, and a stage with its own `on_done` keeps its own. Turning it off
+does not approve a stage that is already waiting for you. The last stage waits as well: the end
+of the plan starts once every stage is approved.
 
 ## The end of the plan
 
