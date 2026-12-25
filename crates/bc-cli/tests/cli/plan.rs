@@ -231,6 +231,26 @@ Take into account:
 }
 
 #[test]
+fn shows_the_criteria_of_each_stage_before_it_starts() {
+    let core = Core::answering(|request| {
+        let Request::CheckPlan { .. } = request else { return None };
+        let mut spec = plan("m9", PlanStatus::Draft).spec;
+        spec.stages[0].criteria = vec!["the list shows the orders".into(), "an empty list says so".into()];
+        let waves = vec![vec!["api".into()], vec!["web".into()]];
+        let order = vec!["api".into(), "web".into()];
+        Some(Reply::PlanCheck(PlanCheck { spec, waves, order, notices: vec![] }.into()))
+    });
+    let shown = core.ok(&["plan", "validate", "m9"]);
+    assert!(
+        shown.contains(
+            "Criteria: each one has to be met when the stage is done\napi\n  1. the list shows the orders\n  2. an empty list says so\n"
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("web\n  1."), "{shown}");
+}
+
+#[test]
 fn submits_a_plan() {
     let core = Core::new();
     let told = core.ok(&["plan", "submit", "m9"]);

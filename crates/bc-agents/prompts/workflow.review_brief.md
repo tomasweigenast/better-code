@@ -22,6 +22,14 @@ Original prompt:
 What the author says it did. Check it against the diff, it is not a fact:
 {{ summary }}
 {% endif %}
+{% if criteria %}
+
+Acceptance criteria of the stage. For each one, once you have read the code that decides it, answer with
+`bcode criterion <number> met "<on what you based it, one line>"` or `bcode criterion <number> unmet "<what is missing, one line>"`.
+Run each one alone. A criterion that you can't check, leave unanswered and say so in an info note: nothing is recorded for it.
+Only you can answer them; the one that is not met is a risk of the work and goes back to it.
+{{ criteria }}
+{% endif %}
 {% if settled %}
 
 Risks that the user already accepted in this work. Don't report them as new: if you find one again, leave its

@@ -2,6 +2,7 @@
 
 mod check;
 mod close;
+mod criteria;
 mod edit;
 mod format;
 mod graph;
@@ -12,6 +13,7 @@ mod stage;
 
 pub use check::{check, traces};
 pub use close::{merge_again, next_step, retry_end, step};
+pub use criteria::{evidence, forget_reviews, label, listed, numbered, proof, prove, text as criterion_text};
 pub use edit::{edit_settings, edit_stage, set_check_agent, switch_stage};
 pub use format::{mentioned, parse};
 pub use graph::{ancestors, merge_order, waves};

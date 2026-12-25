@@ -641,6 +641,14 @@ pub enum Request {
         stage: StageId,
         to: StageSwitch,
     },
+    /// What a review agent says about one acceptance criterion of its stage,
+    /// by its number from 1. → [`Reply::Ok`]
+    Criterion {
+        origin: Origin,
+        number: usize,
+        met: bool,
+        basis: String,
+    },
     /// Removes the worktrees and the branches of the stages. What nothing else
     /// has stays, unless `force`. → [`Reply::Cleaned`]
     CleanPlan {

@@ -111,3 +111,22 @@ fn a_risk_is_not_dismissed_without_a_reason_or_by_its_note() {
     }
     assert_eq!(core.requests(), [] as [Value; 0]);
 }
+
+#[test]
+fn a_review_says_whether_a_criterion_is_met() {
+    let core = Core::new();
+    assert_eq!(core.ok(&["criterion", "2", "met", "the", "list", "is", "sorted"]), "criterion 2: met\n");
+    assert_eq!(core.ok(&["criterion", "1", "unmet", "it returns 200"]), "criterion 1: not met\n");
+    let sent: Vec<_> = core
+        .requests()
+        .into_iter()
+        .map(|r| (r["number"].clone(), r["met"].clone(), r["basis"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (json!(2), json!(true), json!("the list is sorted")),
+            (json!(1), json!(false), json!("it returns 200"))
+        ]
+    );
+}

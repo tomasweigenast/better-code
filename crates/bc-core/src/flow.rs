@@ -933,6 +933,12 @@ impl Core {
 
     fn run_checks(self: &Arc<Self>, id: &str, at: u64, steps: Vec<Step>) {
         let Some(flow) = self.state().flows.get(id).cloned() else { return };
+        // What the last reviews said of the criteria is not what this one says.
+        let of = flow.flow().plan.clone().filter(|of| of.stage.is_some());
+        if let Some(of) = of.filter(|_| steps.iter().any(|step| step.kind == StepKind::Review)) {
+            let mut state = self.state();
+            self.forget_reviews(&mut state, &of);
+        }
         let context = self.context(&flow);
         for step in steps {
             let trail = Arc::default();
@@ -1046,6 +1052,7 @@ impl Core {
             ("prompt", flow.machine.request()),
             ("summary", flow.flow().summary.clone().unwrap_or_default()),
             ("tests_by", self.tests_by(flow.flow()).to_owned()),
+            ("criteria", flow.flow().plan.clone().map(|of| self.criteria(&of)).unwrap_or_default()),
             ("settled", flow.machine.settled_brief()),
             ("dismissed", flow.machine.dismissed_brief()),
         ];
@@ -1061,6 +1068,7 @@ impl Core {
     ) -> Result<Agent> {
         let known = |name: &str| match name {
             "tests_by" => step.kind == StepKind::Tests,
+            "criteria" => matches!(step.kind, StepKind::Review | StepKind::Tests),
             "dismissed" => step.kind == StepKind::Review,
             _ => true,
         };

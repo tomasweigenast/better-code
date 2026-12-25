@@ -17,6 +17,13 @@ change breaks an existing test on purpose, say so in your summary.
 Tests: write and run the tests of your change. Afterwards a tests agent checks the coverage and adds only what is missing.
 {% endif %}
 
+{% if criteria %}
+
+Acceptance criteria: when you finish, each one has to be true of the change, as a user would see it. A review checks them one
+by one, and the tests check them too. Make each one true; don't just say that it is.
+{{ criteria }}
+{% endif %}
+
 If something important is not clear, ask with `bcode ask` instead of assuming it. The code, the comments and the file names
 talk only about the change: don't mention better-code, bcode, plans, stages or agents. If whoever goes on after you needs to
 know something that the code doesn't show, leave a note with `bcode note add --kind handoff "<title>"`. Write to the user in
