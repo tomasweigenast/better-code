@@ -4,6 +4,9 @@
 
 use bc_proto::{Origin, Plan, PlanStatus, Proof, StageCriteria};
 
+use gpui_kit::test::TestQueryExt;
+use gpui_kit::{ClipboardItem, Modifiers, VisualTestContext};
+
 use super::*;
 use crate::model::plan::tests::plan;
 
@@ -11,6 +14,14 @@ impl Ui<'_> {
     fn put(&mut self, plan: Plan) {
         self.link.change(Change::Plan(Box::new(plan)));
         self.settle();
+    }
+
+    /// The text of a row, as a copy of all of it gives it.
+    fn typed_in(&mut self, row: &'static str) -> String {
+        self.click(row);
+        self.press("cmd-a");
+        self.press("cmd-c");
+        self.cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
     }
 
     /// What was asked, without what the views read by themselves.
@@ -58,8 +69,8 @@ async fn the_criteria_of_all_stages_are_read_at_once(cx: &mut TestAppContext) {
     // Each criterion is its own row, and a stage without any says so.
     assert!(ui.sees("criterion-0") && ui.sees("criterion-1") && ui.sees("criterion-2"));
     assert!(!ui.sees("criterion-3"));
-    assert_eq!(ui.value("criterion-0").as_deref(), Some("Each line has its total"));
-    assert_eq!(ui.value("criterion-2").as_deref(), Some("The total is shown"));
+    assert_eq!(ui.typed_in("criterion-0"), "Each line has its total");
+    assert_eq!(ui.typed_in("criterion-2"), "The total is shown");
     assert!(ui.sees("add-criterion-b"), "a stage without criteria can get one");
     assert!(ui.sees("stage-empty-b"), "and it says that it has none");
     assert!(ui.disabled("save-criteria"));
@@ -101,6 +112,19 @@ async fn enter_adds_a_row_under_the_one_that_was_typed_in(cx: &mut TestAppContex
             &["The total is shown"]
         )]
     );
+}
+
+#[gpui_kit::test]
+async fn a_criterion_pasted_in_several_lines_is_saved_as_one(cx: &mut TestAppContext) {
+    let mut ui = sheet(cx, with_criteria(PlanStatus::Draft)).await;
+    ui.click("criterion-2");
+    ui.press("cmd-a");
+    ui.cx.write_to_clipboard(ClipboardItem::new_string("The total is shown\n\n  and in cents ".into()));
+    ui.press("cmd-v");
+    ui.click("save-criteria");
+    ui.settle();
+    let first = ["Each line has its total", "A zero price gives zero"];
+    assert_eq!(ui.asked_to_change(), [saved(&first, &[], &["The total is shown and in cents"])]);
 }
 
 #[gpui_kit::test]
@@ -158,7 +182,7 @@ async fn start_does_not_start_when_the_save_fails(cx: &mut TestAppContext) {
     );
     assert!(ui.sees("criteria-error"), "the reason is shown");
     assert!(ui.sees("criterion-0"), "what was typed is still there");
-    assert_eq!(ui.value("criterion-0").as_deref(), Some("Changed"));
+    assert_eq!(ui.typed_in("criterion-0"), "Changed");
 }
 
 #[gpui_kit::test]
@@ -171,7 +195,7 @@ async fn a_change_of_the_plan_does_not_overwrite_what_was_typed(cx: &mut TestApp
     changed.spec.stages[0].criteria = vec!["Changed elsewhere".into()];
     ui.put(changed);
     assert!(ui.sees("criteria-stale"), "the user is told that the plan changed");
-    assert_eq!(ui.value("criterion-0").as_deref(), Some("Typed by the user"));
+    assert_eq!(ui.typed_in("criterion-0"), "Typed by the user");
 }
 
 #[gpui_kit::test]
@@ -182,7 +206,7 @@ async fn a_change_of_the_plan_is_shown_when_nothing_was_typed(cx: &mut TestAppCo
     ui.put(changed);
     assert!(!ui.sees("criteria-stale"));
     // The rows are made again, so they have new ids.
-    assert_eq!(ui.value("criterion-3").as_deref(), Some("Changed elsewhere"));
+    assert_eq!(ui.typed_in("criterion-3"), "Changed elsewhere");
     assert!(!ui.sees("criterion-0") && !ui.sees("criterion-1"));
 }
 
@@ -192,6 +216,9 @@ async fn a_stage_shows_what_checked_each_criterion(cx: &mut TestAppContext) {
     plan.stages[0].proofs = vec![Proof::Tested { test: "rounds_to_even".into() }, Proof::Unverified];
     let mut ui = sheet(cx, plan).await;
     ui.click("stage-a");
+    let tab = ui.act(|window, _| window.find_by_label("Criteria 1/2").bounds().center());
+    VisualTestContext::from_window(ui.window, ui.cx).simulate_click(tab, Modifiers::none());
+    ui.settle();
     assert!(ui.sees("proof-a-1-tested"), "the first one is tested");
     assert!(ui.sees("proof-a-2-unverified"), "the second one is not checked yet");
 }

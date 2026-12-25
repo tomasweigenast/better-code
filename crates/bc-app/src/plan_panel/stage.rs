@@ -36,13 +36,11 @@ use crate::state_icon::{agent_icon, doing_icon, state_icon};
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Task,
+    Criteria,
     Checks,
     Work,
     Changes,
 }
-
-const TABS: [(Tab, &str); 4] =
-    [(Tab::Task, "Task"), (Tab::Checks, "Checks"), (Tab::Work, "Work"), (Tab::Changes, "Changes")];
 
 /// What tells that there may be something new to read about the stage.
 #[derive(Clone, Debug, PartialEq)]
@@ -401,7 +399,6 @@ impl StageView {
                     .child(commit_list(commits, cx))
             }))
         });
-        let criteria = plan.spec.stage(&stage.id).and_then(|spec| criteria::stage_section(spec, stage, cx));
         let facts = v_flex()
             .px_4()
             .py_4()
@@ -412,7 +409,6 @@ impl StageView {
             })
             .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
-            .children(criteria)
             .children(commits);
         match prompt {
             // Without a prompt there is nothing to give the rest of the height to.
@@ -736,15 +732,32 @@ impl Render for StageView {
         }
         let actions = self.render_actions(&plan, &stage, &doing, cx);
         let menu = self.render_menu(&plan, &stage).map(|menu| div().flex_shrink_0().mt_neg_1().child(menu));
-        let tab = TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or_default();
+        // A stage without criteria has no tab for them.
+        let criteria = plan.spec.stage(&stage.id).filter(|spec| !spec.criteria.is_empty());
+        let mut names = vec![(Tab::Task, SharedString::from("Task"))];
+        names.extend(criteria.map(|spec| (Tab::Criteria, criteria::tab(spec, &stage))));
+        names.extend(
+            [(Tab::Checks, "Checks"), (Tab::Work, "Work"), (Tab::Changes, "Changes")]
+                .map(|(tab, name)| (tab, name.into())),
+        );
+        let order: Vec<_> = names.iter().map(|(tab, _)| *tab).collect();
+        // Its criteria may have gone while they were open: then it is the task.
+        let current = order.iter().position(|tab| *tab == self.tab).unwrap_or_default();
         let tabs = TabBar::new("stage-tabs")
             .underline()
             .small()
             .px_4()
-            .children(TABS.map(|(_, label)| TabItem::new().label(label)))
-            .selected_index(tab)
-            .on_click(cx.listener(|this, ix: &usize, _, cx| this.set_tab(TABS[*ix].0, cx)));
-        let body = match self.tab {
+            .children(names.into_iter().map(|(_, name)| TabItem::new().label(name)))
+            .selected_index(current)
+            .on_click(cx.listener({
+                let order = order.clone();
+                move |this, ix: &usize, _, cx| this.set_tab(order[*ix], cx)
+            }));
+        let body = match order[current] {
+            Tab::Criteria => match criteria {
+                Some(spec) => criteria::stage_list(spec, &stage, cx),
+                None => div().into_any_element(),
+            },
             Tab::Task => self.render_task(&plan, &stage, &run, cx),
             Tab::Checks => self.render_checks(&run, &stage, cx),
             Tab::Work => self.render_work(&stage, cx),

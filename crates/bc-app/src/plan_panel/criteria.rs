@@ -2,13 +2,13 @@
 //! and corrected here at once, one row per criterion under its stage. Once
 //! it runs, each stage and the end show what checked each one.
 
-use bc_domain::plan::{evidence, label, listed};
+use bc_domain::plan::{evidence, listed};
 use bc_proto::{
     Origin, Plan, PlanId, PlanStage, PlanStatus, Proof, Request, StageCriteria, StageId, StageKind, StageSpec,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -21,7 +21,17 @@ use crate::model::plan;
 /// The criteria of a plan as the core has them: the task stages, in order.
 fn saved_of(plan: &Plan) -> Vec<StageCriteria> {
     let tasks = plan.spec.stages.iter().filter(|stage| stage.kind == StageKind::Task);
-    tasks.map(|stage| StageCriteria { stage: stage.id.clone(), criteria: stage.criteria.clone() }).collect()
+    tasks
+        .map(|stage| StageCriteria {
+            stage: stage.id.clone(),
+            criteria: stage.criteria.iter().map(|text| one_line(text)).collect(),
+        })
+        .collect()
+}
+
+/// A criterion is one line, also when it was pasted in several.
+fn one_line(text: &str) -> String {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 struct StageRows {
@@ -32,7 +42,7 @@ struct StageRows {
 
 struct Row {
     key: u64,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     _subscription: Subscription,
 }
 
@@ -101,7 +111,7 @@ impl CriteriaSheet {
 
     /// What is typed, without the empty rows.
     fn typed(&self, cx: &App) -> Vec<StageCriteria> {
-        let text = |row: &Row| row.input.read(cx).value().trim().to_owned();
+        let text = |row: &Row| one_line(&row.input.read(cx).value());
         self.stages
             .iter()
             .map(|stage| StageCriteria {
@@ -142,7 +152,10 @@ impl CriteriaSheet {
         let key = self.next;
         self.next += 1;
         let text = text.to_owned();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        let input = cx.new(|cx| {
+            // A long criterion is read whole: it wraps, and Enter adds another one.
+            TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).default_value(text)
+        });
         let stage_id = stage.to_owned();
         let subscription =
             cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| match event {
@@ -282,9 +295,8 @@ impl CriteriaSheet {
                     .child(format!("{n}")),
             )
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&row.input)
-                        .id(format!("criterion-{}", row.key))
+                div().id(format!("criterion-{}", row.key)).test_support().flex_1().min_w_0().child(
+                    Textarea::new(&row.input)
                         .aria_label(format!("Criterion {n} of {}", stage.title))
                         .disabled(!editable),
                 ),
@@ -308,7 +320,7 @@ impl CriteriaSheet {
                 .test_support()
                 .text_sm()
                 .text_color(muted)
-                .child("No criteria yet: nothing is checked for this stage.")
+                .child("No criteria: its checks run, but they don't know what must be true at the end.")
         });
         let add = {
             let (id, view) = (stage.id.clone(), cx.entity().downgrade());
@@ -370,7 +382,7 @@ impl Render for CriteriaSheet {
         let view = cx.entity().downgrade();
         let save = Button::new("save-criteria")
             .small()
-            .primary()
+            .outline()
             .label("Save criteria")
             .disabled(!editable || !dirty)
             .on_click(move |_, window, cx| {
@@ -381,7 +393,6 @@ impl Render for CriteriaSheet {
         let column = v_flex()
             .px_4()
             .py_4()
-            .pt_12()
             .gap_6()
             .max_w(rems(44.))
             .child(
@@ -410,16 +421,21 @@ impl Render for CriteriaSheet {
     }
 }
 
+/// The name of the tab of the criteria of a stage: how many are met.
+pub fn tab(spec: &StageSpec, stage: &PlanStage) -> SharedString {
+    let all = listed(spec, Some(stage));
+    let met = |proof: &Proof| matches!(proof, Proof::Tested { .. } | Proof::Reviewed { .. });
+    let count = all.iter().filter(|(_, _, proof)| met(proof)).count();
+    format!("Criteria {count}/{}", all.len()).into()
+}
+
 /// The criteria of a stage, each one with what checked it.
-pub fn stage_section(spec: &StageSpec, stage: &PlanStage, cx: &App) -> Option<impl IntoElement + use<>> {
-    if spec.criteria.is_empty() {
-        return None;
-    }
+pub fn stage_list(spec: &StageSpec, stage: &PlanStage, cx: &App) -> AnyElement {
     let rows = listed(spec, Some(stage)).into_iter().map(|(number, text, proof)| {
         let id = format!("proof-{}-{number}-{}", spec.id, kind(&proof));
-        proof_row(id, number, &text, &proof, cx)
+        proof_row(id, &text, &proof, cx)
     });
-    Some(section("Criteria", cx).children(rows))
+    scrolls("stage-criteria", v_flex().px_4().py_4().gap_3().max_w(rems(56.)).children(rows))
 }
 
 /// The criteria of every stage, the ones that nothing checked first, and how
@@ -448,7 +464,7 @@ pub fn end_section(plan: &Plan, cx: &App) -> Option<impl IntoElement + use<>> {
     let rows = all.into_iter().map(|(stage, number, text, proof)| {
         let title = plan::title(plan, stage).to_owned();
         let id = format!("proof-{stage}-{number}-{}", kind(&proof));
-        proof_row(id, number, &format!("{title}: {text}"), &proof, cx)
+        proof_row(id, &format!("{title}: {text}"), &proof, cx)
     });
     let theme = cx.theme();
     Some(
@@ -469,13 +485,19 @@ fn kind(proof: &Proof) -> &'static str {
 }
 
 /// One criterion that ran: what checked it, and why.
-fn proof_row(id: String, number: usize, text: &str, proof: &Proof, cx: &App) -> AnyElement {
+fn proof_row(id: String, text: &str, proof: &Proof, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (icon, color) = match proof {
         Proof::Tested { .. } => (IconName::FlaskConical, theme.success),
         Proof::Reviewed { .. } => (IconName::ScanSearch, theme.info),
         Proof::Unmet { .. } => (IconName::CircleX, theme.danger),
         Proof::Unverified => (IconName::CircleDashed, theme.muted_foreground),
+    };
+    let label = match proof {
+        Proof::Tested { .. } => "Tested",
+        Proof::Reviewed { .. } => "Reviewed",
+        Proof::Unmet { .. } => "Not met",
+        Proof::Unverified => "Not checked",
     };
     let why = evidence(proof);
     let why = if why.is_empty() { String::new() } else { format!(": {why}") };
@@ -487,8 +509,8 @@ fn proof_row(id: String, number: usize, text: &str, proof: &Proof, cx: &App) -> 
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().child(format!("{number}. {text}")))
-                    .child(div().text_xs().text_color(color).child(format!("{}{why}", label(proof)))),
+                    .child(div().child(text.to_owned()))
+                    .child(div().text_xs().text_color(color).child(format!("{label}{why}"))),
             ),
         )
         .into_any_element()
