@@ -2,8 +2,8 @@
 //! checked it. A criterion is proven by a test that passed, or reviewed when a
 //! review agent says so and on what it based that. Nothing else proves one.
 
-use anyhow::{Result, ensure};
-use bc_proto::{Plan, PlanStage, Proof, StageSpec};
+use anyhow::{Context, Result, bail, ensure};
+use bc_proto::{Plan, PlanSpec, PlanStage, Proof, StageCriteria, StageKind, StageSpec};
 
 /// What has checked the criterion `number` (from 1) of a stage. Missing
 /// proofs are unverified.
@@ -42,6 +42,58 @@ pub fn forget_reviews(plan: &mut Plan, stage: &str) {
 pub fn numbered(stage: &StageSpec) -> String {
     let lines = stage.criteria.iter().enumerate().map(|(at, text)| format!("{}. {text}", at + 1));
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// All the criteria of the task stages, as a sheet to read and correct at once:
+/// a `## <stage>` line, then one `- <criterion>` line for each.
+pub fn sheet(spec: &PlanSpec) -> String {
+    let mut out = String::new();
+    for stage in spec.stages.iter().filter(|stage| stage.kind == StageKind::Task) {
+        out.push_str(&format!("## {}\n", stage.id));
+        for text in &stage.criteria {
+            out.push_str(&format!("- {text}\n"));
+        }
+    }
+    out
+}
+
+/// What a sheet says, by stage, in the order it lists them. It is checked
+/// against the plan by [`set_criteria`](super::set_criteria).
+pub fn parse_sheet(text: &str) -> Result<Vec<StageCriteria>> {
+    let mut out: Vec<StageCriteria> = vec![];
+    for (at, line) in text.lines().enumerate() {
+        let (number, line) = (at + 1, line.trim());
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(id) = line.strip_prefix("##") {
+            let id = id.trim().to_owned();
+            ensure!(!id.is_empty(), "line {number}: the stage has no id after \"##\"");
+            ensure!(
+                !out.iter().any(|stage| stage.stage == id),
+                "line {number}: the stage {id} is there twice"
+            );
+            out.push(StageCriteria { stage: id, criteria: vec![] });
+        } else if let Some(text) = bullet(line) {
+            let Some(stage) = out.last_mut() else {
+                bail!("line {number}: a criterion goes under its stage: start with \"## <stage>\"")
+            };
+            stage.criteria.push(text.trim().to_owned());
+        } else {
+            bail!("line {number}: write each criterion as \"- <sentence>\" under its stage")
+        }
+    }
+    for stage in &mut out {
+        stage.criteria = super::format::criteria(std::mem::take(&mut stage.criteria))
+            .with_context(|| format!("stage {}", stage.stage))?;
+    }
+    Ok(out)
+}
+
+/// The text of a line that starts with a bullet, even an empty one.
+fn bullet(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix(['-', '*'])?;
+    (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
 }
 
 /// The text of the criterion `number` (from 1), if the stage has it.
@@ -96,8 +148,10 @@ pub fn listed(stage: &StageSpec, state: Option<&PlanStage>) -> Vec<(usize, Strin
 
 #[cfg(test)]
 mod tests {
+    use super::super::set_criteria;
     use super::super::testing::{draft, started};
     use super::*;
+    use bc_proto::StageStatus;
 
     const PLAN: &str =
         "name: x\nstages:\n- id: a\n  prompt: p\n  criteria: [first, second]\n- id: b\n  prompt: p\n";
@@ -164,5 +218,67 @@ mod tests {
         let spec = super::super::testing::spec(PLAN);
         assert_eq!(numbered(&spec.stages[0]), "1. first\n2. second");
         assert_eq!(numbered(&spec.stages[1]), "");
+    }
+
+    #[test]
+    fn the_sheet_lists_each_task_stage_and_reads_back() {
+        let spec = super::super::testing::spec(&format!(
+            "{PLAN}- {{id: c, kind: checkpoint, depends_on: [a, b]}}\n"
+        ));
+        let text = sheet(&spec);
+        assert_eq!(text, "## a\n- first\n- second\n## b\n");
+        let read = parse_sheet(&text).unwrap();
+        assert_eq!(
+            read[0],
+            StageCriteria { stage: "a".into(), criteria: vec!["first".into(), "second".into()] }
+        );
+        assert_eq!(read[1], StageCriteria { stage: "b".into(), criteria: vec![] });
+    }
+
+    #[test]
+    fn a_sheet_that_is_not_right_says_where() {
+        for (text, why) in [
+            ("- first\n## a\n", "line 1: a criterion goes under its stage"),
+            ("## a\nfirst\n", "line 2: write each criterion as"),
+            ("## \n", "line 1: the stage has no id"),
+            ("## a\n## a\n", "line 2: the stage a is there twice"),
+            ("## a\n- \n", "stage a: a criterion is empty"),
+            ("## a\n- x\n- x\n", "the criterion \"x\" is there twice"),
+        ] {
+            let error = parse_sheet(text).unwrap_err();
+            assert!(format!("{error:#}").contains(why), "{error:#}");
+        }
+    }
+
+    #[test]
+    fn the_criteria_of_stages_that_run_do_not_change() {
+        let mut plan = started(PLAN);
+        plan.stage_mut("a").unwrap().status = StageStatus::Running;
+        let change = |stage: &str, criteria: &[&str]| StageCriteria {
+            stage: stage.into(),
+            criteria: criteria.iter().map(|c| c.to_string()).collect(),
+        };
+        // The stage that runs keeps its criteria: naming them again is fine.
+        set_criteria(&mut plan, vec![change("a", &["first", "second"])]).unwrap();
+        let error = set_criteria(&mut plan, vec![change("a", &["other"])]).unwrap_err();
+        assert!(format!("{error:#}").contains("its criteria cannot change"), "{error:#}");
+    }
+
+    #[test]
+    fn a_plan_that_has_not_started_changes_all_of_its_criteria_at_once() {
+        let mut plan = draft(PLAN);
+        let changes = vec![
+            StageCriteria { stage: "a".into(), criteria: vec!["only".into()] },
+            StageCriteria { stage: "b".into(), criteria: vec!["new".into()] },
+        ];
+        set_criteria(&mut plan, changes).unwrap();
+        assert_eq!(plan.spec.stage("a").unwrap().criteria, ["only"]);
+        assert_eq!(plan.spec.stage("b").unwrap().criteria, ["new"]);
+        let missing = vec![
+            StageCriteria { stage: "a".into(), criteria: vec!["left".into()] },
+            StageCriteria { stage: "z".into(), criteria: vec![] },
+        ];
+        assert!(set_criteria(&mut plan, missing).is_err());
+        assert_eq!(plan.spec.stage("a").unwrap().criteria, ["only"], "all or none");
     }
 }

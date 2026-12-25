@@ -288,7 +288,7 @@ impl RawStage {
 
 /// The acceptance criteria of a stage: each one a sentence that can be checked,
 /// and not the same as another.
-fn criteria(list: Vec<String>) -> Result<Vec<String>> {
+pub(super) fn criteria(list: Vec<String>) -> Result<Vec<String>> {
     let mut out: Vec<String> = vec![];
     for text in list {
         let text = text.trim().to_owned();

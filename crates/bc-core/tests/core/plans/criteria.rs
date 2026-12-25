@@ -91,3 +91,22 @@ fn a_number_that_the_stage_does_not_have_is_refused() {
     });
     assert!(matches!(&reply, Reply::Error(e) if e.contains("from 1 to 2")), "{reply:?}");
 }
+
+#[test]
+fn the_criteria_of_a_plan_that_has_not_started_are_changed_at_once() {
+    let mut w = Work::new();
+    w.submit(CRITERIA);
+    let change = |criteria: &[&str]| StageCriteria {
+        stage: "endpoint".into(),
+        criteria: criteria.iter().map(|c| c.to_string()).collect(),
+    };
+    let origin = w.origin();
+    let request = |stages| Request::SetCriteria { origin: origin.clone(), plan: "orders".into(), stages };
+    let reply = w.c.ask(request(vec![change(&["only this one"])]));
+    let Reply::Plan(plan) = reply else { panic!("{reply:?}") };
+    assert_eq!(plan.spec.stage("endpoint").unwrap().criteria, ["only this one"]);
+    let reply = w.c.ask(request(vec![change(&[]), StageCriteria { stage: "nope".into(), criteria: vec![] }]));
+    assert!(matches!(&reply, Reply::Error(e) if e.contains("there is no stage")), "{reply:?}");
+    let plan = w.until(|s| s.plans.iter().find(|p| p.id == "orders").cloned());
+    assert_eq!(plan.spec.stage("endpoint").unwrap().criteria, ["only this one"], "all or none");
+}

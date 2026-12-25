@@ -634,6 +634,16 @@ pub enum PlanCommand {
     },
     /// Print the directory with the saved files of a plan
     Path { name: String },
+    /// Show the acceptance criteria of all the stages in one sheet, or change them with the sheet of the standard input
+    ///
+    /// The sheet has a `## <stage>` line for each task stage, and a `- <criterion>` line for each of its
+    /// criteria. The changes are all made or none, and only in the stages that have not started.
+    Criteria {
+        plan: String,
+        /// Save the sheet of the standard input, instead of printing it
+        #[arg(long)]
+        set: bool,
+    },
     /// Check a plan and show how it would run
     Validate {
         /// The name of a saved plan, or the path of a plan.yml

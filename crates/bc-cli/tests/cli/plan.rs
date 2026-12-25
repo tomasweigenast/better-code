@@ -251,6 +251,30 @@ fn shows_the_criteria_of_each_stage_before_it_starts() {
 }
 
 #[test]
+fn the_criteria_of_all_stages_are_one_sheet_that_is_saved_at_once() {
+    let core =
+        with(|snapshot| snapshot.plans[0].spec.stages[0].criteria = vec!["the list shows the orders".into()]);
+    let shown = core.ok(&["plan", "criteria", "m9"]);
+    assert!(shown.starts_with("## api\n- the list shows the orders\n## web\n"), "{shown}");
+    let state = state(|_| {});
+    let saving = Core::answering(move |request| match request {
+        Request::Snapshot => Some(Reply::Snapshot(state.clone())),
+        Request::SetCriteria { .. } => Some(Reply::Plan(Box::new(plan("m9", PlanStatus::Draft)))),
+        _ => None,
+    });
+    let output = run_with_input(
+        bc(saving.home.path(), &["plan", "criteria", "m9", "--set"]),
+        b"## api\n- one\n- two\n",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(saving.requests()[0]["stages"], json!([{"stage": "api", "criteria": ["one", "two"]}]));
+    let wrong = run_with_input(bc(saving.home.path(), &["plan", "criteria", "m9", "--set"]), b"- one\n");
+    assert!(!wrong.status.success());
+    assert!(stderr(&wrong).contains("line 1: a criterion goes under its stage"), "{}", stderr(&wrong));
+    assert_eq!(saving.requests().len(), 1, "a sheet that is not right changes nothing");
+}
+
+#[test]
 fn submits_a_plan() {
     let core = Core::new();
     let told = core.ok(&["plan", "submit", "m9"]);

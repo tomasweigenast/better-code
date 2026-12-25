@@ -3,8 +3,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_proto::{
-    AgentChoice, Plan, PlanSettings, PlanSpec, PlanStatus, StageKind, StageSpec, StageStatus, StageSwitch,
-    StepKind,
+    AgentChoice, Plan, PlanSettings, PlanSpec, PlanStatus, StageCriteria, StageKind, StageSpec, StageStatus,
+    StageSwitch, StepKind,
 };
 
 use super::check::{check, clean};
@@ -26,6 +26,25 @@ pub fn edit_stage(plan: &mut Plan, stage: StageSpec, places: &[Place]) -> Result
     plan.spec = spec;
     // It may depend on other ones now.
     block_again(plan, None);
+    Ok(())
+}
+
+/// Replaces the criteria of stages that are neither running nor done. Stages
+/// whose criteria stay the same may be running; all of the changes or none.
+pub fn set_criteria(plan: &mut Plan, stages: Vec<StageCriteria>) -> Result<()> {
+    check_open(plan)?;
+    let mut spec = plan.spec.clone();
+    for StageCriteria { stage, criteria } in stages {
+        let id = stage.trim().to_owned();
+        if find(&mut spec, &id)?.criteria == criteria {
+            continue;
+        }
+        let status = status(plan, &id)?;
+        ensure!(can_change(status), "stage {id} is {}: its criteria cannot change", name(status));
+        find(&mut spec, &id)?.criteria = criteria;
+    }
+    checked(&mut spec)?;
+    plan.spec = spec;
     Ok(())
 }
 

@@ -612,6 +612,13 @@ pub enum Request {
         plan: PlanId,
         stage: Option<StageId>,
     },
+    /// Changes the acceptance criteria of stages that are neither running nor
+    /// done. All or none. → [`Reply::Plan`]
+    SetCriteria {
+        origin: Origin,
+        plan: PlanId,
+        stages: Vec<StageCriteria>,
+    },
     /// Changes a stage that is neither running nor done. → [`Reply::Plan`]
     EditStage {
         origin: Origin,

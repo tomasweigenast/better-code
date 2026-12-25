@@ -477,6 +477,13 @@ impl From<&PlanSpec> for PlanSettings {
     }
 }
 
+/// The acceptance criteria of one stage, to change them all at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageCriteria {
+    pub stage: StageId,
+    pub criteria: Vec<String>,
+}
+
 /// Another agent for a stage. What is missing stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
