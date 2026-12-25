@@ -346,6 +346,13 @@ impl Link for Demo {
                 }
                 plan.repos.iter_mut().for_each(|repo| (repo.integrated, repo.problem) = (true, None));
             }),
+            Request::SetCriteria { plan, stages, .. } => self.change_plan(plan, |plan| {
+                for change in stages {
+                    if let Some(old) = plan.spec.stages.iter_mut().find(|old| old.id == change.stage) {
+                        old.criteria = change.criteria.clone();
+                    }
+                }
+            }),
             Request::EditStage { plan, stage, .. } => {
                 if stage.title.is_empty() {
                     bail!("The stage needs a name");
@@ -589,6 +596,43 @@ fn flows() -> serde_json::Value {
     flows
 }
 
+/// The acceptance criteria of the stages of the demo plans.
+fn criteria_of(stage: &str) -> serde_json::Value {
+    match stage {
+        "model" => json!([
+            "Each line of an order has its total in cents",
+            "The total of an order is the sum of its lines, rounded once",
+        ]),
+        "rounding" => {
+            json!(["A line rounds half to even, as the invoices do", "A zero price gives a zero total"])
+        }
+        "endpoint" => {
+            json!(["The quote returns the total of every line", "A quote without lines has a total of 0"])
+        }
+        "totals-web" => json!(["The cart shows the total that the server returns, not its own sum"]),
+        "invoices" => json!(["Every invoice has the same total as its order"]),
+        "form" => json!([
+            "The passkey prompt opens once the email is entered",
+            "A wrong passkey shows the same message as a missing one",
+            "The session lasts 30 days",
+        ]),
+        _ => json!([]),
+    }
+}
+
+/// What checked the criteria of the stages of the demo plans.
+fn proofs_of(stage: &str) -> serde_json::Value {
+    match stage {
+        "model" => json!([
+            {"reviewed": {"basis": "src/order.rs: lines are summed, then rounded once"}},
+            {"reviewed": {"basis": "src/order.rs: prices are kept in cents"}},
+        ]),
+        "rounding" => json!([{"reviewed": {"basis": "src/round.rs: uses ties to even"}}, "unverified"]),
+        "invoices" => json!([{"unmet": {"why": "3 invoices round differently from their order"}}]),
+        _ => json!([]),
+    }
+}
+
 fn plans() -> serde_json::Value {
     let ago = |minutes: i64| now() - minutes * 60_000;
     let repo = |name: &str, target: &str| {
@@ -603,7 +647,7 @@ fn plans() -> serde_json::Value {
                 in its own way. After this plan only `api` computes them and `web` shows what it returns." })
     };
     let stage = |id: &str, title: &str, folders: &[&str], after: &[&str], backend: &str| {
-        json!({ "id": id, "title": title, "folders": folders, "depends_on": after,
+        json!({ "id": id, "title": title, "folders": folders, "depends_on": after, "criteria": criteria_of(id),
             "prompt": format!("{title}.\n\n- Keep the public types as they are\n- Say in the summary what \
                 you **did not** do"),
             "options": { "executor": if backend == "claude" { "session" } else { "headless" },
@@ -611,6 +655,7 @@ fn plans() -> serde_json::Value {
     };
     let state = |id: &str, status: &str, start: Option<i64>, end: Option<i64>| {
         json!({ "id": id, "status": status, "branch": format!("wip/cart-totals-{id}"), "attempt": 1,
+            "proofs": proofs_of(id),
             "error": null, "session": null, "agent": null, "started_at": start.map(ago),
             "ended_at": end.map(ago), "repos": start.map(|_| json!({
                 "root": "/work/storefront/api", "name": "api", "worktree": "/tmp/w", "declared": true,

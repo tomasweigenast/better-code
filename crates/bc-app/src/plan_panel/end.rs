@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::criteria;
 use super::stage::{commit_list, scrolls};
 use super::{alert, detail_header};
 use crate::checks_view::ChecksView;
@@ -176,6 +177,7 @@ impl Render for EndView {
             .children(reason)
             .children(flow.and_then(|flow| dismissed_section(flow, cx)))
             .child(section("Steps", cx).child(self.render_steps(&plan, cx)))
+            .children(criteria::end_section(&plan, cx))
             .children(checks)
             .child(section("Repositories", cx).children(repos));
         view.child(detail_header(

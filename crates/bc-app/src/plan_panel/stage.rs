@@ -15,6 +15,7 @@ use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::criteria;
 use super::stage_form::StageForm;
 use super::{alert, detail_header};
 use crate::agent_panel::AgentPanel;
@@ -397,6 +398,7 @@ impl StageView {
                     .child(commit_list(commits, cx))
             }))
         });
+        let criteria = plan.spec.stage(&stage.id).and_then(|spec| criteria::stage_section(spec, stage, cx));
         let column = v_flex()
             .px_4()
             .py_4()
@@ -408,6 +410,7 @@ impl StageView {
             .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
             .children(prompt)
+            .children(criteria)
             .children(commits);
         scrolls("stage-task", column)
     }

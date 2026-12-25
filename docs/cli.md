@@ -78,7 +78,8 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 
 | Command | What it does |
 |---|---|
-| `bcode plan validate <name\|file>` | Check a plan and show how it would run. |
+| `bcode plan validate <name\|file>` | Check a plan and show how it would run, with the criteria of every stage. |
+| `bcode plan criteria <plan> [--set]` | Print the criteria of all the stages as one sheet; with `--set`, save the sheet of the standard input, all at once, in the stages that have not started. |
 | `bcode plan new <name> < plan.yml` | Save a plan from standard input, and check it. |
 | `bcode plan put <plan> <file>` | Save a file that the plan mentions (for `prompt_file`). |
 | `bcode plan show <plan> [file]` | Print a saved file of a plan. |

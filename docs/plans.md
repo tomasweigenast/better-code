@@ -82,8 +82,10 @@ as a guide (see the `bcode-plan` skill for good and bad ones):
 ```
 
 - Before the plan starts, `bcode plan validate orders` lists the criteria of every stage, one list. To change
-  them, save the plan again (`bcode plan new` with the corrected `plan.yml`); a plan that has not started can
-  be changed. Plans without criteria work as before.
+  them, `bcode plan criteria orders` prints them as a sheet (`## <stage>`, then `- <criterion>` lines), and
+  `bcode plan criteria orders --set < sheet.md` saves the corrected sheet at once. The app shows the same sheet
+  in the About of a plan that has not started. Changing the whole `plan.yml` with `bcode plan new` works too.
+  Plans without criteria work as before.
 - The implementer, the tests agent and the review are all told the criteria. Only the review answers them, with
   `bcode criterion <n> met|unmet "<basis>"`. A criterion that is not met is a risk of the stage: it goes back
   to the agent, and then to the Inbox like any other risk.
