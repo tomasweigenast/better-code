@@ -379,8 +379,11 @@ impl StageView {
             .when(stage.attempt > 1, |v| v.child(row("Attempt", text(stage.attempt.to_string()))));
 
         let prompt = Some(run.prompt.trim()).filter(|prompt| !prompt.is_empty()).map(|prompt| {
-            let text = prose(named("prompt", &self.work.flow()), prompt.to_owned());
-            section("What to do", cx).child(div().text_sm().child(text))
+            // The prompt is the one part that scrolls, and it lays out only the
+            // lines in view: it takes the height left below the facts.
+            let text = prose(named("prompt", &self.work.flow()), prompt.to_owned()).scrollable(true);
+            let text = div().id("stage-prompt").test_support().flex_1().min_h_0().text_sm().child(text);
+            section("What to do", cx).flex_1().min_h_0().child(text)
         });
         let commits: Vec<_> = stage
             .repos
@@ -397,7 +400,7 @@ impl StageView {
                     .child(commit_list(commits, cx))
             }))
         });
-        let column = v_flex()
+        let facts = v_flex()
             .px_4()
             .py_4()
             .gap_6()
@@ -407,9 +410,25 @@ impl StageView {
             })
             .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
-            .children(prompt)
             .children(commits);
-        scrolls("stage-task", column)
+        match prompt {
+            // Without a prompt there is nothing to give the rest of the height to.
+            None => scrolls("stage-task", facts),
+            Some(prompt) => v_flex()
+                .size_full()
+                .child(
+                    // Half of the height at most, so the prompt keeps room; more
+                    // than that scrolls by itself.
+                    div()
+                        .id("stage-facts")
+                        .flex_shrink_0()
+                        .max_h(relative(0.5))
+                        .overflow_y_scrollbar()
+                        .child(facts.w_full()),
+                )
+                .child(v_flex().flex_1().min_h_0().px_4().pb_4().max_w(rems(56.)).child(prompt))
+                .into_any_element(),
+        }
     }
 
     fn render_checks(&self, run: &StageRun, stage: &PlanStage, cx: &App) -> AnyElement {
