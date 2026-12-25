@@ -458,3 +458,88 @@ stages: [{id: both, prompt: do both, folders: [api, web], commit: {messages: {ap
     assert_eq!(w.log("api", "wip/orders-both"), ["feat: api", "first"]);
     assert_eq!(w.log("web", "wip/orders-both"), ["feat: web", "first"]);
 }
+
+/// Turns the plan's default on or off, as the About panel of the app does.
+fn set_wait_for_ok(w: &mut Work, on: bool) {
+    let plan = w.c.snapshot().plans.into_iter().find(|plan| plan.id == w.plan).unwrap();
+    let mut settings = PlanSettings::from(&plan.spec);
+    settings.defaults.on_done = Some(if on { OnDone::Ask } else { OnDone::Auto });
+    let request = Request::EditPlan { origin: Origin::default(), plan: w.plan.clone(), settings: Box::new(settings) };
+    match w.c.ask(request) {
+        Reply::Plan(_) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Turning the default on reaches a stage that is already running: it waits
+/// for the OK when its checks end, and so do the stages that have not begun.
+#[test]
+fn turning_wait_for_ok_on_reaches_a_running_stage() {
+    let mut w = Work::new();
+    w.start(
+        "name: orders
+defaults: {executor: headless, checks: []}
+max_parallel: 1
+finish: [commit]
+stages:
+  - {id: endpoint, prompt: do the endpoint, commit: {message: 'feat: endpoint'}}
+  - {id: page, prompt: do the page, depends_on: [endpoint], commit: {message: 'feat: page'}}
+",
+    );
+    w.worker("endpoint", "implement");
+    set_wait_for_ok(&mut w, true);
+    w.does("endpoint", &[("api/endpoint.txt", "endpoint\n")]);
+    let flow = w.approval("endpoint");
+    w.c.ok(Work::approve(&flow));
+    w.does("page", &[("api/page.txt", "page\n")]);
+    let flow = w.approval("page");
+    w.c.ok(Work::approve(&flow));
+    w.is_done();
+}
+
+/// Turning the default off does not approve a stage that already waits for
+/// the OK; the stages that have not begun go on without asking.
+#[test]
+fn turning_wait_for_ok_off_does_not_approve_a_waiting_stage() {
+    let mut w = Work::new();
+    w.start(
+        "name: orders
+defaults: {executor: headless, checks: [], on_done: ask}
+finish: [commit]
+stages:
+  - {id: endpoint, prompt: do the endpoint, commit: {message: 'feat: endpoint'}}
+  - {id: page, prompt: do the page, depends_on: [endpoint], commit: {message: 'feat: page'}}
+",
+    );
+    w.does("endpoint", &[("api/endpoint.txt", "endpoint\n")]);
+    let flow = w.approval("endpoint");
+    set_wait_for_ok(&mut w, false);
+    std::thread::sleep(Duration::from_millis(500));
+    let id = flow.id.clone();
+    let still = w.c.snapshot().flows.into_iter().find(|f| f.id == id).unwrap();
+    assert_eq!(still.stage, Stage::Approval, "{still:?}");
+    w.c.ok(Work::approve(&flow));
+    w.does("page", &[("api/page.txt", "page\n")]);
+    w.is_done();
+}
+
+/// A stage that sets its own choice keeps it, whatever the plan's default.
+#[test]
+fn a_stage_with_its_own_choice_keeps_it() {
+    let mut w = Work::new();
+    w.start(
+        "name: orders
+defaults: {executor: headless, checks: [], on_done: ask}
+finish: [commit]
+stages:
+  - {id: endpoint, prompt: do the endpoint, on_done: auto, commit: {message: 'feat: endpoint'}}
+  - {id: page, prompt: do the page, depends_on: [endpoint], commit: {message: 'feat: page'}}
+",
+    );
+    w.does("endpoint", &[("api/endpoint.txt", "endpoint\n")]);
+    w.stage("endpoint", StageStatus::Done);
+    w.does("page", &[("api/page.txt", "page\n")]);
+    let flow = w.approval("page");
+    w.c.ok(Work::approve(&flow));
+    w.is_done();
+}
