@@ -27,13 +27,12 @@ pub fn prove(plan: &mut Plan, stage: &str, number: usize, proof: Proof) -> Resul
     Ok(())
 }
 
-/// Forgets what the reviews of a stage said of its criteria, before they run again.
+/// Forgets what the last round of checks of a stage said of its criteria,
+/// before a new round runs: a test that ran before may not prove the code now.
 pub fn forget_reviews(plan: &mut Plan, stage: &str) {
     if let Some(state) = plan.stage_mut(stage) {
         for proof in &mut state.proofs {
-            if matches!(proof, Proof::Reviewed { .. } | Proof::Unmet { .. }) {
-                *proof = Proof::Unverified;
-            }
+            *proof = Proof::Unverified;
         }
     }
 }
@@ -203,13 +202,13 @@ mod tests {
     }
 
     #[test]
-    fn a_review_forgets_what_the_last_one_said_but_not_the_tests() {
+    fn a_new_round_forgets_what_the_last_one_said_tests_included() {
         let mut plan = started(PLAN);
         prove(&mut plan, "a", 1, Proof::Tested { test: "t".into() }).unwrap();
         prove(&mut plan, "a", 2, Proof::Unmet { why: "no".into() }).unwrap();
         forget_reviews(&mut plan, "a");
         let stage = plan.stage("a").unwrap();
-        assert_eq!(proof(stage, 1), Proof::Tested { test: "t".into() });
+        assert_eq!(proof(stage, 1), Proof::Unverified, "an old test is not run again by this round");
         assert_eq!(proof(stage, 2), Proof::Unverified);
     }
 

@@ -933,9 +933,11 @@ impl Core {
 
     fn run_checks(self: &Arc<Self>, id: &str, at: u64, steps: Vec<Step>) {
         let Some(flow) = self.state().flows.get(id).cloned() else { return };
-        // What the last reviews said of the criteria is not what this one says.
+        // What the last round said of the criteria is not what this one says,
+        // and a test that ran before does not prove the code as it is now.
         let of = flow.flow().plan.clone().filter(|of| of.stage.is_some());
-        if let Some(of) = of.filter(|_| steps.iter().any(|step| step.kind == StepKind::Review)) {
+        let judged = steps.iter().any(|step| matches!(step.kind, StepKind::Review | StepKind::Tests));
+        if let Some(of) = of.filter(|_| judged) {
             let mut state = self.state();
             self.forget_reviews(&mut state, &of);
         }
