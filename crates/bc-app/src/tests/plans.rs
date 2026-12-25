@@ -289,6 +289,16 @@ async fn how_a_plan_runs_changes_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_wait_for_ok_of_the_plan_is_its_default(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    ui.click("plan-about");
+    ui.click("wait-for-ok");
+    let settings = ui.did().pop().unwrap()["settings"].clone();
+    assert_eq!(settings["defaults"]["on_done"], json!("ask"));
+}
+
+#[gpui_kit::test]
 async fn the_end_is_seen_in_each_repository(cx: &mut TestAppContext) {
     let mut closing = plan("m", PlanStatus::Closing);
     closing.finish[0].state = StepState::Done;
