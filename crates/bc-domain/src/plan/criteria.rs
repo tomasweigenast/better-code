@@ -31,9 +31,7 @@ pub fn prove(plan: &mut Plan, stage: &str, number: usize, proof: Proof) -> Resul
 /// before a new round runs: a test that ran before may not prove the code now.
 pub fn forget_reviews(plan: &mut Plan, stage: &str) {
     if let Some(state) = plan.stage_mut(stage) {
-        for proof in &mut state.proofs {
-            *proof = Proof::Unverified;
-        }
+        state.proofs.fill(Proof::Unverified);
     }
 }
 
