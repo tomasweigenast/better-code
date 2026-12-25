@@ -141,10 +141,11 @@ impl State {
     }
 
     fn plan_config(&self, of: &PlanRef, project: &ProjectConfig) -> Result<ProjectConfig> {
-        let spec = &self.plan(&of.plan)?.plan.spec;
+        let plan = &self.plan(&of.plan)?.plan;
+        let spec = &plan.spec;
         if let Some(stage) = &of.stage {
             // The folders have nothing to do with the rules.
-            let run = plan::resolve(spec, stage, project, &[]);
+            let run = plan::run_of(plan, stage, project, &[]);
             return Ok(run.with_context(|| format!("the plan has no stage {stage}"))?.config(spec, project));
         }
         // At the end there is only somebody who runs the tests, and somebody
@@ -202,7 +203,7 @@ impl State {
     pub fn folders(&self, of: &PlanRef, project: &Project) -> Result<Folders> {
         let run = of.stage.as_ref().and_then(|stage| {
             let plan = &self.plans.get(&of.plan)?.plan;
-            plan::resolve(&plan.spec, stage, &project.config, &places(project))
+            plan::run_of(plan, stage, &project.config, &places(project))
         });
         let plan = &self.plan(&of.plan)?.plan;
         let trees: Vec<(&Path, &Path)> = match self.stage(of) {
@@ -285,7 +286,7 @@ impl Core {
     pub(crate) fn stage_run(&self, state: &State, of: &PlanRef) -> Option<StageRun> {
         let plan = &state.plans.get(&of.plan)?.plan;
         let project = state.snapshot.project(plan.project)?;
-        plan::resolve(&plan.spec, of.stage.as_ref()?, &project.config, &places(project))
+        plan::run_of(plan, of.stage.as_ref()?, &project.config, &places(project))
     }
 
     /// Changes a plan, saves it, and starts what can begin now. If it cannot

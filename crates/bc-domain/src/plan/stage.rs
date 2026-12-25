@@ -2,8 +2,8 @@
 //! heard.
 
 use bc_proto::{
-    AgentChoice, CheckAgents, CommitSpec, Executor, FinishKind, OnDone, PlanSpec, ProjectConfig, StageId,
-    StageKind, StageSpec, Step, StepKind, TestsBy,
+    AgentChoice, CheckAgents, CommitSpec, Executor, FinishKind, OnDone, Plan, PlanSpec, ProjectConfig,
+    StageId, StageKind, StageSpec, Step, StepKind, TestsBy,
 };
 
 use super::places::{Place, primary, same};
@@ -56,13 +56,28 @@ pub fn resolve(spec: &PlanSpec, stage: &str, project: &ProjectConfig, places: &[
         executor,
         agent,
         checks,
-        on_done: options.on_done.or(defaults.on_done).unwrap_or_default(),
+        on_done: on_done_of(spec, stage),
         // Nobody would correct what the checks of a checkpoint find.
         max_rounds: if *kind == StageKind::Checkpoint { 0 } else { max_rounds },
         permission_mode: mode.unwrap_or(PERMISSION_MODE).to_owned(),
         compact_above: options.compact_above.or(defaults.compact_above).or(project.compact_above),
         tests_by: options.tests_by.or(defaults.tests_by).unwrap_or_default(),
     })
+}
+
+/// What the checks of a stage lead to: its own choice, else the plan's default.
+pub fn on_done_of(spec: &PlanSpec, stage: &StageSpec) -> OnDone {
+    stage.options.on_done.or(spec.defaults.on_done).unwrap_or_default()
+}
+
+/// [`resolve`] for a stage of a plan that may have begun: what its checks lead
+/// to is what it began with.
+pub fn run_of(plan: &Plan, stage: &str, project: &ProjectConfig, places: &[Place]) -> Option<StageRun> {
+    let mut run = resolve(&plan.spec, stage, project, places)?;
+    if let Some(on_done) = plan.stage(stage)?.on_done {
+        run.on_done = on_done;
+    }
+    Some(run)
 }
 
 impl StageRun {

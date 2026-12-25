@@ -18,7 +18,7 @@ pub use graph::{ancestors, merge_order, waves};
 pub use names::{ids, pr_branch, pr_title, stage_branches};
 pub use places::{Place, PlaceRepo, check_places, declared_repos, message_for, notices};
 pub use run::{begin, cancel, create, done, failed, ready, retry, running, start};
-pub use stage::{StageRun, resolve};
+pub use stage::{StageRun, on_done_of, resolve, run_of};
 
 #[cfg(test)]
 mod testing {

@@ -9,6 +9,7 @@ use bc_proto::{
 
 use super::graph::dependents;
 use super::names::stage_branches;
+use super::stage::on_done_of;
 
 /// A plan that waits for the user to start it.
 pub fn create(id: PlanId, project: ProjectId, spec: PlanSpec, repos: Vec<PlanRepo>, now: Millis) -> Plan {
@@ -87,6 +88,7 @@ pub fn ready(plan: &Plan) -> Vec<StageId> {
 /// One of the [`ready`] stages begins.
 pub fn begin(plan: &mut Plan, stage: &str, now: Millis) -> Result<()> {
     ensure!(plan.status == PlanStatus::Running, "\"{}\" is not running", plan.label());
+    let on_done = plan.spec.stage(stage).map(|spec| on_done_of(&plan.spec, spec));
     let stage = find(plan, stage)?;
     ensure!(
         stage.status == StageStatus::Pending,
@@ -95,6 +97,7 @@ pub fn begin(plan: &mut Plan, stage: &str, now: Millis) -> Result<()> {
         name(stage.status)
     );
     stage.status = StageStatus::Preparing;
+    stage.on_done = on_done;
     stage.attempt += 1;
     stage.error = None;
     stage.started_at = Some(now);
