@@ -44,6 +44,22 @@ fn a_review_that_finds_a_criterion_met_proves_it_and_only_that_one() {
 }
 
 #[test]
+fn the_checks_that_go_after_the_review_keep_what_it_said() {
+    let mut w = Work::new();
+    w.start(&CRITERIA.replace("checks: [review]", "checks: [review, tests]"));
+    w.does("endpoint", &[("api/new.txt", "new\n")]);
+    let review = w.worker("endpoint", "review");
+    let (origin, basis) = (Work::by(&review), "api/new.txt returns the list".to_owned());
+    w.c.ok(Request::Criterion { origin, number: 1, met: true, basis: basis.clone() });
+    w.checks("endpoint", "review", true);
+    let tests = w.worker("endpoint", "tests");
+    let brief = w.brief(&tests);
+    assert!(brief.contains("Don't run the whole suite"), "{brief}");
+    let plan = w.wait(|plan| plan.stage("endpoint").is_some());
+    assert_eq!(proof(plan.stage("endpoint").unwrap(), 1), Proof::Reviewed { basis });
+}
+
+#[test]
 fn a_criterion_that_the_review_finds_unmet_is_a_risk_of_the_stage() {
     let mut w = Work::new();
     w.config(|config| config.max_rounds = 0);

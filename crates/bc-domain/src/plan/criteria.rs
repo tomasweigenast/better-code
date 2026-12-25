@@ -1,6 +1,6 @@
 //! The acceptance criteria of a stage: what each one says, and what has
-//! checked it. A criterion is proven by a test that passed, or reviewed when a
-//! review agent says so and on what it based that. Nothing else proves one.
+//! checked it: a review agent says whether it is met, and on what it based that.
+//! Nothing else counts.
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_proto::{Plan, PlanSpec, PlanStage, Proof, StageCriteria, StageKind, StageSpec};
@@ -28,7 +28,7 @@ pub fn prove(plan: &mut Plan, stage: &str, number: usize, proof: Proof) -> Resul
 }
 
 /// Forgets what the last round of checks of a stage said of its criteria,
-/// before a new round runs: a test that ran before may not prove the code now.
+/// before a new round runs: the code is not the same.
 pub fn forget_reviews(plan: &mut Plan, stage: &str) {
     if let Some(state) = plan.stage_mut(stage) {
         state.proofs.fill(Proof::Unverified);
@@ -101,17 +101,15 @@ pub fn text(stage: &StageSpec, number: usize) -> Option<&str> {
 /// How a proof reads in a list.
 pub fn label(proof: &Proof) -> &'static str {
     match proof {
-        Proof::Tested { .. } => "tested",
         Proof::Reviewed { .. } => "reviewed",
         Proof::Unmet { .. } => "not met",
         Proof::Unverified => "unverified",
     }
 }
 
-/// The reason or the test that goes with a proof, if it has one.
+/// The reason that goes with a proof, if it has one.
 pub fn evidence(proof: &Proof) -> &str {
     match proof {
-        Proof::Tested { test } => test,
         Proof::Reviewed { basis } => basis,
         Proof::Unmet { why } => why,
         Proof::Unverified => "",
@@ -124,7 +122,6 @@ fn rank(proof: &Proof) -> u8 {
         Proof::Unverified => 0,
         Proof::Unmet { .. } => 1,
         Proof::Reviewed { .. } => 2,
-        Proof::Tested { .. } => 3,
     }
 }
 
@@ -190,23 +187,23 @@ mod tests {
     #[test]
     fn the_unverified_come_first() {
         let mut plan = started(PLAN);
-        prove(&mut plan, "a", 1, Proof::Tested { test: "t".into() }).unwrap();
+        prove(&mut plan, "a", 1, Proof::Reviewed { basis: "b".into() }).unwrap();
         let spec = plan.spec.stage("a").unwrap();
         let listed = listed(spec, plan.stage("a"));
         let order: Vec<usize> = listed.iter().map(|(number, _, _)| *number).collect();
         assert_eq!(order, [2, 1]);
-        assert_eq!(label(&listed[1].2), "tested");
-        assert_eq!(evidence(&listed[1].2), "t");
+        assert_eq!(label(&listed[1].2), "reviewed");
+        assert_eq!(evidence(&listed[1].2), "b");
     }
 
     #[test]
-    fn a_new_round_forgets_what_the_last_one_said_tests_included() {
+    fn a_new_round_forgets_what_the_last_one_said() {
         let mut plan = started(PLAN);
-        prove(&mut plan, "a", 1, Proof::Tested { test: "t".into() }).unwrap();
+        prove(&mut plan, "a", 1, Proof::Reviewed { basis: "b".into() }).unwrap();
         prove(&mut plan, "a", 2, Proof::Unmet { why: "no".into() }).unwrap();
         forget_reviews(&mut plan, "a");
         let stage = plan.stage("a").unwrap();
-        assert_eq!(proof(stage, 1), Proof::Unverified, "an old test is not run again by this round");
+        assert_eq!(proof(stage, 1), Proof::Unverified);
         assert_eq!(proof(stage, 2), Proof::Unverified);
     }
 

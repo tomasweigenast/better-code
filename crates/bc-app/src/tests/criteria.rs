@@ -213,13 +213,13 @@ async fn a_change_of_the_plan_is_shown_when_nothing_was_typed(cx: &mut TestAppCo
 #[gpui_kit::test]
 async fn a_stage_shows_what_checked_each_criterion(cx: &mut TestAppContext) {
     let mut plan = with_criteria(PlanStatus::Running);
-    plan.stages[0].proofs = vec![Proof::Tested { test: "rounds_to_even".into() }, Proof::Unverified];
+    plan.stages[0].proofs = vec![Proof::Reviewed { basis: "src/round.rs".into() }, Proof::Unverified];
     let mut ui = sheet(cx, plan).await;
     ui.click("stage-a");
     let tab = ui.act(|window, _| window.find_by_label("Criteria 1/2").bounds().center());
     VisualTestContext::from_window(ui.window, ui.cx).simulate_click(tab, Modifiers::none());
     ui.settle();
-    assert!(ui.sees("proof-a-1-tested"), "the first one is tested");
+    assert!(ui.sees("proof-a-1-reviewed"), "the first one is met");
     assert!(ui.sees("proof-a-2-unverified"), "the second one is not checked yet");
 }
 

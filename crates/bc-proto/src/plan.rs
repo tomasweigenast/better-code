@@ -122,16 +122,14 @@ pub struct PlanStage {
     pub proofs: Vec<Proof>,
 }
 
-/// What has checked an acceptance criterion. Only the runs of the tests and
-/// the answers of a review agent count: what an implementing agent says does not.
+/// What has checked an acceptance criterion. Only the
+/// answers of a review agent count: what an implementing agent says does not.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Proof {
     /// Nothing has checked it, or nothing that counts.
     #[default]
     Unverified,
-    /// A test of the project passed, and it is this one.
-    Tested { test: String },
     /// A review agent said that it is met, and on what it based that.
     Reviewed { basis: String },
     /// A review agent found that it is not met. It is a risk of the stage.

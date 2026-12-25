@@ -424,7 +424,7 @@ impl Render for CriteriaSheet {
 /// The name of the tab of the criteria of a stage: how many are met.
 pub fn tab(spec: &StageSpec, stage: &PlanStage) -> SharedString {
     let all = listed(spec, Some(stage));
-    let met = |proof: &Proof| matches!(proof, Proof::Tested { .. } | Proof::Reviewed { .. });
+    let met = |proof: &Proof| matches!(proof, Proof::Reviewed { .. });
     let count = all.iter().filter(|(_, _, proof)| met(proof)).count();
     format!("Criteria {count}/{}", all.len()).into()
 }
@@ -455,8 +455,7 @@ pub fn end_section(plan: &Plan, cx: &App) -> Option<impl IntoElement + use<>> {
     }
     let count = |want: fn(&Proof) -> bool| all.iter().filter(|(_, _, _, proof)| want(proof)).count();
     let summary = format!(
-        "{} tested, {} reviewed, {} not met, {} not checked",
-        count(|p| matches!(p, Proof::Tested { .. })),
+        "{} reviewed, {} not met, {} not checked",
         count(|p| matches!(p, Proof::Reviewed { .. })),
         count(|p| matches!(p, Proof::Unmet { .. })),
         count(|p| matches!(p, Proof::Unverified)),
@@ -477,7 +476,6 @@ pub fn end_section(plan: &Plan, cx: &App) -> Option<impl IntoElement + use<>> {
 /// What checked a criterion, as the id of its row says it.
 fn kind(proof: &Proof) -> &'static str {
     match proof {
-        Proof::Tested { .. } => "tested",
         Proof::Reviewed { .. } => "reviewed",
         Proof::Unmet { .. } => "unmet",
         Proof::Unverified => "unverified",
@@ -488,13 +486,11 @@ fn kind(proof: &Proof) -> &'static str {
 fn proof_row(id: String, text: &str, proof: &Proof, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (icon, color) = match proof {
-        Proof::Tested { .. } => (IconName::FlaskConical, theme.success),
-        Proof::Reviewed { .. } => (IconName::ScanSearch, theme.info),
+        Proof::Reviewed { .. } => (IconName::ScanSearch, theme.success),
         Proof::Unmet { .. } => (IconName::CircleX, theme.danger),
         Proof::Unverified => (IconName::CircleDashed, theme.muted_foreground),
     };
     let label = match proof {
-        Proof::Tested { .. } => "Tested",
         Proof::Reviewed { .. } => "Reviewed",
         Proof::Unmet { .. } => "Not met",
         Proof::Unverified => "Not checked",

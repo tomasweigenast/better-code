@@ -267,7 +267,6 @@ fn criteria_summary(out: &mut String, plan: &Plan) {
         return;
     }
     let count = |want: fn(&Proof) -> bool| all.iter().filter(|(_, _, _, proof)| want(proof)).count();
-    let tested = count(|p| matches!(p, Proof::Tested { .. }));
     let reviewed = count(|p| matches!(p, Proof::Reviewed { .. }));
     let unmet = count(|p| matches!(p, Proof::Unmet { .. }));
     let unverified = count(|p| matches!(p, Proof::Unverified));
@@ -275,9 +274,7 @@ fn criteria_summary(out: &mut String, plan: &Plan) {
     for (stage, number, text, _) in all.iter().filter(|(_, _, _, proof)| matches!(proof, Proof::Unverified)) {
         out.push_str(&format!("Not checked: {stage} {number}. {text}\n"));
     }
-    out.push_str(&format!(
-        "Criteria: {tested} tested, {reviewed} reviewed, {unmet} not met, {unverified} not checked\n"
-    ));
+    out.push_str(&format!("Criteria: {reviewed} reviewed, {unmet} not met, {unverified} not checked\n"));
 }
 
 /// The risks that whoever did the work says are not real, and why.

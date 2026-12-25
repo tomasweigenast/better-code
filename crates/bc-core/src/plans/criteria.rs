@@ -51,8 +51,8 @@ impl Core {
         Ok(())
     }
 
-    /// Before the reviews of a stage run again, the answers of the last ones
-    /// are forgotten. The proofs of the tests stay.
+    /// Before a new round of the checks of a stage, the answers of the last one
+    /// are forgotten.
     pub(crate) fn forget_reviews(self: &Arc<Self>, state: &mut State, of: &PlanRef) {
         let Some(stage) = of.stage.clone() else { return };
         self.change_plan_or_log(state, &of.plan, |plan| plan::forget_reviews(&mut plan.plan, &stage));
