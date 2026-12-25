@@ -143,7 +143,7 @@ impl Core {
         let plan = self.state().plan(&of.plan)?.plan.clone();
         let project = self.store.project(plan.project)?;
         let places = places(&project);
-        let run = plan::run_of(&plan, stage, &project.config, &places);
+        let run = plan::resolve(&plan.spec, stage, &project.config, &places);
         let run = run.context("the plan has no such stage")?;
         for mut need in needs(&plan, stage, &places)? {
             need.work = latest(&self.git(), &need.root, need.work)?;

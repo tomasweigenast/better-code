@@ -111,7 +111,7 @@ pub fn run(plan: &Plan, stage: &str, project: Option<&Project>, config: &Project
         repo: None,
     };
     let places: Vec<_> = project.into_iter().flat_map(|project| &project.folders).map(place).collect();
-    rules::run_of(plan, stage, config, &places)
+    rules::resolve(&plan.spec, stage, config, &places)
 }
 
 /// Who does a stage, e.g. "codex · gpt-5".

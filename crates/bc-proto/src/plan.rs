@@ -113,10 +113,6 @@ pub struct PlanStage {
     pub repos: Vec<StageRepo>,
     pub started_at: Option<Millis>,
     pub ended_at: Option<Millis>,
-    /// What the checks of the stage lead to, as it was when it began: a change
-    /// of the plan's default reaches the stages that have not begun.
-    #[serde(default)]
-    pub on_done: Option<OnDone>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
