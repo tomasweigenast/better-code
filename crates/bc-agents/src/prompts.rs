@@ -69,7 +69,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Wraps a correction for an agent that does not know what the stage was about.",
     "plan.resume" ("changes", "summary", "prompt")
         "Sent to whoever goes on with a stage that somebody else left unfinished.",
-    "plan.stage" ("prompt", "folders", "others", "tests_by")
+    "plan.stage" ("prompt", "folders", "others", "tests_by", "criteria")
         "What a stage is told: its prompt, where it works, and who writes the tests.",
     "role.analyze" ()
         "System prompt of the analyze agent (project-wide question on a read-only snapshot).",
@@ -113,9 +113,9 @@ const PROMPTS: &[Prompt] = prompts! {
         "Sent to the session when you reject its work with a comment.",
     "workflow.reject_empty" ()
         "Sent to the session when you reject its work without a comment.",
-    "workflow.review_brief" ("repos", "before", "prompt", "summary", "settled", "dismissed")
+    "workflow.review_brief" ("repos", "before", "prompt", "summary", "criteria", "settled", "dismissed")
         "Brief of the review check.",
-    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary", "settled")
+    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary", "criteria", "settled")
         "Brief of the tests check.",
 };
 

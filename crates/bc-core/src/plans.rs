@@ -5,6 +5,7 @@
 //! one at a time for each stage, that look again at the plan before each step.
 
 mod clean;
+mod criteria;
 mod finish;
 mod guard;
 mod merge;

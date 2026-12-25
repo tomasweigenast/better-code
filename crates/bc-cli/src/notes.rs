@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bc_client::call;
 use bc_proto::{NOTE_TITLE_MAX, NewNote, Note, NoteKind, Reply, Request, now};
 
-use crate::args::{self, Filter, Kind, Verdict};
+use crate::args::{self, Filter, Judgment, Kind, Verdict};
 use crate::input::{origin, stdin, text};
 use crate::output::{Cell, Style, age, print, print_json, print_table, print_text};
 
@@ -38,6 +38,15 @@ pub fn run(command: args::Note) -> Result<()> {
                 .with_context(|| format!("there is no note n{note} in this project; see `bcode note ls`"))?;
             print_text(&whole(note))
         }
+    }
+}
+
+pub fn criterion(number: usize, verdict: Judgment, basis: &[String]) -> Result<()> {
+    let basis = text(basis)?.trim().to_owned();
+    let met = matches!(verdict, Judgment::Met);
+    match call(&Request::Criterion { origin: origin(None)?, number, met, basis })? {
+        Reply::Ok => print(&format!("criterion {number}: {}\n", if met { "met" } else { "not met" })),
+        _ => bail!("unexpected reply"),
     }
 }
 

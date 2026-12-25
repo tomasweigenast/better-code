@@ -198,6 +198,7 @@ struct RawStage {
     folders: Option<Vec<String>>,
     depends_on: Option<Vec<String>>,
     commit: Option<RawCommit>,
+    criteria: Option<Vec<String>>,
     executor: Option<Executor>,
     backend: Option<String>,
     model: Option<String>,
@@ -223,6 +224,7 @@ impl RawStage {
             ("folders", self.folders.is_some()),
             ("depends_on", self.depends_on.is_some()),
             ("commit", self.commit.is_some()),
+            ("criteria", self.criteria.is_some()),
         ] {
             ensure!(!there, "\"{key}\" belongs to each stage");
         }
@@ -255,6 +257,7 @@ impl RawStage {
             folders: self.folders.take().unwrap_or_default(),
             depends_on: self.depends_on.take().unwrap_or_default(),
             commit: self.commit.take().unwrap_or_default().commit().context("commit")?,
+            criteria: criteria(self.criteria.take().unwrap_or_default()).context("criteria")?,
             options: self.options()?,
         })
     }
@@ -281,6 +284,19 @@ impl RawStage {
             tests_by: self.tests_by,
         })
     }
+}
+
+/// The acceptance criteria of a stage: each one a sentence that can be checked,
+/// and not the same as another.
+pub(super) fn criteria(list: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = vec![];
+    for text in list {
+        let text = text.trim().to_owned();
+        ensure!(!text.is_empty(), "a criterion is empty: say what the stage has to do");
+        ensure!(!out.contains(&text), "the criterion \"{text}\" is there twice");
+        out.push(text);
+    }
+    Ok(out)
 }
 
 /// Checks that run at the same time. One alone does not need a list.
@@ -464,6 +480,8 @@ mod tests {
                 "merge.branch: \"a b\" cannot be a branch",
             ),
             (&stage("tests_by: foo"), "unknown variant `foo`"),
+            (&stage("criteria: ['  ']"), "stage a: criteria: a criterion is empty"),
+            (&stage("criteria: [x, x]"), "the criterion \"x\" is there twice"),
         ] {
             fails(parsed(text), why);
         }
@@ -493,6 +511,10 @@ mod tests {
             (format!("{}defaults: {{prompt: x}}\n", stage("")), "defaults: \"prompt\" belongs to each stage"),
             (format!("{}defaults: {{compact: {{}}}}\n", stage("")), "defaults: \"compact\" does not exist"),
             (format!("{}finish: [integrate]\n", stage("")), "unknown step \"integrate\""),
+            (
+                format!("{}defaults: {{criteria: [x]}}\n", stage("")),
+                "defaults: \"criteria\" belongs to each stage",
+            ),
             (format!("{}name: y\n", stage("")), "duplicate mapping key"),
             ("name: [".into(), "it is not a valid plan"),
         ] {

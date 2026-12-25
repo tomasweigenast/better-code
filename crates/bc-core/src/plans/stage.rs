@@ -562,6 +562,13 @@ impl Core {
         }
     }
 
+    /// The acceptance criteria of a stage, numbered; empty for the end of a plan.
+    pub(crate) fn criteria(&self, of: &PlanRef) -> String {
+        let Some(stage) = of.stage.as_deref() else { return String::new() };
+        let spec = self.state().plan(&of.plan).ok().and_then(|plan| plan.plan.spec.stage(stage).cloned());
+        spec.map(|spec| plan::numbered(&spec)).unwrap_or_default()
+    }
+
     fn stage_prompt(&self, flow: &FlowState, of: &PlanRef) -> Result<String> {
         let project = self.store.project(flow.flow().project)?;
         let folders = self.state().folders(of, &project)?;
@@ -570,6 +577,7 @@ impl Core {
             ("folders", super::Folders::list(&folders.own)),
             ("others", super::Folders::list(&folders.others)),
             ("tests_by", self.tests_by(flow.flow()).to_owned()),
+            ("criteria", self.criteria(of)),
         ];
         let variables: Vec<_> = variables.iter().map(|(name, text)| (*name, text.as_str())).collect();
         self.prompts().render("plan.stage", &variables)

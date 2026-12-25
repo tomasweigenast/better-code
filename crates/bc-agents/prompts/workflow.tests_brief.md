@@ -10,6 +10,12 @@ If the change already has tests, don't duplicate them: fill the gaps.
 {% endif %}
 End with `bcode result ok|fail`: fail if any test fails.
 Each new test asserts an expected value: printing it is not a check.
+{% if criteria %}
+
+Acceptance criteria of the stage: the tests have to show that each one holds. A criterion that no test can show, leave it for
+the review and say so in your answer.
+{{ criteria }}
+{% endif %}
 {% if repos %}
 
 The project has several repositories, look at the changes of all of them:

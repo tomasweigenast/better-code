@@ -13,6 +13,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_fle
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::criteria::CriteriaSheet;
 use super::detail_header;
 use super::stage::scrolls;
 use crate::core::{Core, show_error};
@@ -29,6 +30,8 @@ pub struct AboutView {
     pending: Option<PlanSettings>,
     /// How many changes were sent: only the last answer counts.
     sent: usize,
+    /// The criteria of all the stages, while the plan has not started.
+    criteria: Option<Entity<CriteriaSheet>>,
     _subscription: Subscription,
 }
 
@@ -36,7 +39,7 @@ impl AboutView {
     pub fn new(plan: PlanId, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
         let _subscription = cx.observe(&core, |_, _, cx| cx.notify());
-        Self { plan, core, pending: None, sent: 0, _subscription }
+        Self { plan, core, pending: None, sent: 0, criteria: None, _subscription }
     }
 
     fn settings(&self, cx: &App) -> Option<PlanSettings> {
@@ -231,7 +234,7 @@ fn row(name: &'static str, help: &'static str, control: AnyElement, cx: &App) ->
 }
 
 impl Render for AboutView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = v_flex().size_full().min_w_0().bg(cx.theme().background);
         let plan = self.core.read(cx).snapshot.plan(&self.plan).cloned();
         let Some((plan, settings)) = plan.zip(self.settings(cx)) else { return view };
@@ -287,12 +290,25 @@ impl Render for AboutView {
                     .children(everywhere(StepKind::Tests, &settings.check_agents.tests)),
             )
             .child(conflicts);
+        // Before it starts, the criteria are read and corrected here, all at once.
+        let criteria = (plan.status == PlanStatus::Draft && !plan.spec.stages.is_empty()).then(|| {
+            let sheet = match &self.criteria {
+                Some(sheet) => sheet.clone(),
+                None => {
+                    let sheet = cx.new(|cx| CriteriaSheet::new(&plan, window, cx));
+                    self.criteria = Some(sheet.clone());
+                    sheet
+                }
+            };
+            section("Criteria of the stages", cx).child(sheet)
+        });
         let column = v_flex()
             .px_4()
             .py_3()
             .gap_6()
             .max_w(rems(44.))
             .children(about)
+            .children(criteria)
             .child(
                 section("While it runs", cx)
                     .gap_3()

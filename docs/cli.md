@@ -38,6 +38,7 @@ to better-code with `ls -l /usr/local/bin/bcode`, and delete it.
 | `bcode note add \| ls \| get` | Leave and read short notes for the agents of a project. |
 | `bcode note dismiss <risk> --body "why"` | Say that a risk that the checks found (an id like `R1a2b3c`) is not real. Only for the session or the agent that does the work, while it corrects it. A test that fails cannot be dismissed. The next review checks the reason, and you see it before you approve. |
 | `bcode result ok\|fail <summary>` | Leave the verdict of a check as a note. |
+| `bcode criterion <n> met\|unmet <basis>` | Say whether a criterion of the stage is met, and on what you based it. Only the review of a plan stage can say it; a criterion that is not met is a risk. |
 
 In the app, a question waits in the Inbox, and it also covers the terminal of the session that asked it, or whose agent
 did. **Hide**, Escape or a click outside leave it for later: it stays in a bar under the terminal, with an **Answer**
@@ -77,7 +78,8 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 
 | Command | What it does |
 |---|---|
-| `bcode plan validate <name\|file>` | Check a plan and show how it would run. |
+| `bcode plan validate <name\|file>` | Check a plan and show how it would run, with the criteria of every stage. |
+| `bcode plan criteria <plan> [--set]` | Print the criteria of all the stages as one sheet; with `--set`, save the sheet of the standard input, all at once, in the stages that have not started. |
 | `bcode plan new <name> < plan.yml` | Save a plan from standard input, and check it. |
 | `bcode plan put <plan> <file>` | Save a file that the plan mentions (for `prompt_file`). |
 | `bcode plan show <plan> [file]` | Print a saved file of a plan. |

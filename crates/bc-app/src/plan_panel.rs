@@ -2,6 +2,7 @@
 //! of it.
 
 mod about;
+mod criteria;
 mod end;
 mod graph;
 mod stage;

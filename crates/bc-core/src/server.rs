@@ -283,6 +283,13 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.retry_plan(&origin, &plan, stage.as_deref(), None)?;
             Reply::Ok
         }
+        Request::Criterion { origin, number, met, basis } => {
+            core.answer_criterion(&origin, number, met, &basis)?;
+            Reply::Ok
+        }
+        Request::SetCriteria { origin, plan, stages } => {
+            Reply::Plan(Box::new(core.set_criteria(&origin, &plan, &stages)?))
+        }
         Request::EditStage { origin, plan, stage } => {
             Reply::Plan(Box::new(core.edit_stage(&origin, &plan, &stage)?))
         }
