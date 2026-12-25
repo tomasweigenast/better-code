@@ -611,7 +611,7 @@ fn plans() -> serde_json::Value {
     let commit = |id: &str, title: &str| json!({ "id": id, "title": title });
     let spec = |name: &str, title: &str, finish, stages| {
         json!({ "name": name, "title": title, "max_parallel": 3, "stages": stages, "finish": finish,
-            "defaults": { "checks": [
+            "defaults": { "on_done": "ask", "checks": [
                 [{ "name": "review", "kind": "review", "choice": { "backend": "claude", "model": "claude-sonnet-5-6",
                     "effort": "high" } }],
                 [{ "name": "tests", "kind": "tests", "choice": { "backend": "codex" } },
@@ -640,7 +640,7 @@ fn plans() -> serde_json::Value {
                     commit("1c2d3e4f5a", "test(cart): cover the rounding of each line"),
                 ]) } else { json!([]) } })).into_iter().collect::<Vec<_>>() })
     };
-    // A stage that waits for the OK of the user once its checks pass.
+    // A stage that sets its own choice: it waits for the OK of the user once its checks pass.
     let waits_for_ok = |mut stage: serde_json::Value| {
         stage["options"]["on_done"] = json!("ask");
         stage
@@ -691,8 +691,8 @@ fn plans() -> serde_json::Value {
                 step("pr", "pending", json!(null)), step("clean", "pending", json!(null))],
             "spec": spec("cart-totals", "Compute the totals of the cart in the server", all.clone(), json!([
                 stage("model", "Add the totals to the model of an order", &["api"], &[], "claude"),
-                waits_for_ok(stage("rounding", "Decide how a line is rounded", &["api"], &[], "codex")),
-                stage("endpoint", "Return the totals in the quote", &["api"], &["model", "rounding"], "codex"),
+                stage("rounding", "Decide how a line is rounded", &["api"], &[], "codex"),
+                waits_for_ok(stage("endpoint", "Return the totals in the quote", &["api"], &["model", "rounding"], "codex")),
                 stage("totals-web", "Show the totals that api returns", &["web"], &["model"], "claude"),
                 stage("invoices", "Use the same totals in the invoices", &["api", "web"], &["rounding"],
                     "codex"),

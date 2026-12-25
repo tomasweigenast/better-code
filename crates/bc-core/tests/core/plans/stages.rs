@@ -464,7 +464,8 @@ fn set_wait_for_ok(w: &mut Work, on: bool) {
     let plan = w.c.snapshot().plans.into_iter().find(|plan| plan.id == w.plan).unwrap();
     let mut settings = PlanSettings::from(&plan.spec);
     settings.defaults.on_done = Some(if on { OnDone::Ask } else { OnDone::Auto });
-    let request = Request::EditPlan { origin: Origin::default(), plan: w.plan.clone(), settings: Box::new(settings) };
+    let request =
+        Request::EditPlan { origin: Origin::default(), plan: w.plan.clone(), settings: Box::new(settings) };
     match w.c.ask(request) {
         Reply::Plan(_) => {}
         other => panic!("{other:?}"),

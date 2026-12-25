@@ -2,8 +2,8 @@
 
 use bc_domain::plan::StageRun;
 use bc_proto::{
-    AgentChoice, CheckState, OnDone, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig, Snapshot, StageId,
-    StageKind, StageStatus, StepState, now,
+    AgentChoice, CheckState, OnDone, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig, Snapshot, Stage,
+    StageId, StageKind, StageStatus, StepState, now,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt;
@@ -220,7 +220,8 @@ impl PlanPanel {
             agent: run.as_ref().and_then(|run| stage_agent(snapshot, stage, run)),
             checks,
             more,
-            waits: run.as_ref().is_some_and(|run| run.on_done == OnDone::Ask),
+            waits: run.as_ref().is_some_and(|run| run.on_done == OnDone::Ask)
+                && still_stops(snapshot, plan, stage),
         })
     }
 
@@ -508,6 +509,15 @@ impl PlanPanel {
             Node::End => element.into_any_element(),
         }
     }
+}
+
+/// Whether a stage still has to stop for the user's OK: not when it is over,
+/// cancelled, or already waiting for it.
+fn still_stops(snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) -> bool {
+    let waiting = snapshot
+        .flow(&PlanRef::stage(&plan.id, &stage.id).flow())
+        .is_some_and(|flow| flow.stage == Stage::Approval);
+    !matches!(stage.status, StageStatus::Done | StageStatus::Cancelled) && !waiting
 }
 
 /// The mark of a stage that waits for the user's OK once its checks pass.
