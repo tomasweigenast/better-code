@@ -1,6 +1,10 @@
 //! The drawing of what goes after what. Work comes from above.
 
-use bc_proto::{Plan, PlanRef, PlanStatus, StageId, StageStatus, StepState, now};
+use bc_domain::plan::StageRun;
+use bc_proto::{
+    AgentChoice, CheckState, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig, Snapshot, StageId,
+    StageKind, StageStatus, StepState, now,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -10,6 +14,7 @@ use gpui_kit::*;
 
 use super::PlanPanel;
 use crate::menus::closed_stage_menu;
+use crate::model::checks;
 use crate::model::plan::graph::{Graph, Line, Node, graph};
 use crate::model::plan::{self};
 use crate::motion;
@@ -17,13 +22,21 @@ use crate::names;
 use crate::state_icon::{doing_icon, step_icon};
 
 const WIDTH: f32 = 14.;
-/// Room for a title of two lines.
+/// The least height of a card: a title of two lines and one line under it.
 const HEIGHT: f32 = 5.;
 /// Between the rows, where the lines bend.
 const BETWEEN: f32 = 3.;
 const AROUND: f32 = 1.25;
 /// The pieces that a curve is made of.
 const PIECES: usize = 40;
+/// One line under the title of a card.
+const LINE: f32 = 1.25;
+/// The padding and the border of a card, around its title.
+const CHROME: f32 = 1.25;
+/// The title of a card, of two lines.
+const TITLE: f32 = 2.3;
+/// The checks that a card lists. The rest are counted.
+const CARD_CHECKS: usize = 3;
 
 /// What a node says.
 struct Card {
@@ -36,6 +49,125 @@ struct Card {
     /// Whether nothing happens in it, now or ever.
     quiet: bool,
     needs_user: bool,
+    /// The branch of a stage, in bold.
+    branch: Option<String>,
+    /// Who does it, with the model and effort that the app knows.
+    agent: Option<String>,
+    /// The first checks of a stage, with their state.
+    checks: Vec<CardCheck>,
+    /// The checks that are not listed.
+    more: usize,
+}
+
+/// A check in a card.
+struct CardCheck {
+    name: SharedString,
+    state: StepState,
+    /// Its agent, with the model and effort that the app knows.
+    about: Option<String>,
+}
+
+impl Card {
+    /// The lines under the title, each of them `LINE` high.
+    fn lines(&self) -> usize {
+        1 + usize::from(self.branch.is_some())
+            + usize::from(self.agent.is_some())
+            + self.checks.len()
+            + usize::from(self.more > 0)
+    }
+
+    /// The height that the card needs, and no less than `HEIGHT`.
+    fn height(&self) -> f32 {
+        (CHROME + TITLE + LINE * self.lines() as f32).max(HEIGHT)
+    }
+}
+
+/// The agent as the app knows it, e.g. "claude · opus · high".
+fn about(backend: Option<String>, model: Option<String>, effort: Option<String>) -> String {
+    checks::choice(&AgentChoice { backend, model, effort })
+}
+
+/// The state of a check of a flow, as a step is shown.
+fn check_state(state: CheckState) -> StepState {
+    match state {
+        CheckState::Pending => StepState::Pending,
+        CheckState::Running => StepState::Running,
+        CheckState::Passed => StepState::Done,
+        CheckState::Failed | CheckState::Error => StepState::Failed,
+    }
+}
+
+/// Who does a stage. The agent that ran it is what the app knows; before
+/// that, the choice of the plan, of which only what is set is shown.
+fn stage_agent(snapshot: &Snapshot, stage: &PlanStage, run: &StageRun) -> Option<String> {
+    if run.kind == StageKind::Checkpoint {
+        return None;
+    }
+    let (backend, model, effort) = match stage.agent.as_ref().and_then(|id| snapshot.agent(id)) {
+        Some(agent) => (Some(agent.backend.clone()), agent.model.clone(), agent.effort.clone()),
+        None => {
+            let session = stage.session.as_ref().and_then(|id| snapshot.session(id));
+            let model = session.and_then(|session| session.live.model.clone());
+            (run.agent.backend.clone(), model.or(run.agent.model.clone()), run.agent.effort.clone())
+        }
+    };
+    Some(about(backend, model, effort))
+}
+
+/// The checks of a stage: the live ones of its flow, else the ones it will run.
+fn stage_checks(
+    snapshot: &Snapshot,
+    plan: &Plan,
+    stage: &PlanStage,
+    run: Option<&StageRun>,
+) -> Vec<CardCheck> {
+    let flow = snapshot.flow(&PlanRef::stage(&plan.id, &stage.id).flow());
+    match flow.filter(|flow| !flow.checks.is_empty()) {
+        Some(flow) => flow
+            .checks
+            .iter()
+            .map(|check| CardCheck {
+                name: check.name.clone().into(),
+                state: check_state(check.state),
+                about: check.agent.as_ref().and_then(|id| snapshot.agent(id)).map(|agent| {
+                    about(Some(agent.backend.clone()), agent.model.clone(), agent.effort.clone())
+                }),
+            })
+            .collect(),
+        None => run
+            .map(|run| {
+                run.checks
+                    .iter()
+                    .flatten()
+                    .map(|step| CardCheck {
+                        name: step.name.clone().into(),
+                        state: StepState::Pending,
+                        about: Some(checks::choice(&step.choice)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// A line under the title of a card.
+fn line(child: impl IntoElement) -> impl IntoElement {
+    h_flex().h(rems(LINE)).items_center().min_w_0().child(div().flex_1().min_w_0().truncate().child(child))
+}
+
+/// A check in a card: its state, its name and its agent.
+fn check_line(check: CardCheck, cx: &App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    h_flex()
+        .h(rems(LINE))
+        .gap_1p5()
+        .items_center()
+        .min_w_0()
+        .text_xs()
+        .child(div().flex_shrink_0().child(step_icon(check.state, cx)))
+        .child(div().flex_shrink(1.).min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(check.name))
+        .children(check.about.map(|about| div().flex_1().min_w_0().truncate().text_color(muted).child(about)))
+        .into_any_element()
 }
 
 /// The least that a view has to move for something to be seen in it.
@@ -60,8 +192,16 @@ fn key(node: &Node) -> StageId {
 impl PlanPanel {
     fn stage_card(&self, plan: &Plan, id: &str, cx: &App) -> Option<Card> {
         let stage = plan.stage(id)?;
-        let doing = plan::doing(&self.core.read(cx).snapshot, plan, stage);
+        let core = self.core.read(cx);
+        let snapshot = &core.snapshot;
+        let doing = plan::doing(snapshot, plan, stage);
         let end = stage.ended_at.or_else(|| stage.status.active().then(now));
+        let default = ProjectConfig::default();
+        let config = core.config(plan.project).unwrap_or(&default);
+        let run = plan::run(plan, id, snapshot.project(plan.project), config);
+        let mut checks = stage_checks(snapshot, plan, stage, run.as_ref());
+        let more = checks.len().saturating_sub(CARD_CHECKS);
+        checks.truncate(CARD_CHECKS);
         Some(Card {
             icon: doing_icon(&doing, cx).into_any_element(),
             title: plan::title(plan, id).to_owned().into(),
@@ -73,6 +213,10 @@ impl PlanPanel {
                 StageStatus::Pending | StageStatus::Blocked | StageStatus::Cancelled
             ),
             needs_user: doing.needs_user(),
+            branch: (!stage.branch.is_empty()).then(|| stage.branch.clone()),
+            agent: run.as_ref().and_then(|run| stage_agent(snapshot, stage, run)),
+            checks,
+            more,
         })
     }
 
@@ -97,6 +241,10 @@ impl PlanPanel {
             time: None,
             quiet: state == StepState::Pending,
             needs_user: failed || self.end_flow(cx).is_some(),
+            branch: None,
+            agent: None,
+            checks: vec![],
+            more: 0,
         }
     }
 
@@ -109,9 +257,32 @@ impl PlanPanel {
         let graph = graph(plan);
         let rem = window.rem_size();
         let size = |n: f32| rems(n).to_pixels(rem);
-        let (width, height) = (size(WIDTH), size(HEIGHT));
-        let row = move |ix: usize| size(AROUND) + (height + size(BETWEEN)) * ix as f32;
+        let width = size(WIDTH);
         let x = move |at: f32| size(AROUND) + width * at;
+        let cards: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter_map(|placed| {
+                let card = match &placed.node {
+                    Node::Stage(id) => self.stage_card(plan, id, cx),
+                    Node::End => Some(self.end_card(plan, cx)),
+                }?;
+                Some((placed, card))
+            })
+            .collect();
+        // Every card of a row is as high as the tallest of them.
+        let mut heights = vec![size(HEIGHT); graph.rows];
+        for (placed, card) in &cards {
+            if let Some(height) = heights.get_mut(placed.row) {
+                *height = (*height).max(size(card.height()));
+            }
+        }
+        let mut tops = vec![size(AROUND)];
+        for height in &heights {
+            tops.push(tops[tops.len() - 1] + *height + size(BETWEEN));
+        }
+        let row = |ix: usize| tops[ix];
+        let bottom = |ix: usize| tops[ix] + heights[ix];
         let whole = (x(graph.width) + size(AROUND), row(graph.rows) - size(BETWEEN) + size(AROUND));
         let shown = self.shown();
 
@@ -124,13 +295,14 @@ impl PlanPanel {
             let id = SharedString::from(format!("line-{}-{}", key(&line.from), key(&line.to)));
             let progress = motion::toggle(id, done, window, cx);
             let near = shown.as_ref().is_some_and(|node| line.from == *node || line.to == *node);
-            lines.push((way(line, x, row, height), progress, near));
+            lines.push((way(line, x, row, bottom), progress, near));
         }
         let theme = cx.theme();
         let (plain, near, done) =
             (theme.muted_foreground.opacity(0.35), theme.muted_foreground, theme.success);
         let chosen = graph.nodes.iter().find(|placed| shown.as_ref() == Some(&placed.node)).map(|placed| {
             let (at, around) = (point(x(placed.x) - width / 2., row(placed.row)), size(AROUND));
+            let height = heights[placed.row];
             Bounds::new(at, gpui_kit::size(width, height)).extend(Edges::all(around))
         });
         let (reveal, scroll) = (self.reveal.clone(), self.scroll.clone());
@@ -156,12 +328,7 @@ impl PlanPanel {
             },
         );
         let mut nodes = vec![];
-        for placed in &graph.nodes {
-            let card = match &placed.node {
-                Node::Stage(id) => self.stage_card(plan, id, cx),
-                Node::End => Some(self.end_card(plan, cx)),
-            };
-            let Some(card) = card else { continue };
+        for (placed, card) in cards {
             let selected = shown.as_ref() == Some(&placed.node);
             let node = self.render_node(&graph, &placed.node, card, selected, cx);
             nodes.push(
@@ -170,7 +337,7 @@ impl PlanPanel {
                     .left(x(placed.x) - width / 2.)
                     .top(row(placed.row))
                     .w(width)
-                    .h(height)
+                    .h(heights[placed.row])
                     .child(node),
             );
         }
@@ -223,6 +390,8 @@ impl PlanPanel {
         };
         let label = format!("{}, {}", card.title, card.doing);
         let names: Vec<_> = card.names.iter().map(|name| &**name).collect();
+        let check_rows: Vec<AnyElement> =
+            card.checks.into_iter().map(|check| check_line(check, cx)).collect();
         let (graph, here) = (graph.clone(), node.clone());
         let keys = cx.listener(move |this: &mut Self, event: &KeyDownEvent, window, cx| {
             let (right, down) = match event.keystroke.key.as_str() {
@@ -242,68 +411,82 @@ impl PlanPanel {
             }
         });
         let clicked = node.clone();
-        let element = h_flex()
-            .id(SharedString::from(name))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(label)
-            .aria_selected(selected)
-            .when_some(self.nodes.get(&key(node)), |card, focus| card.track_focus(focus))
-            .tab_index(0)
-            .size_full()
-            .items_start()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(match (selected, card.needs_user) {
-                (true, _) => theme.ring,
-                (false, true) => theme.warning.opacity(0.6),
-                (false, false) => theme.border,
-            })
-            .bg(if selected { theme.accent } else { theme.background })
-            .when(!selected, |card| card.hover(|s| s.bg(theme.list_hover)))
-            .focus_visible(|s| s.border_color(theme.ring))
-            .child(div().flex_shrink_0().mt(rems(0.15)).child(match node {
-                Node::End if card.quiet => {
-                    Icon::new(IconName::GitMerge).small().text_color(muted).into_any_element()
-                }
-                _ => card.icon,
-            }))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .justify_between()
-                    .child(
-                        div()
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .text_sm()
-                            .line_height(relative(1.3))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(card.quiet, |title| title.text_color(muted))
-                            .child(card.title),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(names::stand_out(card.doing, &names, cx)),
-                            )
-                            .children(card.time.map(|time| div().flex_shrink_0().child(time))),
-                    ),
-            )
-            .on_key_down(keys)
-            .on_click(cx.listener(move |this, _, window, cx| this.show(&clicked, window, cx)));
+        let element =
+            h_flex()
+                .id(SharedString::from(name))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(label)
+                .aria_selected(selected)
+                .when_some(self.nodes.get(&key(node)), |card, focus| card.track_focus(focus))
+                .tab_index(0)
+                .size_full()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(match (selected, card.needs_user) {
+                    (true, _) => theme.ring,
+                    (false, true) => theme.warning.opacity(0.6),
+                    (false, false) => theme.border,
+                })
+                .bg(if selected { theme.accent } else { theme.background })
+                .when(!selected, |card| card.hover(|s| s.bg(theme.list_hover)))
+                .focus_visible(|s| s.border_color(theme.ring))
+                .child(div().flex_shrink_0().mt(rems(0.15)).child(match node {
+                    Node::End if card.quiet => {
+                        Icon::new(IconName::GitMerge).small().text_color(muted).into_any_element()
+                    }
+                    _ => card.icon,
+                }))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .justify_between()
+                        .child(
+                            div()
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .text_sm()
+                                .line_height(relative(1.3))
+                                .font_weight(FontWeight::MEDIUM)
+                                .when(card.quiet, |title| title.text_color(muted))
+                                .child(card.title),
+                        )
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(
+                                    h_flex()
+                                        .h(rems(LINE))
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(names::stand_out(card.doing, &names, cx)),
+                                        )
+                                        .children(card.time.map(|time| div().flex_shrink_0().child(time))),
+                                )
+                                .children(card.branch.map(|branch| {
+                                    line(names::stand_out(branch.clone(), &[branch.as_str()], cx))
+                                }))
+                                .children(card.agent.map(line))
+                                .children(check_rows)
+                                .when(card.more > 0, |v| v.child(line(format!("{} more", card.more)))),
+                        ),
+                )
+                .overflow_hidden()
+                .on_key_down(keys)
+                .on_click(cx.listener(move |this, _, window, cx| this.show(&clicked, window, cx)));
         match node {
             Node::Stage(id) => {
                 let work = PlanRef::stage(&self.plan, id);
@@ -322,11 +505,11 @@ fn way(
     line: &Line,
     x: impl Fn(f32) -> Pixels,
     row: impl Fn(usize) -> Pixels,
-    height: Pixels,
+    bottom: impl Fn(usize) -> Pixels,
 ) -> Vec<Point<Pixels>> {
     let mut points = vec![];
     for (ix, at) in line.xs.windows(2).enumerate() {
-        let from = point(x(at[0]), row(line.row + ix) + height);
+        let from = point(x(at[0]), bottom(line.row + ix));
         let to = point(x(at[1]), row(line.row + ix + 1));
         // The rest of a row that it only crosses is straight.
         points.extend((0..=PIECES).map(|piece| {

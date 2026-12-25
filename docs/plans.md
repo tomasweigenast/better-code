@@ -55,8 +55,10 @@ bcode plan logs orders endpoint -f # what the agents of a stage do, live
 `validate` prints the waves. For the example above: `contract` runs first, then
 `endpoint` and `page` at the same time, and the merge order is contract, endpoint, page.
 
-In the app, a plan is a graph. Click a stage to see its prompt, its checks, what
-the agents did, and the changes in each repository. You can edit a stage that has
+In the app, a plan is a graph. Each stage card shows its branch, who does it with
+its model and effort, and its checks with their state, without opening the stage.
+Click a stage to see its prompt, its checks, what the agents did, and the changes
+in each repository. You can edit a stage that has
 not run, hand it over to another agent, try it again, or cancel it.
 
 ## Stages, branches and worktrees
