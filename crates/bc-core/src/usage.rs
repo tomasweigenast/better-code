@@ -85,12 +85,14 @@ impl Core {
 
     /// What a run of an agent says it used, so far. It is also shown.
     pub(crate) fn agent_spent(&self, state: &mut State, id: &str, usage: Usage, model: Option<String>) {
+        let used = model.clone();
         if let Some(work) = state.work.get_mut(id) {
             work.add_spent(usage, model);
         }
         let Some(old) = state.snapshot.agent(id).cloned() else { return };
-        let new = Agent { usage: old.usage + usage, ..old.clone() };
-        if visible(&new.usage) != visible(&old.usage) {
+        let used_model = used.or(old.used_model.clone());
+        let new = Agent { usage: old.usage + usage, used_model, ..old.clone() };
+        if visible(&new.usage) != visible(&old.usage) || new.used_model != old.used_model {
             self.publish(state, Change::Agent(Box::new(new)));
         } else if let Some(slot) = state.snapshot.agents.iter_mut().find(|a| a.id == id) {
             // Not shown, but the end of the run adds to it.

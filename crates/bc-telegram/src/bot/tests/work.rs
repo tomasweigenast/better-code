@@ -64,6 +64,7 @@ fn agent(stalled_at: Millis) -> Agent {
         effort: None,
         status: AgentStatus::Stalled { reason: StallReason::Silent, detail: "out of quota".into() },
         doing: Some("Bash: cargo test".into()),
+        used_model: None,
         usage: Default::default(),
         started_at: 1,
         ended_at: None,

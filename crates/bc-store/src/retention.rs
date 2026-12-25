@@ -27,6 +27,7 @@ fn agent(id: &str, plan: Option<&str>, ended_at: i64) -> Agent {
         effort: None,
         status: AgentStatus::Done,
         doing: None,
+        used_model: None,
         usage: Usage::default(),
         started_at: 1,
         ended_at: Some(ended_at),

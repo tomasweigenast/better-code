@@ -288,6 +288,7 @@ pub mod tests {
             status,
             plan: None,
             doing: None,
+            used_model: None,
             usage: Default::default(),
             started_at: 1,
             ended_at: None,

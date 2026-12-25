@@ -447,6 +447,7 @@ pub fn agent(id: &str) -> Agent {
         effort: None,
         status: AgentStatus::Running,
         doing: Some("Bash: cargo test".into()),
+        used_model: None,
         usage: Default::default(),
         started_at: now() - 3 * 60_000 - 500,
         ended_at: None,

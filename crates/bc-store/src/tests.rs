@@ -66,6 +66,7 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         effort: None,
         status,
         doing: None,
+        used_model: None,
         usage: Usage::default(),
         started_at: 1,
         ended_at,

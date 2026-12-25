@@ -527,7 +527,12 @@ impl Core {
     /// A stage that did not only stop: something is wrong.
     fn fail_stage(self: &Arc<Self>, state: &mut State, of: &PlanRef, error: &str) {
         if let Some(stage) = &of.stage {
+            let checks =
+                state.flows.get(&of.flow()).map(|flow| flow.flow().checks.clone()).unwrap_or_default();
             self.change_plan_or_log(state, &of.plan, |plan| {
+                if let Some(spec) = plan.plan.stage_mut(stage) {
+                    spec.checks = checks;
+                }
                 plan::failed(&mut plan.plan, stage, StageStatus::Failed, error, now());
             });
         }
@@ -665,9 +670,11 @@ impl Core {
             return;
         }
         let commits = state.config(&flow).is_ok_and(|config| config.commit);
+        let checks = state.flows.get(id).map(|flow| flow.flow().checks.clone()).unwrap_or_default();
         let saved = self.change_plan(&mut state, &of.plan, |plan| {
             if let Some(stage) = plan.plan.stage_mut(&stage) {
                 stage.repos = repos;
+                stage.checks = checks;
                 if !commits {
                     stage.warnings.push("Its changes are not committed: they stay in its worktrees.".into());
                 }

@@ -35,6 +35,9 @@ pub struct Agent {
     pub status: AgentStatus,
     /// The last thing it did, e.g. "Bash: cargo test".
     pub doing: Option<String>,
+    /// The model that the backend said it used, when `model` is None.
+    #[serde(default)]
+    pub used_model: Option<String>,
     /// Of all those that worked on it and ended.
     #[serde(default)]
     pub usage: Usage,
