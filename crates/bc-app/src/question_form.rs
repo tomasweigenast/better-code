@@ -3,16 +3,18 @@
 use std::collections::BTreeSet;
 
 use bc_proto::{Answer, Question, Request, render_answer};
+use gpui_kit::base::TextSelection;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::core::{Core, show_error};
+use crate::names;
 use crate::prose::prose;
 
 pub struct QuestionForm {
@@ -24,6 +26,8 @@ pub struct QuestionForm {
     /// The answer to a question without options, or a comment about them.
     text: Entity<TextareaState>,
     commenting: bool,
+    /// For where the question is all there is to look at.
+    large: bool,
     /// Until the core closes the question.
     sending: bool,
     _subscriptions: Vec<Subscription>,
@@ -47,9 +51,24 @@ impl QuestionForm {
             other_text,
             text,
             commenting: false,
+            large: false,
             sending: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
+    /// Puts the cursor where the answer is written, if it has to be written.
+    pub fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let free = self.question.choices.is_none();
+        if free {
+            self.text.update(cx, |text, cx| text.focus(window, cx));
+        }
+        free
     }
 
     fn typed(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -125,21 +144,39 @@ impl QuestionForm {
     fn render_options(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let choices = self.question.choices.as_ref()?;
         let id = self.question.id;
+        let size = if self.large { Size::Large } else { Size::Medium };
         let options = choices.options.iter().enumerate().map(|(ix, option)| {
             let checked = self.selected.contains(&ix);
             let name = SharedString::from(format!("option-{id}-{ix}"));
             let choose = cx.listener(move |this, _: &bool, _, cx| this.choose(ix, cx));
             let control = if choices.many {
-                let control = Checkbox::new(name).checked(checked).disabled(self.sending);
-                control.label(option.clone()).on_change(choose).into_any_element()
+                let control = Checkbox::new(name).checked(checked).disabled(self.sending).with_size(size);
+                control.accessibility_label(option.clone()).on_change(choose).into_any_element()
             } else {
-                let control = Radio::new(name).checked(checked).disabled(self.sending);
-                control.label(option.clone()).on_change(choose).into_any_element()
+                let control = Radio::new(name).checked(checked).disabled(self.sending).with_size(size);
+                control.accessibility_label(option.clone()).on_change(choose).into_any_element()
             };
+            // Next to the control and not in it: to select some of the text
+            // must not choose the option.
+            let text = div()
+                .id(SharedString::from(format!("option-text-{id}-{ix}")))
+                .test_support()
+                .min_w_0()
+                .when(self.sending, |text| text.text_color(cx.theme().muted_foreground))
+                .when(!self.sending, |text| {
+                    text.on_click(cx.listener(move |this, _, window, cx| {
+                        if !TextSelection::has_selection(window, cx) {
+                            this.choose(ix, cx);
+                        }
+                    }))
+                })
+                .child(names::selectable("text", option.clone(), &[], cx));
             h_flex()
                 .gap_2()
                 .items_start()
-                .child(div().min_w_0().child(control))
+                .line_height(relative(1.25))
+                .child(div().flex_shrink_0().mt(rems(0.05)).child(control))
+                .child(text)
                 .when(ix == choices.recommended, |row| {
                     row.child(Tag::secondary().small().flex_shrink_0().child("Recommended"))
                 })
@@ -148,19 +185,26 @@ impl QuestionForm {
         let choose = cx.listener(|this, _: &bool, window, cx| this.choose_other(window, cx));
         let label = "Something else";
         let other = if choices.many {
-            let control = Checkbox::new(name).checked(self.other).disabled(self.sending);
+            let control = Checkbox::new(name).checked(self.other).disabled(self.sending).with_size(size);
             control.label(label).on_change(choose).into_any_element()
         } else {
-            let control = Radio::new(name).checked(self.other).disabled(self.sending);
+            let control = Radio::new(name).checked(self.other).disabled(self.sending).with_size(size);
             control.label(label).on_change(choose).into_any_element()
         };
         let input = self.other.then(|| {
             let input = Input::new(&self.other_text)
                 .id(SharedString::from(format!("other-text-{id}")))
                 .aria_label("Your own answer");
-            div().pl_6().child(input.small().disabled(self.sending))
+            div().pl_6().child(input.when(!self.large, Sizable::small).disabled(self.sending))
         });
-        Some(v_flex().gap_2().text_sm().children(options).child(other).children(input))
+        Some(
+            v_flex()
+                .gap_2()
+                .when(self.large, |all| all.gap_3())
+                .children(options)
+                .child(other)
+                .children(input),
+        )
     }
 }
 
@@ -176,21 +220,19 @@ impl Render for QuestionForm {
             div().id(named("answer-text")).test_support().child(text)
         });
         let answer = Button::new(named("answer"))
-            .small()
             .primary()
             .label("Answer")
             .loading(self.sending)
             .disabled(self.sending || !self.is_complete(cx))
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
-        let comment = Button::new(named("comment")).small().ghost().label("Add a comment").on_click(
-            cx.listener(|this, _, window, cx| {
+        let comment = Button::new(named("comment")).ghost().label("Add a comment").on_click(cx.listener(
+            |this, _, window, cx| {
                 this.commenting = true;
                 this.text.update(cx, |text, cx| text.focus(window, cx));
                 cx.notify();
-            }),
-        );
+            },
+        ));
         let dismiss = Button::new(named("dismiss"))
-            .small()
             .ghost()
             .label("Dismiss")
             .tooltip("The agent goes on without an answer")
@@ -198,9 +240,13 @@ impl Render for QuestionForm {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.request(Request::DismissQuestion { question: this.question.id }, window, cx);
             }));
+        let button = |button: Button| button.when(!self.large, Sizable::small);
+        let (answer, comment, dismiss) = (button(answer), button(comment), button(dismiss));
         v_flex()
             .gap_3()
-            .child(div().text_sm().child(prose(named("question"), self.question.text.clone())))
+            .text_sm()
+            .when(self.large, |form| form.gap_4().text_base())
+            .child(prose(named("question"), self.question.text.clone()))
             .children(options)
             .children(text)
             .child(

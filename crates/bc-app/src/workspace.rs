@@ -220,7 +220,12 @@ impl Workspace {
                 let review = review.filter(|f| f.stage == Stage::Approval).map(|f| f.id.clone());
                 let plan = snapshot.plans.iter().find(|p| model::plan_key(&p.id) == tag);
                 let plan = plan.map(|p| PlanRef { plan: p.id.clone(), stage: None });
-                if snapshot.session(&tag).is_some() {
+                let asked = snapshot.questions.iter().find(|q| model::question_key(q.id) == tag);
+                let asked = asked.and_then(|q| snapshot.session(q.session.as_ref()?));
+                let asked = asked.filter(|s| s.running()).map(|s| s.id.clone());
+                if let Some(session) = asked {
+                    w.open_questions(&session, window, cx);
+                } else if snapshot.session(&tag).is_some() {
                     w.open(&tag, None, window, cx);
                 } else if let Some(flow) = review {
                     w.open_review(&flow, window, cx);
@@ -376,14 +381,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let open = self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id);
-        match open {
+        match self.session_panel(id, cx) {
             Some(panel) => self.select(panel.entity_id().into(), window, cx),
             None => {
                 let panel = cx.new(|cx| SessionPanel::new(id.clone(), window, cx));
                 self.add(panel, beside, window, cx);
             }
         }
+    }
+
+    /// Goes to the tab of a session, to answer what it asks.
+    fn open_questions(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(id, None, window, cx);
+        if let Some(panel) = self.session_panel(id, cx) {
+            panel.update(cx, |panel, cx| panel.show_questions(window, cx));
+        }
+    }
+
+    fn session_panel(&self, id: &SessionId, cx: &App) -> Option<Entity<SessionPanel>> {
+        self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id)
     }
 
     /// Goes to the tab of an agent, opening it if needed.
@@ -634,8 +650,7 @@ impl Workspace {
     /// Runs an ended session again, in its tab.
     pub fn resume(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
         self.open(id, None, window, cx);
-        if let Some(panel) = self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id)
-        {
+        if let Some(panel) = self.session_panel(id, cx) {
             panel.update(cx, |panel, cx| panel.resume(window, cx));
         }
     }
@@ -693,8 +708,11 @@ impl Workspace {
     fn seen(&self, cx: &App) -> Vec<String> {
         let review = self.current_review(cx).map(|s| model::flow_key(&s.id));
         let session = self.current_session(cx).map(|s| {
-            let flow = self.core.read(cx).snapshot.session_flow(&s.id).map(|f| model::flow_key(&f.id));
-            std::iter::once(s.id.clone()).chain(flow)
+            let snapshot = &self.core.read(cx).snapshot;
+            let flow = snapshot.session_flow(&s.id).map(|f| model::flow_key(&f.id));
+            let asked = snapshot.questions.iter().filter(|q| q.session.as_ref() == Some(&s.id));
+            let asked = asked.map(|q| model::question_key(q.id));
+            std::iter::once(s.id.clone()).chain(flow).chain(asked)
         });
         let plan = self.current_plan(cx).map(|p| model::plan_key(&p.id));
         session.into_iter().flatten().chain(review).chain(plan).collect()

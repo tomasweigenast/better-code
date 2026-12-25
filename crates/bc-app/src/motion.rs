@@ -26,6 +26,19 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(
     element.with_animation(id, Animation::new(duration).with_easing(ease_out_quint()), Styled::opacity)
 }
 
+/// Shows `element`, which is relative or absolute, with a fade while it comes
+/// down to its place. Another `id` in the same place comes down again.
+pub fn drop_in<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    element: E,
+    cx: &App,
+) -> AnimationElement<E> {
+    let duration = cx.theme().motion_tokens().duration_normal;
+    let animation = Animation::new(duration).with_easing(ease_out_quint());
+    element
+        .with_animation(id, animation, |element, shown| element.opacity(shown).top(rems(1.5) * (shown - 1.)))
+}
+
 /// Like [`fade_in`], for what is only worth showing if it lasts.
 pub fn fade_in_late<E: Styled + IntoElement + 'static>(
     id: impl Into<ElementId>,

@@ -39,6 +39,10 @@ to better-code with `ls -l /usr/local/bin/bcode`, and delete it.
 | `bcode note dismiss <risk> --body "why"` | Say that a risk that the checks found (an id like `R1a2b3c`) is not real. Only for the session or the agent that does the work, while it corrects it. A test that fails cannot be dismissed. The next review checks the reason, and you see it before you approve. |
 | `bcode result ok\|fail <summary>` | Leave the verdict of a check as a note. |
 
+In the app, a question waits in the Inbox, and it also covers the terminal of the session that asked it, or whose agent
+did. **Hide**, Escape or a click outside leave it for later: it stays in a bar under the terminal, with an **Answer**
+button. **Dismiss** closes it, and the agent goes on without an answer.
+
 ## Agents and delegation
 
 | Command | What it does |

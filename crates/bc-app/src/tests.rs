@@ -6,6 +6,7 @@ mod command_line;
 mod core_update;
 mod memory;
 mod plans;
+mod questions;
 mod settings;
 mod sound;
 mod telegram;
@@ -1058,18 +1059,6 @@ async fn a_question_without_options_takes_text(cx: &mut TestAppContext) {
     *ui.link.error.lock() = None;
     ui.click("dismiss-1");
     assert_eq!(ui.link.asked(), [json!({ "op": "dismiss_question", "question": 1 })]);
-}
-
-#[gpui_kit::test]
-async fn a_session_shows_what_it_asks(cx: &mut TestAppContext) {
-    let mut ui = Ui::with(cx, vec![idle("a", 1), idle("b", 1)]).await;
-    ui.link.change(Change::Question(choice(1, false)));
-    ui.settle();
-    ui.click("session-b");
-    assert!(!ui.sees("answer-question"));
-    ui.click("session-a");
-    ui.click("answer-question");
-    assert_eq!(ui.tabs(), "b a [inbox]");
 }
 
 #[gpui_kit::test]
