@@ -74,8 +74,16 @@ async fn a_plan_that_was_sent_waits_for_its_start(cx: &mut TestAppContext) {
 async fn the_graph_goes_with_the_mouse_and_with_the_keys(cx: &mut TestAppContext) {
     use StageStatus::*;
     let mut ui = seeing(cx, running("m", [Done, Running, Pending])).await;
-    assert_eq!(ui.label("stage-a").as_deref(), Some("Stage a, Done"));
-    assert_eq!(ui.label("stage-c").as_deref(), Some("Stage c, After Stage b"));
+    assert_eq!(
+        ui.label("stage-a").as_deref(),
+        Some("Stage a, Done, branch wip/a, by claude · default model"),
+    );
+    assert_eq!(
+        ui.label("stage-c").as_deref(),
+        Some(
+            "Stage c, After Stage b, branch wip/c, by claude · default model, check review, pending, claude · default model, check tests, pending, claude · default model"
+        ),
+    );
     assert!(!ui.sees("plan-detail"));
     ui.click("stage-a");
     assert!(ui.sees("plan-detail"));
@@ -148,7 +156,12 @@ async fn a_stage_waits_for_approval_like_a_session(cx: &mut TestAppContext) {
     flow.repos = vec![repo("api", vec![file("a", Before::No)])];
     ui.link.change(Change::Flow(Box::new(flow)));
     ui.settle();
-    assert_eq!(ui.label("stage-a").as_deref(), Some("Stage a, To approve"));
+    assert_eq!(
+        ui.label("stage-a").as_deref(),
+        Some(
+            "Stage a, To approve, branch wip/a, by claude · default model, check review, passed, claude · default model"
+        ),
+    );
     ui.click("inbox");
     assert!(ui.sees("wait-flow-m/a"));
     ui.click("open-flow-m/a");

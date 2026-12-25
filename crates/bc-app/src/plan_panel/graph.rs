@@ -2,8 +2,8 @@
 
 use bc_domain::plan::StageRun;
 use bc_proto::{
-    AgentChoice, CheckState, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig, Snapshot, StageId,
-    StageKind, StageStatus, StepState, now,
+    AgentChoice, BackendInfo, Check, CheckState, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig,
+    Snapshot, StageId, StageKind, StageStatus, Step, StepState, now,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt;
@@ -14,7 +14,6 @@ use gpui_kit::*;
 
 use super::PlanPanel;
 use crate::menus::closed_stage_menu;
-use crate::model::checks;
 use crate::model::plan::graph::{Graph, Line, Node, graph};
 use crate::model::plan::{self};
 use crate::motion;
@@ -35,7 +34,7 @@ const LINE: f32 = 1.25;
 const CHROME: f32 = 1.25;
 /// The title of a card, of two lines.
 const TITLE: f32 = 2.3;
-/// The checks that a card lists. The rest are counted.
+/// The checks that a card lists, besides the ones that failed or run.
 const CARD_CHECKS: usize = 3;
 
 /// What a node says.
@@ -49,13 +48,13 @@ struct Card {
     /// Whether nothing happens in it, now or ever.
     quiet: bool,
     needs_user: bool,
-    /// The branch of a stage, in bold.
+    /// The branch of a stage.
     branch: Option<String>,
-    /// Who does it, with the model and effort that the app knows.
+    /// Who does it, with its model and effort.
     agent: Option<String>,
-    /// The first checks of a stage, with their state.
+    /// The checks that the card lists.
     checks: Vec<CardCheck>,
-    /// The checks that are not listed.
+    /// The checks that it does not list.
     more: usize,
 }
 
@@ -63,12 +62,14 @@ struct Card {
 struct CardCheck {
     name: SharedString,
     state: StepState,
-    /// Its agent, with the model and effort that the app knows.
+    /// Its state in a word, for the screen readers.
+    word: &'static str,
+    /// Its agent, with its model and effort.
     about: Option<String>,
 }
 
 impl Card {
-    /// The lines under the title, each of them `LINE` high.
+    /// The lines under the title, each `LINE` high.
     fn lines(&self) -> usize {
         1 + usize::from(self.branch.is_some())
             + usize::from(self.agent.is_some())
@@ -76,18 +77,111 @@ impl Card {
             + usize::from(self.more > 0)
     }
 
-    /// The height that the card needs, and no less than `HEIGHT`.
+    /// The height that it needs.
     fn height(&self) -> f32 {
-        (CHROME + TITLE + LINE * self.lines() as f32).max(HEIGHT)
+        height_of(self.lines())
+    }
+
+    fn label(&self) -> String {
+        label(
+            &self.title,
+            &self.doing,
+            self.branch.as_deref(),
+            self.agent.as_deref(),
+            &self.checks,
+            self.more,
+        )
     }
 }
 
-/// The agent as the app knows it, e.g. "claude · opus · high".
-fn about(backend: Option<String>, model: Option<String>, effort: Option<String>) -> String {
-    checks::choice(&AgentChoice { backend, model, effort })
+/// The height of a card with this many lines under its title.
+fn height_of(lines: usize) -> f32 {
+    (CHROME + TITLE + LINE * lines as f32).max(HEIGHT)
 }
 
-/// The state of a check of a flow, as a step is shown.
+/// What a screen reader says of a card: the same as what it shows, with the
+/// state of each check in a word.
+fn label(
+    title: &str,
+    doing: &str,
+    branch: Option<&str>,
+    agent: Option<&str>,
+    checks: &[CardCheck],
+    more: usize,
+) -> String {
+    let mut parts = vec![title.to_owned(), doing.to_owned()];
+    parts.extend(branch.map(|branch| format!("branch {branch}")));
+    parts.extend(agent.map(|agent| format!("by {agent}")));
+    for check in checks {
+        parts.push(match &check.about {
+            Some(about) => format!("check {}, {}, {about}", check.name, check.word),
+            None => format!("check {}, {}", check.name, check.word),
+        });
+    }
+    if more > 0 {
+        parts.push(format!("{more} more checks"));
+    }
+    parts.join(", ")
+}
+
+/// The tops of rows of these heights, from the top of the graph: they are
+/// `BETWEEN` apart, and there is one more top, for the bottom of the last row.
+fn stack(heights: &[f32]) -> Vec<f32> {
+    let mut tops = vec![AROUND];
+    for height in heights {
+        let top = tops[tops.len() - 1] + height + BETWEEN;
+        tops.push(top);
+    }
+    tops
+}
+
+/// Where the checks that a card shows come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// The flow of the stage, now.
+    Live,
+    /// What the flow had when the stage ended.
+    Recorded,
+    /// What the stage will run.
+    Planned,
+    /// Nothing was kept of what the stage ran: it is not known here.
+    Unknown,
+}
+
+fn checks_source(status: StageStatus, live: bool, recorded: bool) -> Source {
+    match status {
+        _ if live => Source::Live,
+        _ if recorded => Source::Recorded,
+        StageStatus::Pending | StageStatus::Preparing | StageStatus::Running | StageStatus::Blocked => {
+            Source::Planned
+        }
+        _ => Source::Unknown,
+    }
+}
+
+/// The checks that a card lists: every one that failed or runs, then the first
+/// of the others up to `CARD_CHECKS`. The rest are counted.
+fn listed(checks: Vec<CardCheck>) -> (Vec<CardCheck>, usize) {
+    let urgent = |check: &CardCheck| matches!(check.state, StepState::Failed | StepState::Running);
+    let mut room = CARD_CHECKS.saturating_sub(checks.iter().filter(|check| urgent(check)).count());
+    let keep: Vec<bool> = checks
+        .iter()
+        .map(|check| {
+            if urgent(check) {
+                true
+            } else if room > 0 {
+                room -= 1;
+                true
+            } else {
+                false
+            }
+        })
+        .collect();
+    let more = keep.iter().filter(|keep| !**keep).count();
+    let shown = checks.into_iter().zip(keep).filter_map(|(check, keep)| keep.then_some(check)).collect();
+    (shown, more)
+}
+
 fn check_state(state: CheckState) -> StepState {
     match state {
         CheckState::Pending => StepState::Pending,
@@ -97,67 +191,137 @@ fn check_state(state: CheckState) -> StepState {
     }
 }
 
-/// Who does a stage. The agent that ran it is what the app knows; before
-/// that, the choice of the plan, of which only what is set is shown.
-fn stage_agent(snapshot: &Snapshot, stage: &PlanStage, run: &StageRun) -> Option<String> {
+fn check_word(state: CheckState) -> &'static str {
+    match state {
+        CheckState::Pending => "pending",
+        CheckState::Running => "running",
+        CheckState::Passed => "passed",
+        CheckState::Failed => "failed",
+        CheckState::Error => "could not check",
+    }
+}
+
+/// Who runs, e.g. "codex · gpt-5 · high". A value that nothing sets is the
+/// default of the backend, when the app knows it; otherwise it says so.
+fn describe(backend: &str, model: Option<&str>, effort: Option<&str>, info: Option<&BackendInfo>) -> String {
+    let default_model = info.and_then(|info| info.default_model.as_deref());
+    let default_effort = info.and_then(|info| info.default_effort.as_deref());
+    let model = match (model, default_model) {
+        (Some(model), _) => model.to_owned(),
+        (None, Some(default)) => format!("{default} (default)"),
+        (None, None) => "default model".to_owned(),
+    };
+    let effort = match (effort, default_effort) {
+        (Some(effort), _) => Some(effort.to_owned()),
+        (None, Some(default)) => Some(format!("{default} (default)")),
+        (None, None) => None,
+    };
+    [Some(backend.to_owned()), Some(model), effort].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+fn backend_info<'a>(backends: &'a [BackendInfo], backend: &str) -> Option<&'a BackendInfo> {
+    backends.iter().find(|info| info.name == backend)
+}
+
+/// What the plan says a step runs. Without a backend, it is `claude`.
+fn planned_about(choice: &AgentChoice, backends: &[BackendInfo]) -> String {
+    let backend = choice.backend.as_deref().unwrap_or("claude");
+    describe(backend, choice.model.as_deref(), choice.effort.as_deref(), backend_info(backends, backend))
+}
+
+/// Who does a stage. What does it is what the app knows: its agent, else the
+/// model of its session, else what the plan says.
+fn stage_agent(
+    snapshot: &Snapshot,
+    backends: &[BackendInfo],
+    stage: &PlanStage,
+    run: &StageRun,
+) -> Option<String> {
     if run.kind == StageKind::Checkpoint {
         return None;
     }
     let (backend, model, effort) = match stage.agent.as_ref().and_then(|id| snapshot.agent(id)) {
-        Some(agent) => (Some(agent.backend.clone()), agent.model.clone(), agent.effort.clone()),
+        Some(agent) => {
+            let model = agent.model.clone().or(agent.used_model.clone());
+            (agent.backend.clone(), model, agent.effort.clone())
+        }
         None => {
             let session = stage.session.as_ref().and_then(|id| snapshot.session(id));
-            let model = session.and_then(|session| session.live.model.clone());
-            (run.agent.backend.clone(), model.or(run.agent.model.clone()), run.agent.effort.clone())
+            let live = session.and_then(|session| session.live.model.clone());
+            let backend = run.agent.backend.clone().unwrap_or_else(|| "claude".into());
+            (backend, live.or(run.agent.model.clone()), run.agent.effort.clone())
         }
     };
-    Some(about(backend, model, effort))
+    let info = backend_info(backends, &backend);
+    Some(describe(&backend, model.as_deref(), effort.as_deref(), info))
 }
 
-/// The checks of a stage: the live ones of its flow, else the ones it will run.
+/// A check that ran: with the agent that ran it, else with what the plan says
+/// for the step of its name.
+fn ran_check(snapshot: &Snapshot, backends: &[BackendInfo], check: &Check, planned: &[&Step]) -> CardCheck {
+    let about = match check.agent.as_ref().and_then(|id| snapshot.agent(id)) {
+        Some(agent) => {
+            let model = agent.model.as_deref().or(agent.used_model.as_deref());
+            let info = backend_info(backends, &agent.backend);
+            Some(describe(&agent.backend, model, agent.effort.as_deref(), info))
+        }
+        None => planned
+            .iter()
+            .find(|step| step.name == check.name)
+            .map(|step| planned_about(&step.choice, backends)),
+    };
+    CardCheck {
+        name: check.name.clone().into(),
+        state: check_state(check.state),
+        word: check_word(check.state),
+        about,
+    }
+}
+
+/// The checks of a stage that a card shows, from where they come from.
 fn stage_checks(
     snapshot: &Snapshot,
+    backends: &[BackendInfo],
     plan: &Plan,
     stage: &PlanStage,
     run: Option<&StageRun>,
 ) -> Vec<CardCheck> {
-    let flow = snapshot.flow(&PlanRef::stage(&plan.id, &stage.id).flow());
-    match flow.filter(|flow| !flow.checks.is_empty()) {
-        Some(flow) => flow
-            .checks
+    let planned: Vec<&Step> = run.map(|run| run.checks.iter().flatten().collect()).unwrap_or_default();
+    let live = snapshot.flow(&PlanRef::stage(&plan.id, &stage.id).flow()).map(|flow| flow.checks.as_slice());
+    let live = live.filter(|checks| !checks.is_empty());
+    match checks_source(stage.status, live.is_some(), !stage.checks.is_empty()) {
+        Source::Live => {
+            live.into_iter().flatten().map(|check| ran_check(snapshot, backends, check, &planned)).collect()
+        }
+        Source::Recorded => {
+            stage.checks.iter().map(|check| ran_check(snapshot, backends, check, &planned)).collect()
+        }
+        Source::Planned => planned
             .iter()
-            .map(|check| CardCheck {
-                name: check.name.clone().into(),
-                state: check_state(check.state),
-                about: check.agent.as_ref().and_then(|id| snapshot.agent(id)).map(|agent| {
-                    about(Some(agent.backend.clone()), agent.model.clone(), agent.effort.clone())
-                }),
+            .map(|step| CardCheck {
+                name: step.name.clone().into(),
+                state: StepState::Pending,
+                word: "pending",
+                about: Some(planned_about(&step.choice, backends)),
             })
             .collect(),
-        None => run
-            .map(|run| {
-                run.checks
-                    .iter()
-                    .flatten()
-                    .map(|step| CardCheck {
-                        name: step.name.clone().into(),
-                        state: StepState::Pending,
-                        about: Some(checks::choice(&step.choice)),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        Source::Unknown => vec![],
     }
 }
 
 /// A line under the title of a card.
-fn line(child: impl IntoElement) -> impl IntoElement {
-    h_flex().h(rems(LINE)).items_center().min_w_0().child(div().flex_1().min_w_0().truncate().child(child))
+fn line(child: impl IntoElement, color: Hsla) -> Div {
+    h_flex()
+        .h(rems(LINE))
+        .items_center()
+        .min_w_0()
+        .text_xs()
+        .text_color(color)
+        .child(div().flex_1().min_w_0().overflow_hidden().truncate().child(child))
 }
 
-/// A check in a card: its state, its name and its agent.
-fn check_line(check: CardCheck, cx: &App) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
+/// A check in a card: its state and its name. Its agent is in the label.
+fn check_line(check: &CardCheck, cx: &App) -> AnyElement {
     h_flex()
         .h(rems(LINE))
         .gap_1p5()
@@ -165,8 +329,14 @@ fn check_line(check: CardCheck, cx: &App) -> AnyElement {
         .min_w_0()
         .text_xs()
         .child(div().flex_shrink_0().child(step_icon(check.state, cx)))
-        .child(div().flex_shrink(1.).min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(check.name))
-        .children(check.about.map(|about| div().flex_1().min_w_0().truncate().text_color(muted).child(about)))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(check.name.clone()),
+        )
         .into_any_element()
 }
 
@@ -199,9 +369,7 @@ impl PlanPanel {
         let default = ProjectConfig::default();
         let config = core.config(plan.project).unwrap_or(&default);
         let run = plan::run(plan, id, snapshot.project(plan.project), config);
-        let mut checks = stage_checks(snapshot, plan, stage, run.as_ref());
-        let more = checks.len().saturating_sub(CARD_CHECKS);
-        checks.truncate(CARD_CHECKS);
+        let (checks, more) = listed(stage_checks(snapshot, &core.backends, plan, stage, run.as_ref()));
         Some(Card {
             icon: doing_icon(&doing, cx).into_any_element(),
             title: plan::title(plan, id).to_owned().into(),
@@ -214,7 +382,7 @@ impl PlanPanel {
             ),
             needs_user: doing.needs_user(),
             branch: (!stage.branch.is_empty()).then(|| stage.branch.clone()),
-            agent: run.as_ref().and_then(|run| stage_agent(snapshot, stage, run)),
+            agent: run.as_ref().and_then(|run| stage_agent(snapshot, &core.backends, stage, run)),
             checks,
             more,
         })
@@ -271,18 +439,15 @@ impl PlanPanel {
             })
             .collect();
         // Every card of a row is as high as the tallest of them.
-        let mut heights = vec![size(HEIGHT); graph.rows];
+        let mut heights = vec![HEIGHT; graph.rows];
         for (placed, card) in &cards {
             if let Some(height) = heights.get_mut(placed.row) {
-                *height = (*height).max(size(card.height()));
+                *height = height.max(card.height());
             }
         }
-        let mut tops = vec![size(AROUND)];
-        for height in &heights {
-            tops.push(tops[tops.len() - 1] + *height + size(BETWEEN));
-        }
-        let row = |ix: usize| tops[ix];
-        let bottom = |ix: usize| tops[ix] + heights[ix];
+        let tops = stack(&heights);
+        let row = |ix: usize| size(tops[ix]);
+        let bottom = |ix: usize| size(tops[ix] + heights[ix]);
         let whole = (x(graph.width) + size(AROUND), row(graph.rows) - size(BETWEEN) + size(AROUND));
         let shown = self.shown();
 
@@ -302,7 +467,7 @@ impl PlanPanel {
             (theme.muted_foreground.opacity(0.35), theme.muted_foreground, theme.success);
         let chosen = graph.nodes.iter().find(|placed| shown.as_ref() == Some(&placed.node)).map(|placed| {
             let (at, around) = (point(x(placed.x) - width / 2., row(placed.row)), size(AROUND));
-            let height = heights[placed.row];
+            let height = size(heights[placed.row]);
             Bounds::new(at, gpui_kit::size(width, height)).extend(Edges::all(around))
         });
         let (reveal, scroll) = (self.reveal.clone(), self.scroll.clone());
@@ -337,7 +502,7 @@ impl PlanPanel {
                     .left(x(placed.x) - width / 2.)
                     .top(row(placed.row))
                     .w(width)
-                    .h(heights[placed.row])
+                    .h(size(heights[placed.row]))
                     .child(node),
             );
         }
@@ -388,10 +553,9 @@ impl PlanPanel {
             Node::Stage(id) => format!("stage-{id}"),
             Node::End => "plan-end".into(),
         };
-        let label = format!("{}, {}", card.title, card.doing);
+        let label = card.label();
         let names: Vec<_> = card.names.iter().map(|name| &**name).collect();
-        let check_rows: Vec<AnyElement> =
-            card.checks.into_iter().map(|check| check_line(check, cx)).collect();
+        let check_rows: Vec<AnyElement> = card.checks.iter().map(|check| check_line(check, cx)).collect();
         let (graph, here) = (graph.clone(), node.clone());
         let keys = cx.listener(move |this: &mut Self, event: &KeyDownEvent, window, cx| {
             let (right, down) = match event.keystroke.key.as_str() {
@@ -411,82 +575,77 @@ impl PlanPanel {
             }
         });
         let clicked = node.clone();
-        let element =
-            h_flex()
-                .id(SharedString::from(name))
-                .test_support()
-                .role(Role::Button)
-                .aria_label(label)
-                .aria_selected(selected)
-                .when_some(self.nodes.get(&key(node)), |card, focus| card.track_focus(focus))
-                .tab_index(0)
-                .size_full()
-                .items_start()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(match (selected, card.needs_user) {
-                    (true, _) => theme.ring,
-                    (false, true) => theme.warning.opacity(0.6),
-                    (false, false) => theme.border,
-                })
-                .bg(if selected { theme.accent } else { theme.background })
-                .when(!selected, |card| card.hover(|s| s.bg(theme.list_hover)))
-                .focus_visible(|s| s.border_color(theme.ring))
-                .child(div().flex_shrink_0().mt(rems(0.15)).child(match node {
-                    Node::End if card.quiet => {
-                        Icon::new(IconName::GitMerge).small().text_color(muted).into_any_element()
-                    }
-                    _ => card.icon,
-                }))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .justify_between()
-                        .child(
-                            div()
-                                .line_clamp(2)
-                                .text_ellipsis()
-                                .text_sm()
-                                .line_height(relative(1.3))
-                                .font_weight(FontWeight::MEDIUM)
-                                .when(card.quiet, |title| title.text_color(muted))
-                                .child(card.title),
-                        )
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(
-                                    h_flex()
-                                        .h(rems(LINE))
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(names::stand_out(card.doing, &names, cx)),
-                                        )
-                                        .children(card.time.map(|time| div().flex_shrink_0().child(time))),
-                                )
-                                .children(card.branch.map(|branch| {
-                                    line(names::stand_out(branch.clone(), &[branch.as_str()], cx))
-                                }))
-                                .children(card.agent.map(line))
-                                .children(check_rows)
-                                .when(card.more > 0, |v| v.child(line(format!("{} more", card.more)))),
-                        ),
-                )
-                .overflow_hidden()
-                .on_key_down(keys)
-                .on_click(cx.listener(move |this, _, window, cx| this.show(&clicked, window, cx)));
+        let element = h_flex()
+            .id(SharedString::from(name))
+            .test_support()
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_selected(selected)
+            .when_some(self.nodes.get(&key(node)), |card, focus| card.track_focus(focus))
+            .tab_index(0)
+            .size_full()
+            .items_start()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(match (selected, card.needs_user) {
+                (true, _) => theme.ring,
+                (false, true) => theme.warning.opacity(0.6),
+                (false, false) => theme.border,
+            })
+            .bg(if selected { theme.accent } else { theme.background })
+            .when(!selected, |card| card.hover(|s| s.bg(theme.list_hover)))
+            .focus_visible(|s| s.border_color(theme.ring))
+            .child(div().flex_shrink_0().mt(rems(0.15)).child(match node {
+                Node::End if card.quiet => {
+                    Icon::new(IconName::GitMerge).small().text_color(muted).into_any_element()
+                }
+                _ => card.icon,
+            }))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .text_sm()
+                            .line_height(relative(1.3))
+                            .font_weight(FontWeight::MEDIUM)
+                            .when(card.quiet, |title| title.text_color(muted))
+                            .child(card.title),
+                    )
+                    .child(
+                        h_flex()
+                            .h(rems(LINE))
+                            .gap_2()
+                            .items_center()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(names::stand_out(card.doing, &names, cx)),
+                            )
+                            .children(card.time.map(|time| div().flex_shrink_0().child(time))),
+                    )
+                    .children(
+                        card.branch
+                            .map(|branch| line(div().font_weight(FontWeight::BOLD).child(branch), muted)),
+                    )
+                    .children(card.agent.map(|agent| line(agent, muted)))
+                    .children(check_rows)
+                    .when(card.more > 0, |v| v.child(line(format!("{} more", card.more), muted))),
+            )
+            .overflow_hidden()
+            .on_key_down(keys)
+            .on_click(cx.listener(move |this, _, window, cx| this.show(&clicked, window, cx)));
         match node {
             Node::Stage(id) => {
                 let work = PlanRef::stage(&self.plan, id);
@@ -563,5 +722,210 @@ mod tests {
         assert_eq!(moved(offset(-90., -90.), at(80., 50.), view), offset(-80., -50.));
         // What does not fit is seen from its start.
         assert_eq!(moved(offset(0., 0.), at(80., 10.), size(px(30.), px(100.))), offset(-80., 0.));
+    }
+}
+
+#[cfg(test)]
+mod card_tests {
+    use bc_domain::plan::StageRun;
+    use bc_proto::{
+        Activity, AgentChoice, AgentStatus, BackendInfo, Check, CheckState, Executor, OnDone, PlanStage,
+        Snapshot, StageKind, StageStatus, Step, StepKind, StepState, TestsBy,
+    };
+
+    use super::{
+        AROUND, BETWEEN, CHROME, CardCheck, HEIGHT, LINE, Source, TITLE, checks_source, describe, height_of,
+        label, listed, ran_check, stack, stage_agent,
+    };
+    use crate::model::tests::{agent, session};
+
+    fn info(name: &str, model: Option<&str>, effort: Option<&str>) -> BackendInfo {
+        BackendInfo {
+            name: name.into(),
+            models: vec![],
+            default_model: model.map(Into::into),
+            efforts: vec![],
+            default_effort: effort.map(Into::into),
+            spec: None,
+        }
+    }
+
+    fn shown(state: StepState, name: &str) -> CardCheck {
+        CardCheck { name: name.to_owned().into(), state, word: "x", about: None }
+    }
+
+    fn step(name: &str, choice: AgentChoice) -> Step {
+        Step { name: name.into(), kind: StepKind::Custom, prompt: String::new(), edits: false, choice }
+    }
+
+    fn run(kind: StageKind, agent: AgentChoice, checks: Vec<Vec<Step>>) -> StageRun {
+        StageRun {
+            id: "s".into(),
+            title: "t".into(),
+            kind,
+            prompt: String::new(),
+            folders: vec![],
+            commit: Default::default(),
+            executor: Executor::Headless,
+            agent,
+            checks,
+            on_done: OnDone::default(),
+            max_rounds: 2,
+            permission_mode: String::new(),
+            compact_above: None,
+            tests_by: TestsBy::default(),
+        }
+    }
+
+    fn stage(agent: Option<&str>, session: Option<&str>) -> PlanStage {
+        PlanStage {
+            id: "s".into(),
+            status: StageStatus::Done,
+            agent: agent.map(Into::into),
+            session: session.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rows_are_as_high_as_their_cards_and_do_not_touch() {
+        let tops = stack(&[5., 8.]);
+        assert_eq!(tops, [AROUND, AROUND + 5. + BETWEEN, AROUND + 5. + BETWEEN + 8. + BETWEEN]);
+        // A card ends above the next row, with the room where the lines bend.
+        assert!(tops[0] + 5. + BETWEEN <= tops[1] && tops[1] + 8. + BETWEEN <= tops[2]);
+    }
+
+    #[test]
+    fn a_card_is_as_high_as_its_lines() {
+        assert_eq!(height_of(1), HEIGHT);
+        assert_eq!(height_of(7), CHROME + TITLE + LINE * 7.);
+        assert!(height_of(7) > height_of(4));
+    }
+
+    #[test]
+    fn a_failed_or_running_check_is_always_listed() {
+        let checks = vec![
+            shown(StepState::Pending, "a"),
+            shown(StepState::Pending, "b"),
+            shown(StepState::Pending, "c"),
+            shown(StepState::Pending, "d"),
+            shown(StepState::Failed, "e"),
+        ];
+        let (listed_checks, more) = listed(checks);
+        let names: Vec<_> = listed_checks.iter().map(|check| check.name.to_string()).collect();
+        assert_eq!(names, ["a", "b", "e"]);
+        assert_eq!(more, 2);
+
+        // Even past the room for the others.
+        let mut checks: Vec<_> = (0..5).map(|ix| shown(StepState::Running, &ix.to_string())).collect();
+        checks.push(shown(StepState::Pending, "z"));
+        let (listed_checks, more) = listed(checks);
+        assert_eq!(listed_checks.len(), 5);
+        assert_eq!(more, 1);
+    }
+
+    #[test]
+    fn a_stage_without_its_checks_shows_none_unless_it_has_not_run() {
+        assert_eq!(checks_source(StageStatus::Done, false, false), Source::Unknown);
+        assert_eq!(checks_source(StageStatus::Failed, false, false), Source::Unknown);
+        assert_eq!(checks_source(StageStatus::Done, false, true), Source::Recorded);
+        assert_eq!(checks_source(StageStatus::Running, true, false), Source::Live);
+        assert_eq!(checks_source(StageStatus::Running, true, true), Source::Live);
+        assert_eq!(checks_source(StageStatus::Pending, false, false), Source::Planned);
+    }
+
+    #[test]
+    fn what_nothing_sets_is_the_default_of_the_backend() {
+        let codex = info("codex", Some("gpt-5"), Some("medium"));
+        assert_eq!(
+            describe("codex", Some("gpt-5-codex"), Some("high"), Some(&codex)),
+            "codex · gpt-5-codex · high"
+        );
+        assert_eq!(describe("codex", None, None, Some(&codex)), "codex · gpt-5 (default) · medium (default)");
+        assert_eq!(describe("claude", None, None, None), "claude · default model");
+    }
+
+    #[test]
+    fn the_model_of_a_stage_is_the_one_that_ran_it_then_the_plan() {
+        let backends = [info("claude", None, None), info("codex", Some("gpt-5"), Some("medium"))];
+        let mut snapshot = Snapshot::default();
+        // An agent that was given a model.
+        let mut given = agent("given", None, AgentStatus::Done);
+        (given.backend, given.model, given.effort) = ("codex".into(), Some("gpt-5-codex".into()), None);
+        // An agent whose backend reported the model that it used.
+        let mut used = agent("used", None, AgentStatus::Done);
+        (used.backend, used.model, used.used_model) = ("codex".into(), None, Some("gpt-5-mini".into()));
+        used.effort = Some("low".into());
+        snapshot.agents.extend([given, used]);
+        // A session that reports its model while it works.
+        let mut live = session("sess", 1, Activity::Working);
+        live.live.model = Some("claude-sonnet-5-6".into());
+        snapshot.sessions.push(live);
+
+        let planned = AgentChoice { backend: Some("codex".into()), model: None, effort: Some("high".into()) };
+        let plan = run(StageKind::Task, planned, vec![]);
+        let about = |stage: &PlanStage| stage_agent(&snapshot, &backends, stage, &plan);
+        assert_eq!(
+            about(&stage(Some("given"), None)).as_deref(),
+            Some("codex · gpt-5-codex · medium (default)")
+        );
+        assert_eq!(about(&stage(Some("used"), None)).as_deref(), Some("codex · gpt-5-mini · low"));
+        assert_eq!(about(&stage(None, Some("sess"))).as_deref(), Some("codex · claude-sonnet-5-6 · high"));
+        assert_eq!(about(&stage(None, None)).as_deref(), Some("codex · gpt-5 (default) · high"));
+
+        let checkpoint = run(StageKind::Checkpoint, AgentChoice::default(), vec![]);
+        assert_eq!(stage_agent(&snapshot, &backends, &stage(None, None), &checkpoint), None);
+    }
+
+    #[test]
+    fn a_check_that_ran_says_the_agent_that_ran_it() {
+        let backends = [info("claude", Some("sonnet"), None)];
+        let mut snapshot = Snapshot::default();
+        let mut reviewer = agent("rev", None, AgentStatus::Done);
+        (reviewer.backend, reviewer.model, reviewer.effort) = ("claude".into(), None, Some("high".into()));
+        snapshot.agents.push(reviewer);
+        let planned = [&step("review", AgentChoice::default())];
+        let check = |name: &str, agent: Option<&str>| Check {
+            name: name.into(),
+            group: 0,
+            agent: agent.map(Into::into),
+            state: CheckState::Passed,
+            summary: None,
+            findings: vec![],
+            unread: vec![],
+            denied: vec![],
+        };
+        let ran = ran_check(&snapshot, &backends, &check("review", Some("rev")), &planned);
+        assert_eq!(ran.about.as_deref(), Some("claude · sonnet (default) · high"));
+        assert_eq!((ran.state, ran.word), (StepState::Done, "passed"));
+        // Without an agent, what the plan says for the step of its name.
+        let planned_only = ran_check(&snapshot, &backends, &check("review", None), &planned);
+        assert_eq!(planned_only.about.as_deref(), Some("claude · sonnet (default)"));
+    }
+
+    #[test]
+    fn the_label_says_what_the_card_shows() {
+        let checks = vec![
+            CardCheck {
+                name: "review".into(),
+                state: StepState::Running,
+                word: "running",
+                about: Some("claude · opus".into()),
+            },
+            CardCheck { name: "lint".into(), state: StepState::Failed, word: "failed", about: None },
+        ];
+        let text = label(
+            "Show the totals",
+            "Working",
+            Some("wip/cart-totals-web"),
+            Some("claude · sonnet"),
+            &checks,
+            2,
+        );
+        assert_eq!(
+            text,
+            "Show the totals, Working, branch wip/cart-totals-web, by claude · sonnet, \
+             check review, running, claude · opus, check lint, failed, 2 more checks"
+        );
     }
 }
