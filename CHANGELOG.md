@@ -5,6 +5,45 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.1.0](https://github.com/tomasweigenast/better-code/compare/v1.0.0...v1.1.0) (2026-12-25)
+
+
+### Features
+
+* a client of the Telegram Bot API over curl ([446520d](https://github.com/tomasweigenast/better-code/commit/446520db4d7b4b83798626a41c6234d868c9099f))
+* a sound when something waits for the user, and the Telegram page in Settings ([726133e](https://github.com/tomasweigenast/better-code/commit/726133e680d95eb215c934ebf0bb5844d13cf70b))
+* a switch in General keeps the Mac awake while work runs ([54f7de0](https://github.com/tomasweigenast/better-code/commit/54f7de041e0b5ea40aac3b1a26225e6bdd521492))
+* approve work and plans, and unblock agents, from Telegram ([bdb91a2](https://github.com/tomasweigenast/better-code/commit/bdb91a2b5324f099942c2dfad6057d7c8b7ee9ca))
+* **app:** the sound of the app is a drop, inside the binary ([5e76156](https://github.com/tomasweigenast/better-code/commit/5e761564f4f7702888d8746e686f864a79c77d1d))
+* **cli:** keep-awake key in bcode config general ([b4e48d7](https://github.com/tomasweigenast/better-code/commit/b4e48d71732f5c28b7b781d4931c3484117667ba))
+* **core:** keep the Mac awake while work runs and it is plugged in ([5b1b36e](https://github.com/tomasweigenast/better-code/commit/5b1b36e24299275dae5d456dd0c962aa94c3f042))
+* **core:** the Telegram remote control runs inside the core ([549719a](https://github.com/tomasweigenast/better-code/commit/549719a8524f04c1898dcd0316d8ca06e0d4f6d1))
+* follow and answer the running sessions from Telegram ([4946d81](https://github.com/tomasweigenast/better-code/commit/4946d811e7da5839b5ad79ad550286212756e774))
+* one editor for each prompt, always in sight ([80c3161](https://github.com/tomasweigenast/better-code/commit/80c3161238dd7e771e485c23ca5f40a31ca37882))
+* one editor for each prompt, always in sight ([70056f3](https://github.com/tomasweigenast/better-code/commit/70056f319f7e2ef646785bb33beb253a2e102c59))
+* **telegram:** approve work and plans, unblock agents, see the screen, and send /compact and /clear ([6c936bf](https://github.com/tomasweigenast/better-code/commit/6c936bf648d828695ed53629d75e4f1b4a0938ab))
+* the bot decides what to send and to whom ([a12b438](https://github.com/tomasweigenast/better-code/commit/a12b4388d1df6d2b0cb22a147fe24aae5d30bcaf))
+* the core takes messages, interrupts and whole turns for the remote control ([51a7c8c](https://github.com/tomasweigenast/better-code/commit/51a7c8c02cb18c897de0984ed8e47d698ee00f86))
+* the messages of the Telegram bot in Telegram's HTML ([93dad26](https://github.com/tomasweigenast/better-code/commit/93dad2670d08498ed06c6089037534f0aac37ef3))
+* the threads that keep the bot connected and perform its effects ([a4a9d6d](https://github.com/tomasweigenast/better-code/commit/a4a9d6d1998f0a989429a541baa631548621f0a7))
+* the types of the Telegram remote control and of keeping the computer awake ([5618364](https://github.com/tomasweigenast/better-code/commit/56183648d5a7ef4701b4cacdf271b199b28dc18c))
+
+
+### Bug Fixes
+
+* a lost answer of Telegram neither rings twice nor loses a turn, and old buttons stay old ([8c74475](https://github.com/tomasweigenast/better-code/commit/8c744750a11165f3061b4f3d1871e8b600312b66))
+* **app:** a Telegram bot can be disconnected in every state ([f40ea3c](https://github.com/tomasweigenast/better-code/commit/f40ea3c6954d321e075e9bbd4e282b9b8e41c728))
+* **core:** a message of several lines needs a terminal that takes it whole ([8ec21f4](https://github.com/tomasweigenast/better-code/commit/8ec21f4e44cfecadc4359e11156870bf4c797158))
+* **core:** a new Telegram token never keeps the user of the old one ([2e80ade](https://github.com/tomasweigenast/better-code/commit/2e80adebcabcb578e5914f17786466cbd8eb0927))
+* **core:** a permission dialog that follows another one is a new wait ([6f1dfb5](https://github.com/tomasweigenast/better-code/commit/6f1dfb55d18f73e31d5a558ac2d5bd791b81027b))
+* **core:** permissions show the whole command, and unseen characters do not hide a / or ! ([4cf5886](https://github.com/tomasweigenast/better-code/commit/4cf5886a2a2c9d2a6297c77c3c3f0e41305c3d93))
+* more icons for the topics, and topics that were deleted ([72936aa](https://github.com/tomasweigenast/better-code/commit/72936aa59aaf0a565475aba616d336831ffcffcb))
+* **telegram:** only what is shown whole and was answered counts as decided ([ff028fd](https://github.com/tomasweigenast/better-code/commit/ff028fd84e4992c7276a49c593941eb6054d2b54))
+* the bot keeps its topics and boards up to date and gives up what Telegram refuses ([4ff6af4](https://github.com/tomasweigenast/better-code/commit/4ff6af488843b38f62a283ed7e211e62c0ec826b))
+* the demo failure reason reads as Telegram's ([198e35c](https://github.com/tomasweigenast/better-code/commit/198e35cb0d61fd70866ce4641d7b9b0616c22168))
+* the link button of Telegram keeps its own width ([98c7681](https://github.com/tomasweigenast/better-code/commit/98c76815e11f67d55c422e9ffaad5ac90f8040fd))
+* the options of a Telegram question have no circles when only one can be chosen ([b517519](https://github.com/tomasweigenast/better-code/commit/b517519021f39a400d8178da4acdcd2ea5be41a0))
+
 ## 1.0.0 (2026-12-24)
 
 
