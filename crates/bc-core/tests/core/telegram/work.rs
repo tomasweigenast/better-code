@@ -274,7 +274,8 @@ fn an_agent_that_stalled_is_stopped_after_a_confirmation() {
     let (origin, role, brief) = (user(&p.core), "implement".into(), "build".into());
     let start = StartAgent { origin, role, brief, files: vec![], choice: AgentChoice::default() };
     let agent = p.c.agent(Request::StartAgent(start));
-    p.message("Bash: make world");
+    // Not what it did last: a slow machine may stop it before it says it.
+    p.message("claude went silent");
     // Whatever else happens, it is the same stall.
     let stalled_at = p.c.snapshot().agent(&agent.id).unwrap().stalled_at;
     p.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}));
