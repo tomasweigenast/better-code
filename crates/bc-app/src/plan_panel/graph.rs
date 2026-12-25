@@ -206,9 +206,17 @@ fn check_word(state: CheckState) -> &'static str {
 fn describe(backend: &str, model: Option<&str>, effort: Option<&str>, info: Option<&BackendInfo>) -> String {
     let default_model = info.and_then(|info| info.default_model.as_deref());
     let default_effort = info.and_then(|info| info.default_effort.as_deref());
+    // "claude · opus-5-6": the backend is said once, so that the effort fits.
+    let short = |model: &str| {
+        let rest = model.strip_prefix(backend).and_then(|rest| rest.strip_prefix('-'));
+        rest.unwrap_or(model).to_owned()
+    };
+    // Said once when neither is set.
+    let both = model.is_none() && effort.is_none() && default_model.is_some() && default_effort.is_some();
     let model = match (model, default_model) {
-        (Some(model), _) => model.to_owned(),
-        (None, Some(default)) => format!("{default} (default)"),
+        (Some(model), _) => short(model),
+        (None, Some(default)) if both => short(default),
+        (None, Some(default)) => format!("{} (default)", short(default)),
         (None, None) => "default model".to_owned(),
     };
     let effort = match (effort, default_effort) {
@@ -841,7 +849,11 @@ mod card_tests {
             describe("codex", Some("gpt-5-codex"), Some("high"), Some(&codex)),
             "codex · gpt-5-codex · high"
         );
-        assert_eq!(describe("codex", None, None, Some(&codex)), "codex · gpt-5 (default) · medium (default)");
+        assert_eq!(describe("codex", None, None, Some(&codex)), "codex · gpt-5 · medium (default)");
+        assert_eq!(
+            describe("claude", Some("claude-opus-5-6"), Some("high"), None),
+            "claude · opus-5-6 · high"
+        );
         assert_eq!(describe("claude", None, None, None), "claude · default model");
     }
 
