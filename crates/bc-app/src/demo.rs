@@ -628,6 +628,10 @@ fn criteria_of(stage: &str) -> serde_json::Value {
             "A wrong passkey shows the same message as a missing one",
             "The session lasts 30 days",
         ]),
+        "session" => json!([
+            "A signed-in user who opens the page again is not asked for the passkey",
+            "Signing out ends the session on every device",
+        ]),
         _ => json!([]),
     }
 }
@@ -785,11 +789,17 @@ fn plans() -> serde_json::Value {
         },
         {
             "id": "login", "project": 2, "status": "draft", "created_at": ago(8), "started_at": null,
-            "ended_at": null, "stages": [state("form", "pending", None, None)],
+            "ended_at": null, "stages": [
+                state("form", "pending", None, None),
+                state("session", "pending", None, None),
+                state("audit", "pending", None, None),
+            ],
             "repos": [repo("better-code", "main")],
             "finish": [step("merge", "pending", json!(null)), step("integrate", "pending", json!(null))],
             "spec": spec("login", "Sign in with a passkey", json!(["commit", "merge", "integrate"]), json!([
                 stage("form", "Ask for the passkey", &[], &[], "claude"),
+                stage("session", "Keep the session", &[], &["form"], "claude"),
+                stage("audit", "Log each sign-in", &[], &["session"], "claude"),
             ])),
         },
         {

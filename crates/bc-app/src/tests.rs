@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod command_line;
 mod core_update;
+mod criteria;
 mod memory;
 mod plans;
 mod questions;
