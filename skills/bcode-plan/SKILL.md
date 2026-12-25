@@ -32,7 +32,8 @@ before writing. `bcode project ls` shows the folders of the project and their al
 - **Who does it.** A strong model for contracts and delicate parts, a cheaper one for work that
   is well described. `executor: headless` for mechanical work, or for another backend
   (`bcode backends ls`); `session` if the user may want to talk to it.
-- `on_done: ask` where the user has to see the result before others build on it.
+- `on_done: ask` where the user has to see the result before others build on it. The default is
+  `auto` (go on when the checks pass); in the app, *About this plan* turns the plan's default to `ask`.
 
 ## 3. Write the prompts
 
@@ -94,7 +95,7 @@ defaults:                       # for all the stages; each one can say something
   model: sonnet
   effort: medium
   checks: [review, tests]
-  on_done: auto                 # auto: go on if the checks find nothing | ask: the user approves
+  on_done: auto                 # auto (the default): go on if the checks find nothing | ask: the user approves
 check_agents:                   # who runs the checks
   review: {model: opus, effort: high}
 conflict_agent: {model: opus}   # who solves the conflicts between stages
@@ -134,7 +135,7 @@ finish: [commit, merge, tests, clean]
 ```
 
 **Options**, in `defaults` and in each stage: `executor`, `backend`, `model`, `effort`, `checks`,
-`on_done`, `max_rounds` (times that the checks can send the work back), `permission_mode` (of
+`on_done` (`auto` by default), `max_rounds` (times that the checks can send the work back), `permission_mode` (of
 Claude in a session; `auto` by default, so that it doesn't wait for permissions that nobody
 sees), `compact_above` (percentage of its context) and `tests_by` (`check` or `implementer`).
 Without `checks` or `max_rounds`, the settings of the project count.

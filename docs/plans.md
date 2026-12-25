@@ -34,7 +34,7 @@ Top-level keys: `name`, `title`, `description`, `base`, `max_parallel`, `default
 Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_file`,
 `folders`, `depends_on`, `commit` (`message` or `messages` per folder), `executor`
 (`session` or `headless`), `backend`, `model`, `effort`, `checks` (or `steps`),
-`on_done` (`auto` or `ask`), `max_rounds`, `permission_mode`, `compact_above`,
+`on_done` (`auto` or `ask`; `auto` by default), `max_rounds`, `permission_mode`, `compact_above`,
 `tests_by`.
 
 Some keys from older versions are refused with a message that says what to do:
@@ -73,14 +73,21 @@ not run, hand it over to another agent, try it again, or cancel it.
 Every stage runs its checks after the agent says it is finished. The default checks
 are a review and the tests. A check can use another backend (`check_agents`). A
 risk that remains after the rounds, or that the agent dismissed because it says that it
-is not real, always waits for you in the Inbox. `on_done: auto`
+is not real, always waits for you in the Inbox. `on_done: auto`, the default,
 moves on when the checks pass; `on_done: ask` waits for your approval.
+
+In `defaults`, `on_done` is the plan's default for the stages that do not set their own.
+In the app, *About this plan* has the switch "Wait for my OK after every stage", which sets it
+to `ask`. A stage that has begun keeps the choice it began with, and a stage with its own
+`on_done` keeps it too, so the switch reaches only the stages that have not started. The last
+stage waits as well: the end of the plan starts once every stage is approved.
 
 ## The end of the plan
 
 When all stages are done, `finish` decides what happens. The steps, in order:
 
-- `commit`: each stage is committed after you approve it.
+- `commit`: each stage is committed once it is approved: by you with `on_done: ask`, or when its
+  checks pass with `on_done: auto`.
 - `merge`: the stages are put together, away from your branches.
 - `tests`: the tests run on the merged result.
 - `integrate`: your branches get the work, in every repository, or in none. Automatic.
