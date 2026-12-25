@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub use bc_domain::waits::{
     State, Wait, WaitKey, agent_problem, first_line, flow_key, folder_name, inbox, is_memory_work, label,
-    plain, plan_key, state, wait_keys, waits,
+    plain, plan_key, question_key, state, wait_keys, waits,
 };
 use bc_proto::{
     Agent, AgentStatus, Flow, Millis, PlanRef, Project, ProjectId, Session, SessionStatus, Snapshot, Stage,

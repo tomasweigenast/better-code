@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::model::memory as model;
+use crate::names;
 
 /// The button that saves the proposals that are like nothing saved, and which
 /// ones they are. The others are decided one by one. Nothing if all of them
@@ -22,9 +23,12 @@ pub fn save_all(id: impl Into<ElementId>, proposals: &[Proposal]) -> Option<(But
     Some((Button::new(id).small().outline().label(label), ids))
 }
 
-/// What a proposal, or a memory, says: `heading` tells which one it is.
-pub fn said(heading: String, draft: &MemoryDraft, cx: &App) -> Div {
+/// What a proposal, or a memory, says: `heading` tells which one it is. All
+/// of it can be selected.
+pub fn said(id: impl Into<ElementId>, heading: String, draft: &MemoryDraft, cx: &App) -> Stateful<Div> {
+    let text = |id: &'static str, text: String| names::selectable(id, text, &[], cx);
     v_flex()
+        .id(id)
         .flex_1()
         .min_w_0()
         .gap_1()
@@ -33,9 +37,9 @@ pub fn said(heading: String, draft: &MemoryDraft, cx: &App) -> Div {
         .border_1()
         .border_color(cx.theme().border)
         .text_sm()
-        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(heading))
-        .child(div().font_weight(FontWeight::MEDIUM).child(draft.title.clone()))
-        .child(div().line_clamp(6).child(draft.content.clone()))
+        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text("heading", heading)))
+        .child(div().font_weight(FontWeight::MEDIUM).child(text("title", draft.title.clone())))
+        .child(div().line_clamp(6).child(text("content", draft.content.clone())))
 }
 
 /// How a saved memory is called next to a proposal. `same` is whether it has

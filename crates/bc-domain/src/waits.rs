@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use bc_proto::{
-    Activity, Agent, AgentStatus, Flow, Millis, Plan, PlanRef, ProjectId, Question, Session, SessionId,
-    SessionKind, SessionStatus, Snapshot, StallReason,
+    Activity, Agent, AgentStatus, Flow, Millis, Plan, PlanRef, ProjectId, Question, QuestionId, Session,
+    SessionId, SessionKind, SessionStatus, Snapshot, StallReason,
 };
 
 /// One word for what a session is doing, whatever part of it says so.
@@ -126,7 +126,7 @@ impl Wait {
     pub fn key(&self) -> WaitKey {
         match self {
             Wait::Session(s) => (s.id.clone(), s.live.since),
-            Wait::Question(q) => (format!("question-{}", q.id), q.asked_at),
+            Wait::Question(q) => (question_key(q.id), q.asked_at),
             Wait::Agent(a) => (format!("agent-{}", a.id), a.stalled_at.unwrap_or(a.started_at)),
             Wait::Flow(f) => (flow_key(&f.id), f.since),
             Wait::Plan(p) => (plan_key(&p.id), plan::waits_since(p).unwrap_or(p.created_at)),
@@ -208,6 +208,11 @@ impl Wait {
             Wait::Plan(p) => plan::wait_message(p),
         }
     }
+}
+
+/// What the wait of a question is called.
+pub fn question_key(question: QuestionId) -> String {
+    format!("question-{question}")
 }
 
 /// What the wait of a flow is called.

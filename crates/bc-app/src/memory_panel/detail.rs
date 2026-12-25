@@ -193,7 +193,7 @@ impl MemoryPanel {
                 .label("Replace")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| this.approve(vec![id], Some(old), cx)));
-            similar::said(similar::saved_heading(memory, same), &memory.draft, cx)
+            similar::said(("saved", old as u64), similar::saved_heading(memory, same), &memory.draft, cx)
                 .flex_none()
                 .child(h_flex().pt_1().child(replace))
         });
