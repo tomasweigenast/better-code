@@ -49,6 +49,37 @@ says:
 Don't ask it to commit, push, merge or create branches, nor to write reports or notes in files.
 What another stage has to know goes in `bcode note add --kind handoff`.
 
+### Acceptance criteria
+
+Each task stage lists 3 to 6 `criteria`: sentences that say what the stage must do, as a user would see
+it, and that someone can check. The user reads all of them before the plan starts, in one list, and
+corrects them there. Then the implementer is told them, the tests agent writes tests for them, and the
+review answers each one: met, with what it looked at, or not met, which sends the work back.
+
+- One sentence each, about behavior, not code: what happens, for whom, with what input.
+- Checkable: a test or a reader of the change can say yes or no.
+- Only what this stage does. The other stages have their own list.
+- Not the same as the prompt: the prompt says how to do it, the criteria say how to know it is done.
+- Checkpoints and mechanical changes (a rename, a version bump) need none.
+
+Good:
+
+```yaml
+criteria:
+  - GET /orders/{customer} returns the orders of that customer, newest first
+  - An unknown customer gets 404, not an empty list
+  - Each order has the id, the date and the total in cents
+```
+
+Bad, and why:
+
+- `Add an OrdersService class` — describes code, not behavior.
+- `The code is clean and well tested` — nobody can check it.
+- `Fix the bug` — which bug, and what does fixed look like?
+- `Orders are sorted, paginated, cached and exported as CSV` — four criteria in one sentence; split it.
+
+To change a plan before it starts, edit its `plan.yml` and save it again with `bcode plan new`.
+
 ### Leave no trace
 
 Commit messages, the title and text of the PR, branch names, code and comments must never
@@ -102,6 +133,8 @@ stages:
   - id: contract
     title: The types of an order
     prompt_file: contract.md    # saved with `bcode plan put`; or `prompt: |` for a short one
+    criteria:                   # what must be true when it is done (see below)
+      - Each order has its id, its date and its total in cents
     folders: [api, web]         # aliases of folders of the project
     model: opus
     on_done: ask

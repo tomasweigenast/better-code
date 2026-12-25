@@ -31,7 +31,7 @@ stages:
 Top-level keys: `name`, `title`, `description`, `base`, `max_parallel`, `defaults`,
 `check_agents`, `conflict_agent`, `stages`, `merge`, `finish`.
 
-Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_file`,
+Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_file`, `criteria`,
 `folders`, `depends_on`, `commit` (`message` or `messages` per folder), `executor`
 (`session` or `headless`), `backend`, `model`, `effort`, `checks` (or `steps`),
 `on_done` (`auto` or `ask`), `max_rounds`, `permission_mode`, `compact_above`,
@@ -67,6 +67,33 @@ not run, hand it over to another agent, try it again, or cancel it.
 - `max_parallel` limits how many stages run at once.
 - A stage runs as an interactive session (`executor: session`) or as a headless agent
   (`executor: headless`). Both get the same checks.
+
+## Acceptance criteria
+
+A task stage can list its `criteria`: sentences about its behavior that someone can check, three to six
+as a guide (see the `bcode-plan` skill for good and bad ones):
+
+```yaml
+  - id: endpoint
+    prompt: Serve the orders of a customer with those types.
+    criteria:
+      - GET /orders/{customer} returns the orders of that customer, newest first
+      - An unknown customer gets 404, not an empty list
+```
+
+- Before the plan starts, `bcode plan validate orders` lists the criteria of every stage, one list. To change
+  them, save the plan again (`bcode plan new` with the corrected `plan.yml`); a plan that has not started can
+  be changed. Plans without criteria work as before.
+- The implementer, the tests agent and the review are all told the criteria. Only the review answers them, with
+  `bcode criterion <n> met|unmet "<basis>"`. A criterion that is not met is a risk of the stage: it goes back
+  to the agent, and then to the Inbox like any other risk.
+- Each criterion ends as one of: **tested** (a test that better-code ran passed, and its name is shown; the runs
+  of the project's tests are not connected yet, so for now nothing is tested), **reviewed**
+  (the review said it is met, and on what it based that), **not met**, or **not checked**. Nothing else
+  counts as a proof: what an agent says about its own work is not a proof.
+- `bcode plan status` shows the criteria of each stage, and at the end of the plan the ones that were not
+  checked come first. A criterion that is not checked does not stop a stage: the user sees it in the
+  status and in the stage's detail before the end.
 
 ## Checks and approval
 

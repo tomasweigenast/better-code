@@ -131,6 +131,9 @@ bcode result fail "2 tests of login fail"
   how to go on with unfinished work (`handoff`). Not what the diff already says.
 - The title is one line with the place and the reason. The details go in `--body`.
 - `bcode result ok|fail` is for the verdict when your job was to check something.
+- In a review of a plan stage, answer each acceptance criterion of the brief: `bcode criterion <n> met "<what you
+  looked at, one line>"` or `bcode criterion <n> unmet "<what is missing, one line>"`. Only the review can do it, and a
+  criterion that is not met is a risk of the work.
 
 ## See what changed: `bcode diff`
 
