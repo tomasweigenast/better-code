@@ -362,6 +362,7 @@ impl Link for Demo {
                 plan.spec.check_agents = settings.check_agents;
                 plan.spec.conflict_agent = settings.conflict_agent;
                 plan.spec.finish = settings.finish;
+                plan.spec.defaults = settings.defaults;
             }),
             Request::SwitchStage { plan, stage, to, .. } => self.change_plan(plan, |plan| {
                 if let Some(old) = plan.spec.stages.iter_mut().find(|old| old.id == *stage) {
@@ -639,6 +640,11 @@ fn plans() -> serde_json::Value {
                     commit("1c2d3e4f5a", "test(cart): cover the rounding of each line"),
                 ]) } else { json!([]) } })).into_iter().collect::<Vec<_>>() })
     };
+    // A stage that waits for the OK of the user once its checks pass.
+    let waits_for_ok = |mut stage: serde_json::Value| {
+        stage["options"]["on_done"] = json!("ask");
+        stage
+    };
     let step = |kind: &str, state: &str, detail| json!({ "kind": kind, "state": state, "detail": detail, "agent": null });
     let mut states = vec![
         state("model", "done", Some(58), Some(41)),
@@ -685,7 +691,7 @@ fn plans() -> serde_json::Value {
                 step("pr", "pending", json!(null)), step("clean", "pending", json!(null))],
             "spec": spec("cart-totals", "Compute the totals of the cart in the server", all.clone(), json!([
                 stage("model", "Add the totals to the model of an order", &["api"], &[], "claude"),
-                stage("rounding", "Decide how a line is rounded", &["api"], &[], "codex"),
+                waits_for_ok(stage("rounding", "Decide how a line is rounded", &["api"], &[], "codex")),
                 stage("endpoint", "Return the totals in the quote", &["api"], &["model", "rounding"], "codex"),
                 stage("totals-web", "Show the totals that api returns", &["web"], &["model"], "claude"),
                 stage("invoices", "Use the same totals in the invoices", &["api", "web"], &["rounding"],
