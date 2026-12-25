@@ -102,7 +102,7 @@ bcode note ls
 
 The reviewer reads the diff itself and leaves one note for each finding: `risk` (blocking: bug,
 data loss, security, broken contract), `nit` (minor) or `info`. Check each risk in the code and fix the real ones, run the tests
-again, and tell the user which ones you left and why. Don't review your own work in its place.
+of what you changed again, and tell the user which ones you left and why. Don't review your own work in its place.
 
 For tests written by a separate agent: `bcode delegate tests --brief "Goal: tests for <feature>. Files: <paths>. Cases: <edge cases>. Run with: <test command>. Do not change production code."`
 If a test finds a real bug, fix the code, not the test, and run it again. Report the final result

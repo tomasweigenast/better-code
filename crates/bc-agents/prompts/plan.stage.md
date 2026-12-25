@@ -10,11 +10,16 @@ These others are of the same project and are read-only, don't change them:
 {% if tests_by == "check" %}
 
 Tests: an independent tests agent writes them, and runs when you finish. Don't write or change tests: if the request lists
-tests or cases to cover, they are for that agent. Make sure that it compiles; there is no need to run the suite. If your
+tests or cases to cover, they are for that agent. Make sure that it compiles; don't run the suite. If your
 change breaks an existing test on purpose, say so in your summary.
 {% elif tests_by == "implementer" %}
 
-Tests: write and run the tests of your change. Afterwards a tests agent checks the coverage and adds only what is missing.
+Tests: write the tests of your change. Afterwards a tests agent checks the coverage and adds only what is missing.
+{% endif %}
+{% if tests_by != "check" %}
+
+Run only the tests that cover the code that you changed, whatever their kind (unit, integration, end to end), found by who uses
+that code. Don't run the whole suite, unless the request asks for it.
 {% endif %}
 
 {% if criteria %}

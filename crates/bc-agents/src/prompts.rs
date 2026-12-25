@@ -115,7 +115,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Sent to the session when you reject its work without a comment.",
     "workflow.review_brief" ("repos", "before", "prompt", "summary", "criteria", "settled", "dismissed")
         "Brief of the review check.",
-    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary", "criteria", "settled")
+    "workflow.tests_brief" ("tests_by", "whole", "repos", "before", "prompt", "summary", "criteria", "settled")
         "Brief of the tests check.",
 };
 
@@ -308,6 +308,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_end_of_a_plan_runs_the_whole_suite() {
+        let brief = |whole| Prompts::default().render("workflow.tests_brief", &[("whole", whole)]).unwrap();
+        assert!(
+            brief("").contains("Run only the new tests") && !brief("").contains("run the whole suite of")
+        );
+        assert!(brief("yes").contains("run the whole suite of") && !brief("yes").contains("Run only"));
+        let stage = |by| Prompts::default().render("plan.stage", &[("tests_by", by)]).unwrap();
+        assert!(
+            stage("implementer").contains("Run only the tests") && stage("").contains("Run only the tests")
+        );
+        assert!(!stage("check").contains("Run only the tests"), "the tests agent runs them");
+    }
+
+    #[test]
     fn briefs_carry_what_was_asked() {
         let variables = [("prompt", "do X"), ("summary", "did X"), ("before", "- a.rs"), ("repos", "- api")];
         let brief = Prompts::default().render("workflow.review_brief", &variables).unwrap();
@@ -380,7 +394,7 @@ mod tests {
         ("workflow.reject", 200),
         ("workflow.reject_empty", 200),
         ("workflow.review_brief", 500),
-        ("workflow.tests_brief", 600),
+        ("workflow.tests_brief", 900),
     ];
 
     #[test]

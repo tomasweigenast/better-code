@@ -86,13 +86,12 @@ as a guide (see the `bcode-plan` skill for good and bad ones):
 - Before the plan starts, `bcode plan validate orders` lists the criteria of every stage, one list. To change
   them, `bcode plan criteria orders` prints them as a sheet (`## <stage>`, then `- <criterion>` lines), and
   `bcode plan criteria orders --set < sheet.md` saves the corrected sheet at once. The app shows them
-  when a plan that has not started is opened, one row each: **Start** saves what was changed first. Changing the whole `plan.yml` with `bcode plan new` works too.
-  Plans without criteria work as before.
+  when a plan that has not started is opened, one row each: **Start** saves what was changed first.
+  Changing the whole `plan.yml` with `bcode plan new` works too. Plans without criteria work as before.
 - The implementer, the tests agent and the review are all told the criteria. Only the review answers them, with
   `bcode criterion <n> met|unmet "<basis>"`. A criterion that is not met is a risk of the stage: it goes back
   to the agent, and then to the Inbox like any other risk.
-- Each criterion ends as one of: **tested** (a test that better-code ran passed, and its name is shown; the runs
-  of the project's tests are not connected yet, so for now nothing is tested), **reviewed**
+- Each criterion ends as one of: **reviewed**
   (the review said it is met, and on what it based that), **not met**, or **not checked**. Nothing else
   counts as a proof: what an agent says about its own work is not a proof. Each new round of checks
   starts again from **not checked**: a proof of an earlier round does not count for the code that it
@@ -123,7 +122,8 @@ When all stages are done, `finish` decides what happens. The steps, in order:
 - `commit`: each stage is committed once it is approved: by you with `on_done: ask`, or when its
   checks pass with `on_done: auto`.
 - `merge`: the stages are put together, away from your branches.
-- `tests`: the tests run on the merged result.
+- `tests`: the whole suite of tests runs on the merged result, once. Each stage runs only the tests that
+  cover what it changed.
 - `integrate`: your branches get the work, in every repository, or in none. Automatic.
 - `push` and `pr`: only if the plan asks for them.
 - `clean`: removes the worktrees and the `wip/` branches. A branch with work that exists nowhere else, or a

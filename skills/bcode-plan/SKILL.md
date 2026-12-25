@@ -45,7 +45,10 @@ says:
 - the contract with the other stages: names, types, routes, formats, written out;
 - when it is done, and the commands that prove it (format, lint, build);
 - the tests. With the `tests` check, that check writes them: list the cases that matter. With
-  `tests_by: implementer`, or without that check, ask for them in the prompt.
+  `tests_by: implementer`, or without that check, ask for them in the prompt. Each stage runs only the
+  tests that cover what it changes, and the whole suite runs once, at the end: don't ask for it in a
+  stage. If the project has several kinds of tests (unit, integration, end to end), say the command
+  that runs some of them by name, and what they need to have running.
 
 Don't ask it to commit, push, merge or create branches, nor to write reports or notes in files.
 What another stage has to know goes in `bcode note add --kind handoff`.
@@ -199,7 +202,7 @@ Each stage works on a branch `wip/<plan>-<stage>`, in worktrees away from the us
 the work of the stages it depends on. Its checks run, what they find goes back to it, and it is
 committed.
 
-At the end better-code itself merges the stages, apart, in every repository, and runs the tests.
+At the end better-code itself merges the stages, apart, in every repository, and runs the whole suite of tests.
 Only if all the repositories are fine it moves the user's branches (or the one of the PR): all of
 them or none. An agent solves the conflicts, and asks the user when the right answer is not
 clear. If the user has changes in the way, it stops and says so.
