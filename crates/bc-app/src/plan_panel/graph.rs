@@ -2,12 +2,13 @@
 
 use bc_domain::plan::StageRun;
 use bc_proto::{
-    AgentChoice, BackendInfo, Check, CheckState, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig,
-    Snapshot, StageId, StageKind, StageStatus, Step, StepState, now,
+    AgentChoice, BackendInfo, Check, CheckState, OnDone, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig,
+    Snapshot, Stage, StageId, StageKind, StageStatus, Step, StepState, now,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -56,6 +57,8 @@ struct Card {
     checks: Vec<CardCheck>,
     /// The checks that it does not list.
     more: usize,
+    /// Whether the stage waits for the user's OK once its checks pass.
+    waits: bool,
 }
 
 /// A check in a card.
@@ -393,6 +396,8 @@ impl PlanPanel {
             agent: run.as_ref().and_then(|run| stage_agent(snapshot, &core.backends, stage, run)),
             checks,
             more,
+            waits: run.as_ref().is_some_and(|run| run.on_done == OnDone::Ask)
+                && still_stops(snapshot, plan, stage),
         })
     }
 
@@ -421,6 +426,7 @@ impl PlanPanel {
             agent: None,
             checks: vec![],
             more: 0,
+            waits: false,
         }
     }
 
@@ -561,7 +567,10 @@ impl PlanPanel {
             Node::Stage(id) => format!("stage-{id}"),
             Node::End => "plan-end".into(),
         };
-        let label = card.label();
+        let mut label = card.label();
+        if card.waits {
+            label.push_str(", waits for your OK before the next stage");
+        }
         let names: Vec<_> = card.names.iter().map(|name| &**name).collect();
         let check_rows: Vec<AnyElement> = card.checks.iter().map(|check| check_line(check, cx)).collect();
         let (graph, here) = (graph.clone(), node.clone());
@@ -582,6 +591,7 @@ impl PlanPanel {
                 this.show(next, window, cx);
             }
         });
+        let waits = card.waits.then(|| waiting(SharedString::from(format!("waits-{name}")), cx));
         let clicked = node.clone();
         let element = h_flex()
             .id(SharedString::from(name))
@@ -641,6 +651,7 @@ impl PlanPanel {
                                     .truncate()
                                     .child(names::stand_out(card.doing, &names, cx)),
                             )
+                            .children(waits)
                             .children(card.time.map(|time| div().flex_shrink_0().child(time))),
                     )
                     .children(
@@ -665,6 +676,26 @@ impl PlanPanel {
             Node::End => element.into_any_element(),
         }
     }
+}
+
+/// Whether a stage still has to stop for the user's OK: not when it is over,
+/// cancelled, or already waiting for it.
+fn still_stops(snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) -> bool {
+    let waiting = snapshot
+        .flow(&PlanRef::stage(&plan.id, &stage.id).flow())
+        .is_some_and(|flow| flow.stage == Stage::Approval);
+    !matches!(stage.status, StageStatus::Done | StageStatus::Cancelled) && !waiting
+}
+
+/// The mark of a stage that waits for the user's OK once its checks pass.
+fn waiting(id: SharedString, cx: &App) -> AnyElement {
+    let hint: SharedString = "Waits for your OK before the next stage".into();
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .child(Icon::new(IconName::CirclePause).xsmall().text_color(cx.theme().muted_foreground))
+        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+        .into_any_element()
 }
 
 /// The points of a line, from the bottom of a node to the top of another one.

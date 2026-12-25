@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use bc_proto::{Flow, Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, now};
+use bc_proto::{Flow, OnDone, Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, now};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
@@ -221,6 +221,9 @@ impl PlanPanel {
         let muted = cx.theme().muted_foreground;
         let snapshot = &self.core.read(cx).snapshot;
         let mut facts = vec![plan::describe(snapshot, plan)];
+        if plan.status != PlanStatus::Done && plan.spec.defaults.on_done == Some(OnDone::Ask) {
+            facts.push("Each stage waits for your OK".to_owned());
+        }
         facts.extend(plan.started_at.map(|start| plan::took(plan.ended_at.unwrap_or_else(now) - start)));
         facts.push(crate::model::usage::line(&crate::model::usage::of_plan(snapshot, &plan.id)));
         let icon = plan_icon(plan, snapshot, cx).into_any_element();

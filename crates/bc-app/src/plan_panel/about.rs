@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use bc_proto::{AgentChoice, FinishKind, Origin, Plan, PlanId, PlanSettings, PlanStatus, Request, StepKind};
+use bc_proto::{
+    AgentChoice, FinishKind, OnDone, Origin, Plan, PlanId, PlanSettings, PlanStatus, Request, StepKind,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -99,6 +101,37 @@ impl AboutView {
                 })
             })
             .into_any_element()
+    }
+
+    /// The plan's default: a stage that does not set its own choice waits for
+    /// the user's OK once its checks pass.
+    fn render_wait_for_ok(
+        &self,
+        settings: &PlanSettings,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let waits = settings.defaults.on_done.unwrap_or_default() == OnDone::Ask;
+        let control = Switch::new(SharedString::from("wait-for-ok"))
+            .checked(waits)
+            .accessibility_label("Wait for my OK after every stage")
+            .disabled(locked)
+            .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                this.change(
+                    |settings| settings.defaults.on_done = Some(if *on { OnDone::Ask } else { OnDone::Auto }),
+                    window,
+                    cx,
+                );
+            }));
+        row(
+            "Wait for my OK after every stage",
+            "Each stage waits for your OK once its checks pass, before the next one starts, \
+             running ones included. A stage that sets its own choice keeps it. Turning it off \
+             does not approve a stage that is already waiting.",
+            control.into_any_element(),
+            cx,
+        )
+        .into_any_element()
     }
 
     fn render_step(
@@ -208,6 +241,7 @@ impl Render for AboutView {
             .filter(|text| !text.is_empty())
             .map(|text| div().text_sm().child(prose("plan-description", text.to_owned())));
         let parallel = self.render_parallel(&settings, locked, cx);
+        let wait = self.render_wait_for_ok(&settings, locked, cx);
         let steps: Vec<_> =
             plan::STEPS.iter().map(|kind| self.render_step(*kind, &settings, locked, cx)).collect();
         let review = self.render_agent(
@@ -259,12 +293,12 @@ impl Render for AboutView {
             .gap_6()
             .max_w(rems(44.))
             .children(about)
-            .child(section("While it runs", cx).child(row(
-                "At the same time",
-                "How many stages run at once, at most.",
-                parallel,
-                cx,
-            )))
+            .child(
+                section("While it runs", cx)
+                    .gap_3()
+                    .child(row("At the same time", "How many stages run at once, at most.", parallel, cx))
+                    .child(wait),
+            )
             .child(section("When every stage is done", cx).gap_3().children(steps))
             .when(!locked, |column| column.child(agents));
         let id = format!("bcode plan show {}", plan.id);
