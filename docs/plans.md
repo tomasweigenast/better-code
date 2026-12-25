@@ -94,7 +94,9 @@ as a guide (see the `bcode-plan` skill for good and bad ones):
 - Each criterion ends as one of: **tested** (a test that better-code ran passed, and its name is shown; the runs
   of the project's tests are not connected yet, so for now nothing is tested), **reviewed**
   (the review said it is met, and on what it based that), **not met**, or **not checked**. Nothing else
-  counts as a proof: what an agent says about its own work is not a proof.
+  counts as a proof: what an agent says about its own work is not a proof. Each new round of checks
+  starts again from **not checked**: a proof of an earlier round does not count for the code that it
+  checks now.
 - `bcode plan status` shows the criteria of each stage, and at the end of the plan the ones that were not
   checked come first. A criterion that is not checked does not stop a stage: the user sees it in the
   status and in the stage's detail before the end.
