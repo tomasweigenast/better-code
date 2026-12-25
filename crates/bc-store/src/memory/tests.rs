@@ -552,6 +552,7 @@ fn a_version_four_database_keeps_every_row() {
             effort: None,
             status: AgentStatus::Running,
             doing: None,
+            used_model: None,
             usage: Usage::default(),
             started_at: 1,
             ended_at: None,

@@ -131,8 +131,11 @@ brief=$(cat); tool 'cargo test'; wait_for go; say "$brief"; answer 'All good'"#,
     assert_eq!(c.snapshot().agents, std::slice::from_ref(&last));
     drop(c);
     core.restart();
-    assert_eq!(core.connect().snapshot().agents, std::slice::from_ref(&last));
-    assert_eq!(watch(&core, &agent.id), (entries, last, answer));
+    // The model that the backend reported is kept in memory only: after a restart it is not known.
+    let mut restored = last.clone();
+    restored.used_model = None;
+    assert_eq!(core.connect().snapshot().agents, std::slice::from_ref(&restored));
+    assert_eq!(watch(&core, &agent.id), (entries, restored, answer));
 }
 
 #[test]
@@ -336,6 +339,7 @@ fn what_a_core_that_was_killed_leaves() {
         status,
         plan: None,
         doing: None,
+        used_model: None,
         usage: Usage::default(),
         started_at: now(),
         ended_at,

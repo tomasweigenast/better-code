@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentChoice, AgentId, FlowId, Millis, ProjectId, SessionId, Step};
+use crate::{AgentChoice, AgentId, Check, FlowId, Millis, ProjectId, SessionId, Step};
 
 /// The name of the plan, with a number if another one had it.
 pub type PlanId = String;
@@ -113,6 +113,9 @@ pub struct PlanStage {
     pub repos: Vec<StageRepo>,
     pub started_at: Option<Millis>,
     pub ended_at: Option<Millis>,
+    /// The checks of its last round, kept once its flow is closed.
+    #[serde(default)]
+    pub checks: Vec<Check>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
