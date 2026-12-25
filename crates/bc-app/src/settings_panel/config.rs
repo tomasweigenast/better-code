@@ -83,6 +83,11 @@ pub fn general(settings: &Settings) -> Vec<SettingGroup> {
             })
             .description("An agent that says nothing this long is shown as stalled."),
         ),
+        SettingGroup::new().title("Notifications").item(
+            switch("sound", "Play a sound", settings.sound, |on| json!({ "sound": on })).description(
+                "A short sound each time something new waits for you, also when it is in front of you.",
+            ),
+        ),
         SettingGroup::new().title("Computer").item(
             switch("keep-awake", "Keep the Mac awake", settings.keep_awake, |on| json!({ "keep_awake": on }))
                 .description(

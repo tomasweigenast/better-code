@@ -8,13 +8,14 @@ mod source;
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::Client;
+use bc_domain::plan::{parse_sheet, sheet};
 use bc_proto::{
     Cleaned, Executor, Plan, PlanRef, PlanStage, ProjectId, Question, Reply, Request, Snapshot, Stage,
     StageSwitch,
 };
 
 use crate::args::{self, ExecutorKind, PlanCommand};
-use crate::input::origin;
+use crate::input::{origin, stdin};
 use crate::output::{Cell, print, print_json, print_table, print_text};
 use crate::projects::{current, snapshot};
 use crate::queue::first_line;
@@ -30,6 +31,19 @@ pub fn run(args::Plan { command, project }: args::Plan) -> Result<()> {
         PlanCommand::Show { name, list: true, .. } => source::list(name, project),
         PlanCommand::Show { name, file, .. } => source::show(name, file, project),
         PlanCommand::Path { name } => source::path(name, project),
+        PlanCommand::Criteria { plan, set } => {
+            let Chosen { mut client, plan, .. } = choose(&plan, project)?;
+            if !set {
+                return print_text(&sheet(&plan.spec));
+            }
+            let stages = parse_sheet(&stdin()?)?;
+            let request = Request::SetCriteria { origin: origin(None)?, plan: plan.id.clone(), stages };
+            let Reply::Plan(_) = client.request(&request)? else { bail!("unexpected reply") };
+            print(&format!(
+                "the criteria of {} are saved; see them with `bcode plan validate {}`\n",
+                plan.id, plan.id
+            ))
+        }
         PlanCommand::Validate { plan } => source::validate(&plan, project),
         PlanCommand::Submit { plan, start } => source::submit(&plan, start, project),
         PlanCommand::Ls { json } => ls(json, project),

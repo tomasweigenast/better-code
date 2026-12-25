@@ -31,10 +31,10 @@ stages:
 Top-level keys: `name`, `title`, `description`, `base`, `max_parallel`, `defaults`,
 `check_agents`, `conflict_agent`, `stages`, `merge`, `finish`.
 
-Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_file`,
+Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_file`, `criteria`,
 `folders`, `depends_on`, `commit` (`message` or `messages` per folder), `executor`
 (`session` or `headless`), `backend`, `model`, `effort`, `checks` (or `steps`),
-`on_done` (`auto` or `ask`), `max_rounds`, `permission_mode`, `compact_above`,
+`on_done` (`auto` or `ask`; `auto` by default), `max_rounds`, `permission_mode`, `compact_above`,
 `tests_by`.
 
 Some keys from older versions are refused with a message that says what to do:
@@ -55,8 +55,10 @@ bcode plan logs orders endpoint -f # what the agents of a stage do, live
 `validate` prints the waves. For the example above: `contract` runs first, then
 `endpoint` and `page` at the same time, and the merge order is contract, endpoint, page.
 
-In the app, a plan is a graph. Click a stage to see its prompt, its checks, what
-the agents did, and the changes in each repository. You can edit a stage that has
+In the app, a plan is a graph. Each stage card shows its branch, who does it with
+its model and effort, and its checks with their state, without opening the stage.
+Click a stage to see its prompt, its checks, what the agents did, and the changes
+in each repository. You can edit a stage that has
 not run, hand it over to another agent, try it again, or cancel it.
 
 ## Stages, branches and worktrees
@@ -68,21 +70,60 @@ not run, hand it over to another agent, try it again, or cancel it.
 - A stage runs as an interactive session (`executor: session`) or as a headless agent
   (`executor: headless`). Both get the same checks.
 
+## Acceptance criteria
+
+A task stage can list its `criteria`: sentences about its behavior that someone can check, three to six
+as a guide (see the `bcode-plan` skill for good and bad ones):
+
+```yaml
+  - id: endpoint
+    prompt: Serve the orders of a customer with those types.
+    criteria:
+      - GET /orders/{customer} returns the orders of that customer, newest first
+      - An unknown customer gets 404, not an empty list
+```
+
+- Before the plan starts, `bcode plan validate orders` lists the criteria of every stage, one list. To change
+  them, `bcode plan criteria orders` prints them as a sheet (`## <stage>`, then `- <criterion>` lines), and
+  `bcode plan criteria orders --set < sheet.md` saves the corrected sheet at once. The app shows them
+  when a plan that has not started is opened, one row each: **Start** saves what was changed first.
+  Changing the whole `plan.yml` with `bcode plan new` works too. Plans without criteria work as before.
+- The implementer, the tests agent and the review are all told the criteria. Only the review answers them, with
+  `bcode criterion <n> met|unmet "<basis>"`. A criterion that is not met is a risk of the stage: it goes back
+  to the agent, and then to the Inbox like any other risk.
+- Each criterion ends as one of: **reviewed**
+  (the review said it is met, and on what it based that), **not met**, or **not checked**. Nothing else
+  counts as a proof: what an agent says about its own work is not a proof. Each new round of checks
+  starts again from **not checked**: a proof of an earlier round does not count for the code that it
+  checks now.
+- `bcode plan status` shows the criteria of each stage, and at the end of the plan the ones that were not
+  checked come first. A criterion that is not checked does not stop a stage: the user sees it in the
+  status and in the **Criteria** tab of the stage before the end.
+
 ## Checks and approval
 
 Every stage runs its checks after the agent says it is finished. The default checks
 are a review and the tests. A check can use another backend (`check_agents`). A
 risk that remains after the rounds, or that the agent dismissed because it says that it
-is not real, always waits for you in the Inbox. `on_done: auto`
+is not real, always waits for you in the Inbox. `on_done: auto`, the default,
 moves on when the checks pass; `on_done: ask` waits for your approval.
+
+In `defaults`, `on_done` is the plan's default for the stages that do not set their own.
+In the app, *About this plan* has the switch "Wait for my OK after every stage", which sets it
+to `ask`. The default is read again when a stage's checks end, so turning it on also stops the
+stages that are already running, and a stage with its own `on_done` keeps its own. Turning it off
+does not approve a stage that is already waiting for you. The last stage waits as well: the end
+of the plan starts once every stage is approved.
 
 ## The end of the plan
 
 When all stages are done, `finish` decides what happens. The steps, in order:
 
-- `commit`: each stage is committed after you approve it.
+- `commit`: each stage is committed once it is approved: by you with `on_done: ask`, or when its
+  checks pass with `on_done: auto`.
 - `merge`: the stages are put together, away from your branches.
-- `tests`: the tests run on the merged result.
+- `tests`: the whole suite of tests runs on the merged result, once. Each stage runs only the tests that
+  cover what it changed.
 - `integrate`: your branches get the work, in every repository, or in none. Automatic.
 - `push` and `pr`: only if the plan asks for them.
 - `clean`: removes the worktrees and the `wip/` branches. A branch with work that exists nowhere else, or a

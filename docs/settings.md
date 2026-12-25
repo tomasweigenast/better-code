@@ -11,6 +11,7 @@ bcode config general set agent-idle-minutes 15   # 0 keeps a silent agent for ev
 bcode config general set log-days 90         # 0 keeps it for ever
 bcode config general set transcript-days 30  # the agents that ended, with what they did
 bcode config general set keep-awake on       # keep the Mac awake while work runs, plugged in only
+bcode config general set sound off           # the app makes no sound
 bcode config general reset telemetry
 ```
 
@@ -27,12 +28,17 @@ bcode config general reset telemetry
 | `memory-model` | haiku | The model for the memory. |
 | `check-updates` | on | The app asks GitHub once a day whether there is a newer version. |
 | `keep-awake` | off | Keep the Mac awake while a session, an agent or a plan runs. Only while it is plugged in. |
+| `sound` | on | The app plays a short sound when something new waits for you. |
 
 `keep-awake` is also **Keep the Mac awake** in **Settings > General**. It uses `caffeinate`, and only while work
 runs: when nothing runs, the Mac sleeps as usual. Closing the lid still puts a Mac to sleep.
 
-The app has no setting for its sound. It plays a short sound when something new waits for you: a permission, a
-question, or work that needs your approval.
+`sound` is also **Play a sound** in **Settings > General**. The app plays it each time something new waits for you, also
+when you are looking at it: a permission, a question, work that needs your approval, an agent or a plan that cannot go
+on, or a session that ended its turn.
+
+A session that only ended its turn stops waiting for you as soon as you look at it: its tab is the current one and the
+window of the app is active. What asks for something, such as a permission or a question, waits until you answer it.
 
 ## Remote control
 

@@ -94,7 +94,8 @@ pub fn stuck(snapshot: &Snapshot, work: &PlanRef) -> Option<Doing> {
         return Some(Doing::Asking);
     }
     let mut sessions = snapshot.sessions.iter().filter(|s| s.running() && s.plan.as_ref() == Some(work));
-    if let Some(session) = sessions.find(|session| super::waits(snapshot, session)) {
+    // Also if the user looked at it: the stage is not done by that.
+    if let Some(session) = sessions.find(|session| super::stopped(snapshot, session)) {
         return Some(if state(session) == State::Permission { Doing::Permission } else { Doing::Turn });
     }
     let mut agents = snapshot.agents.iter().filter(|agent| agent.plan.as_ref() == Some(work));
@@ -467,6 +468,8 @@ pub mod tests {
         waiting.plan = Some(PlanRef::stage("m", "a"));
         let mut snapshot = Snapshot { sessions: vec![waiting], ..Snapshot::default() };
         assert_eq!(see(&snapshot, &plan)[0], "Waiting for you");
+        snapshot.sessions[0].live.seen = true;
+        assert_eq!(see(&snapshot, &plan)[0], "Waiting for you", "to look at it does not finish the stage");
         let work = PlanRef::stage("m", "a");
         let flow = Flow { id: work.flow(), plan: Some(work), ..some_flow("s", Stage::Checking) };
         snapshot.flows = vec![flow];

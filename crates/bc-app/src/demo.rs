@@ -205,6 +205,7 @@ impl Link for Demo {
                 s.live =
                     serde_json::from_value(json!({ "state": "working", "since": now() })).expect("valid");
             }),
+            Request::Seen { session, .. } => self.change(session, |s| s.live.seen = true),
             Request::Kill { session } => self.change(session, |s| {
                 s.status = SessionStatus::Ended { code: 0 };
                 s.ended_at = Some(now());
@@ -345,6 +346,13 @@ impl Link for Demo {
                 }
                 plan.repos.iter_mut().for_each(|repo| (repo.integrated, repo.problem) = (true, None));
             }),
+            Request::SetCriteria { plan, stages, .. } => self.change_plan(plan, |plan| {
+                for change in stages {
+                    if let Some(old) = plan.spec.stages.iter_mut().find(|old| old.id == change.stage) {
+                        old.criteria = change.criteria.clone();
+                    }
+                }
+            }),
             Request::EditStage { plan, stage, .. } => {
                 if stage.title.is_empty() {
                     bail!("The stage needs a name");
@@ -361,6 +369,7 @@ impl Link for Demo {
                 plan.spec.check_agents = settings.check_agents;
                 plan.spec.conflict_agent = settings.conflict_agent;
                 plan.spec.finish = settings.finish;
+                plan.spec.defaults = settings.defaults;
             }),
             Request::SwitchStage { plan, stage, to, .. } => self.change_plan(plan, |plan| {
                 if let Some(old) = plan.spec.stages.iter_mut().find(|old| old.id == *stage) {
@@ -574,11 +583,22 @@ fn flows() -> serde_json::Value {
         }
         flow
     };
-    let stages = [
+    let mut stages = [
         of_stage("docs", "approval", json!(null)),
         of_stage("totals-web", "working", json!("stage")),
         of_stage("endpoint", "checking", json!(null)),
     ];
+    let check = |name: &str, group: u32, agent: serde_json::Value, state: &str| {
+        json!({ "name": name, "group": group, "agent": agent, "state": state, "summary": null,
+            "findings": [], "unread": [], "denied": [] })
+    };
+    stages[2]["checks"] = json!([
+        check("review", 0, json!("p2"), "running"),
+        check("tests", 1, json!(null), "passed"),
+        check("lint", 1, json!(null), "failed"),
+        check("types", 2, json!(null), "pending"),
+        check("docs", 2, json!(null), "pending"),
+    ]);
     if let Some(all) = flows.as_array_mut() {
         all.extend(stages);
     }
@@ -586,6 +606,47 @@ fn flows() -> serde_json::Value {
     review["unread"] = json!(["web/src/components/checkout/forms/login/LoginForm.tsx"]);
     review["denied"] = json!(["Bash: cargo test login"]);
     flows
+}
+
+/// The acceptance criteria of the stages of the demo plans.
+fn criteria_of(stage: &str) -> serde_json::Value {
+    match stage {
+        "model" => json!([
+            "Each line of an order has its total in cents",
+            "The total of an order is the sum of its lines, rounded once",
+        ]),
+        "rounding" => {
+            json!(["A line rounds half to even, as the invoices do", "A zero price gives a zero total"])
+        }
+        "endpoint" => {
+            json!(["The quote returns the total of every line", "A quote without lines has a total of 0"])
+        }
+        "totals-web" => json!(["The cart shows the total that the server returns, not its own sum"]),
+        "invoices" => json!(["Every invoice has the same total as its order"]),
+        "form" => json!([
+            "The passkey prompt opens once the email is entered",
+            "A wrong passkey shows the same message as a missing one",
+            "The session lasts 30 days",
+        ]),
+        "session" => json!([
+            "A signed-in user who opens the page again is not asked for the passkey",
+            "Signing out ends the session on every device",
+        ]),
+        _ => json!([]),
+    }
+}
+
+/// What checked the criteria of the stages of the demo plans.
+fn proofs_of(stage: &str) -> serde_json::Value {
+    match stage {
+        "model" => json!([
+            {"reviewed": {"basis": "src/order.rs: lines are summed, then rounded once"}},
+            {"reviewed": {"basis": "src/order.rs: prices are kept in cents"}},
+        ]),
+        "rounding" => json!([{"reviewed": {"basis": "src/round.rs: uses ties to even"}}, "unverified"]),
+        "invoices" => json!([{"unmet": {"why": "3 invoices round differently from their order"}}]),
+        _ => json!([]),
+    }
 }
 
 fn plans() -> serde_json::Value {
@@ -598,11 +659,19 @@ fn plans() -> serde_json::Value {
     let commit = |id: &str, title: &str| json!({ "id": id, "title": title });
     let spec = |name: &str, title: &str, finish, stages| {
         json!({ "name": name, "title": title, "max_parallel": 3, "stages": stages, "finish": finish,
+            "defaults": { "on_done": "ask", "checks": [
+                [{ "name": "review", "kind": "review", "choice": { "backend": "claude", "model": "claude-sonnet-5-6",
+                    "effort": "high" } }],
+                [{ "name": "tests", "kind": "tests", "choice": { "backend": "codex" } },
+                    { "name": "lint", "kind": "custom", "prompt": "Run the linter", "choice": {} }],
+                [{ "name": "types", "kind": "custom", "prompt": "Check the types", "choice": {} },
+                    { "name": "docs", "kind": "custom", "prompt": "Check the docs", "choice": {} }],
+            ] },
             "description": "The totals of the cart are computed in the browser, and each page rounds them \
                 in its own way. After this plan only `api` computes them and `web` shows what it returns." })
     };
     let stage = |id: &str, title: &str, folders: &[&str], after: &[&str], backend: &str| {
-        json!({ "id": id, "title": title, "folders": folders, "depends_on": after,
+        json!({ "id": id, "title": title, "folders": folders, "depends_on": after, "criteria": criteria_of(id),
             "prompt": format!("{title}.\n\n- Keep the public types as they are\n- Say in the summary what \
                 you **did not** do"),
             "options": { "executor": if backend == "claude" { "session" } else { "headless" },
@@ -610,6 +679,7 @@ fn plans() -> serde_json::Value {
     };
     let state = |id: &str, status: &str, start: Option<i64>, end: Option<i64>| {
         json!({ "id": id, "status": status, "branch": format!("wip/cart-totals-{id}"), "attempt": 1,
+            "proofs": proofs_of(id),
             "error": null, "session": null, "agent": null, "started_at": start.map(ago),
             "ended_at": end.map(ago), "repos": start.map(|_| json!({
                 "root": "/work/storefront/api", "name": "api", "worktree": "/tmp/w", "declared": true,
@@ -618,6 +688,11 @@ fn plans() -> serde_json::Value {
                     commit("9a8b7c6d5e", "feat(cart): add the totals of an order"),
                     commit("1c2d3e4f5a", "test(cart): cover the rounding of each line"),
                 ]) } else { json!([]) } })).into_iter().collect::<Vec<_>>() })
+    };
+    // A stage that sets its own choice: it waits for the OK of the user once its checks pass.
+    let waits_for_ok = |mut stage: serde_json::Value| {
+        stage["options"]["on_done"] = json!("ask");
+        stage
     };
     let step = |kind: &str, state: &str, detail| json!({ "kind": kind, "state": state, "detail": detail, "agent": null });
     let mut states = vec![
@@ -632,6 +707,30 @@ fn plans() -> serde_json::Value {
     ];
     states[3]["session"] = json!("stage");
     states[4]["error"] = json!("The tests still fail after 2 rounds: 3 invoices round differently");
+    states[4]["branch"] =
+        json!("wip/cart-totals-invoices-use-the-rounding-of-the-invoice-service-everywhere");
+    states[2]["agent"] = json!("p1");
+    states[0]["agent"] = json!("p3");
+    // What a stage that ended kept of its checks, since its flow is closed.
+    let kept = |checks: &[(&str, &str)]| {
+        json!(
+            checks
+                .iter()
+                .enumerate()
+                .map(|(group, (name, state))| json!({ "name": name, "group": group,
+            "agent": null, "state": state, "summary": null, "findings": [], "unread": [], "denied": [] }))
+                .collect::<Vec<_>>()
+        )
+    };
+    states[0]["checks"] = kept(&[("review", "passed"), ("tests", "passed"), ("lint", "passed")]);
+    states[1]["checks"] = kept(&[("review", "passed"), ("tests", "passed")]);
+    states[4]["checks"] = kept(&[
+        ("review", "passed"),
+        ("tests", "failed"),
+        ("lint", "failed"),
+        ("types", "passed"),
+        ("docs", "passed"),
+    ]);
     states[2]["warnings"] = json!(["It changed files outside of its folders: infra/variables.tf"]);
     let all = json!(["commit", "merge", "tests", "integrate", "push", "pr", "clean"]);
     let mut check = stage("check", "Everything works together", &[], &["endpoint", "totals-web"], "claude");
@@ -663,7 +762,7 @@ fn plans() -> serde_json::Value {
             "spec": spec("cart-totals", "Compute the totals of the cart in the server", all.clone(), json!([
                 stage("model", "Add the totals to the model of an order", &["api"], &[], "claude"),
                 stage("rounding", "Decide how a line is rounded", &["api"], &[], "codex"),
-                stage("endpoint", "Return the totals in the quote", &["api"], &["model", "rounding"], "codex"),
+                waits_for_ok(stage("endpoint", "Return the totals in the quote", &["api"], &["model", "rounding"], "codex")),
                 stage("totals-web", "Show the totals that api returns", &["web"], &["model"], "claude"),
                 stage("invoices", "Use the same totals in the invoices", &["api", "web"], &["rounding"],
                     "codex"),
@@ -690,11 +789,17 @@ fn plans() -> serde_json::Value {
         },
         {
             "id": "login", "project": 2, "status": "draft", "created_at": ago(8), "started_at": null,
-            "ended_at": null, "stages": [state("form", "pending", None, None)],
+            "ended_at": null, "stages": [
+                state("form", "pending", None, None),
+                state("session", "pending", None, None),
+                state("audit", "pending", None, None),
+            ],
             "repos": [repo("better-code", "main")],
             "finish": [step("merge", "pending", json!(null)), step("integrate", "pending", json!(null))],
             "spec": spec("login", "Sign in with a passkey", json!(["commit", "merge", "integrate"]), json!([
                 stage("form", "Ask for the passkey", &[], &[], "claude"),
+                stage("session", "Keep the session", &[], &["form"], "claude"),
+                stage("audit", "Log each sign-in", &[], &["session"], "claude"),
             ])),
         },
         {
@@ -765,6 +870,14 @@ fn snapshot() -> serde_json::Value {
     };
     let plan_agent = |id: &str, stage: &str, role: &str, backend: &str, status, doing| {
         let mut agent = agent(id, 1, "", role, "Return the totals in the quote", backend, status, doing);
+        (agent["model"], agent["effort"]) = match backend {
+            "codex" => (json!("gpt-5-codex"), json!("high")),
+            _ => (json!("claude-opus-5-6"), json!("medium")),
+        };
+        if id == "p3" {
+            // The model that the backend reported, which the agent did not ask for.
+            (agent["model"], agent["used_model"]) = (json!(null), json!("claude-opus-5-6"));
+        }
         agent["session"] = json!(null);
         agent["plan"] = json!({ "plan": "cart-totals", "stage": stage });
         agent
@@ -805,6 +918,7 @@ fn snapshot() -> serde_json::Value {
                 json!({ "stalled": { "reason": "usage_limit", "detail": "Resets at 18:00" } }), json!(null)),
             plan_agent("p1", "endpoint", "implement", "codex", json!("done"), json!(null)),
             plan_agent("p2", "endpoint", "review", "claude", json!("running"), json!("Read: src/quote.rs")),
+            plan_agent("p3", "model", "implement", "claude", json!("done"), json!(null)),
             agent("a3", 2, "idle", "docs", "Describe the new settings", "opencode", json!("done"), json!(null)),
         ],
         "questions": [
@@ -832,7 +946,8 @@ fn snapshot() -> serde_json::Value {
                      a minute of downtime. Should I split it into two applies so that the new one is \
                      healthy before the old one goes away?" })),
             of_stage(session("stage", 1, 11, "✳ Show the totals that api returns", "claude", running(),
-                json!({ "state": "working", "since": ago(1), "tool": "Edit: src/cart/Totals.tsx" }))),
+                json!({ "state": "working", "since": ago(1), "tool": "Edit: src/cart/Totals.tsx",
+                    "model": "claude-sonnet-5-6" }))),
             session("checking", 1, 11, "✳ Paginate the orders", "claude", running(),
                 json!({ "state": "waiting", "since": ago(1), "message": "Done." })),
             session("approval", 1, 10, "✳ Retry the login", "claude", running(),

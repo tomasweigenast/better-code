@@ -32,7 +32,8 @@ before writing. `bcode project ls` shows the folders of the project and their al
 - **Who does it.** A strong model for contracts and delicate parts, a cheaper one for work that
   is well described. `executor: headless` for mechanical work, or for another backend
   (`bcode backends ls`); `session` if the user may want to talk to it.
-- `on_done: ask` where the user has to see the result before others build on it.
+- `on_done: ask` where the user has to see the result before others build on it. The default is
+  `auto` (go on when the checks pass); in the app, *About this plan* turns the plan's default to `ask`.
 
 ## 3. Write the prompts
 
@@ -44,10 +45,44 @@ says:
 - the contract with the other stages: names, types, routes, formats, written out;
 - when it is done, and the commands that prove it (format, lint, build);
 - the tests. With the `tests` check, that check writes them: list the cases that matter. With
-  `tests_by: implementer`, or without that check, ask for them in the prompt.
+  `tests_by: implementer`, or without that check, ask for them in the prompt. Each stage runs only the
+  tests that cover what it changes, and the whole suite runs once, at the end: don't ask for it in a
+  stage. If the project has several kinds of tests (unit, integration, end to end), say the command
+  that runs some of them by name, and what they need to have running.
 
 Don't ask it to commit, push, merge or create branches, nor to write reports or notes in files.
 What another stage has to know goes in `bcode note add --kind handoff`.
+
+### Acceptance criteria
+
+Each task stage lists 3 to 6 `criteria`: sentences that say what the stage must do, as a user would see
+it, and that someone can check. The user reads all of them before the plan starts, in one list, and
+corrects them there. Then the implementer is told them, the tests agent writes tests for them, and the
+review answers each one: met, with what it looked at, or not met, which sends the work back.
+
+- One sentence each, about behavior, not code: what happens, for whom, with what input.
+- Checkable: a test or a reader of the change can say yes or no.
+- Only what this stage does. The other stages have their own list.
+- Not the same as the prompt: the prompt says how to do it, the criteria say how to know it is done.
+- Checkpoints and mechanical changes (a rename, a version bump) need none.
+
+Good:
+
+```yaml
+criteria:
+  - GET /orders/{customer} returns the orders of that customer, newest first
+  - An unknown customer gets 404, not an empty list
+  - Each order has the id, the date and the total in cents
+```
+
+Bad, and why:
+
+- `Add an OrdersService class` — describes code, not behavior.
+- `The code is clean and well tested` — nobody can check it.
+- `Fix the bug` — which bug, and what does fixed look like?
+- `Orders are sorted, paginated, cached and exported as CSV` — four criteria in one sentence; split it.
+
+To change a plan before it starts, edit its `plan.yml` and save it again with `bcode plan new`.
 
 ### Leave no trace
 
@@ -94,7 +129,7 @@ defaults:                       # for all the stages; each one can say something
   model: sonnet
   effort: medium
   checks: [review, tests]
-  on_done: auto                 # auto: go on if the checks find nothing | ask: the user approves
+  on_done: auto                 # auto (the default): go on if the checks find nothing | ask: the user approves
 check_agents:                   # who runs the checks
   review: {model: opus, effort: high}
 conflict_agent: {model: opus}   # who solves the conflicts between stages
@@ -102,6 +137,8 @@ stages:
   - id: contract
     title: The types of an order
     prompt_file: contract.md    # saved with `bcode plan put`; or `prompt: |` for a short one
+    criteria:                   # what must be true when it is done (see below)
+      - Each order has its id, its date and its total in cents
     folders: [api, web]         # aliases of folders of the project
     model: opus
     on_done: ask
@@ -134,7 +171,7 @@ finish: [commit, merge, tests, clean]
 ```
 
 **Options**, in `defaults` and in each stage: `executor`, `backend`, `model`, `effort`, `checks`,
-`on_done`, `max_rounds` (times that the checks can send the work back), `permission_mode` (of
+`on_done` (`auto` by default), `max_rounds` (times that the checks can send the work back), `permission_mode` (of
 Claude in a session; `auto` by default, so that it doesn't wait for permissions that nobody
 sees), `compact_above` (percentage of its context) and `tests_by` (`check` or `implementer`).
 Without `checks` or `max_rounds`, the settings of the project count.
@@ -165,7 +202,7 @@ Each stage works on a branch `wip/<plan>-<stage>`, in worktrees away from the us
 the work of the stages it depends on. Its checks run, what they find goes back to it, and it is
 committed.
 
-At the end better-code itself merges the stages, apart, in every repository, and runs the tests.
+At the end better-code itself merges the stages, apart, in every repository, and runs the whole suite of tests.
 Only if all the repositories are fine it moves the user's branches (or the one of the PR): all of
 them or none. An agent solves the conflicts, and asks the user when the right answer is not
 clear. If the user has changes in the way, it stops and says so.

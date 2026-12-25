@@ -386,6 +386,7 @@ mod tests {
             status: AgentStatus::Done,
             plan: None,
             doing: None,
+            used_model: None,
             usage: Default::default(),
             started_at: 0,
             ended_at: None,

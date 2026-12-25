@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use bc_proto::{
-    Activity, Agent, AgentStatus, Flow, Millis, Plan, PlanRef, ProjectId, Question, Session, SessionId,
-    SessionKind, SessionStatus, Snapshot, StallReason,
+    Activity, Agent, AgentStatus, Flow, Millis, Plan, PlanRef, ProjectId, Question, QuestionId, Session,
+    SessionId, SessionKind, SessionStatus, Snapshot, StallReason,
 };
 
 /// One word for what a session is doing, whatever part of it says so.
@@ -32,6 +32,8 @@ pub fn state(session: &Session) -> State {
             Activity::Idle => State::Idle,
             Activity::Working => State::Working,
             Activity::Permission => State::Permission,
+            // The user knows that it ended its turn: nothing is asked of them.
+            Activity::Waiting if session.live.seen => State::Idle,
             Activity::Waiting => State::Waiting,
             Activity::Compacting => State::Compacting,
         },
@@ -126,7 +128,7 @@ impl Wait {
     pub fn key(&self) -> WaitKey {
         match self {
             Wait::Session(s) => (s.id.clone(), s.live.since),
-            Wait::Question(q) => (format!("question-{}", q.id), q.asked_at),
+            Wait::Question(q) => (question_key(q.id), q.asked_at),
             Wait::Agent(a) => (format!("agent-{}", a.id), a.stalled_at.unwrap_or(a.started_at)),
             Wait::Flow(f) => (flow_key(&f.id), f.since),
             Wait::Plan(p) => (plan_key(&p.id), plan::waits_since(p).unwrap_or(p.created_at)),
@@ -210,6 +212,11 @@ impl Wait {
     }
 }
 
+/// What the wait of a question is called.
+pub fn question_key(question: QuestionId) -> String {
+    format!("question-{question}")
+}
+
 /// What the wait of a flow is called.
 pub fn flow_key(session: &str) -> String {
     format!("flow-{session}")
@@ -222,8 +229,14 @@ pub fn plan_key(plan: &str) -> String {
 
 /// Whether a session waits by itself, and not as a part of its flow.
 pub fn waits(snapshot: &Snapshot, session: &Session) -> bool {
+    session.needs_user() && stopped(snapshot, session)
+}
+
+/// Whether a session does not go on by itself, also if the user knows it
+/// already, and its flow says nothing else.
+pub fn stopped(snapshot: &Snapshot, session: &Session) -> bool {
     let flow = snapshot.session_flow(&session.id);
-    session.needs_user() && flow::shown_stage(session, flow).is_none()
+    session.stopped() && flow::shown_stage(session, flow).is_none()
 }
 
 /// What waits for the user. First what blocks work that is half done, then

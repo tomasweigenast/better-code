@@ -1,6 +1,6 @@
-//! The sound that says something waits for the user. It always plays: there
-//! is no setting for it, because the user wants to hear it even when the
-//! window is in front.
+//! The sound that says something waits for the user. It plays also when the
+//! window is in front, because the user wants to hear it then too. The setting
+//! `sound` turns it off.
 
 use std::io::Write;
 use std::process::{Command, Stdio};

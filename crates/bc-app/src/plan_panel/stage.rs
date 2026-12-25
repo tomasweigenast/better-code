@@ -15,6 +15,7 @@ use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::criteria;
 use super::stage_form::StageForm;
 use super::{alert, detail_header};
 use crate::agent_panel::AgentPanel;
@@ -35,13 +36,11 @@ use crate::state_icon::{agent_icon, doing_icon, state_icon};
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Task,
+    Criteria,
     Checks,
     Work,
     Changes,
 }
-
-const TABS: [(Tab, &str); 4] =
-    [(Tab::Task, "Task"), (Tab::Checks, "Checks"), (Tab::Work, "Work"), (Tab::Changes, "Changes")];
 
 /// What tells that there may be something new to read about the stage.
 #[derive(Clone, Debug, PartialEq)]
@@ -379,8 +378,11 @@ impl StageView {
             .when(stage.attempt > 1, |v| v.child(row("Attempt", text(stage.attempt.to_string()))));
 
         let prompt = Some(run.prompt.trim()).filter(|prompt| !prompt.is_empty()).map(|prompt| {
-            let text = prose(named("prompt", &self.work.flow()), prompt.to_owned());
-            section("What to do", cx).child(div().text_sm().child(text))
+            // The prompt is the one part that scrolls, and it lays out only the
+            // lines in view: it takes the height left below the facts.
+            let text = prose(named("prompt", &self.work.flow()), prompt.to_owned()).scrollable(true);
+            let text = div().id("stage-prompt").test_support().flex_1().min_h_0().text_sm().child(text);
+            section("What to do", cx).flex_1().min_h_0().child(text)
         });
         let commits: Vec<_> = stage
             .repos
@@ -397,7 +399,7 @@ impl StageView {
                     .child(commit_list(commits, cx))
             }))
         });
-        let column = v_flex()
+        let facts = v_flex()
             .px_4()
             .py_4()
             .gap_6()
@@ -407,9 +409,25 @@ impl StageView {
             })
             .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
-            .children(prompt)
             .children(commits);
-        scrolls("stage-task", column)
+        match prompt {
+            // Without a prompt there is nothing to give the rest of the height to.
+            None => scrolls("stage-task", facts),
+            Some(prompt) => v_flex()
+                .size_full()
+                .child(
+                    // Half of the height at most, so the prompt keeps room; more
+                    // than that scrolls by itself.
+                    div()
+                        .id("stage-facts")
+                        .flex_shrink_0()
+                        .max_h(relative(0.5))
+                        .overflow_y_scrollbar()
+                        .child(facts.w_full()),
+                )
+                .child(v_flex().flex_1().min_h_0().px_4().pb_4().max_w(rems(56.)).child(prompt))
+                .into_any_element(),
+        }
     }
 
     fn render_checks(&self, run: &StageRun, stage: &PlanStage, cx: &App) -> AnyElement {
@@ -714,15 +732,32 @@ impl Render for StageView {
         }
         let actions = self.render_actions(&plan, &stage, &doing, cx);
         let menu = self.render_menu(&plan, &stage).map(|menu| div().flex_shrink_0().mt_neg_1().child(menu));
-        let tab = TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or_default();
+        // A stage without criteria has no tab for them.
+        let criteria = plan.spec.stage(&stage.id).filter(|spec| !spec.criteria.is_empty());
+        let mut names = vec![(Tab::Task, SharedString::from("Task"))];
+        names.extend(criteria.map(|spec| (Tab::Criteria, criteria::tab(spec, &stage))));
+        names.extend(
+            [(Tab::Checks, "Checks"), (Tab::Work, "Work"), (Tab::Changes, "Changes")]
+                .map(|(tab, name)| (tab, name.into())),
+        );
+        let order: Vec<_> = names.iter().map(|(tab, _)| *tab).collect();
+        // Its criteria may have gone while they were open: then it is the task.
+        let current = order.iter().position(|tab| *tab == self.tab).unwrap_or_default();
         let tabs = TabBar::new("stage-tabs")
             .underline()
             .small()
             .px_4()
-            .children(TABS.map(|(_, label)| TabItem::new().label(label)))
-            .selected_index(tab)
-            .on_click(cx.listener(|this, ix: &usize, _, cx| this.set_tab(TABS[*ix].0, cx)));
-        let body = match self.tab {
+            .children(names.into_iter().map(|(_, name)| TabItem::new().label(name)))
+            .selected_index(current)
+            .on_click(cx.listener({
+                let order = order.clone();
+                move |this, ix: &usize, _, cx| this.set_tab(order[*ix], cx)
+            }));
+        let body = match order[current] {
+            Tab::Criteria => match criteria {
+                Some(spec) => criteria::stage_list(spec, &stage, cx),
+                None => div().into_any_element(),
+            },
             Tab::Task => self.render_task(&plan, &stage, &run, cx),
             Tab::Checks => self.render_checks(&run, &stage, cx),
             Tab::Work => self.render_work(&stage, cx),

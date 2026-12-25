@@ -102,7 +102,7 @@ bcode note ls
 
 The reviewer reads the diff itself and leaves one note for each finding: `risk` (blocking: bug,
 data loss, security, broken contract), `nit` (minor) or `info`. Check each risk in the code and fix the real ones, run the tests
-again, and tell the user which ones you left and why. Don't review your own work in its place.
+of what you changed again, and tell the user which ones you left and why. Don't review your own work in its place.
 
 For tests written by a separate agent: `bcode delegate tests --brief "Goal: tests for <feature>. Files: <paths>. Cases: <edge cases>. Run with: <test command>. Do not change production code."`
 If a test finds a real bug, fix the code, not the test, and run it again. Report the final result
@@ -131,6 +131,9 @@ bcode result fail "2 tests of login fail"
   how to go on with unfinished work (`handoff`). Not what the diff already says.
 - The title is one line with the place and the reason. The details go in `--body`.
 - `bcode result ok|fail` is for the verdict when your job was to check something.
+- In a review of a plan stage, answer each acceptance criterion of the brief: `bcode criterion <n> met "<what you
+  looked at, one line>"` or `bcode criterion <n> unmet "<what is missing, one line>"`. Only the review can do it, and a
+  criterion that is not met is a risk of the work.
 
 ## See what changed: `bcode diff`
 

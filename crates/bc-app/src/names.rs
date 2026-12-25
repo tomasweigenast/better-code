@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use bc_proto::{Plan, RepoChanges};
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
@@ -35,16 +36,34 @@ fn spots(text: &str, names: &[&str]) -> Vec<Range<usize>> {
     found
 }
 
-/// A text with these names in bold.
-pub fn stand_out(text: impl Into<SharedString>, names: &[&str], cx: &App) -> StyledText {
-    let text = text.into();
+/// How these names are shown in a text: in bold.
+fn highlights(text: &str, names: &[&str], cx: &App) -> Vec<(Range<usize>, HighlightStyle)> {
     let style = HighlightStyle {
         color: Some(cx.theme().foreground),
         font_weight: Some(FontWeight::BOLD),
         ..HighlightStyle::default()
     };
-    let spots: Vec<_> = spots(&text, names).into_iter().map(|spot| (spot, style)).collect();
-    StyledText::new(text).with_highlights(spots)
+    spots(text, names).into_iter().map(|spot| (spot, style)).collect()
+}
+
+/// A text with these names in bold.
+pub fn stand_out(text: impl Into<SharedString>, names: &[&str], cx: &App) -> StyledText {
+    let text = text.into();
+    let highlights = highlights(&text, names, cx);
+    StyledText::new(text).with_highlights(highlights)
+}
+
+/// Like [`stand_out`], for a text that the user can select and copy. The `id`
+/// is unique in the element with an id that it is in.
+pub fn selectable(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    names: &[&str],
+    cx: &App,
+) -> SelectableText {
+    let text = text.into();
+    let highlights = highlights(&text, names, cx);
+    SelectableText::new(id, text).in_paint_order().highlights(highlights)
 }
 
 /// The repositories and the branches that the texts of a plan talk about.

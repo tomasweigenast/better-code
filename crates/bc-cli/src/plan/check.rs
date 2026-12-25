@@ -112,6 +112,16 @@ fn summary(check: &PlanCheck) -> String {
     for (what, choice) in others.into_iter().filter(|(_, choice)| **choice != AgentChoice::default()) {
         out.push_str(&format!("{what}: {}\n", agent(choice)));
     }
+    let with: Vec<_> = spec.stages.iter().filter(|stage| !stage.criteria.is_empty()).collect();
+    if !with.is_empty() {
+        out.push_str("\nCriteria: each one has to be met when the stage is done\n");
+        for stage in with {
+            out.push_str(&format!("{}\n", stage.id));
+            for (number, text) in stage.criteria.iter().enumerate() {
+                out.push_str(&format!("  {}. {text}\n", number + 1));
+            }
+        }
+    }
     if !check.notices.is_empty() {
         out.push_str("\nTake into account:\n");
         check.notices.iter().for_each(|notice| out.push_str(&format!("- {notice}\n")));

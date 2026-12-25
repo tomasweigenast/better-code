@@ -933,6 +933,16 @@ impl Core {
 
     fn run_checks(self: &Arc<Self>, id: &str, at: u64, steps: Vec<Step>) {
         let Some(flow) = self.state().flows.get(id).cloned() else { return };
+        // What the last round said of the criteria does not count for the code as
+        // it is now. The first group starts the round: the later ones are in it,
+        // and keep what it said.
+        let starts =
+            |step: &Step| flow.flow().checks.iter().any(|check| check.group == 0 && check.name == step.name);
+        let of = flow.flow().plan.clone().filter(|of| of.stage.is_some());
+        if let Some(of) = of.filter(|_| steps.iter().any(starts)) {
+            let mut state = self.state();
+            self.forget_reviews(&mut state, &of);
+        }
         let context = self.context(&flow);
         for step in steps {
             let trail = Arc::default();
@@ -1040,12 +1050,16 @@ impl Core {
         }
         let repos: Vec<_> =
             all.iter().map(|repo| format!("- {}: {}", repo.name, repo.root.display())).collect();
+        let ends_plan = flow.flow().plan.as_ref().is_some_and(|of| of.stage.is_none());
         let variables = vec![
             ("repos", if repos.len() > 1 { repos.join("\n") } else { String::new() }),
             ("before", before.join("\n")),
             ("prompt", flow.machine.request()),
             ("summary", flow.flow().summary.clone().unwrap_or_default()),
             ("tests_by", self.tests_by(flow.flow()).to_owned()),
+            // Each stage runs the tests of its change; all of them run once, at the end of the plan.
+            ("whole", if ends_plan { "yes".into() } else { String::new() }),
+            ("criteria", flow.flow().plan.clone().map(|of| self.criteria(&of)).unwrap_or_default()),
             ("settled", flow.machine.settled_brief()),
             ("dismissed", flow.machine.dismissed_brief()),
         ];
@@ -1060,7 +1074,8 @@ impl Core {
         trail: Arc<Mutex<Trail>>,
     ) -> Result<Agent> {
         let known = |name: &str| match name {
-            "tests_by" => step.kind == StepKind::Tests,
+            "tests_by" | "whole" => step.kind == StepKind::Tests,
+            "criteria" => matches!(step.kind, StepKind::Review | StepKind::Tests),
             "dismissed" => step.kind == StepKind::Review,
             _ => true,
         };

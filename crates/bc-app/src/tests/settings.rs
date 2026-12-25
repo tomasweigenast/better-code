@@ -209,3 +209,13 @@ async fn keeping_the_mac_awake_is_a_switch_in_general(cx: &mut TestAppContext) {
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(asked[0]["changes"], json!({ "keep_awake": true }));
 }
+
+#[gpui_kit::test]
+async fn the_sound_is_a_switch_in_general(cx: &mut TestAppContext) {
+    let mut ui = settings_ui(cx).await;
+    ui.show_settings(Page::General);
+    ui.click("sound");
+    let asked = ui.link.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["changes"], json!({ "sound": false }));
+}

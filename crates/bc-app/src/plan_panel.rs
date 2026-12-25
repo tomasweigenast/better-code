@@ -2,6 +2,7 @@
 //! of it.
 
 mod about;
+mod criteria;
 mod end;
 mod graph;
 mod stage;
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use bc_proto::{Flow, Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, now};
+use bc_proto::{Flow, OnDone, Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, StageKind, now};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
@@ -32,6 +33,7 @@ use crate::state_icon::plan_icon;
 use crate::workspace::Workspace;
 
 use about::AboutView;
+use criteria::CriteriaSheet;
 use end::EndView;
 use stage::StageView;
 
@@ -44,6 +46,8 @@ const BESIDE: f32 = 48.;
 enum Detail {
     /// The plan itself, and how it runs.
     About(Entity<AboutView>),
+    /// The criteria of a plan that has not started.
+    Criteria(Entity<CriteriaSheet>),
     Stage(StageId, Entity<StageView>),
     End(Entity<EndView>),
 }
@@ -60,6 +64,9 @@ pub struct PlanPanel {
     scroll: ScrollHandle,
     /// Whether what was chosen still has to be brought into the view.
     reveal: Rc<Cell<bool>>,
+    /// The criteria, while the plan has not started: what the user typed stays
+    /// here even when the panel shows something else.
+    criteria: Option<Entity<CriteriaSheet>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,9 +90,17 @@ impl PlanPanel {
             nodes: HashMap::new(),
             scroll: ScrollHandle::new(),
             reveal: Rc::default(),
+            criteria: None,
             _subscriptions: subscriptions,
         };
         this.follow(cx);
+        // A plan that has not started opens on its criteria: they are approved first.
+        let draft = this.plan(cx).filter(|plan| plan.status == PlanStatus::Draft).cloned();
+        if let Some(plan) = draft.filter(|plan| plan.spec.stages.iter().any(|s| s.kind == StageKind::Task)) {
+            let sheet = cx.new(|cx| CriteriaSheet::new(&plan, window, cx));
+            this.criteria = Some(sheet.clone());
+            this.detail = Some(Detail::Criteria(sheet));
+        }
         this
     }
 
@@ -118,7 +133,7 @@ impl PlanPanel {
         match self.detail.as_ref()? {
             Detail::Stage(id, _) => Some(Node::Stage(id.clone())),
             Detail::End(_) => Some(Node::End),
-            Detail::About(_) => None,
+            Detail::About(_) | Detail::Criteria(_) => None,
         }
     }
 
@@ -179,6 +194,14 @@ impl PlanPanel {
         self.close_detail(window, cx);
     }
 
+    fn toggle_criteria(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = self.criteria.clone() else { return };
+        if matches!(self.detail, Some(Detail::Criteria(_))) {
+            return self.close_detail(window, cx);
+        }
+        self.set_detail(Some(Detail::Criteria(sheet)), cx);
+    }
+
     fn toggle_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.detail, Some(Detail::About(_))) {
             return self.close_detail(window, cx);
@@ -206,7 +229,20 @@ impl PlanPanel {
         }
         let id = plan.id.clone();
         match plan.status {
-            PlanStatus::Draft => vec![send("start-plan", "Start", Request::StartPlan { origin, plan: id })],
+            PlanStatus::Draft => {
+                // With changes that are not saved, the criteria are saved first.
+                let sheet = self.criteria.clone();
+                let start = Button::new("start-plan").small().primary().label("Start").on_click(
+                    move |_, window, cx| match &sheet {
+                        Some(sheet) => sheet.update(cx, |sheet, cx| sheet.start(window, cx)),
+                        None => {
+                            let request = Request::StartPlan { origin: origin.clone(), plan: id.clone() };
+                            Core::send(request, window, cx)
+                        }
+                    },
+                );
+                vec![start]
+            }
             PlanStatus::Stopped => {
                 vec![send("start-plan", "Continue", Request::StartPlan { origin, plan: id })]
             }
@@ -221,6 +257,9 @@ impl PlanPanel {
         let muted = cx.theme().muted_foreground;
         let snapshot = &self.core.read(cx).snapshot;
         let mut facts = vec![plan::describe(snapshot, plan)];
+        if plan.status != PlanStatus::Done && plan.spec.defaults.on_done == Some(OnDone::Ask) {
+            facts.push("Each stage waits for your OK".to_owned());
+        }
         facts.extend(plan.started_at.map(|start| plan::took(plan.ended_at.unwrap_or_else(now) - start)));
         facts.push(crate::model::usage::line(&crate::model::usage::of_plan(snapshot, &plan.id)));
         let icon = plan_icon(plan, snapshot, cx).into_any_element();
@@ -256,6 +295,15 @@ impl PlanPanel {
                     .flex_shrink_0()
                     .gap_2()
                     .children(actions)
+                    .children(self.criteria.is_some().then(|| {
+                        Button::new("plan-criteria")
+                            .ghost()
+                            .small()
+                            .icon(IconName::ListTodo)
+                            .selected(matches!(self.detail, Some(Detail::Criteria(_))))
+                            .tooltip("Criteria of the stages")
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_criteria(window, cx)))
+                    }))
                     .child(
                         Button::new("plan-about")
                             .ghost()
@@ -280,6 +328,7 @@ impl PlanPanel {
     fn render_detail(&self, detail: &Detail, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view: AnyView = match detail {
             Detail::About(view) => view.clone().into(),
+            Detail::Criteria(view) => view.clone().into(),
             Detail::Stage(_, view) => view.clone().into(),
             Detail::End(view) => view.clone().into(),
         };

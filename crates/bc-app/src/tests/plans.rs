@@ -74,8 +74,16 @@ async fn a_plan_that_was_sent_waits_for_its_start(cx: &mut TestAppContext) {
 async fn the_graph_goes_with_the_mouse_and_with_the_keys(cx: &mut TestAppContext) {
     use StageStatus::*;
     let mut ui = seeing(cx, running("m", [Done, Running, Pending])).await;
-    assert_eq!(ui.label("stage-a").as_deref(), Some("Stage a, Done"));
-    assert_eq!(ui.label("stage-c").as_deref(), Some("Stage c, After Stage b"));
+    assert_eq!(
+        ui.label("stage-a").as_deref(),
+        Some("Stage a, Done, branch wip/a, by claude · default model"),
+    );
+    assert_eq!(
+        ui.label("stage-c").as_deref(),
+        Some(
+            "Stage c, After Stage b, branch wip/c, by claude · default model, check review, pending, claude · default model, check tests, pending, claude · default model"
+        ),
+    );
     assert!(!ui.sees("plan-detail"));
     ui.click("stage-a");
     assert!(ui.sees("plan-detail"));
@@ -148,7 +156,12 @@ async fn a_stage_waits_for_approval_like_a_session(cx: &mut TestAppContext) {
     flow.repos = vec![repo("api", vec![file("a", Before::No)])];
     ui.link.change(Change::Flow(Box::new(flow)));
     ui.settle();
-    assert_eq!(ui.label("stage-a").as_deref(), Some("Stage a, To approve"));
+    assert_eq!(
+        ui.label("stage-a").as_deref(),
+        Some(
+            "Stage a, To approve, branch wip/a, by claude · default model, check review, passed, claude · default model"
+        ),
+    );
     ui.click("inbox");
     assert!(ui.sees("wait-flow-m/a"));
     ui.click("open-flow-m/a");
@@ -289,6 +302,16 @@ async fn how_a_plan_runs_changes_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_wait_for_ok_of_the_plan_is_its_default(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    ui.click("plan-about");
+    ui.click("wait-for-ok");
+    let settings = ui.did().pop().unwrap()["settings"].clone();
+    assert_eq!(settings["defaults"]["on_done"], json!("ask"));
+}
+
+#[gpui_kit::test]
 async fn the_end_is_seen_in_each_repository(cx: &mut TestAppContext) {
     let mut closing = plan("m", PlanStatus::Closing);
     closing.finish[0].state = StepState::Done;
@@ -369,4 +392,65 @@ async fn an_agent_that_asks_is_seen_waiting(cx: &mut TestAppContext) {
     assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
     ui.click("inbox");
     assert!(ui.sees("wait-question-1"));
+}
+
+#[gpui_kit::test]
+async fn a_long_prompt_is_the_only_part_that_scrolls(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut long = running("m", [Running, Pending, Pending]);
+    long.project = 2;
+    let lines: String = (1..=400).map(|n| format!("Paragraph {n} of the prompt.\n\n")).collect();
+    long.spec.stages[0].prompt = format!("{lines}THE END OF THE PROMPT");
+    let mut ui = seeing(cx, long).await;
+    ui.click("stage-a");
+
+    // The facts stay where they are: the prompt takes the height below them.
+    assert!(ui.sees("switch-stage"));
+    let (prompt, window_height) =
+        ui.act(|window, _| (window.find("stage-prompt").bounds(), window.viewport_size().height));
+    assert!(prompt.bottom() <= window_height, "the prompt ends in the window");
+    assert!(prompt.size.height < window_height / 2., "the prompt does not take the whole window");
+
+    // Only what is in view is painted, not the 400 paragraphs.
+    let painted = |ui: &mut Ui| {
+        ui.act(|window, _| {
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .filter(|text| text.text().starts_with("Paragraph"))
+                .count()
+        })
+    };
+    assert!(painted(&mut ui) < 50, "the paragraphs out of view are not laid out");
+
+    // Scrolling the prompt reaches its end.
+    let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.)));
+    ui.act(|window, cx| window.scroll("stage-prompt", down, cx));
+    ui.settle();
+    let end = ui.act(|window, _| {
+        gpui_kit::base::test_support::texts(window)
+            .iter()
+            .any(|text| text.text().contains("THE END OF THE PROMPT"))
+    });
+    assert!(end, "the end of the prompt is in view after scrolling");
+    assert!(ui.sees("switch-stage"), "the facts did not scroll away with it");
+}
+
+#[gpui_kit::test]
+async fn the_whole_prompt_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut long = running("m", [Running, Pending, Pending]);
+    long.project = 2;
+    let lines: String = (1..=400).map(|n| format!("Paragraph {n} of the prompt.\n\n")).collect();
+    long.spec.stages[0].prompt = format!("{lines}THE END OF THE PROMPT");
+    let mut ui = seeing(cx, long).await;
+    ui.click("stage-a");
+    ui.act(|window, cx| window.click(ElementId::from("stage-prompt"), cx));
+    ui.act(|window, cx| window.dispatch_action(Box::new(gpui_kit::base::input::SelectAll), cx));
+    ui.settle();
+    let copied = ui.act(gpui_kit::base::TextSelection::selected_text);
+    assert!(
+        copied.contains("Paragraph 1 of the prompt.") && copied.contains("THE END OF THE PROMPT"),
+        "{}",
+        copied.len()
+    );
 }

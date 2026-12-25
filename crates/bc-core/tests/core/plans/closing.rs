@@ -107,6 +107,8 @@ fn no_branch_moves_if_the_tests_fail_in_one() {
     let mut w = done("[commit, merge, tests, clean]");
     w.config(|config| config.max_rounds = 1);
     let tests = w.worker("end", "tests");
+    let brief = w.brief(&tests);
+    assert!(brief.contains("run the whole suite of each repository"), "{brief}");
     assert!(w.brief(&tests).contains("do the page"));
     let plan =
         w.wait(|plan| plan.finish.iter().any(|step| step.agent.is_some() || step.kind == FinishKind::Tests));

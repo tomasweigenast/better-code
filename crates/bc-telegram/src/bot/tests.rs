@@ -935,6 +935,34 @@ fn a_wait_rings_once_after_thirty_seconds_and_not_when_resolved_at_twenty_nine()
 }
 
 #[test]
+fn a_turn_that_the_user_saw_in_the_app_does_not_ring() {
+    let mut d = Driver::new();
+    set_up(&mut d);
+    let waiting = session("aaa1", 1, Activity::Waiting, 20);
+    let mut seen = waiting.clone();
+    seen.live.seen = true;
+    d.change(Change::Session(Box::new(waiting.clone())));
+    d.turn("aaa1", Some("fix it"), "Done.");
+    d.tick(10_000);
+    d.change(Change::Session(Box::new(seen.clone())));
+    d.tick(40_000);
+    assert_eq!(d.tg.loud, 0, "seen before it rang");
+    assert_eq!(d.tg.count_in(project_thread(&d), "Done."), 1, "its answer is there anyway");
+
+    // Seen after it rang: the message goes.
+    let again = |mut session: Session| {
+        session.live.since = 60_000;
+        Change::Session(Box::new(session))
+    };
+    d.change(again(waiting));
+    d.tick(31_000);
+    assert_eq!(d.tg.loud, 1);
+    d.change(again(seen));
+    d.tick(1_000);
+    assert!(d.bot.rings_are_empty());
+}
+
+#[test]
 fn a_ring_is_removed_when_the_wait_is_over() {
     let mut d = Driver::new();
     set_up(&mut d);

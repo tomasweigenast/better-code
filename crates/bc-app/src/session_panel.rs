@@ -1,22 +1,26 @@
 //! A tab with the terminal of a session.
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use bc_proto::{Millis, Request, Session, SessionId, SessionKind, Size, Stage};
+use bc_proto::{Millis, Question, QuestionId, Request, Session, SessionId, SessionKind, Size, Stage};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{ActiveTheme, FocusTrapElement, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::{Connection, Core};
 use crate::flow_view::{review_button, stopped_buttons};
-use crate::menus::{ShowInbox, SplitRight, session_menu};
-use crate::model;
+use crate::menus::{SplitRight, session_menu};
+use crate::model::{self, Wait};
 use crate::motion;
+use crate::names;
+use crate::question_form::QuestionForm;
 use crate::state_icon::{stage_icon, state_icon};
 use crate::terminal_view::{TerminalEvent, TerminalView};
 use crate::workspace::Workspace;
@@ -37,6 +41,14 @@ pub struct SessionPanel {
     error: Option<(SharedString, usize)>,
     /// Attaching, or waiting to do it again.
     pending: Option<Task<()>>,
+    /// The focus of the question that covers the terminal.
+    sheet_focus: FocusHandle,
+    /// The question that covered the terminal at the last look.
+    shown: Option<QuestionId>,
+    /// What is being answered to the questions of the session.
+    forms: HashMap<QuestionId, Entity<QuestionForm>>,
+    /// The questions left for later: they wait in the bar under the terminal.
+    put_away: HashSet<QuestionId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -45,9 +57,11 @@ impl SessionPanel {
         let core = Core::global(cx);
         let focus = cx.focus_handle();
         let terminal = cx.new(|cx| TerminalView::new(focus.clone(), window, cx));
+        let sheet_focus = cx.focus_handle();
         let subscriptions = vec![
-            cx.observe(&core, |this, _, cx| {
+            cx.observe_in(&core, window, |this, _, window, cx| {
                 this.attach_if_needed(cx);
+                this.questions_changed(window, cx);
                 cx.notify();
             }),
             cx.subscribe(&terminal, |this, _, event, cx| match event {
@@ -58,8 +72,18 @@ impl SessionPanel {
                 let panel = cx.entity_id().into();
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
+            cx.on_focus_in(&sheet_focus, window, |_, window, cx| {
+                let panel = cx.entity_id().into();
+                Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
+            }),
+            // As when a dialog closes: nothing may be typed under a question.
+            cx.on_focus(&focus, window, |this, window, cx| {
+                if this.question(cx).is_some() {
+                    window.focus(&this.sheet_focus, cx);
+                }
+            }),
         ];
-        Self {
+        let mut this = Self {
             session,
             core,
             terminal,
@@ -67,8 +91,14 @@ impl SessionPanel {
             attached: None,
             error: None,
             pending: None,
+            sheet_focus,
+            shown: None,
+            forms: HashMap::new(),
+            put_away: HashSet::new(),
             _subscriptions: subscriptions,
-        }
+        };
+        this.questions_changed(window, cx);
+        this
     }
 
     pub fn session_id(&self) -> &SessionId {
@@ -77,6 +107,61 @@ impl SessionPanel {
 
     pub fn session<'a>(&self, cx: &'a App) -> Option<&'a Session> {
         self.core.read(cx).snapshot.session(&self.session)
+    }
+
+    /// What the session and its agents ask, the oldest first. Nothing if it
+    /// can't be answered now.
+    fn questions<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Question> {
+        let core = self.core.read(cx);
+        let open = core.is_connected() && self.session(cx).is_some_and(Session::running);
+        let questions = core.snapshot.questions.iter().filter(move |_| open);
+        questions.filter(|question| question.session.as_ref() == Some(&self.session))
+    }
+
+    /// The question that covers the terminal.
+    fn question<'a>(&'a self, cx: &'a App) -> Option<&'a Question> {
+        self.questions(cx).find(|question| !self.put_away.contains(&question.id))
+    }
+
+    /// Shows the first question that was not put away. The focus goes to it
+    /// only if it was in this tab, and to none of its controls: what was being
+    /// typed in the terminal must not answer it.
+    fn questions_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let snapshot = &self.core.read(cx).snapshot;
+        let open: HashSet<_> = snapshot.questions.iter().map(|question| question.id).collect();
+        self.forms.retain(|id, _| open.contains(id));
+        self.put_away.retain(|id| open.contains(id));
+        let question = self.question(cx).cloned();
+        let shown = question.as_ref().map(|question| question.id);
+        if let Some(question) = question.filter(|question| !self.forms.contains_key(&question.id)) {
+            let id = question.id;
+            let form = cx.new(|cx| QuestionForm::new(question, window, cx).large());
+            self.forms.insert(id, form);
+        }
+        if std::mem::replace(&mut self.shown, shown) != shown {
+            if self.focus.is_focused(window) || self.sheet_focus.contains_focused(window, cx) {
+                window.focus(&self.focus_handle(cx), cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Leaves the question for later, with what was written.
+    fn put_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.put_away.extend(self.shown);
+        self.questions_changed(window, cx);
+    }
+
+    /// Shows the questions that were put away, ready to answer the first one.
+    pub fn show_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.put_away.clear();
+        self.questions_changed(window, cx);
+        let form = self.shown.and_then(|id| self.forms.get(&id)).cloned();
+        if let Some(form) = form
+            && !form.update(cx, |form, cx| form.focus_text(window, cx))
+        {
+            window.focus(&self.sheet_focus, cx);
+        }
     }
 
     #[cfg(test)]
@@ -173,20 +258,22 @@ impl SessionPanel {
             .bg(cx.theme().sidebar)
             .text_sm()
             .text_color(cx.theme().muted_foreground);
-        let asked =
-            self.core.read(cx).snapshot.questions.iter().find(|q| q.session.as_ref() == Some(&session.id));
-        if let Some(question) = asked.filter(|_| session.running() && self.core.read(cx).is_connected()) {
+        if let Some(question) = self.question(cx).or_else(|| self.questions(cx).next()) {
             let text = model::plain(question.text.trim().lines().next().unwrap_or_default());
             let bar = bar
                 .child(Icon::new(IconName::CircleQuestionMark).small().text_color(cx.theme().warning))
                 .child(div().flex_1().min_w_0().truncate().text_color(cx.theme().foreground).child(text))
-                .child(
-                    Button::new("answer-question")
-                        .small()
-                        .primary()
-                        .label("Answer")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowInbox), cx)),
-                );
+                // The bar stays under the question, so that the terminal keeps
+                // its size.
+                .when(self.shown.is_none(), |bar| {
+                    bar.child(
+                        Button::new("answer-question")
+                            .small()
+                            .primary()
+                            .label("Answer")
+                            .on_click(cx.listener(|this, _, window, cx| this.show_questions(window, cx))),
+                    )
+                });
             return Some(motion::fade_in("asked", bar, cx).into_any_element());
         }
         let flow = self.core.read(cx).snapshot.session_flow(&session.id);
@@ -229,6 +316,86 @@ impl SessionPanel {
                 },
             )));
         Some(motion::fade_in("ended", bar, cx).into_any_element())
+    }
+
+    /// The question over the terminal, which is dimmed. It comes from the top
+    /// because the last thing that the session said is at the bottom.
+    fn render_question(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let question = self.question(cx)?;
+        let form = self.forms.get(&question.id)?.clone();
+        let id = question.id;
+        let (place, count) = (self.questions(cx).position(|q| q.id == id)?, self.questions(cx).count());
+        let who = Wait::Question(question.clone()).title(&self.core.read(cx).snapshot);
+        let muted = cx.theme().muted_foreground;
+        let header = h_flex()
+            .flex_shrink_0()
+            .gap_2()
+            .pl_5()
+            .pr_3()
+            .pt_3()
+            .text_sm()
+            .child(Icon::new(IconName::CircleQuestionMark).small().text_color(cx.theme().warning))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(names::selectable("who", who, &[], cx)),
+            )
+            .when(count > 1, |header| {
+                let place = format!("{} of {count}", place + 1);
+                header.child(div().flex_shrink_0().text_xs().text_color(muted).child(place))
+            })
+            .child(
+                Button::new("hide-question")
+                    .ghost()
+                    .small()
+                    .label("Hide")
+                    .tooltip("Answer later (Esc)")
+                    .on_click(cx.listener(|this, _, window, cx| this.put_away(window, cx))),
+            );
+        let body = div().px_5().pt_2().pb_5().child(form);
+        let sheet = v_flex()
+            .id("question-sheet")
+            .test_support()
+            .role(Role::Dialog)
+            .aria_label("Question")
+            .relative()
+            .occlude()
+            .w_full()
+            .max_w(rems(48.))
+            .max_h(relative(0.85))
+            .overflow_hidden()
+            .rounded_b(cx.theme().radius_lg)
+            .border_1()
+            .border_t_0()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
+            .shadow_lg()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.put_away(window, cx);
+                }
+            }))
+            .child(header)
+            .child(div().flex_1().min_h_0().overflow_y_scrollbar().child(body))
+            .focus_trap("question-sheet", &self.sheet_focus);
+        let dimmed = h_flex()
+            .id("question-dimmed")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .items_start()
+            .justify_center()
+            .px_4()
+            .occlude()
+            .bg(cx.theme().overlay)
+            .on_click(cx.listener(|this, _, window, cx| this.put_away(window, cx)))
+            .child(motion::drop_in(("question", id as u64), sheet, cx));
+        Some(motion::fade_in("dimmed", dimmed, cx))
     }
 }
 
@@ -294,7 +461,7 @@ impl EventEmitter<PanelEvent> for SessionPanel {}
 
 impl Focusable for SessionPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        if self.shown.is_some() { self.sheet_focus.clone() } else { self.focus.clone() }
     }
 }
 
@@ -311,6 +478,7 @@ impl Render for SessionPanel {
             _ => None,
         };
         v_flex()
+            .relative()
             .size_full()
             .bg(cx.theme().background)
             .child(div().relative().flex_1().min_h_0().p_2().child(self.terminal.clone()).children(note.map(
@@ -329,5 +497,6 @@ impl Render for SessionPanel {
             )))
             .children(session.as_ref().map(|s| self.render_usage(s, cx)))
             .children(session.and_then(|s| self.render_status(&s, cx)))
+            .children(self.render_question(cx))
     }
 }

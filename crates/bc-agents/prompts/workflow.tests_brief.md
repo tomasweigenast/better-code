@@ -8,8 +8,21 @@ don't duplicate the ones that exist.
 {% else %}
 If the change already has tests, don't duplicate them: fill the gaps.
 {% endif %}
+{% if whole %}
+This is the end of the work: run the whole suite of each repository, once, every kind of test included.
+{% else %}
+Run only the new tests and the ones that cover the changed code, of any kind (unit, integration, end to end): look for who
+uses it, also indirectly. Don't run the whole suite, unless the prompt asks for it.
+{% endif %}
+If a test can't run because something is missing (a database, a server, a key), say so: the change did not break it.
 End with `bcode result ok|fail`: fail if any test fails.
 Each new test asserts an expected value: printing it is not a check.
+{% if criteria %}
+
+Acceptance criteria of the stage: the tests have to show that each one holds. A criterion that no test can show, leave it for
+the review and say so in your answer.
+{{ criteria }}
+{% endif %}
 {% if repos %}
 
 The project has several repositories, look at the changes of all of them:

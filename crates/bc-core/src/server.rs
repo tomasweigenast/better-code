@@ -149,6 +149,10 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.answer_permission(&session, permission, answer)?;
             Reply::Ok
         }
+        Request::Seen { session, since } => {
+            core.seen(&session, since)?;
+            Reply::Ok
+        }
         Request::Kill { session } => {
             core.kill_session(&session)?;
             Reply::Ok
@@ -278,6 +282,13 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
         Request::RetryPlan { origin, plan, stage } => {
             core.retry_plan(&origin, &plan, stage.as_deref(), None)?;
             Reply::Ok
+        }
+        Request::Criterion { origin, number, met, basis } => {
+            core.answer_criterion(&origin, number, met, &basis)?;
+            Reply::Ok
+        }
+        Request::SetCriteria { origin, plan, stages } => {
+            Reply::Plan(Box::new(core.set_criteria(&origin, &plan, &stages)?))
         }
         Request::EditStage { origin, plan, stage } => {
             Reply::Plan(Box::new(core.edit_stage(&origin, &plan, &stage)?))

@@ -9,8 +9,8 @@ use bc_domain::plan::{self, Place};
 use bc_domain::waits;
 use bc_proto::{
     Agent, AgentChoice, Change, ChangedFile, CheckAgents, FinishKind, Origin, Plan, PlanCheck, PlanRef,
-    PlanRepo, PlanSettings, PlanSource, PlanSpec, PlanStatus, Project, Reply, RepoChanges, Stage, StageRepo,
-    StageSpec, StageStatus, StageSwitch, StepKind, now,
+    PlanRepo, PlanSettings, PlanSource, PlanSpec, PlanStatus, Project, Reply, RepoChanges, Stage,
+    StageCriteria, StageRepo, StageSpec, StageStatus, StageSwitch, StepKind, now,
 };
 
 use crate::Core;
@@ -375,6 +375,15 @@ impl Core {
 
     pub(crate) fn edit_stage(self: &Arc<Self>, origin: &Origin, id: &str, stage: &StageSpec) -> Result<Plan> {
         self.edit(origin, id, |plan, places| plan::edit_stage(plan, stage.clone(), places))
+    }
+
+    pub(crate) fn set_criteria(
+        self: &Arc<Self>,
+        origin: &Origin,
+        id: &str,
+        stages: &[StageCriteria],
+    ) -> Result<Plan> {
+        self.edit(origin, id, |plan, _| plan::set_criteria(plan, stages.to_vec()))
     }
 
     pub(crate) fn edit_plan(

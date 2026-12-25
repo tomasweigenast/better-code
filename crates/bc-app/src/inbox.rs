@@ -191,7 +191,12 @@ impl InboxPanel {
         let body = match &session.live.permission {
             Some(permission) => v_flex()
                 .gap_1()
-                .child(div().text_sm().child(format!("Wants to use {}", permission.tool)))
+                .child(div().text_sm().child(names::selectable(
+                    "tool",
+                    format!("Wants to use {}", permission.tool),
+                    &[],
+                    cx,
+                )))
                 .when(!permission.summary.trim().is_empty(), |body| {
                     body.child(
                         div()
@@ -202,7 +207,12 @@ impl InboxPanel {
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_sm()
                             .line_clamp(8)
-                            .child(permission.summary.trim().to_owned()),
+                            .child(names::selectable(
+                                "command",
+                                permission.summary.trim().to_owned(),
+                                &[],
+                                cx,
+                            )),
                     )
                 }),
             None => {
@@ -214,7 +224,7 @@ impl InboxPanel {
         v_flex().gap_3().child(body).child(actions)
     }
 
-    fn render_agent(&self, agent: &Agent, id: &str, leaving: bool) -> Div {
+    fn render_agent(&self, agent: &Agent, id: &str, leaving: bool, cx: &App) -> Div {
         let (switch, stop, open) = (agent.id.clone(), agent.id.clone(), agent.id.clone());
         let actions = h_flex()
             .gap_2()
@@ -233,6 +243,7 @@ impl InboxPanel {
                 Workspace::defer(window, cx, move |w, window, cx| w.open_agent(&id, window, cx));
             }));
         let problem = model::agent_problem(agent).unwrap_or_default();
+        let problem = names::selectable("problem", problem, &[], cx);
         v_flex().gap_3().child(div().text_sm().child(problem)).child(actions)
     }
 
@@ -266,7 +277,8 @@ impl InboxPanel {
                 .gap_2()
                 .text_sm()
                 .child(Icon::new(IconName::TriangleAlert).small().text_color(color).mt(rems(0.2)))
-                .child(div().flex_1().min_w_0().child(names::stand_out(
+                .child(div().flex_1().min_w_0().child(names::selectable(
+                    "what",
                     what,
                     &names::of_changes(&flow.repos),
                     cx,
@@ -295,7 +307,8 @@ impl InboxPanel {
                     .dropdown_menu(move |menu, _, cx| flow_menu(menu, &menu_id, cx)),
             );
         let facts = (!facts.is_empty()).then(|| {
-            div().text_xs().text_color(muted).child(names::stand_out(
+            div().text_xs().text_color(muted).child(names::selectable(
+                "facts",
                 facts.join(" · "),
                 &names::of_changes(&flow.repos),
                 cx,
@@ -343,7 +356,12 @@ impl InboxPanel {
         v_flex()
             .gap_3()
             .children(about)
-            .child(div().text_sm().line_clamp(8).child(names::stand_out(message, &names::of_plan(plan), cx)))
+            .child(div().text_sm().line_clamp(8).child(names::selectable(
+                "message",
+                message,
+                &names::of_plan(plan),
+                cx,
+            )))
             .child(h_flex().gap_2().children(send).child(open))
     }
 
@@ -353,7 +371,7 @@ impl InboxPanel {
         // One that leaves may be next to a new one of the same session.
         let id = if leaving { format!("{id}-{since}-leaving") } else { id };
         let snapshot = &self.core.read(cx).snapshot;
-        let title = wait.title(snapshot);
+        let title = names::selectable("title", wait.title(snapshot), &[], cx);
         let folder_id = match wait {
             Wait::Session(session) => Some(session.folder),
             _ => wait.session().and_then(|id| snapshot.session(id)).map(|s| s.folder),
@@ -366,7 +384,7 @@ impl InboxPanel {
         let names = [project.map(|p| &*p.name), folder.map(|f| &*f.alias)];
         let names: Vec<_> = names.into_iter().flatten().collect();
         let place: Vec<_> = names.iter().copied().chain(of_plan.as_deref()).collect();
-        let place = names::stand_out(place.join(" · "), &names, cx);
+        let place = names::selectable("place", place.join(" · "), &names, cx);
         let icon = match wait {
             Wait::Session(session) => state_icon(session, snapshot.session_flow(&session.id), cx),
             Wait::Agent(agent) => agent_icon(agent, cx).into_any_element(),
@@ -383,7 +401,7 @@ impl InboxPanel {
             .flatten();
         let body = match wait {
             Wait::Session(session) => self.render_session(session, &id, leaving, cx).into_any_element(),
-            Wait::Agent(agent) => self.render_agent(agent, &id, leaving).into_any_element(),
+            Wait::Agent(agent) => self.render_agent(agent, &id, leaving, cx).into_any_element(),
             Wait::Flow(flow) => self.render_flow(flow, &id, leaving, cx).into_any_element(),
             Wait::Plan(plan) => self.render_plan(plan, &id, leaving, cx).into_any_element(),
             Wait::Question(question) => {
@@ -482,7 +500,7 @@ impl Render for InboxPanel {
         // one right under the pointer.
         self.rows.set(waiting, Wait::key, now, time);
         let shown: HashSet<_> = self.rows.iter(now, duration).map(|(wait, ..)| wait.key().0).collect();
-        self.forms.retain(|id, _| shown.contains(&format!("question-{id}")));
+        self.forms.retain(|id, _| shown.contains(&model::question_key(*id)));
         self.filled = true;
         if self.rows.is_moving() {
             window.request_animation_frame();
@@ -563,7 +581,12 @@ impl InboxPanel {
             .border_color(cx.theme().border)
             .text_sm()
             .child(Icon::new(IconName::BookOpen).small().text_color(cx.theme().muted_foreground))
-            .child(div().flex_1().min_w_0().truncate().child(names::stand_out(text, &[&project.name], cx)))
+            .child(div().flex_1().min_w_0().truncate().child(names::selectable(
+                named("review-text", &id.to_string()),
+                text,
+                &[&project.name],
+                cx,
+            )))
             .children(save)
             .child(
                 Button::new(SharedString::from(format!("review-open-{id}")))
@@ -630,23 +653,28 @@ impl InboxPanel {
                         .min_w_0()
                         .max_w(rems(48.))
                         .gap_3()
-                        .child(div().text_sm().child("This one is like another that is saved"))
+                        .child(div().text_sm().child(names::selectable(
+                            "about",
+                            "This one is like another that is saved",
+                            &[],
+                            cx,
+                        )))
                         .child(
                             h_flex()
                                 .items_stretch()
                                 .gap_3()
-                                .child(similar::said(heading, &proposal.draft, cx))
+                                .child(similar::said("proposed", heading, &proposal.draft, cx))
                                 .child(similar::said(
+                                    "saved",
                                     similar::saved_heading(memory, same),
                                     &memory.draft,
                                     cx,
                                 )),
                         )
-                        .children(
-                            others.map(|text| {
-                                div().text_xs().text_color(cx.theme().muted_foreground).child(text)
-                            }),
-                        )
+                        .children(others.map(|text| {
+                            let text = names::selectable("others", text, &[], cx);
+                            div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+                        }))
                         .child(h_flex().gap_2().child(replace).children(save).child(discard)),
                 )
                 .into_any_element(),

@@ -69,7 +69,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Wraps a correction for an agent that does not know what the stage was about.",
     "plan.resume" ("changes", "summary", "prompt")
         "Sent to whoever goes on with a stage that somebody else left unfinished.",
-    "plan.stage" ("prompt", "folders", "others", "tests_by")
+    "plan.stage" ("prompt", "folders", "others", "tests_by", "criteria")
         "What a stage is told: its prompt, where it works, and who writes the tests.",
     "role.analyze" ()
         "System prompt of the analyze agent (project-wide question on a read-only snapshot).",
@@ -113,9 +113,9 @@ const PROMPTS: &[Prompt] = prompts! {
         "Sent to the session when you reject its work with a comment.",
     "workflow.reject_empty" ()
         "Sent to the session when you reject its work without a comment.",
-    "workflow.review_brief" ("repos", "before", "prompt", "summary", "settled", "dismissed")
+    "workflow.review_brief" ("repos", "before", "prompt", "summary", "criteria", "settled", "dismissed")
         "Brief of the review check.",
-    "workflow.tests_brief" ("tests_by", "repos", "before", "prompt", "summary", "settled")
+    "workflow.tests_brief" ("tests_by", "whole", "repos", "before", "prompt", "summary", "criteria", "settled")
         "Brief of the tests check.",
 };
 
@@ -308,6 +308,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_end_of_a_plan_runs_the_whole_suite() {
+        let brief = |whole| Prompts::default().render("workflow.tests_brief", &[("whole", whole)]).unwrap();
+        assert!(
+            brief("").contains("Run only the new tests") && !brief("").contains("run the whole suite of")
+        );
+        assert!(brief("yes").contains("run the whole suite of") && !brief("yes").contains("Run only"));
+        let stage = |by| Prompts::default().render("plan.stage", &[("tests_by", by)]).unwrap();
+        assert!(
+            stage("implementer").contains("Run only the tests") && stage("").contains("Run only the tests")
+        );
+        assert!(!stage("check").contains("Run only the tests"), "the tests agent runs them");
+    }
+
+    #[test]
     fn briefs_carry_what_was_asked() {
         let variables = [("prompt", "do X"), ("summary", "did X"), ("before", "- a.rs"), ("repos", "- api")];
         let brief = Prompts::default().render("workflow.review_brief", &variables).unwrap();
@@ -331,5 +345,66 @@ mod tests {
     fn a_session_is_told_how_to_say_that_it_finished() {
         let ready = Prompts::default().render("workflow.ready", &[]).unwrap();
         assert!(ready.contains("`bcode ready \"") && !ready.contains("BC_READY"));
+    }
+
+    /// How many characters each prompt may have, without its variables (about
+    /// four a token). Every prompt is sent to an agent or a session, so one that
+    /// grows past its budget is noticed here: if the text is needed, raise the
+    /// budget; if not, shorten it. The budgets have room for normal changes.
+    const BUDGETS: &[(&str, usize)] = &[
+        ("agent.acp_permissions", 600),
+        ("agent.files", 200),
+        ("agent.handoff", 500),
+        ("hooks.commit_guard", 400),
+        ("hooks.deny_agent", 500),
+        ("hooks.deny_ask", 700),
+        ("hooks.read_guard", 500),
+        ("hooks.write_guard", 500),
+        ("memory.context", 500),
+        ("memory.extract", 1300),
+        ("memory.keywords", 700),
+        ("memory.pick", 600),
+        ("memory.pick_user", 200),
+        ("memory.rewrite", 400),
+        ("memory.scan", 2500),
+        ("plan.checkpoint", 400),
+        ("plan.conflict", 1100),
+        ("plan.fix", 300),
+        ("plan.resume", 500),
+        ("plan.stage", 700),
+        ("role.analyze", 700),
+        ("role.commit", 900),
+        ("role.explore", 600),
+        ("role.implement", 2700),
+        ("role.memory", 600),
+        ("role.memory-scan", 500),
+        ("role.merge", 600),
+        ("role.read", 600),
+        ("role.review", 2900),
+        ("role.step", 1700),
+        ("role.step-edit", 1800),
+        ("role.tests", 1300),
+        ("workflow.commit_brief", 500),
+        ("workflow.commit_repo", 200),
+        ("workflow.compact", 800),
+        ("workflow.continue", 400),
+        ("workflow.custom_brief", 600),
+        ("workflow.fix", 800),
+        ("workflow.ready", 600),
+        ("workflow.reject", 200),
+        ("workflow.reject_empty", 200),
+        ("workflow.review_brief", 500),
+        ("workflow.tests_brief", 900),
+    ];
+
+    #[test]
+    fn no_prompt_grows_past_its_budget_by_accident() {
+        assert_eq!(BUDGETS.len(), Prompts::list().len(), "every prompt has a budget");
+        for prompt in Prompts::list() {
+            let budget = BUDGETS.iter().find(|(key, _)| *key == prompt.key).map(|(_, budget)| *budget);
+            let budget = budget.unwrap_or_else(|| panic!("{} has no budget in BUDGETS", prompt.key));
+            let size = Prompts::default().render(prompt.key, &[]).unwrap().chars().count();
+            assert!(size <= budget, "{} is {size} characters, its budget is {budget}", prompt.key);
+        }
     }
 }

@@ -76,9 +76,11 @@ other one.
   card. If the only thing open in the session is a question without options, a plain message answers it.
 - **The Inbox topic.** Everything that waits for you is also announced in the Inbox topic. Each item rings after 30
   seconds, if nobody has solved it by then, and the message has an **Open** button that goes to the topic of the
-  project. The message is removed when the item is solved. An answer to something you asked from Telegram rings at
-  once, and is not repeated in the Inbox.
-- **The app plays a short sound** each time something new waits for you. There is no switch for it.
+  project. The message is removed when the item is solved. A session that only ended its turn is solved when you look
+  at it in the app, so it does not ring if you were already there. An answer to something you asked from Telegram
+  rings at once, and is not repeated in the Inbox.
+- **The app plays a short sound** each time something new waits for you. To turn it off, use
+  **Play a sound** in **Settings > General**.
 
 ## Work, plans and agents
 

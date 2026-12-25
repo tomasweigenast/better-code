@@ -59,6 +59,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Questions { json } => ask::questions(json)?,
         Command::Dismiss { question } => ask::dismiss(question)?,
         Command::Note(command) => notes::run(command)?,
+        Command::Criterion { number, verdict, basis } => notes::criterion(number, verdict, &basis)?,
         Command::Result { verdict, summary, project } => notes::result(verdict, &summary, project)?,
         Command::Delegate(args) => return agents::delegate(args),
         Command::Agents(command) => return agents::run(command),

@@ -106,9 +106,20 @@ impl Session {
         self.name.as_deref().or(self.title.as_deref()).unwrap_or(kind)
     }
 
-    /// Whether it is stopped until the user does something.
+    /// Whether it is stopped until the user does something. A turn that ended
+    /// only needs them to look at it.
     pub fn needs_user(&self) -> bool {
+        self.stopped() && !self.live.seen
+    }
+
+    /// Whether it does not go on by itself, also if the user knows it already.
+    pub fn stopped(&self) -> bool {
         self.running() && matches!(self.live.state, Activity::Permission | Activity::Waiting)
+    }
+
+    /// Whether it waits only because it ended its turn, and nobody looked at it.
+    pub fn ended_turn(&self) -> bool {
+        self.needs_user() && self.live.state == Activity::Waiting && !self.live.asks
     }
 }
 
@@ -136,6 +147,13 @@ pub struct Live {
     pub permission: Option<Permission>,
     /// The last thing Claude notified or answered, shortened.
     pub message: Option<String>,
+    /// With [`Activity::Waiting`]: it asks for something in its terminal, so to
+    /// look at it is not enough.
+    #[serde(default)]
+    pub asks: bool,
+    /// With [`Activity::Waiting`]: the user looked at the turn that ended.
+    #[serde(default)]
+    pub seen: bool,
     /// Used part of the context window, 0 to 100.
     pub context: Option<f32>,
     pub model: Option<String>,

@@ -290,6 +290,14 @@ pub enum Request {
         permission: u64,
         answer: PermissionAnswer,
     },
+    /// The user looked at a session that ended its turn, so it no longer waits
+    /// for them. Refused if it asks for something, or if it waits since another
+    /// moment than `since`: that is a wait that they did not see.
+    Seen {
+        session: SessionId,
+        /// [`Live::since`]
+        since: Millis,
+    },
     /// Ends the process; the session stays listed as ended.
     Kill {
         session: SessionId,
@@ -604,6 +612,13 @@ pub enum Request {
         plan: PlanId,
         stage: Option<StageId>,
     },
+    /// Changes the acceptance criteria of stages that are neither running nor
+    /// done. All or none. → [`Reply::Plan`]
+    SetCriteria {
+        origin: Origin,
+        plan: PlanId,
+        stages: Vec<StageCriteria>,
+    },
     /// Changes a stage that is neither running nor done. → [`Reply::Plan`]
     EditStage {
         origin: Origin,
@@ -632,6 +647,14 @@ pub enum Request {
         plan: PlanId,
         stage: StageId,
         to: StageSwitch,
+    },
+    /// What a review agent says about one acceptance criterion of its stage,
+    /// by its number from 1. → [`Reply::Ok`]
+    Criterion {
+        origin: Origin,
+        number: usize,
+        met: bool,
+        basis: String,
     },
     /// Removes the worktrees and the branches of the stages. What nothing else
     /// has stays, unless `force`. → [`Reply::Cleaned`]

@@ -241,6 +241,7 @@ impl Core {
             status: AgentStatus::Running,
             plan,
             doing: None,
+            used_model: None,
             usage: Usage::default(),
             started_at: now(),
             ended_at: None,

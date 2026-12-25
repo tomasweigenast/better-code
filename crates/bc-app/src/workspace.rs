@@ -68,6 +68,8 @@ pub struct Workspace {
     save: Option<Task<()>>,
     /// What waited for the user at the last look, to tell what is new.
     waits: Option<HashSet<WaitKey>>,
+    /// The turns that ended and that the core was told that the user saw.
+    looked_at: HashSet<WaitKey>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,7 +146,7 @@ impl Workspace {
                     this.current_changed(cx);
                 }
             }),
-            cx.observe_window_activation(window, |this, _, cx| this.dismiss_seen(cx)),
+            cx.observe_window_activation(window, |this, _, cx| this.looked(cx)),
             cx.observe_window_appearance(window, |_, window, cx| {
                 appearance::system_changed(window.appearance(), cx);
             }),
@@ -170,6 +172,7 @@ impl Workspace {
             restore: Restore::Pending,
             save: None,
             waits: None,
+            looked_at: HashSet::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -220,7 +223,12 @@ impl Workspace {
                 let review = review.filter(|f| f.stage == Stage::Approval).map(|f| f.id.clone());
                 let plan = snapshot.plans.iter().find(|p| model::plan_key(&p.id) == tag);
                 let plan = plan.map(|p| PlanRef { plan: p.id.clone(), stage: None });
-                if snapshot.session(&tag).is_some() {
+                let asked = snapshot.questions.iter().find(|q| model::question_key(q.id) == tag);
+                let asked = asked.and_then(|q| snapshot.session(q.session.as_ref()?));
+                let asked = asked.filter(|s| s.running()).map(|s| s.id.clone());
+                if let Some(session) = asked {
+                    w.open_questions(&session, window, cx);
+                } else if snapshot.session(&tag).is_some() {
                     w.open(&tag, None, window, cx);
                 } else if let Some(flow) = review {
                     w.open_review(&flow, window, cx);
@@ -325,7 +333,7 @@ impl Workspace {
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(selected, cx));
-        self.dismiss_seen(cx);
+        self.looked(cx);
         cx.notify();
     }
 
@@ -376,14 +384,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let open = self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id);
-        match open {
+        match self.session_panel(id, cx) {
             Some(panel) => self.select(panel.entity_id().into(), window, cx),
             None => {
                 let panel = cx.new(|cx| SessionPanel::new(id.clone(), window, cx));
                 self.add(panel, beside, window, cx);
             }
         }
+    }
+
+    /// Goes to the tab of a session, to answer what it asks.
+    fn open_questions(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(id, None, window, cx);
+        if let Some(panel) = self.session_panel(id, cx) {
+            panel.update(cx, |panel, cx| panel.show_questions(window, cx));
+        }
+    }
+
+    fn session_panel(&self, id: &SessionId, cx: &App) -> Option<Entity<SessionPanel>> {
+        self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id)
     }
 
     /// Goes to the tab of an agent, opening it if needed.
@@ -634,8 +653,7 @@ impl Workspace {
     /// Runs an ended session again, in its tab.
     pub fn resume(&mut self, id: &SessionId, window: &mut Window, cx: &mut Context<Self>) {
         self.open(id, None, window, cx);
-        if let Some(panel) = self.all::<SessionPanel>(cx).into_iter().find(|p| p.read(cx).session_id() == id)
-        {
+        if let Some(panel) = self.session_panel(id, cx) {
             panel.update(cx, |panel, cx| panel.resume(window, cx));
         }
     }
@@ -693,8 +711,11 @@ impl Workspace {
     fn seen(&self, cx: &App) -> Vec<String> {
         let review = self.current_review(cx).map(|s| model::flow_key(&s.id));
         let session = self.current_session(cx).map(|s| {
-            let flow = self.core.read(cx).snapshot.session_flow(&s.id).map(|f| model::flow_key(&f.id));
-            std::iter::once(s.id.clone()).chain(flow)
+            let snapshot = &self.core.read(cx).snapshot;
+            let flow = snapshot.session_flow(&s.id).map(|f| model::flow_key(&f.id));
+            let asked = snapshot.questions.iter().filter(|q| q.session.as_ref() == Some(&s.id));
+            let asked = asked.map(|q| model::question_key(q.id));
+            std::iter::once(s.id.clone()).chain(flow).chain(asked)
         });
         let plan = self.current_plan(cx).map(|p| model::plan_key(&p.id));
         session.into_iter().flatten().chain(review).chain(plan).collect()
@@ -712,7 +733,7 @@ impl Workspace {
         let in_inbox =
             active && self.current(cx).is_some_and(|id| self.panel::<InboxPanel>(id, cx).is_some());
         // The sound is for every new wait, also for those that are being looked at.
-        if inbox.iter().any(|wait| !before.contains(&wait.key())) {
+        if snapshot.settings.sound && inbox.iter().any(|wait| !before.contains(&wait.key())) {
             sound::ring(cx);
         }
         let new: Vec<_> = inbox
@@ -738,12 +759,26 @@ impl Workspace {
         }
     }
 
-    /// Takes back the notification of the session that is being looked at.
-    fn dismiss_seen(&self, cx: &mut Context<Self>) {
-        if cx.active_window().is_some() {
-            for id in self.seen(cx) {
-                cx.dismiss_system_notification(&id).detach();
-            }
+    /// Takes back the notification of the session that is being looked at, and
+    /// its wait too if it only ended its turn.
+    fn looked(&mut self, cx: &mut Context<Self>) {
+        if cx.active_window().is_none() {
+            return;
+        }
+        for id in self.seen(cx) {
+            cx.dismiss_system_notification(&id).detach();
+        }
+        let core = self.core.read(cx);
+        // Only the ones that the core did not change yet.
+        self.looked_at.retain(|(id, since)| {
+            core.snapshot.session(id).is_some_and(|s| s.live.since == *since && s.ended_turn())
+        });
+        let current = self.current_session(cx).filter(|s| core.is_connected() && s.ended_turn());
+        let Some(session) = current.filter(|s| model::waits(&core.snapshot, s)) else { return };
+        let (session, since) = (session.id.clone(), session.live.since);
+        if self.looked_at.insert((session.clone(), since)) {
+            // If the core refuses it, something newer waits, and its change comes.
+            Core::request(Request::Seen { session, since }, cx).detach();
         }
     }
 

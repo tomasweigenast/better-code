@@ -1,8 +1,9 @@
 //! How a plan is told.
 
+use bc_domain::plan::{evidence, label, listed};
 use bc_proto::{
     Activity, AgentStatus, CheckState, Cleaned, FinishKind, FinishStep, Flow, Kept, Plan, PlanRef, PlanRepo,
-    PlanStage, PlanStatus, Snapshot, Stage, StageStatus, StepState, now,
+    PlanStage, PlanStatus, Proof, Snapshot, Stage, StageStatus, StepState, now,
 };
 
 use super::{END, questions};
@@ -166,6 +167,7 @@ pub fn whole(snapshot: &Snapshot, plan: &Plan) -> String {
         out.push('\n');
         stage(&mut out, snapshot, plan, one);
     }
+    criteria_summary(&mut out, plan);
     let ending = matches!(plan.status, PlanStatus::Closing | PlanStatus::Done)
         || plan.finish.iter().any(|step| step.state != StepState::Pending)
         || plan.repos.iter().any(|repo| repo.problem.is_some());
@@ -220,6 +222,7 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
     }
     flow.into_iter().for_each(|flow| dismissed(out, flow));
     stage.warnings.iter().for_each(|warning| field(out, "  Warning", warning));
+    criteria(out, plan, stage);
     if let Some(error) = &stage.error {
         field(out, "  Error", error);
     }
@@ -232,6 +235,46 @@ fn stage(out: &mut String, snapshot: &Snapshot, plan: &Plan, stage: &PlanStage) 
         }
         _ => {}
     }
+}
+
+/// Each criterion of a stage with what checked it. The unverified come first.
+fn criteria(out: &mut String, plan: &Plan, stage: &PlanStage) {
+    let Some(spec) = plan.spec.stage(&stage.id) else { return };
+    if spec.criteria.is_empty() {
+        return;
+    }
+    out.push_str("  Criteria:\n");
+    for (number, text, proof) in listed(spec, Some(stage)) {
+        let why = evidence(&proof);
+        let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+        out.push_str(&format!("    {number}. [{}] {text}{why}\n", label(&proof)));
+    }
+}
+
+/// The end of the plan: the criteria that nothing checked come first, then
+/// how many were checked by what.
+fn criteria_summary(out: &mut String, plan: &Plan) {
+    let all: Vec<(&str, usize, String, Proof)> = plan
+        .spec
+        .stages
+        .iter()
+        .flat_map(|spec| {
+            let state = plan.stage(&spec.id);
+            listed(spec, state).into_iter().map(move |(number, text, proof)| (&*spec.id, number, text, proof))
+        })
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    let count = |want: fn(&Proof) -> bool| all.iter().filter(|(_, _, _, proof)| want(proof)).count();
+    let reviewed = count(|p| matches!(p, Proof::Reviewed { .. }));
+    let unmet = count(|p| matches!(p, Proof::Unmet { .. }));
+    let unverified = count(|p| matches!(p, Proof::Unverified));
+    out.push('\n');
+    for (stage, number, text, _) in all.iter().filter(|(_, _, _, proof)| matches!(proof, Proof::Unverified)) {
+        out.push_str(&format!("Not checked: {stage} {number}. {text}\n"));
+    }
+    out.push_str(&format!("Criteria: {reviewed} reviewed, {unmet} not met, {unverified} not checked\n"));
 }
 
 /// The risks that whoever did the work says are not real, and why.

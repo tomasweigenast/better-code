@@ -46,6 +46,8 @@ pub enum GeneralKey {
     CheckUpdates,
     /// Keep the Mac awake while something runs, if it is plugged in (macOS)
     KeepAwake,
+    /// Play a short sound in the app when something new waits for you
+    Sound,
 }
 
 #[derive(Subcommand)]

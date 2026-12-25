@@ -107,6 +107,17 @@ pub enum Command {
     /// Leave and read short notes for the other agents of the project
     #[command(subcommand)]
     Note(Note),
+    /// Say whether a criterion of your stage is met, and on what you based it
+    ///
+    /// Only the review of a stage can say it. A criterion that is not met is a risk.
+    Criterion {
+        /// The number of the criterion, as the prompt lists them, from 1
+        number: usize,
+        verdict: Judgment,
+        /// On what you based it, in one line, or - to read it from the standard input
+        #[arg(required = true)]
+        basis: Vec<String>,
+    },
     /// Leave the verdict of a check as a note
     Result {
         verdict: Verdict,
@@ -325,6 +336,12 @@ pub enum Filter {
 pub enum Verdict {
     Ok,
     Fail,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Judgment {
+    Met,
+    Unmet,
 }
 
 #[derive(clap::Args)]
@@ -617,6 +634,16 @@ pub enum PlanCommand {
     },
     /// Print the directory with the saved files of a plan
     Path { name: String },
+    /// Show the acceptance criteria of all the stages in one sheet, or change them with the sheet of the standard input
+    ///
+    /// The sheet has a `## <stage>` line for each task stage, and a `- <criterion>` line for each of its
+    /// criteria. The changes are all made or none, and only in the stages that have not started.
+    Criteria {
+        plan: String,
+        /// Save the sheet of the standard input, instead of printing it
+        #[arg(long)]
+        set: bool,
+    },
     /// Check a plan and show how it would run
     Validate {
         /// The name of a saved plan, or the path of a plan.yml
