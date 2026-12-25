@@ -32,6 +32,8 @@ pub fn state(session: &Session) -> State {
             Activity::Idle => State::Idle,
             Activity::Working => State::Working,
             Activity::Permission => State::Permission,
+            // The user knows that it ended its turn: nothing is asked of them.
+            Activity::Waiting if session.live.seen => State::Idle,
             Activity::Waiting => State::Waiting,
             Activity::Compacting => State::Compacting,
         },
@@ -227,8 +229,14 @@ pub fn plan_key(plan: &str) -> String {
 
 /// Whether a session waits by itself, and not as a part of its flow.
 pub fn waits(snapshot: &Snapshot, session: &Session) -> bool {
+    session.needs_user() && stopped(snapshot, session)
+}
+
+/// Whether a session does not go on by itself, also if the user knows it
+/// already, and its flow says nothing else.
+pub fn stopped(snapshot: &Snapshot, session: &Session) -> bool {
     let flow = snapshot.session_flow(&session.id);
-    session.needs_user() && flow::shown_stage(session, flow).is_none()
+    session.stopped() && flow::shown_stage(session, flow).is_none()
 }
 
 /// What waits for the user. First what blocks work that is half done, then

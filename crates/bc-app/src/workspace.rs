@@ -68,6 +68,8 @@ pub struct Workspace {
     save: Option<Task<()>>,
     /// What waited for the user at the last look, to tell what is new.
     waits: Option<HashSet<WaitKey>>,
+    /// The turns that ended and that the core was told that the user saw.
+    looked_at: HashSet<WaitKey>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,7 +146,7 @@ impl Workspace {
                     this.current_changed(cx);
                 }
             }),
-            cx.observe_window_activation(window, |this, _, cx| this.dismiss_seen(cx)),
+            cx.observe_window_activation(window, |this, _, cx| this.looked(cx)),
             cx.observe_window_appearance(window, |_, window, cx| {
                 appearance::system_changed(window.appearance(), cx);
             }),
@@ -170,6 +172,7 @@ impl Workspace {
             restore: Restore::Pending,
             save: None,
             waits: None,
+            looked_at: HashSet::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -330,7 +333,7 @@ impl Workspace {
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(selected, cx));
-        self.dismiss_seen(cx);
+        self.looked(cx);
         cx.notify();
     }
 
@@ -756,12 +759,26 @@ impl Workspace {
         }
     }
 
-    /// Takes back the notification of the session that is being looked at.
-    fn dismiss_seen(&self, cx: &mut Context<Self>) {
-        if cx.active_window().is_some() {
-            for id in self.seen(cx) {
-                cx.dismiss_system_notification(&id).detach();
-            }
+    /// Takes back the notification of the session that is being looked at, and
+    /// its wait too if it only ended its turn.
+    fn looked(&mut self, cx: &mut Context<Self>) {
+        if cx.active_window().is_none() {
+            return;
+        }
+        for id in self.seen(cx) {
+            cx.dismiss_system_notification(&id).detach();
+        }
+        let core = self.core.read(cx);
+        // Only the ones that the core did not change yet.
+        self.looked_at.retain(|(id, since)| {
+            core.snapshot.session(id).is_some_and(|s| s.live.since == *since && s.ended_turn())
+        });
+        let current = self.current_session(cx).filter(|s| core.is_connected() && s.ended_turn());
+        let Some(session) = current.filter(|s| model::waits(&core.snapshot, s)) else { return };
+        let (session, since) = (session.id.clone(), session.live.since);
+        if self.looked_at.insert((session.clone(), since)) {
+            // If the core refuses it, something newer waits, and its change comes.
+            Core::request(Request::Seen { session, since }, cx).detach();
         }
     }
 

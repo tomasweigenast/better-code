@@ -210,7 +210,53 @@ fn a_claude_that_says_nothing_needs_the_user() {
     c.ask(Request::Hook { session, run: Some(1), event, payload: json!({}) });
     let waiting = c.wait_session(&silent.id, Session::needs_user);
     assert!(waiting.live.message.unwrap().contains("trust"));
+    // To look at the dialog does not answer it.
+    c.error(Request::Seen { session: silent.id.clone(), since: waiting.live.since });
+    assert!(c.snapshot().session(&silent.id).unwrap().needs_user());
     assert!(!c.snapshot().session(&started.id).unwrap().needs_user());
+}
+
+#[test]
+fn a_turn_that_ended_waits_until_the_user_looks_at_it() {
+    let core = Core::new();
+    core.project();
+    let mut c = core.connect();
+    let id = c.start(directory(core.path("api")), SessionKind::Claude, &[]).id;
+    let seen = |since| Request::Seen { session: id.clone(), since };
+    let now = |c: &mut Client| c.snapshot().session(&id).unwrap().clone();
+    let end_turn = |c: &mut Client| {
+        c.hook(&id, "UserPromptSubmit", json!({}));
+        thread::sleep(Duration::from_millis(5));
+        c.hook(&id, "Stop", json!({"last_assistant_message": "Done."}));
+        now(c)
+    };
+    c.hook(&id, "SessionStart", json!({}));
+    let since = now(&mut c).live.since;
+    assert!(c.error(seen(since)).contains("did not just end its turn"));
+
+    let first = end_turn(&mut c);
+    assert!(first.needs_user());
+    c.ok(seen(first.live.since));
+    c.ok(seen(first.live.since));
+    let after = now(&mut c);
+    assert!(!after.needs_user());
+    assert_eq!((after.live.state, after.live.message.as_deref()), (Activity::Waiting, Some("Done.")));
+    // Claude Code reminds of the same turn after a minute.
+    c.hook(&id, "Notification", json!({"notification_type": "idle_prompt", "message": "waiting"}));
+    assert!(!now(&mut c).needs_user());
+
+    // The next turn waits again, also if what was seen before comes late.
+    let second = end_turn(&mut c);
+    assert!(second.needs_user());
+    assert!(c.error(seen(first.live.since)).contains("something newer"));
+    assert!(now(&mut c).needs_user());
+
+    c.hook(&id, "UserPromptSubmit", json!({}));
+    c.hook(&id, "Notification", json!({"notification_type": "permission_prompt", "message": "may I?"}));
+    let asks = now(&mut c);
+    assert_eq!(asks.live.state, Activity::Permission);
+    assert!(c.error(seen(asks.live.since)).contains("did not just end its turn"));
+    assert!(now(&mut c).needs_user());
 }
 
 #[test]

@@ -149,6 +149,10 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.answer_permission(&session, permission, answer)?;
             Reply::Ok
         }
+        Request::Seen { session, since } => {
+            core.seen(&session, since)?;
+            Reply::Ok
+        }
         Request::Kill { session } => {
             core.kill_session(&session)?;
             Reply::Ok

@@ -290,6 +290,14 @@ pub enum Request {
         permission: u64,
         answer: PermissionAnswer,
     },
+    /// The user looked at a session that ended its turn, so it no longer waits
+    /// for them. Refused if it asks for something, or if it waits since another
+    /// moment than `since`: that is a wait that they did not see.
+    Seen {
+        session: SessionId,
+        /// [`Live::since`]
+        since: Millis,
+    },
     /// Ends the process; the session stays listed as ended.
     Kill {
         session: SessionId,

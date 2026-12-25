@@ -205,6 +205,7 @@ impl Link for Demo {
                 s.live =
                     serde_json::from_value(json!({ "state": "working", "since": now() })).expect("valid");
             }),
+            Request::Seen { session, .. } => self.change(session, |s| s.live.seen = true),
             Request::Kill { session } => self.change(session, |s| {
                 s.status = SessionStatus::Ended { code: 0 };
                 s.ended_at = Some(now());

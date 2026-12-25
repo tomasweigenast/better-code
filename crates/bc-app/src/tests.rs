@@ -7,6 +7,7 @@ mod core_update;
 mod memory;
 mod plans;
 mod questions;
+mod seen;
 mod settings;
 mod sound;
 mod telegram;

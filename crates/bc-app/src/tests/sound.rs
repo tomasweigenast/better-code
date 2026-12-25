@@ -10,7 +10,7 @@ use crate::model::tests::question;
 use crate::sound::Alert;
 
 /// An alert that counts the sounds.
-fn counted(cx: &mut TestAppContext) -> Arc<AtomicUsize> {
+pub(super) fn counted(cx: &mut TestAppContext) -> Arc<AtomicUsize> {
     let plays = Arc::new(AtomicUsize::new(0));
     let counter = plays.clone();
     cx.update(|cx| {

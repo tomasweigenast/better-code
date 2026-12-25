@@ -579,6 +579,19 @@ impl Core {
         Ok(())
     }
 
+    /// The user looked at the turn that a session ended, and that waits since `since`.
+    pub(crate) fn seen(&self, id: &str, since: Millis) -> Result<()> {
+        let mut state = self.state();
+        let session = state.snapshot.session(id).with_context(|| format!("there is no session {id}"))?;
+        ensure!(session.live.since == since, "session {id} waits for something newer");
+        if session.live.seen {
+            return Ok(());
+        }
+        ensure!(session.ended_turn(), "session {id} did not just end its turn");
+        self.update(&mut state, id, |s| s.live.seen = true);
+        Ok(())
+    }
+
     /// Presses Enter after a paste of `length` bytes, and maybe again. Only
     /// the first Enter comes if Claude Code is working: it takes a prompt
     /// that comes meanwhile later, and no hook says so.

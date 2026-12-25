@@ -37,6 +37,9 @@ runs: when nothing runs, the Mac sleeps as usual. Closing the lid still puts a M
 when you are looking at it: a permission, a question, work that needs your approval, an agent or a plan that cannot go
 on, or a session that ended its turn.
 
+A session that only ended its turn stops waiting for you as soon as you look at it: its tab is the current one and the
+window of the app is active. What asks for something, such as a permission or a question, waits until you answer it.
+
 ## Remote control
 
 The Telegram bot is set up in **Settings > Telegram**, not here. See [Telegram](telegram.md).

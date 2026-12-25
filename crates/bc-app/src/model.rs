@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub use bc_domain::waits::{
     State, Wait, WaitKey, agent_problem, first_line, flow_key, folder_name, inbox, is_memory_work, label,
-    plain, plan_key, question_key, state, wait_keys, waits,
+    plain, plan_key, question_key, state, stopped, wait_keys, waits,
 };
 use bc_proto::{
     Agent, AgentStatus, Flow, Millis, PlanRef, Project, ProjectId, Session, SessionStatus, Snapshot, Stage,
@@ -388,6 +388,8 @@ pub mod tests {
         let told = |s: &Session, stage| detail(s, None, Some(&flow(&s.id, stage)));
         assert_eq!(told(&s, Stage::Checking), "Checking");
         assert_eq!(told(&s, Stage::Continuing), "Waiting for you");
+        s.live.seen = true;
+        assert_eq!(detail(&s, None, None), "Idle", "the user looked at it");
         s.live.state = Activity::Working;
         s.live.tool = Some("Bash: ls".into());
         assert_eq!(told(&s, Stage::Working), "Bash: ls");

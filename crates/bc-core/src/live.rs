@@ -26,7 +26,7 @@ pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
             live.message = None;
         }
         "PreToolUse" | "PermissionRequest" if p.tool_name == "AskUserQuestion" => {
-            enter(live, Activity::Waiting, now);
+            wait(live, true, now);
             let question = p.tool_input.pointer("/questions/0/question").and_then(Value::as_str);
             live.message = Some(clip(question.unwrap_or("Claude has a question"), 300));
         }
@@ -37,7 +37,8 @@ pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
         "PostToolUse" => enter(live, Activity::Working, now),
         "Notification" => match p.notification_type.as_str() {
             "idle_prompt" => {
-                // Keeps the answer of the turn that ended, if it is there.
+                // Keeps the answer of the turn that ended, if it is there, and
+                // that the user saw it: this only reminds of the same turn.
                 let message = live.message.take();
                 enter(live, Activity::Waiting, now);
                 live.message = message.or(some(clip(&p.message, 300)));
@@ -51,7 +52,7 @@ pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
         },
         "PreCompact" => enter(live, Activity::Compacting, now),
         "Stop" => {
-            enter(live, Activity::Waiting, now);
+            wait(live, false, now);
             live.message = some(clip(&p.last_assistant_message, 300));
         }
         _ => {}
@@ -63,9 +64,22 @@ fn enter(live: &mut Live, state: Activity, now: Millis) {
     if live.state != state {
         live.state = state;
         live.since = now;
+        live.asks = false;
+        live.seen = false;
     }
     live.tool = None;
     live.permission = None;
+}
+
+/// Waits for the user, who has to do something if it `asks`.
+fn wait(live: &mut Live, asks: bool, now: Millis) {
+    if live.seen {
+        // Another turn right after the one that they saw: a new wait.
+        live.since = now.max(live.since + 1);
+        live.seen = false;
+    }
+    enter(live, Activity::Waiting, now);
+    live.asks = asks;
 }
 
 /// Shows the permission dialog on the screen.
@@ -93,7 +107,7 @@ pub fn interrupted(live: &mut Live, now: Millis) {
 /// Claude Code has not said anything since it started, so it is probably asking
 /// whether to trust a folder: that comes before any hook.
 pub fn silent_start(live: &mut Live, now: Millis) {
-    enter(live, Activity::Waiting, now);
+    wait(live, true, now);
     live.message = Some("Claude is waiting in its terminal, maybe to trust a folder".into());
 }
 
@@ -271,6 +285,34 @@ mod tests {
         let input = json!({"questions": [{"question": "¿Cuál?"}]});
         let live = after(&[("PreToolUse", json!({"tool_name": "AskUserQuestion", "tool_input": input}))]);
         assert_eq!((live.state, live.message.as_deref()), (Activity::Waiting, Some("¿Cuál?")));
+    }
+
+    #[test]
+    fn only_a_turn_that_ended_is_over_once_it_is_seen() {
+        let reminder = json!({"notification_type": "idle_prompt", "message": "waiting"});
+        let mut live = after(&[("UserPromptSubmit", json!({})), ("Stop", json!({}))]);
+        assert!(!live.asks && !live.seen);
+        let first = live.since;
+        live.seen = true;
+        hook(&mut live, "Notification", &reminder, 60);
+        assert!(live.seen, "it reminds of the turn that they saw");
+        assert_eq!(live.since, first);
+
+        // Another one ends without anything in between.
+        hook(&mut live, "Stop", &json!({}), first);
+        assert!(!live.seen && live.since > first, "a new wait, even at the same moment");
+        live.seen = true;
+        hook(&mut live, "UserPromptSubmit", &json!({}), 70);
+        hook(&mut live, "Stop", &json!({}), 80);
+        assert_eq!((live.seen, live.since), (false, 80));
+
+        let mut live = Live::default();
+        silent_start(&mut live, 1);
+        assert!(live.asks, "Claude Code shows a dialog");
+        hook(&mut live, "SessionStart", &json!({}), 2);
+        assert!(!live.asks);
+        let live = after(&[("PermissionRequest", json!({"tool_name": "AskUserQuestion"}))]);
+        assert!(live.asks);
     }
 
     #[test]
