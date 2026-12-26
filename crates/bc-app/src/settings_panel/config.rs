@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 use super::row;
 use crate::core::{Core, show_error};
+use crate::dialogs;
+use crate::editor;
 
 /// Where the settings of the app are: none is a project, so it is home.
 pub fn origin() -> Origin {
@@ -95,6 +97,7 @@ pub fn general(settings: &Settings) -> Vec<SettingGroup> {
                      by itself. Closing the lid still puts it to sleep.",
                 ),
         ),
+        SettingGroup::new().title("Editor").item(editor_row(&settings.editor)),
         SettingGroup::new().title("Telemetry").item(telemetry),
         SettingGroup::new().title("Updates").item(
             switch(
@@ -140,6 +143,43 @@ pub fn general(settings: &Settings) -> Vec<SettingGroup> {
             .description("Settings, backends, prompts and the workflows, as one YAML file."),
         ),
     ]
+}
+
+/// The editor of "Open in editor": Automatic, the known editors that are
+/// installed, or a command of the user's.
+fn editor_row(current: &str) -> SettingItem {
+    let current = current.trim().to_owned();
+    let installed = editor::installed_known(&editor::System);
+    let custom = !current.is_empty() && !installed.iter().any(|known| known.command == current);
+    row("Editor", move |_, _| {
+        let automatic = Button::new("editor-automatic")
+            .label("Automatic")
+            .selected(current.is_empty())
+            .on_click(|_, window, cx| change(json!({ "editor": "" }), window, cx));
+        let known = installed.iter().map(|known| {
+            let command = known.command;
+            Button::new(SharedString::from(format!("editor-{command}")))
+                .label(known.name)
+                .selected(current == command)
+                .on_click(move |_, window, cx| change(json!({ "editor": command }), window, cx))
+        });
+        let (text, command) = (current.clone(), current.clone());
+        let other = Button::new("editor-command")
+            .label(if custom { text } else { "Command…".to_owned() })
+            .selected(custom)
+            .on_click(move |_, window, cx| {
+                dialogs::editor_command(&command, window, cx, |text| Request::ChangeSettings {
+                    origin: origin(),
+                    changes: json!({ "editor": text }),
+                })
+            });
+        let buttons = std::iter::once(automatic).chain(known).chain(std::iter::once(other));
+        ButtonGroup::new("editor").outline().small().children(buttons)
+    })
+    .description(
+        "Opens the folders of Open in editor. Automatic is VS Code if it is installed, else Cursor, Zed or \
+         Sublime Text, else Finder.",
+    )
 }
 
 /// The memory page: whether it is on, what learns from work, and which

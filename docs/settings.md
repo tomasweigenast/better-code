@@ -12,6 +12,7 @@ bcode config general set log-days 90         # 0 keeps it for ever
 bcode config general set transcript-days 30  # the agents that ended, with what they did
 bcode config general set keep-awake on       # keep the Mac awake while work runs, plugged in only
 bcode config general set sound off           # the app makes no sound
+bcode config general set editor "code --new-window"   # what Open in editor starts; empty is automatic
 bcode config general reset telemetry
 ```
 
@@ -29,6 +30,7 @@ bcode config general reset telemetry
 | `check-updates` | on | The app asks GitHub once a day whether there is a newer version. |
 | `keep-awake` | off | Keep the Mac awake while a session, an agent or a plan runs. Only while it is plugged in. |
 | `sound` | on | The app plays a short sound when something new waits for you. |
+| `editor` | empty | The editor for Open in editor: a command, with its arguments. Empty is automatic. |
 
 `keep-awake` is also **Keep the Mac awake** in **Settings > General**. It uses `caffeinate`, and only while work
 runs: when nothing runs, the Mac sleeps as usual. Closing the lid still puts a Mac to sleep.
@@ -39,6 +41,32 @@ on, or a session that ended its turn.
 
 A session that only ended its turn stops waiting for you as soon as you look at it: its tab is the current one and the
 window of the app is active. What asks for something, such as a permission or a question, waits until you answer it.
+
+## Open in editor
+
+**Open in editor** opens a folder in an editor. It is in the menu of a project folder, of a session (the folder
+where it works), of a stage of a plan (its worktree; with several repositories, one item for each), of an agent,
+and of a review (**More** in its header). The command palette has it for the session or the review in front of
+you. The app does it, not the core: the editor opens on the screen where you look, and only the folders that
+better-code shows are offered.
+
+The editor is set in **Settings > General > Editor**, or with `bcode config general set editor`:
+
+- **Automatic** (empty): VS Code if it is installed, else Cursor, Zed or Sublime Text if one of them is, else the
+  system's handler for folders. VS Code is found by its command `code`, in PATH or inside the application, or by
+  its application when there is no command. The same goes for the others: `cursor`, `zed` and `subl`.
+- A known editor, from the list in **Settings > General > Editor** (only those that are installed).
+- A command of your own, such as `code --new-window` or `"/Applications/My Editor.app/Contents/MacOS/cli" --wait`.
+  It is split into words the way a shell splits them, but nothing else is run by a shell: `$HOME`, `~`, pipes and
+  `;` are just characters. Spaces separate words, quotes group them, and a backslash escapes the next character.
+  The folder is added as the last argument, so a path with spaces is one argument.
+
+**The last fallback is not an editor.** When no editor is installed, the folder opens with `open <folder>`, which
+on macOS shows it in **Finder**. Install VS Code, or set a command, to open it in an editor.
+
+If the app cannot open the folder, it shows why, and names this setting: the command is not installed, it ends
+with an error, or the quotes in the setting do not close. An app started from Finder has a short PATH, so
+better-code also looks for the editors in `/usr/local/bin`, `/opt/homebrew/bin` and inside the applications.
 
 ## Remote control
 

@@ -32,6 +32,18 @@ fn shows_and_changes_the_general_settings() {
 }
 
 #[test]
+fn sets_the_editor_that_opens_folders() {
+    let core = Core::new();
+    assert!(core.ok(&["config", "general"]).contains("editor"));
+    core.ok(&["config", "general", "set", "editor", "code --new-window"]);
+    assert_eq!(changes(&core), json!({"editor": "code --new-window"}));
+    core.ok(&["config", "general", "set", "editor", ""]);
+    assert_eq!(changes(&core), json!({"editor": ""}));
+    core.ok(&["config", "general", "reset", "editor"]);
+    assert_eq!(changes(&core), json!({"editor": ""}));
+}
+
+#[test]
 fn shows_and_changes_the_prompts() {
     let core = Core::new();
     assert!(core.ok(&["config", "prompts"]).contains("workflow.reject  broken  When the user"));

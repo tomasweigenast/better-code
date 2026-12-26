@@ -13,6 +13,7 @@ use gpui_kit::*;
 use crate::appearance::{self, Choice};
 use crate::core::Core;
 use crate::dialogs;
+use crate::editor::menus as open_in;
 use crate::model;
 use crate::settings_panel::Page;
 use crate::state_icon::kind_icon;
@@ -49,6 +50,7 @@ actions!(
         ShowUsage,
         OpenMemorySettings,
         OpenBackendsSettings,
+        OpenInEditor,
         OpenPromptsSettings,
         SplitDown,
         SplitRight,
@@ -138,6 +140,7 @@ pub fn init(cx: &mut App) {
     });
     Workspace::on_action(cx, |w, _: &ToggleSidebar, _, cx| w.toggle_sidebar(cx));
     Workspace::on_action(cx, |_, _: &CommandPalette, window, cx| crate::palette::open_commands(window, cx));
+    Workspace::on_action(cx, |w, _: &OpenInEditor, window, cx| w.open_current_in_editor(window, cx));
     Workspace::on_action(cx, |_, _: &NewProject, window, cx| crate::project_dialog::open(vec![], window, cx));
     Workspace::on_action(cx, |_, _: &About, window, cx| dialogs::about(window, cx));
     Workspace::on_action(cx, |_, _: &QuitAndStop, window, cx| dialogs::quit_and_stop(window, cx));
@@ -268,6 +271,7 @@ pub fn session_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
             })
         }
     }));
+    let menu = open_in::items(menu, &open_in::session_dir(session));
     if session.running() {
         let menu = session_work(menu, &id, cx);
         let kill = item("Stop…", move |window, cx| {
@@ -306,7 +310,7 @@ pub fn session_menu(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
             )
         }),
     };
-    menu.item(resume).separator().item(remove.danger())
+    menu.separator().item(resume).separator().item(remove.danger())
 }
 
 /// What a session of Claude can start, or stop, of the workflow.
@@ -331,6 +335,9 @@ fn session_work(menu: PopupMenu, id: &SessionId, cx: &App) -> PopupMenu {
 pub fn flow_menu(menu: PopupMenu, id: &FlowId, cx: &App) -> PopupMenu {
     let core = Core::global(cx);
     let Some(flow) = core.read(cx).snapshot.flow(id) else { return menu };
+    let targets = open_in::review(&core.read(cx).snapshot, flow);
+    let menu = open_in::items(menu, &targets);
+    let menu = if targets.is_empty() { menu } else { menu.separator() };
     let (id, title) = (id.clone(), model::flow::title(flow));
     let review = item("Review its changes", {
         let id = id.clone();
@@ -463,6 +470,8 @@ pub fn stage_menu(
     let retry =
         Request::RetryPlan { origin: Origin::default(), plan: plan.id.clone(), stage: work.stage.clone() };
     let menu = menu.when(model::plan::is_retryable(stage), |menu| menu.item(request("Try again", retry)));
+    let targets = open_in::stage(&plan, &id);
+    let menu = open_in::items(if targets.is_empty() { menu } else { menu.separator() }, &targets);
     let menu = if spec.kind == StageKind::Task && model::plan::is_switchable(&plan, stage) {
         let work = work.clone();
         menu.submenu("Hand over to", window, cx, move |menu, window, cx| {
@@ -645,6 +654,7 @@ pub fn agent_menu(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let Some(agent) = Core::global(cx).read(cx).snapshot.agent(id).cloned() else { return menu };
+    let menu = open_in::items(menu, &open_in::agent_dir(&agent)).separator();
     let end = end_agent_item(&agent);
     if !agent.active() {
         return menu.item(end);
@@ -727,15 +737,17 @@ pub fn project_menu(
 pub fn folder_menu(menu: PopupMenu, folder: &Folder, only: bool) -> PopupMenu {
     let (id, alias, path) = (folder.id, folder.alias.clone(), folder.path.clone());
     let primary = Request::UpdateFolder { folder: id, alias: None, primary: true };
-    menu.item(request("Make primary", primary).disabled(folder.primary))
-        .item(item("Rename…", move |window, cx| {
-            dialogs::rename("Rename folder", &alias, false, window, cx, move |name| Request::UpdateFolder {
-                folder: id,
-                alias: Some(name),
-                primary: false,
-            })
-        }))
-        .item(item("Show in Finder", move |_, cx| cx.reveal_path(&path)))
+    let make_primary = request("Make primary", primary).disabled(folder.primary);
+    let rename = item("Rename…", move |window, cx| {
+        dialogs::rename("Rename folder", &alias, false, window, cx, move |name| Request::UpdateFolder {
+            folder: id,
+            alias: Some(name),
+            primary: false,
+        })
+    });
+    let finder = item("Show in Finder", move |_, cx| cx.reveal_path(&path));
+    let menu = menu.item(make_primary).item(rename).item(finder);
+    open_in::items(menu, &open_in::folder(folder))
         .separator()
         .item(request("Remove from project", Request::RemoveFolder { folder: id }).disabled(only).danger())
 }

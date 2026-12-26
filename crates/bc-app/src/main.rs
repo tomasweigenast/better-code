@@ -11,6 +11,7 @@ mod core;
 mod demo;
 mod dialogs;
 mod diff_pane;
+mod editor;
 mod empty;
 #[cfg(any(test, feature = "driver"))]
 mod fakes;
