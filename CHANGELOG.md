@@ -5,6 +5,47 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.4.0](https://github.com/tomasweigenast/better-code/compare/v1.3.0...v1.4.0) (2026-12-26)
+
+
+### Features
+
+* a faster review with what to look at, stop command, open in editor, and who writes the tests ([a2578a7](https://github.com/tomasweigenast/better-code/commit/a2578a78172814c246473a78b422fe561f4a0fde))
+* **agents:** commands in the background are seen, can be stopped, and hold back the ok of a check ([7886821](https://github.com/tomasweigenast/better-code/commit/7886821b9c90d70fd44a56f3b6bb700cde07fefb))
+* **agents:** find and stop the command of one tool call, not the agent ([c27019d](https://github.com/tomasweigenast/better-code/commit/c27019de640ada084169daabf6a91be57a13807d))
+* **app:** a Stop command button on the running command of an agent ([d9f142c](https://github.com/tomasweigenast/better-code/commit/d9f142ccfd42edc5d01ba6970566fadd7f3f188b))
+* **app:** choose who writes the tests, for the plan and for a stage ([2e87cd3](https://github.com/tomasweigenast/better-code/commit/2e87cd3d56a3aa5a83e4a9bdb72cf55aeea9920b))
+* **app:** keep the window and the dividers at the size they were left ([e1b5da8](https://github.com/tomasweigenast/better-code/commit/e1b5da8f9dcdcfeb2effe2e50d3da9844c0c91ee))
+* **app:** open a folder in the editor from the menus ([df605b2](https://github.com/tomasweigenast/better-code/commit/df605b27a5e4e6f831a21d2c8722b8b9d68838eb))
+* **app:** review in a window of its own when the setting is on ([5880b8d](https://github.com/tomasweigenast/better-code/commit/5880b8d45e239ed19600681ba091618a122f782f))
+* **app:** the memory of a project is in the sidebar ([473474a](https://github.com/tomasweigenast/better-code/commit/473474a1d709647dba50249aad3d4d1ddb4d6478))
+* **app:** the review shows what to look at first, and the telegram card too ([784f20e](https://github.com/tomasweigenast/better-code/commit/784f20e8d2f60304bd97d257f7b05aabb1bf9ba1))
+* **cli:** bcode agents stop-command stops the command an agent runs ([13d0d80](https://github.com/tomasweigenast/better-code/commit/13d0d80dfcde7f26f3bbb38cd9e5642f804e425b))
+* **cli:** bcode ready takes --review, the points a human has to look at ([5914900](https://github.com/tomasweigenast/better-code/commit/591490071d3b7d352ec0c5523101058395765975))
+* **cli:** the editor of the general settings ([3e2eb4d](https://github.com/tomasweigenast/better-code/commit/3e2eb4d18bec883ea9fbc64f24d63ac304a81239))
+* **core:** the review of what to look at is kept with the flow ([14d3131](https://github.com/tomasweigenast/better-code/commit/14d3131bd914f66edd47d4d13b4ae65dc24bd733))
+* **core:** the user can stop the command of a tool call of an agent ([eff0bef](https://github.com/tomasweigenast/better-code/commit/eff0befe6ee36ff80c9a66ff3562728466532d9e))
+* **memory:** replacing a memory with another topic is warned ([5706713](https://github.com/tomasweigenast/better-code/commit/57067136601aa368db45d9f4dd1f9d242e7ae7b3))
+* **plans:** a running stage keeps its tests choice when the plan's default changes ([1539b25](https://github.com/tomasweigenast/better-code/commit/1539b25b18b24213583334a9d15d1b75102b1337))
+* **settings:** review-window setting, off by default ([0b59bb5](https://github.com/tomasweigenast/better-code/commit/0b59bb544141df3b2a85e44db589c74329da1547))
+
+
+### Bug Fixes
+
+* **agents:** a command that can't be told apart from another one is not stopped ([3762695](https://github.com/tomasweigenast/better-code/commit/37626958eed50048b84bd3d25f9d83133f9d8568))
+* **agents:** a stopped command's children are only those of a process still the same ([0e1d34f](https://github.com/tomasweigenast/better-code/commit/0e1d34fa10afa5d452067f7d14bcc7881c76a4ac))
+* **agents:** who only reads may list files with git, and knows how long a note can be ([867ccab](https://github.com/tomasweigenast/better-code/commit/867ccab670bd7ece86db74a87683cfca1e1c3ee6))
+* **app:** open in editor builds on windows ([4b5ee41](https://github.com/tomasweigenast/better-code/commit/4b5ee416e36296aa09bf0291bb3364e2360bd31a))
+* **app:** the first divider that is moved is kept, and the review window opens where it was left ([8defba2](https://github.com/tomasweigenast/better-code/commit/8defba238bcba1df201310cc4768758001f347fe))
+* **core:** a turn that ends with background work waits for it ([184b720](https://github.com/tomasweigenast/better-code/commit/184b720d21cebd1bda7cdacb889e4be4de70b313))
+* **core:** only a session with a task waits for its background work ([1ab7683](https://github.com/tomasweigenast/better-code/commit/1ab7683ba9f042a8a41d60b9ce8bde8a1a1f5197))
+* **memory:** work that ends proposes fewer memories, and knows the rules and what was rejected ([6c36641](https://github.com/tomasweigenast/better-code/commit/6c366416da0907bef2ecbb2ecc320fdbd4e6d614))
+
+
+### Performance Improvements
+
+* **app:** the review is drawn only for what it shows ([5077ca9](https://github.com/tomasweigenast/better-code/commit/5077ca9efc7167adfae64339153e6e333960bf63))
+
 ## [1.3.0](https://github.com/tomasweigenast/better-code/compare/v1.2.1...v1.3.0) (2026-12-26)
 
 
