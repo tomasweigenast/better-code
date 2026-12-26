@@ -142,6 +142,7 @@ mod tests {
             name: None,
             args: vec!["cat".into()],
             size: Size::default(),
+            beside: None,
         });
         for message in [serde_json::to_value(&request).unwrap(), serde_json::to_value(Reply::Ok).unwrap()] {
             let mut bytes = Vec::new();
@@ -150,5 +151,28 @@ mod tests {
         }
         let json = serde_json::to_string(&request).unwrap();
         assert!(matches!(serde_json::from_str(&json).unwrap(), Request::StartSession(_)), "{json}");
+    }
+
+    #[test]
+    fn start_session_beside_is_optional_and_not_sent_when_none() {
+        let start = |beside| {
+            Request::StartSession(StartSession {
+                place: Place::Directory("/tmp".into()),
+                kind: SessionKind::Shell,
+                name: None,
+                args: vec![],
+                size: Size::default(),
+                beside,
+            })
+        };
+        // An old client sends no `beside`, and a new core reads it as None.
+        let json = serde_json::to_string(&start(None)).unwrap();
+        assert!(!json.contains("beside"), "{json}");
+        let Request::StartSession(old) = serde_json::from_str(&json).unwrap() else { panic!() };
+        assert_eq!(old.beside, None);
+        // And a request that names a session keeps it.
+        let json = serde_json::to_string(&start(Some("ab12".into()))).unwrap();
+        let Request::StartSession(new) = serde_json::from_str(&json).unwrap() else { panic!() };
+        assert_eq!(new.beside.as_deref(), Some("ab12"));
     }
 }

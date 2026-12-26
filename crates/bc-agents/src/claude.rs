@@ -312,7 +312,9 @@ mod tests {
         assert!(!args.contains(&"B".into()), "the brief goes to stdin");
 
         request.role = Role::find("review").unwrap();
-        assert_eq!(value(&args_of(&request), "--permission-mode"), Some("default"));
+        let args = args_of(&request);
+        assert_eq!(value(&args, "--permission-mode"), Some("default"));
+        assert!(value(&args, "--allowedTools").unwrap().contains("Bash(bcode criterion:*)"));
     }
 
     fn settings_of(args: &[String]) -> Value {

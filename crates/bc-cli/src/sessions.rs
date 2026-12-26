@@ -48,7 +48,7 @@ pub fn run(args: args::Run) -> Result<ExitCode> {
     };
     let kind = if args.shell { SessionKind::Shell } else { SessionKind::Claude };
     let size = terminal_size().unwrap_or_default();
-    let start = StartSession { place, kind, name: args.name, args: args.args, size };
+    let start = StartSession { place, kind, name: args.name, args: args.args, size, beside: None };
     let reply = client.request(&Request::StartSession(start))?;
     follow(reply, args.detach)
 }

@@ -80,21 +80,77 @@ pub(crate) struct NewSession {
 
 impl Core {
     pub(crate) fn start_session(self: &Arc<Self>, start: StartSession) -> Result<Session> {
-        let (project, folder, cwd) = match start.place {
-            Place::Folder(id) => {
+        let StartSession { place, kind, name, args, size, beside } = start;
+        // Read under the lock; git is run after it is released.
+        let near = beside.as_deref().and_then(|id| self.near(id));
+        let (project, folder, cwd) = match (near, place) {
+            (Some((session, last)), _) => {
+                let project = self.store.project(session.project)?;
+                let cwd = self.beside_directory(&session, last, &project);
+                let cwd = if cwd.is_dir() { cwd } else { Self::folder_path(&project, session.folder)? };
+                (project, session.folder, Self::canonical(&cwd)?)
+            }
+            (None, Place::Folder(id)) => {
                 let project = self.store.folder_project(id)?;
                 let folder = project.folders.iter().find(|f| f.id == id).context("the folder was removed")?;
                 let cwd = Self::canonical(&folder.path)?;
                 (project, id, cwd)
             }
-            Place::Directory(dir) => {
+            (None, Place::Directory(dir)) => {
                 let (project, folder) = self.resolve(&dir, None)?;
                 (project, folder, Self::canonical(&dir)?)
             }
         };
-        let StartSession { kind, name, args, size, .. } = start;
         let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
         self.open_session(NewSession { project, folder, cwd, kind, name, plan: None, args, size })
+    }
+
+    /// A session that is known, with the directory its last hook said, if any.
+    fn near(&self, id: &str) -> Option<(Session, Option<PathBuf>)> {
+        let state = self.state();
+        let session = find(&state, id).ok()?;
+        let last = state.processes.get(id).and_then(|process| process.cwd.clone());
+        Some((session, last))
+    }
+
+    /// Where a shell beside `session` starts: where the session works now.
+    /// Only a Claude session that moved into a linked worktree of the project
+    /// moves with it. Git is run here, so not with the state lock.
+    fn beside_directory(&self, session: &Session, last: Option<PathBuf>, project: &Project) -> PathBuf {
+        let moved = last
+            .filter(|last| session.kind == SessionKind::Claude && session.plan.is_none() && last.is_dir());
+        if let Some(moved) = moved.and_then(|last| self.worktree_beside(session, &last, project)) {
+            return moved;
+        }
+        session.cwd.clone()
+    }
+
+    /// The directory of `last` in the linked worktree it is in, if that is a
+    /// worktree of a repository of the project. The subfolder of `session`
+    /// in its repository is kept, if it exists there.
+    fn worktree_beside(&self, session: &Session, last: &Path, project: &Project) -> Option<PathBuf> {
+        if last == session.cwd {
+            return None;
+        }
+        let root = crate::projects::repo_root(last)?.canonicalize().ok()?;
+        let git = self.git();
+        let linked = crate::git::repos(project).iter().any(|repo| {
+            let trees = git.worktrees(&repo.root).unwrap_or_default();
+            trees.iter().skip(1).any(|tree| tree.path.canonicalize().ok().as_ref() == Some(&root))
+        });
+        if !linked {
+            return None;
+        }
+        let own = crate::projects::repo_root(&session.cwd)?.canonicalize().ok()?;
+        let inside = session.cwd.strip_prefix(&own).ok()?;
+        let target = root.join(inside);
+        Some(if target.is_dir() { target } else { root })
+    }
+
+    /// The path of a folder of the project, which `canonical` then checks.
+    fn folder_path(project: &Project, folder: FolderId) -> Result<PathBuf> {
+        let folder = project.folders.iter().find(|f| f.id == folder).context("the folder was removed")?;
+        Ok(folder.path.clone())
     }
 
     pub(crate) fn open_session(self: &Arc<Self>, new: NewSession) -> Result<Session> {
@@ -229,6 +285,7 @@ impl Core {
             remembered: BTreeSet::new(),
             told_to_end: false,
             prompt: None,
+            cwd: None,
         };
         state.processes.insert(session.id.clone(), process);
         if session.kind == SessionKind::Claude {
@@ -721,6 +778,11 @@ impl Core {
         if !state.is_current(id, run) {
             return Ok(HookOutput::default());
         }
+        if let Some(cwd) = payload["cwd"].as_str().filter(|cwd| !cwd.is_empty())
+            && let Some(process) = state.processes.get_mut(id)
+        {
+            process.cwd = Some(PathBuf::from(cwd));
+        }
         // Not one that an earlier dialog had, nor an earlier core.
         let permission_id = state.next_permission;
         state.next_permission += 1;
@@ -1006,6 +1068,7 @@ mod remote_tests {
                 name: None,
                 args: args.iter().map(|s| s.to_string()).collect(),
                 size: Size::default(),
+                beside: None,
             };
             let session = self.core.start_session(start).unwrap();
             if kind == SessionKind::Claude {

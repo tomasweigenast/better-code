@@ -22,7 +22,9 @@ use serde_json::json;
 use crate::checks_view::ChecksView;
 use crate::core::{Core, show_error};
 use crate::diff_pane::DiffPane;
-use crate::flow_view::{boxed, button, change_look, dismissed_section, go_to_owner, lines_changed, section};
+use crate::flow_view::{
+    boxed, button, change_look, check_again_button, dismissed_section, go_to_owner, lines_changed, section,
+};
 use crate::menus::flow_menu;
 use crate::model::review::{self, Draft};
 use crate::model::{self, flow, plan};
@@ -681,6 +683,7 @@ impl ReviewPanel {
                         .disabled(locked)
                         .on_click(cx.listener(|this, _, window, cx| this.set_rejecting(true, window, cx))),
                 )
+                .children(check_again_button(flow, "review", cx).filter(|_| !busy))
                 .children(missing.map(|repo| {
                     let text = format!("The commit in {} has no message", repo.name);
                     div().text_xs().text_color(theme.muted_foreground).child(names::stand_out(

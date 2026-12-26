@@ -391,11 +391,26 @@ impl Core {
         revision: u64,
         run: bool,
     ) -> Result<()> {
+        let flow = self.state().flows.get(session).cloned().context(NO_TASK)?;
+        if run && flow.flow().stage == Stage::Approval {
+            return self.check_again(origin, &flow, revision);
+        }
         if !run {
             self.only_user(origin)?;
         }
         let mut state = self.state();
         self.step(&mut state, session, |flow, config| flow.machine.decide_checks(revision, run, config))
+    }
+
+    /// The user wants the checks that could not run, now that they can.
+    fn check_again(self: &Arc<Self>, origin: &Origin, flow: &FlowState, revision: u64) -> Result<()> {
+        self.only_user(origin)?;
+        // It asks git: without the lock.
+        let changed = self.is_changed(flow);
+        let mut state = self.state();
+        self.step(&mut state, &flow.flow().id, |flow, config| {
+            flow.machine.check_again(revision, changed, config)
+        })
     }
 
     pub(crate) fn approve_flow(
@@ -934,12 +949,10 @@ impl Core {
     fn run_checks(self: &Arc<Self>, id: &str, at: u64, steps: Vec<Step>) {
         let Some(flow) = self.state().flows.get(id).cloned() else { return };
         // What the last round said of the criteria does not count for the code as
-        // it is now. The first group starts the round: the later ones are in it,
-        // and keep what it said.
-        let starts =
-            |step: &Step| flow.flow().checks.iter().any(|check| check.group == 0 && check.name == step.name);
+        // it is now, nor what a review that did not end said. The checks after
+        // a review, and the ones that run again without it, keep what it said.
         let of = flow.flow().plan.clone().filter(|of| of.stage.is_some());
-        if let Some(of) = of.filter(|_| steps.iter().any(starts)) {
+        if let Some(of) = of.filter(|_| !flow.machine.is_reviewed()) {
             let mut state = self.state();
             self.forget_reviews(&mut state, &of);
         }

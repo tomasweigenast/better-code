@@ -196,6 +196,9 @@ pub(crate) struct Process {
     pub told_to_end: bool,
     /// What the last prompt that Claude Code received said, if it said.
     pub prompt: Option<String>,
+    /// The directory that the last hook said. Not kept anywhere else: a
+    /// session that moved into a worktree is opened beside there.
+    pub cwd: Option<PathBuf>,
 }
 
 /// Counts as a client while it exists.

@@ -44,7 +44,8 @@ impl Role {
         let internal = |role| Self { internal: true, ..role };
         let haiku = |role| Self { model: "haiku".into(), ..role };
         vec![
-            role("review", "high", &[READ]),
+            // The only one that says whether the criteria of a stage are met.
+            role("review", "high", &[&["Bash(bcode criterion:*)"], READ]),
             edits(role("tests", "medium", &[&["Edit", "Write", "Bash"], READ])),
             role("read", "low", &[READ]),
             role("analyze", "medium", &[READ]),

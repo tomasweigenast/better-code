@@ -55,6 +55,8 @@ bcode plan logs orders endpoint -f # what the agents of a stage do, live
 `validate` prints the waves. For the example above: `contract` runs first, then
 `endpoint` and `page` at the same time, and the merge order is contract, endpoint, page.
 
+A shell split beside a session (cmd-D, cmd-shift-D) starts in the directory where that session works, such as the worktree of its stage, not in the project folder.
+
 In the app, a plan is a graph. Each stage card shows its branch, who does it with
 its model and effort, and its checks with their state, without opening the stage.
 Click a stage to see its prompt, its checks, what the agents did, and the changes
@@ -107,6 +109,10 @@ are a review and the tests. A check can use another backend (`check_agents`). A
 risk that remains after the rounds, or that the agent dismissed because it says that it
 is not real, always waits for you in the Inbox. `on_done: auto`, the default,
 moves on when the checks pass; `on_done: ask` waits for your approval.
+
+A check that could not run (its agent failed, or ended without a result) also waits for you. **Run checks again**, in the
+stage, its review and the Inbox, or `bcode workflow check <plan>/<stage>`, runs only the checks that could not run:
+the round, the work and the other verdicts stay. If the files changed since they were shown to you, all the checks run.
 
 In `defaults`, `on_done` is the plan's default for the stages that do not set their own.
 In the app, *About this plan* has the switch "Wait for my OK after every stage", which sets it

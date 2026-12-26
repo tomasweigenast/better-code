@@ -42,7 +42,7 @@ use crate::appearance::{self, Choice};
 use crate::core::{Connection, Core, Link};
 use crate::fakes::{ConfigStore, Ledger, MemoryStore, TelegramBot};
 use crate::memory_panel::MemoryPanel;
-use crate::menus::UseDarkAppearance;
+use crate::menus::{NewShell, UseDarkAppearance};
 use crate::model::tests::{agent, project, question, session};
 use crate::plan_panel::PlanPanel;
 use crate::review_panel::ReviewPanel;
@@ -513,12 +513,37 @@ async fn splitting_starts_a_shell_beside(cx: &mut TestAppContext) {
     ui.click("session-b");
     ui.press("cmd-1");
     ui.press("cmd-d");
-    assert_eq!(ui.link.asked()[0]["place"], json!({ "folder": 20 }));
+    let asked = ui.link.asked();
+    assert_eq!(asked[0]["place"], json!({ "folder": 20 }), "the folder is the fallback");
+    assert_eq!(asked[0]["beside"], "a", "the shell starts where that session works");
+    assert_eq!(asked[0]["kind"], "shell");
     assert_eq!(ui.groups(), 2);
     assert_eq!(ui.tabs(), "a b [new]");
     // The other group still shows the tab it was split from.
     ui.press("cmd-w");
     assert_eq!(ui.tabs(), "[a] b");
+}
+
+#[gpui_kit::test]
+async fn splitting_below_names_the_session_too(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![idle("a", 2)]).await;
+    ui.click("session-a");
+    ui.press("cmd-shift-d");
+    let asked = ui.link.asked();
+    assert_eq!(asked[0]["place"], json!({ "folder": 20 }));
+    assert_eq!(asked[0]["beside"], "a");
+    assert_eq!(asked[0]["kind"], "shell");
+}
+
+#[gpui_kit::test]
+async fn a_new_shell_names_no_session(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![idle("a", 1)]).await;
+    ui.click("session-a");
+    ui.act(|window, cx| window.dispatch_action(Box::new(NewShell), cx));
+    let asked = ui.link.asked();
+    assert_eq!(asked[0]["place"], json!({ "folder": 10 }));
+    assert_eq!(asked[0]["kind"], "shell");
+    assert!(asked[0].get("beside").is_none(), "{}", asked[0]);
 }
 
 #[gpui_kit::test]

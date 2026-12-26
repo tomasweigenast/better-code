@@ -273,6 +273,7 @@ impl Client {
             name: None,
             args,
             size: Size::default(),
+            beside: None,
         }))
     }
 

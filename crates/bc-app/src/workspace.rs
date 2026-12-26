@@ -1,6 +1,7 @@
 //! The window: the sidebar and the tabs, kept in step with the core.
 
 mod layout;
+mod skin;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -12,8 +13,8 @@ use bc_proto::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef, PanelId, PanelInfo,
-    PanelStyle, panel_handle, register_panel,
+    DockArea, DockEvent, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId, PanelInfo, PanelStyle,
+    panel_handle, register_panel,
 };
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
@@ -129,7 +130,7 @@ pub fn register_panels(cx: &mut App) {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
-        let (area, skin) = DockSkin::dock_area("workspace", None, window, cx);
+        let (area, skin) = skin::dock_area("workspace", window, cx);
         skin.set_panel_style(PanelStyle::TabBar, cx);
         skin.set_close_button_visible(true, cx);
         skin.set_toggle_button_visible(false, cx);
@@ -600,22 +601,26 @@ impl Workspace {
             return project_dialog::open(vec![], window, cx);
         };
         match project.folders.as_slice() {
-            [folder] => self.start(kind, folder.id, None, window, cx),
+            [folder] => self.start(kind, folder.id, None, None, window, cx),
             _ => palette::choose_folder(kind, project, window, cx),
         }
     }
 
+    /// Starts a session in `folder`. With `beside_session`, the core starts it
+    /// in the directory where that session works, and `folder` is the fallback.
     pub fn start(
         &mut self,
         kind: SessionKind,
         folder: FolderId,
+        beside_session: Option<SessionId>,
         beside: Option<Placement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let near = self.current(cx).and_then(|id| self.panel::<SessionPanel>(id, cx));
         let size = near.and_then(|panel| panel.read(cx).size(cx)).unwrap_or_default();
-        let start = StartSession { place: Place::Folder(folder), kind, name: None, args: vec![], size };
+        let place = Place::Folder(folder);
+        let start = StartSession { place, kind, name: None, args: vec![], size, beside: beside_session };
         Core::perform(Request::StartSession(start), window, cx, move |reply, window, cx| {
             let Reply::Session(session) = reply else { return };
             let id = session.id.clone();
@@ -633,7 +638,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (place, kind) = (Place::Folder(folder), SessionKind::Claude);
-        let session = StartSession { place, kind, name: None, args: vec![], size: Default::default() };
+        let session =
+            StartSession { place, kind, name: None, args: vec![], size: Default::default(), beside: None };
         Core::perform(Request::StartSession(session), window, cx, move |reply, window, cx| {
             let Reply::Session(session) = reply else { return };
             let flow = Request::StartFlow { session: session.id.clone(), start };
@@ -642,10 +648,10 @@ impl Workspace {
         });
     }
 
-    /// Starts a shell beside the current session, in its folder.
+    /// Starts a shell beside the current session, where that session works.
     pub fn split(&mut self, side: Placement, window: &mut Window, cx: &mut Context<Self>) {
-        match self.current_session(cx).map(|s| s.folder) {
-            Some(folder) => self.start(SessionKind::Shell, folder, Some(side), window, cx),
+        match self.current_session(cx).map(|s| (s.id.clone(), s.folder)) {
+            Some((id, folder)) => self.start(SessionKind::Shell, folder, Some(id), Some(side), window, cx),
             None => self.new_session(SessionKind::Shell, window, cx),
         }
     }

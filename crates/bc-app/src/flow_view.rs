@@ -72,19 +72,35 @@ pub fn review_button(flow: &Flow, id: &str) -> Button {
     })
 }
 
+/// What the user can do with work that waits for its approval.
+pub fn approval_buttons(flow: &Flow, id: &str, cx: &App) -> Vec<Button> {
+    std::iter::once(review_button(flow, id)).chain(check_again_button(flow, id, cx)).collect()
+}
+
+/// The button that runs the checks that could not run, if there are any. A core
+/// of another version may not know how.
+pub fn check_again_button(flow: &Flow, id: &str, cx: &App) -> Option<Button> {
+    let known = flow.can_check_again() && !Core::global(cx).read(cx).stale();
+    let button =
+        || button("check-again", id, "Run checks again").tooltip("Runs the checks that could not run");
+    known.then(|| decide_checks(button(), flow, true, cx))
+}
+
 /// What the user can do with a session that stopped without finishing.
 pub fn stopped_buttons(flow: &Flow, id: &str, cx: &App) -> [Button; 2] {
-    let decided = Core::global(cx).read(cx).is_decided(flow);
-    let decide = |button: Button, run: bool| {
-        let flow = flow.clone();
-        button.disabled(decided).on_click(move |_, window, cx| {
-            let (session, revision) = (flow.id.clone(), flow.revision);
-            let request = Request::DecideChecks { origin: Origin::default(), flow: session, revision, run };
-            Core::decide(&flow, request, window, cx, |e, window, cx| show_error(&e, window, cx));
-        })
-    };
+    let run = button("run-checks", id, "Run checks").primary();
     let skip = button("skip-checks", id, "Skip checks").tooltip("Goes to your approval as it is");
-    [decide(button("run-checks", id, "Run checks").primary(), true), decide(skip, false)]
+    [decide_checks(run, flow, true, cx), decide_checks(skip, flow, false, cx)]
+}
+
+fn decide_checks(button: Button, flow: &Flow, run: bool, cx: &App) -> Button {
+    let decided = Core::global(cx).read(cx).is_decided(flow);
+    let flow = flow.clone();
+    button.disabled(decided).on_click(move |_, window, cx| {
+        let (session, revision) = (flow.id.clone(), flow.revision);
+        let request = Request::DecideChecks { origin: Origin::default(), flow: session, revision, run };
+        Core::decide(&flow, request, window, cx, |e, window, cx| show_error(&e, window, cx));
+    })
 }
 
 /// The agent of a check, if there is still something to see of it.

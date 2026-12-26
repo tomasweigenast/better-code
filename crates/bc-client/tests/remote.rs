@@ -78,6 +78,7 @@ fn terminals_and_state_follow_the_core() {
         name: None,
         args: vec!["cat".into()],
         size: Size::default(),
+        beside: None,
     };
     let Reply::Session(session) = call(&Request::StartSession(start)).unwrap() else { panic!() };
     follow(&updates, &mut state, |s| s.unwrap().session(&session.id).is_some());

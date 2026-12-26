@@ -21,7 +21,7 @@ use gpui_kit::*;
 
 use crate::core::{Core, show_error};
 use crate::flow_view::{
-    button, checks_row, go_to, go_to_owner, go_to_stage, named, review_button, stopped_buttons,
+    approval_buttons, button, checks_row, go_to, go_to_owner, go_to_stage, named, stopped_buttons,
 };
 use crate::memory_panel::similar;
 use crate::menus::{flow_menu, hand_over_menu};
@@ -288,13 +288,12 @@ impl InboxPanel {
             let name = SharedString::from(format!("said-{id}"));
             div().text_sm().child(prose(name, text).max_lines(6))
         });
-        let mut actions = h_flex().gap_2();
-        if approval {
-            actions = actions.child(review_button(flow, id).disabled(leaving));
-        } else {
-            actions = actions
-                .children(stopped_buttons(flow, id, cx).map(|b| if leaving { b.disabled(true) } else { b }));
-        }
+        let buttons = match approval {
+            true => approval_buttons(flow, id, cx),
+            false => stopped_buttons(flow, id, cx).into(),
+        };
+        let buttons = buttons.into_iter().map(|b| if leaving { b.disabled(true) } else { b });
+        let actions = h_flex().gap_2().children(buttons);
         let menu_id = flow.id.clone();
         let actions = actions
             .children(go_to_owner(named("open", id), flow.session.as_ref(), flow.plan.as_ref(), cx))
