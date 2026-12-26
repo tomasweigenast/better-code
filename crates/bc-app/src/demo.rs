@@ -735,6 +735,10 @@ fn plans() -> serde_json::Value {
     let all = json!(["commit", "merge", "tests", "integrate", "push", "pr", "clean"]);
     let mut check = stage("check", "Everything works together", &[], &["endpoint", "totals-web"], "claude");
     check["kind"] = json!("checkpoint");
+    // As long as the ones that agents write: how a stage reads and scrolls shows only with it.
+    let mut old_code =
+        stage("old-code", "Remove the old totals", &["api", "web"], &["check", "invoices"], "codex");
+    old_code["prompt"] = json!(include_str!("demo/old_code_prompt.md"));
     let mut closing = vec![repo("api", "feat/one-search"), repo("web", "feat/one-search")];
     for (ix, repo) in closing.iter_mut().enumerate() {
         repo["result"] = json!(format!("77aa66bb5{ix}"));
@@ -767,7 +771,7 @@ fn plans() -> serde_json::Value {
                 stage("invoices", "Use the same totals in the invoices", &["api", "web"], &["rounding"],
                     "codex"),
                 check,
-                stage("old-code", "Remove the old totals", &["api", "web"], &["check", "invoices"], "codex"),
+                old_code,
                 stage("docs", "Describe the totals in the docs", &["api"], &[], "claude"),
             ])),
         },
