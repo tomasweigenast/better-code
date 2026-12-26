@@ -220,6 +220,7 @@ impl Machine {
             revision: 1,
             since: 0,
             summary: None,
+            review: None,
             round: 0,
             max_rounds: 0,
             checks: vec![],
@@ -289,9 +290,10 @@ impl Machine {
 
     /// The session finished something that was not a task. Its checks begin when
     /// its turn ends. The user has to see it: it is not known what is new.
-    pub fn adopt(session: SessionId, project: ProjectId, summary: &str) -> Self {
+    pub fn adopt(session: SessionId, project: ProjectId, summary: &str, review: Option<&str>) -> Self {
         let mut machine = Self::of_session(session, project, None);
         machine.flow.summary = some(summary);
+        machine.flow.review = review.and_then(some);
         machine.ready = true;
         machine
     }
@@ -394,11 +396,13 @@ impl Machine {
         self.enter(Stage::Continuing);
     }
 
-    /// The session said that it finished.
-    pub fn ready(&mut self, summary: &str) -> Result<()> {
+    /// The session said that it finished. `review` replaces the last one: a
+    /// round without it has none.
+    pub fn ready(&mut self, summary: &str, review: Option<&str>) -> Result<()> {
         match self.flow.stage {
             Stage::Working | Stage::Fixing | Stage::Continuing | Stage::Stopped => {
                 self.flow.summary = some(summary);
+                self.flow.review = review.and_then(some);
                 self.ready = true;
                 // Whoever finished was told what to do.
                 self.unsent = None;

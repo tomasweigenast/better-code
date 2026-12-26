@@ -275,7 +275,7 @@ stages:
     w.until(|s| s.agent(&id).filter(|a| !a.active()).cloned());
     let plan = w.wait(|plan| plan.status == PlanStatus::Stopped);
     assert_eq!(plan.stages[0].status, StageStatus::Cancelled);
-    let late = w.c.error(Request::Ready { origin: Work::by(&agent), summary: "did it".into() });
+    let late = w.c.error(Request::Ready { origin: Work::by(&agent), summary: "did it".into(), review: None });
     assert!(late.contains("stopped"), "{late}");
 
     w.c.ok(w.start_again());
