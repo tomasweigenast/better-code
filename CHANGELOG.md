@@ -5,6 +5,21 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.3.0](https://github.com/tomasweigenast/better-code/compare/v1.2.1...v1.3.0) (2026-12-26)
+
+
+### Features
+
+* a shell split beside a session opens where that session works ([da2ac95](https://github.com/tomasweigenast/better-code/commit/da2ac952c0fb7db5d2d2d8efc45177cc84e93700))
+* run again the checks of a stage that could not run ([b4764ec](https://github.com/tomasweigenast/better-code/commit/b4764ec1c472b98719c3d67ea1f650e917f6bfda))
+* run checks again, lighter scroll of a stage, and a shell where the session works ([31cce3f](https://github.com/tomasweigenast/better-code/commit/31cce3f6e61831fa03aea8193d5ffeb69e6d8746))
+
+
+### Bug Fixes
+
+* **agents:** a review may answer the criteria that its brief asks for ([04947ff](https://github.com/tomasweigenast/better-code/commit/04947ff72afe20a81d5b749ab1d92c1871924f4e))
+* **app:** scrolling a stage no longer draws the graph again ([bc50983](https://github.com/tomasweigenast/better-code/commit/bc5098356d9ec2a91fa481d3ff37ef15c9407038))
+
 ## [1.2.1](https://github.com/tomasweigenast/better-code/compare/v1.2.0...v1.2.1) (2026-12-26)
 
 
