@@ -5,6 +5,22 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.2.1](https://github.com/tomasweigenast/better-code/compare/v1.2.0...v1.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **app:** a screen reader gets the whole sidebar ([b6779ca](https://github.com/tomasweigenast/better-code/commit/b6779caad93d9b7ff96e4893d5284e70401e1484))
+* **app:** a stage scrolls as one page, and a plan redraws only when it changes ([5257efb](https://github.com/tomasweigenast/better-code/commit/5257efb3cc5538a46c6c16752e3b6fe39011eb59))
+* **app:** the facts and the prompt of a stage scroll as one page ([202b671](https://github.com/tomasweigenast/better-code/commit/202b671075e7a19ca249e9a7722ff95ec8c3df98))
+* **app:** the notice of an old core says what is missing until it restarts ([c75fc3f](https://github.com/tomasweigenast/better-code/commit/c75fc3f3d26a121bebc89bce7091d1731e682857))
+
+
+### Performance Improvements
+
+* **app:** a plan is worked out when it changes, not in each frame ([b7b10ea](https://github.com/tomasweigenast/better-code/commit/b7b10eac8ddb9323671fd2eb16d7ffcac13a2053))
+* **core:** the telemetry receiver sleeps until something comes ([b21397c](https://github.com/tomasweigenast/better-code/commit/b21397cdf8dfef2bb45ebaff843b2a61c2e18e29))
+
 ## [1.2.0](https://github.com/tomasweigenast/better-code/compare/v1.1.0...v1.2.0) (2026-12-25)
 
 
