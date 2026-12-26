@@ -79,7 +79,7 @@ impl Fake {
         let result = run(&registry, &Prompts::default(), &self.request, cancel, |event| {
             on_event(&event);
             match event {
-                Event::Started { pid, backend } => started.push((pid, backend)),
+                Event::Started { pid, backend, .. } => started.push((pid, backend)),
                 Event::Entry(entry) => entries.push(entry.what),
                 Event::Usage { usage: spent, model } => usage.push((spent, model)),
                 Event::Ended => {}
