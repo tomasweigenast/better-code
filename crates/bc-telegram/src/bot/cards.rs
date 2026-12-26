@@ -229,10 +229,14 @@ impl Bot {
             Wait::Flow(flow) => {
                 let session = flow.session.as_ref().and_then(|id| snap.session(id));
                 let said = session.and_then(|session| session.live.message.as_deref());
-                let rows = vec![vec![
-                    button("Run checks", Verb::RunChecks, Look::Good),
-                    button("Skip checks", Verb::SkipChecks, Look::Plain),
-                ]];
+                let run = button("Run checks", Verb::RunChecks, Look::Good);
+                let rows = match flow.stage {
+                    Stage::AskChecks => vec![
+                        vec![run, button("Don't run", Verb::SkipChecks, Look::Plain)],
+                        vec![button("Let agent decide", Verb::AgentChecks, Look::Plain)],
+                    ],
+                    _ => vec![vec![run, button("Skip checks", Verb::SkipChecks, Look::Plain)]],
+                };
                 (render::stopped(&title, flow, said), rows)
             }
             Wait::Plan(plan) => {

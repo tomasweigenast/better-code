@@ -26,8 +26,8 @@ use crate::checks_view::ChecksView;
 use crate::core::Core;
 use crate::diff_pane::DiffPane;
 use crate::flow_view::{
-    approval_buttons, boxed, change_look, dismissed_section, go_to, lines_changed, named, section,
-    stopped_buttons,
+    approval_buttons, boxed, change_look, checks_buttons, dismissed_section, go_to, lines_changed, named,
+    section,
 };
 use crate::menus::{stage_menu, switch_stage_menu};
 use crate::model::plan::{self, Doing};
@@ -337,11 +337,11 @@ impl StageView {
     ) -> Option<impl IntoElement + use<>> {
         let mut actions: Vec<Button> = match self.flow() {
             Some(flow) if flow.stage == Stage::Approval => approval_buttons(flow, "stage", cx),
-            Some(flow) if flow.stage == Stage::Stopped => {
+            Some(flow) if matches!(flow.stage, Stage::Stopped | Stage::AskChecks) => {
                 let session = flow.session.clone().map(|id| {
                     Button::new("stage-session").small().label("Go to session").on_click(go_to(id))
                 });
-                stopped_buttons(flow, "stage", cx).into_iter().chain(session).collect()
+                checks_buttons(flow, "stage", cx).into_iter().chain(session).collect()
             }
             _ => vec![],
         };

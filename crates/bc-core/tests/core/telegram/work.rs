@@ -235,6 +235,23 @@ fn a_session_that_stopped_goes_on_without_checks() {
 }
 
 #[test]
+fn what_changed_after_it_finished_goes_on_without_checks() {
+    let mut p = Phone::new();
+    p.works();
+    p.finishes();
+    p.at(Stage::Approval);
+    let config = ProjectConfig { messages: MessagesBy::User, ..ProjectConfig::default() };
+    let (origin, project) = (Origin::default(), p.project.id);
+    p.c.project(Request::SetConfig { origin, project, config });
+    p.hook("UserPromptSubmit", json!({"prompt": "a comment too"}));
+    std::fs::write(p.core.path("api/a.txt"), "another\n").unwrap();
+    p.hook("Stop", json!({}));
+    p.at(Stage::AskChecks);
+    press(&p.fake, ":skip");
+    p.at(Stage::Approval);
+}
+
+#[test]
 fn a_plan_is_started_only_as_it_was_shown() {
     let mut p = Phone::new();
     p.core.script("headless", "cat > /dev/null; exec sleep 1000");

@@ -3,13 +3,15 @@
 
 use anyhow::{Result, bail, ensure};
 use bc_proto::{
-    AgentStatus, Before, Check, CheckState, Dismissed, Flow, FlowId, Note, NoteKind, PlanRef, ProjectConfig,
-    ProjectId, QuestionId, RepoChanges, RepoCommit, SessionId, Stage, Step, StepKind,
+    AgentStatus, Before, Check, CheckState, ChecksDecision, Dismissed, Flow, FlowId, Note, NoteKind, PlanRef,
+    ProjectConfig, ProjectId, QuestionId, RepoChanges, RepoCommit, SessionChecks, SessionId, Stage, Step,
+    StepKind,
 };
 use serde::{Deserialize, Serialize};
 
 const UNRESOLVED: &str = "The checks still find problems after the last round of corrections.";
 const SKIPPED: &str = "The checks were skipped.";
+const UNDECIDED: &str = "The agent did not say whether the checks have to run.";
 const UNSEEN: &str = "These changes were already there: nobody has seen them yet.";
 const MIXED: &str = "Some files had other changes from before the task.";
 const TRACES: &str = "Something in these changes tells that better-code or an AI was there.";
@@ -32,6 +34,8 @@ pub enum Message {
     Reject(String),
     /// Its turn was cut.
     Continue,
+    /// The user leaves it to the session whether the checks run.
+    Decide,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +45,7 @@ pub enum Action {
     Check(Vec<Step>),
     /// The first checks begin: there is time to compact the session.
     Compact,
-    /// What works for the flow is not needed any more.
+    /// What worked for the flow until now is not needed any more.
     StopAgents,
     /// Finds out what changed and, with `messages`, how to call it.
     Draft {
@@ -73,12 +77,30 @@ impl Outcome {
     }
 }
 
-/// What a follow-up of the user interrupted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What comes after a turn that is about work that had finished.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Interrupted {
+    /// The checks, from the start.
     Checks,
+    /// The approval that a follow-up interrupted, if nothing changed.
     Approval,
+    /// The commit messages that a follow-up interrupted, if nothing changed.
+    Drafting,
+    /// The user is asked whether the checks run.
+    Ask,
+    /// What the session says about the checks: the user left it to it.
+    Decide,
+    /// No checks, and why the session says so.
+    Skip(String),
+}
+
+/// The user wrote to the session after it had finished, and its turn is not
+/// over.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Talk {
+    /// The session changed files, and did not say what that means for the checks.
+    edited: bool,
 }
 
 /// A risk that the user answered. Nothing stops the work again for it: not
@@ -185,6 +207,9 @@ pub struct Machine {
     /// What the session does, in case it stops in the middle.
     turn: Stage,
     interrupted: Option<Interrupted>,
+    /// While it is there, what the checks find waits for the end of the turn.
+    #[serde(default)]
+    talk: Option<Talk>,
     /// Why this cannot be approved without the user.
     doubts: Option<String>,
     /// The risks that the user answered, in this flow and those before it.
@@ -237,6 +262,7 @@ impl Machine {
             unsent: None,
             turn: Stage::Working,
             interrupted: None,
+            talk: None,
             doubts: None,
             settled: vec![],
             asked: vec![],
@@ -288,13 +314,21 @@ impl Machine {
         (machine, actions)
     }
 
-    /// The session finished something that was not a task. Its checks begin when
-    /// its turn ends. The user has to see it: it is not known what is new.
+    /// Work that was not a task, and is finished. Its checks begin when the turn
+    /// of the session ends. The user has to see it: it is not known what is new.
     pub fn adopt(session: SessionId, project: ProjectId, summary: &str, review: Option<&str>) -> Self {
         let mut machine = Self::of_session(session, project, None);
         machine.flow.summary = some(summary);
         machine.flow.review = review.and_then(some);
         machine.ready = true;
+        machine
+    }
+
+    /// The same when it is the session who says so: the user is asked before the
+    /// checks run.
+    pub fn volunteer(session: SessionId, project: ProjectId, summary: &str, review: Option<&str>) -> Self {
+        let mut machine = Self::adopt(session, project, summary, review);
+        machine.interrupted = Some(Interrupted::Ask);
         machine
     }
 
@@ -365,6 +399,10 @@ impl Machine {
             Stage::Working | Stage::Fixing => vec![],
             Stage::Continuing => {
                 self.follow_ups.push(prompt.to_owned());
+                if matches!(self.interrupted, Some(Interrupted::Skip(_))) {
+                    // That was about the work as it was, not about what comes now.
+                    self.interrupted = Some(Interrupted::Ask);
+                }
                 vec![]
             }
             Stage::Stopped => {
@@ -376,12 +414,22 @@ impl Machine {
                 self.enter(self.turn);
                 vec![]
             }
-            Stage::Checking | Stage::Drafting => {
-                self.follow_up(prompt, Interrupted::Checks);
+            // They go on: the session says if they should not.
+            Stage::Checking => {
+                self.follow_ups.push(prompt.to_owned());
+                self.talk.get_or_insert_default();
+                vec![]
+            }
+            Stage::Drafting => {
+                self.follow_up(prompt, Interrupted::Drafting);
                 vec![Action::StopAgents]
             }
             Stage::Approval => {
                 self.follow_up(prompt, Interrupted::Approval);
+                vec![]
+            }
+            Stage::AskChecks => {
+                self.follow_up(prompt, Interrupted::Ask);
                 vec![]
             }
             // It is already approved.
@@ -390,28 +438,100 @@ impl Machine {
     }
 
     fn follow_up(&mut self, prompt: &str, interrupted: Interrupted) {
-        self.interrupted = Some(interrupted);
         self.follow_ups.push(prompt.to_owned());
+        self.talk = Some(Talk::default());
+        self.continue_to(interrupted);
+    }
+
+    /// The session goes on with its turn, and then comes this.
+    fn continue_to(&mut self, next: Interrupted) {
+        self.interrupted = Some(next);
         self.turn = Stage::Continuing;
         self.enter(Stage::Continuing);
     }
 
+    /// Whether the user wrote to the session while its checks run, and it has
+    /// not ended that turn.
+    pub fn is_talking(&self) -> bool {
+        self.flow.stage == Stage::Checking && self.talk.is_some()
+    }
+
+    /// The session changed a file.
+    pub fn edited(&mut self) {
+        if let Some(talk) = &mut self.talk {
+            talk.edited = true;
+        }
+    }
+
+    /// What the session does with its checks, `why` if it skips them.
+    pub fn session_checks(&mut self, how: SessionChecks, why: &str) -> Result<Vec<Action>> {
+        let talking = self.is_talking();
+        let decides = self.flow.stage == Stage::Continuing
+            && matches!(
+                self.interrupted,
+                Some(Interrupted::Decide | Interrupted::Checks | Interrupted::Skip(_))
+            );
+        ensure!(
+            talking || decides,
+            "only while the checks run and the user writes to you, or when the user leaves it to you"
+        );
+        let next = match how {
+            SessionChecks::Keep => {
+                ensure!(talking, "no check runs now: use `bcode checks run` or `bcode checks skip`");
+                self.talk = Some(Talk::default());
+                return Ok(vec![]);
+            }
+            SessionChecks::Run => Interrupted::Checks,
+            SessionChecks::Skip => {
+                let why = why.trim();
+                ensure!(!why.is_empty(), "say why the checks are not needed: the user sees it");
+                Interrupted::Skip(why.to_owned())
+            }
+        };
+        if !talking {
+            self.interrupted = Some(next);
+            return Ok(vec![]);
+        }
+        self.continue_to(next);
+        Ok(self.halt_checks())
+    }
+
+    /// The checks that run stop where they are.
+    fn halt_checks(&mut self) -> Vec<Action> {
+        self.talk = None;
+        for check in self.flow.checks.iter_mut().filter(|check| check.state == CheckState::Running) {
+            check.state = CheckState::Pending;
+        }
+        vec![Action::StopAgents]
+    }
+
     /// The session said that it finished. `review` replaces the last one: a
     /// round without it has none.
-    pub fn ready(&mut self, summary: &str, review: Option<&str>) -> Result<()> {
+    pub fn ready(&mut self, summary: &str, review: Option<&str>) -> Result<Vec<Action>> {
         match self.flow.stage {
             Stage::Working | Stage::Fixing | Stage::Continuing | Stage::Stopped => {
-                self.flow.summary = some(summary);
-                self.flow.review = review.and_then(some);
-                self.ready = true;
-                // Whoever finished was told what to do.
-                self.unsent = None;
-                Ok(())
+                self.finish(summary, review);
+                Ok(vec![])
+            }
+            // There is something new to check.
+            Stage::Checking if self.talk.is_some() => {
+                let actions = self.session_checks(SessionChecks::Run, "")?;
+                self.finish(summary, review);
+                Ok(actions)
             }
             Stage::Checking | Stage::Drafting => bail!("the checks are already running"),
+            Stage::AskChecks => bail!("the user already has to say whether the checks run"),
             Stage::Approval => bail!("the work already waits for the user's approval"),
             Stage::Committing | Stage::Clearing => bail!("the work was already approved"),
         }
+    }
+
+    fn finish(&mut self, summary: &str, review: Option<&str>) {
+        self.flow.summary = some(summary);
+        self.flow.review = review.and_then(some);
+        self.ready = true;
+        // Whoever finished was told what to do.
+        self.unsent = None;
     }
 
     /// Whether the turn that ended is not the end of the work: the session
@@ -426,23 +546,60 @@ impl Machine {
     /// the ones of the last approval.
     pub fn turn_ended(&mut self, changed: bool, config: &ProjectConfig) -> Vec<Action> {
         let stage = self.flow.stage;
-        if self.ready && (Self::is_turn(stage) || stage == Stage::Stopped) {
-            return self.finished(config);
+        if self.is_talking() {
+            return self.talk_ended(config);
         }
-        // The end of a turn from before our message says nothing.
-        if !Self::is_turn(stage) || self.unsent.is_some() {
+        let is_over = match self.ready {
+            true => Self::is_turn(stage) || stage == Stage::Stopped,
+            // The end of a turn from before our message says nothing.
+            false => Self::is_turn(stage) && self.unsent.is_none(),
+        };
+        if !is_over {
             return vec![];
         }
-        match self.interrupted {
+        let edited = self.talk.take().is_some_and(|talk| talk.edited);
+        match self.interrupted.clone() {
             Some(Interrupted::Checks) => return self.finished(config),
+            Some(Interrupted::Skip(why)) => return self.skip(Some(&why), config),
+            Some(Interrupted::Decide) if !self.ready => return self.ask(Some(UNDECIDED)),
             // It was only a question.
             Some(Interrupted::Approval) if !changed => {
-                self.interrupted = None;
+                (self.ready, self.interrupted) = (false, None);
                 self.enter(Stage::Approval);
                 self.flow.reason = self.doubts.clone();
             }
+            Some(Interrupted::Drafting) if !edited && !self.ready => {
+                let doubts = self.doubts.take();
+                return self.draft(doubts, config);
+            }
+            Some(Interrupted::Approval | Interrupted::Drafting | Interrupted::Ask)
+                if config.checks.iter().any(|group| !group.is_empty()) =>
+            {
+                return self.ask(None);
+            }
+            _ if self.ready => return self.finished(config),
             _ => self.enter(Stage::Stopped),
         }
+        vec![]
+    }
+
+    /// The turn in which the session answered the user while its checks run.
+    fn talk_ended(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        if self.talk.take().is_some_and(|talk| talk.edited) {
+            let actions = self.halt_checks();
+            self.ask(None);
+            return actions;
+        }
+        // They may have ended meanwhile.
+        self.judge_group(config)
+    }
+
+    /// The user says what to do with the checks.
+    fn ask(&mut self, reason: Option<&str>) -> Vec<Action> {
+        (self.ready, self.interrupted, self.talk) = (false, None, None);
+        self.turn = Stage::Continuing;
+        self.enter(Stage::AskChecks);
+        self.flow.reason = reason.map(str::to_owned);
         vec![]
     }
 
@@ -455,8 +612,12 @@ impl Machine {
     }
 
     /// The process of the session is gone.
-    pub fn session_ended(&mut self) {
+    pub fn session_ended(&mut self, config: &ProjectConfig) -> Vec<Action> {
+        if self.is_talking() {
+            return self.talk_ended(config);
+        }
         self.stopped(ENDED);
+        vec![]
     }
 
     /// Whoever does it cannot go on, or was not told what to do.
@@ -471,9 +632,10 @@ impl Machine {
     pub fn pause(&mut self, reason: &str) -> Result<Vec<Action>> {
         match self.flow.stage {
             Stage::Committing | Stage::Clearing => bail!("it is being committed: wait a moment"),
-            Stage::Checking | Stage::Drafting | Stage::Approval => self.ready = true,
+            Stage::AskChecks | Stage::Checking | Stage::Drafting | Stage::Approval => self.ready = true,
             Stage::Working | Stage::Fixing | Stage::Continuing | Stage::Stopped => {}
         }
+        self.talk = None;
         self.enter(Stage::Stopped);
         self.flow.reason = some(reason);
         Ok(vec![Action::StopAgents])
@@ -487,6 +649,7 @@ impl Machine {
         if let Some(task) = task.filter(|task| self.flow.task.as_ref() != Some(task)) {
             self.flow.task = Some(task.clone());
             self.flow.round = 0;
+            (self.interrupted, self.talk) = (None, None);
             return self.send(Stage::Working, Message::Task(task));
         }
         if self.ready {
@@ -507,16 +670,37 @@ impl Machine {
     /// Whether the user talked to the session instead of deciding: if nothing
     /// changed by the end of the turn, they still have to.
     pub fn is_question(&self) -> bool {
-        self.flow.stage == Stage::Continuing && self.interrupted == Some(Interrupted::Approval) && !self.ready
+        self.flow.stage == Stage::Continuing && self.interrupted == Some(Interrupted::Approval)
     }
 
-    pub fn decide_checks(&mut self, revision: u64, run: bool, config: &ProjectConfig) -> Result<Vec<Action>> {
-        ensure!(self.flow.stage == Stage::Stopped && self.flow.revision == revision, LATE);
-        if run {
-            return Ok(self.finished(config));
+    pub fn decide_checks(
+        &mut self,
+        revision: u64,
+        how: ChecksDecision,
+        config: &ProjectConfig,
+    ) -> Result<Vec<Action>> {
+        let waits = matches!(self.flow.stage, Stage::Stopped | Stage::AskChecks);
+        ensure!(waits && self.flow.revision == revision, LATE);
+        match how {
+            ChecksDecision::Run => Ok(self.finished(config)),
+            ChecksDecision::Skip => Ok(self.skip(None, config)),
+            ChecksDecision::Agent => {
+                ensure!(
+                    self.flow.stage == Stage::AskChecks,
+                    "it did not finish: run the checks, or skip them"
+                );
+                self.interrupted = Some(Interrupted::Decide);
+                Ok(self.send(Stage::Continuing, Message::Decide))
+            }
         }
+    }
+
+    /// Goes on without the checks. The user always sees it. `why` is what the
+    /// session says, if it was not the user.
+    fn skip(&mut self, why: Option<&str>, config: &ProjectConfig) -> Vec<Action> {
         self.stop_checks();
-        Ok(self.draft(Some(SKIPPED.into()), config))
+        let doubts = why.map_or_else(|| SKIPPED.into(), |why| format!("The agent skipped the checks: {why}"));
+        self.draft(Some(doubts), config)
     }
 
     /// Runs the checks that could not run, and what goes after them. The round
@@ -561,7 +745,7 @@ impl Machine {
     }
 
     fn stop_checks(&mut self) {
-        (self.ready, self.interrupted, self.unsent) = (false, None, None);
+        (self.ready, self.interrupted, self.unsent, self.talk) = (false, None, None, None);
         self.flow.checks.clear();
         self.failing.clear();
         self.steps.clear();
@@ -642,7 +826,12 @@ impl Machine {
         check.findings = outcome.findings;
         check.unread = outcome.unread;
         check.denied = outcome.denied;
+        // What was found may be about something that the session changes now.
+        if self.talk.is_some() { vec![] } else { self.judge_group(config) }
+    }
 
+    /// Goes on if all the checks of the group answered.
+    fn judge_group(&mut self, config: &ProjectConfig) -> Vec<Action> {
         let group: Vec<_> = self.flow.checks.iter().filter(|check| check.group == self.group).collect();
         if group.iter().any(|check| check.state == CheckState::Running) {
             return vec![];
@@ -682,6 +871,7 @@ impl Machine {
 
     fn draft(&mut self, doubts: Option<String>, config: &ProjectConfig) -> Vec<Action> {
         self.doubts = doubts;
+        self.interrupted = None;
         self.flow.repos.clear();
         self.enter(Stage::Drafting);
         vec![Action::Draft { messages: config.commit }]
@@ -824,14 +1014,23 @@ impl Machine {
         match self.flow.stage {
             Stage::Working | Stage::Fixing | Stage::Continuing => match self.unsent.clone() {
                 Some(message) => vec![Action::Send(message)],
-                None if self.ready => self.finished(config),
+                None if self.ready => self.turn_ended(true, config),
                 None => {
                     self.unsent = Some(Message::Continue);
                     vec![Action::Send(Message::Continue)]
                 }
             },
-            Stage::Stopped | Stage::Approval => vec![],
-            Stage::Checking => self.run_group(config),
+            Stage::Stopped | Stage::AskChecks | Stage::Approval => vec![],
+            Stage::Checking if self.talk.as_ref().is_some_and(|talk| talk.edited) => self.talk_ended(config),
+            Stage::Checking => {
+                self.talk = None;
+                let running = |check: &Check| check.group == self.group && check.state == CheckState::Running;
+                match self.flow.checks.iter().any(running) {
+                    true => self.run_group(config),
+                    // They answered while the session talked with the user.
+                    false => self.judge_group(config),
+                }
+            }
             Stage::Drafting => vec![Action::Draft { messages: config.commit }],
             Stage::Committing => vec![Action::Commit(commits)],
             Stage::Clearing => vec![Action::Clear],

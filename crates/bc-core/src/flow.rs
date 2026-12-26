@@ -18,9 +18,9 @@ use bc_domain::approval::Draft;
 use bc_domain::memory::SESSION_TIMEOUT;
 use bc_domain::{Action, Machine, Message, Outcome, config, guard, judge, wants_compaction};
 use bc_proto::{
-    Activity, Agent, AgentChoice, AgentStatus, Before, Change, CheckState, Flow, FlowStart, MessagesBy,
-    Origin, Project, ProjectConfig, ProjectId, REVIEW_MAX, RepoChanges, RepoCommit, SessionKind, Stage, Step,
-    StepKind, Trace, TracePlace, now,
+    Activity, Agent, AgentChoice, AgentStatus, Before, Change, CheckState, ChecksDecision, Flow, FlowStart,
+    MessagesBy, Origin, Project, ProjectConfig, ProjectId, REVIEW_MAX, RepoChanges, RepoCommit,
+    SessionChecks, SessionKind, Stage, Step, StepKind, Trace, TracePlace, now,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,10 @@ const RECEIVE_TIME: Duration = Duration::from_secs(30);
 /// How long a git that an earlier core started has to end.
 pub(crate) const OLD_GIT_TIME: Duration = Duration::from_secs(60);
 
-/// Of why a risk is not real, in characters.
+/// The tools of Claude that change a file.
+const EDITS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+
+/// Of why a risk is not real, or the checks are not needed, in characters.
 const REASON_MAX: usize = 2000;
 
 const NO_TASK: &str = "the session has no task";
@@ -289,11 +292,11 @@ impl Core {
         if let Some(flow) = &flow {
             let mut state = self.state();
             ensure!(!self.is_paused(&state, flow), "its plan is stopped: the user has to start it again");
-            self.step(&mut state, flow, |flow, _| flow.machine.ready(summary, review).map(|()| vec![]))?;
+            self.step(&mut state, flow, |flow, _| flow.machine.ready(summary, review))?;
         } else {
             let base = self.bases(&repos(&self.store.project(session.project)?), false)?;
             let mut state = self.state();
-            let machine = Machine::adopt(id.to_owned(), session.project, summary, review);
+            let machine = Machine::volunteer(id.to_owned(), session.project, summary, review);
             self.begin(&mut state, FlowState::new(machine, base), None)?;
         }
         let flow = flow.unwrap_or_else(|| id.clone());
@@ -321,7 +324,7 @@ impl Core {
             // A stopped agent may take a moment to end.
             let stopped = state.flows.get(&id).is_none_or(|flow| flow.flow().stage == Stage::Stopped);
             ensure!(!stopped && !self.is_paused(&state, &id), "its stage was stopped: nobody waits for this");
-            self.step(&mut state, &id, |flow, _| flow.machine.ready(summary, review).map(|()| vec![]))?;
+            self.step(&mut state, &id, |flow, _| flow.machine.ready(summary, review))?;
             id
         };
         let missing = self.without_message(&id)?;
@@ -410,17 +413,56 @@ impl Core {
         origin: &Origin,
         session: &str,
         revision: u64,
-        run: bool,
+        how: ChecksDecision,
     ) -> Result<()> {
         let flow = self.state().flows.get(session).cloned().context(NO_TASK)?;
-        if run && flow.flow().stage == Stage::Approval {
+        if how == ChecksDecision::Run && flow.flow().stage == Stage::Approval {
             return self.check_again(origin, &flow, revision);
         }
-        if !run {
+        // The session does not answer what the user is asked.
+        if how != ChecksDecision::Run || flow.flow().stage == Stage::AskChecks {
             self.only_user(origin)?;
         }
         let mut state = self.state();
-        self.step(&mut state, session, |flow, config| flow.machine.decide_checks(revision, run, config))
+        self.step(&mut state, session, |flow, config| flow.machine.decide_checks(revision, how, config))
+    }
+
+    /// What a session does with the checks of its own work.
+    pub(crate) fn session_checks(
+        self: &Arc<Self>,
+        origin: &Origin,
+        how: SessionChecks,
+        why: Option<&str>,
+    ) -> Result<()> {
+        let why = why.unwrap_or_default().trim();
+        let length = why.chars().count();
+        ensure!(
+            length <= REASON_MAX,
+            "the reason has {length} characters, at most {REASON_MAX}: say it shorter"
+        );
+        let Caller { agent, session, .. } = self.caller(origin)?;
+        ensure!(agent.is_none(), "only the session that does the work can say this");
+        let session = session.context("run it from the session that does the work")?.id;
+        let mut state = self.state();
+        let id = state.session_flow(&session).context(NO_TASK)?;
+        ensure!(!self.is_paused(&state, &id), "its plan is stopped: the user has to start it again");
+        self.step(&mut state, &id, |flow, _| flow.machine.session_checks(how, why))?;
+        if !is_busy(&state, &session) {
+            // The user said it, after the turn.
+            self.turn_over(&mut state, &id, false);
+        }
+        Ok(())
+    }
+
+    /// What a session that the user wrote to has to know of its checks, which
+    /// run meanwhile.
+    pub(crate) fn checks_hint(&self, state: &State, session: &str) -> Option<String> {
+        let flow = state.flows.get(&state.session_flow(session)?)?;
+        if !flow.machine.is_talking() {
+            return None;
+        }
+        let checks: Vec<_> = flow.flow().checks.iter().map(|check| check.name.as_str()).collect();
+        self.prompts().render("hooks.checks_running", &[("checks", &checks.join(", "))]).ok()
     }
 
     /// The user wants the checks that could not run, now that they can.
@@ -579,6 +621,12 @@ impl Core {
                 let prompt = text("prompt");
                 self.step_or_log(state, id, |flow, _| flow.machine.prompted(prompt));
             }
+            "PostToolUse" if EDITS.contains(&text("tool_name")) => {
+                self.step_or_log(state, id, |flow, _| {
+                    flow.machine.edited();
+                    vec![]
+                });
+            }
             "Stop" => {
                 let background = !live::background_tasks(payload).is_empty();
                 self.turn_over(state, id, background);
@@ -623,10 +671,7 @@ impl Core {
 
     pub(crate) fn flow_session_ended(self: &Arc<Self>, state: &mut State, session: &str) {
         let Some(id) = state.session_flow(session) else { return };
-        self.step_or_log(state, &id, |flow, _| {
-            flow.machine.session_ended();
-            vec![]
-        });
+        self.step_or_log(state, &id, |flow, config| flow.machine.session_ended(config));
     }
 
     /// The user brought the session back.
@@ -645,7 +690,8 @@ impl Core {
             let running = state.snapshot.session(&id).is_some_and(|session| session.running());
             self.step_or_log(&mut state, &id, |flow, config| {
                 if !running {
-                    flow.machine.session_ended();
+                    // What it says to do is part of what goes on below.
+                    flow.machine.session_ended(config);
                 }
                 flow.machine.resume(flow.commits.clone(), config)
             });
@@ -666,6 +712,8 @@ impl Core {
         let config = state.config(old)?;
         let mut new = old.clone();
         let actions = change(&mut new, &config)?;
+        // The new ones are not to be stopped.
+        let agents = if actions.contains(&Action::StopAgents) { working_agents(old) } else { vec![] };
         let differs = new != *old;
         let moved = new.flow().revision != old.flow().revision;
         let grew = new.machine.settled().len() > old.machine.settled().len();
@@ -685,6 +733,9 @@ impl Core {
             }
             self.save(state, new, None)?;
             self.follow_flow(state, id);
+        }
+        if !agents.is_empty() {
+            self.spawn(id, move |core, _| core.stop_agents(&agents));
         }
         self.perform(state, id, actions);
         Ok(())
@@ -781,10 +832,8 @@ impl Core {
                 Action::Send(message) => core.tell(id, at, &message),
                 Action::Check(steps) => core.run_checks(id, at, steps),
                 Action::Compact => core.compact(id),
-                Action::StopAgents => {
-                    let agents = core.state().flows.get(id).map(working_agents).unwrap_or_default();
-                    core.stop_agents(&agents);
-                }
+                // `step` does it, which knows the ones of before.
+                Action::StopAgents => {}
                 Action::Draft { messages } => core.draft(id, at, messages),
                 Action::Commit(commits) => core.commit(id, at, &commits),
                 Action::Clear => core.clear(id, at),
@@ -819,12 +868,16 @@ impl Core {
             }
             Message::Reject(feedback) => prompts.render("workflow.reject", &[("feedback", feedback)])?,
             Message::Continue => prompts.render("workflow.continue", &[])?,
+            Message::Decide => prompts.render("workflow.decide_checks", &[])?,
         };
         Ok(text)
     }
 
-    /// The same with how to say that it is done.
-    pub(crate) fn with_ready(&self, text: &str) -> Result<String> {
+    /// The same with how to say that it is done, if there is something to do.
+    pub(crate) fn with_ready(&self, message: &Message, text: &str) -> Result<String> {
+        if *message == Message::Decide {
+            return Ok(text.to_owned());
+        }
         Ok(format!("{text}\n\n{}", self.prompts().render("workflow.ready", &[])?))
     }
 
@@ -838,7 +891,8 @@ impl Core {
             Message::Task(task) => self.search_ahead(id, task),
             _ => None,
         };
-        let told = self.wording(message).and_then(|text| self.say(id, at, id, &text, search));
+        let text = self.wording(message).and_then(|text| self.with_ready(message, &text));
+        let told = text.and_then(|text| self.say(id, at, id, &text, search));
         if let Err(e) = told {
             self.step_at(id, at, |flow, _| {
                 flow.machine.stopped(&format!("{e:#}"));
@@ -857,7 +911,6 @@ impl Core {
         text: &str,
         search: Option<Receiver<()>>,
     ) -> Result<()> {
-        let text = self.with_ready(text)?;
         if !self.wait_free(id, at, session)? {
             return Ok(());
         }
@@ -868,7 +921,7 @@ impl Core {
                 return Ok(());
             }
         }
-        self.send_text(session, &text, true)?;
+        self.send_text(session, text, true)?;
         let received = self.wait_flow(id, at, RECEIVE_TIME, |flow| flow.machine.unsent().is_none());
         ensure!(received, "The session did not take the message: look at its terminal.");
         Ok(())

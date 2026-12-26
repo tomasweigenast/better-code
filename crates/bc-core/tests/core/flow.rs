@@ -466,7 +466,12 @@ fn a_restart_at_any_moment_loses_and_repeats_nothing() {
     w.restart();
     assert_eq!(w.flow(), stopped);
     let (session, revision) = (w.session.clone(), stopped.revision);
-    w.c.ok(Request::DecideChecks { origin: Origin::default(), flow: session, revision, run: true });
+    w.c.ok(Request::DecideChecks {
+        origin: Origin::default(),
+        flow: session,
+        revision,
+        how: ChecksDecision::Run,
+    });
     w.passes("review");
     w.passes("tests");
 
@@ -762,7 +767,7 @@ fn talking_to_the_session_withdraws_the_approval() {
     let stopped = w.at(Stage::Stopped);
     let mut skip = |revision| {
         let (session, origin) = (w.session.clone(), Origin::default());
-        w.c.ask(Request::DecideChecks { origin, flow: session, revision, run: false })
+        w.c.ask(Request::DecideChecks { origin, flow: session, revision, how: ChecksDecision::Skip })
     };
     assert!(matches!(skip(flow.revision), Reply::Error(_)));
     assert!(matches!(skip(stopped.revision), Reply::Ok));
@@ -779,21 +784,101 @@ fn talking_to_the_session_withdraws_the_approval() {
 }
 
 #[test]
-fn talking_to_the_session_during_the_checks_starts_them_again() {
+fn the_checks_go_on_while_the_session_answers() {
     let mut w = changed(ProjectConfig { checks: only(StepKind::Review), ..Default::default() });
     w.finishes("did X");
+    let review = w.runs("review");
+    let told = w.told("UserPromptSubmit", json!({"prompt": "how is it going?"}));
+    assert!(told.contains("(review)") && told.contains("bcode checks keep"), "{told}");
+    // What it finds waits for the answer.
+    w.fails("review", "bug");
+    let flow = w.wait(|flow| flow.checks[0].state == CheckState::Failed);
+    assert_eq!((flow.stage, flow.checks[0].agent.as_ref()), (Stage::Checking, Some(&review)));
+    w.hook("Stop", json!({}));
+    assert_eq!(w.at(Stage::Fixing).round, 1);
+    w.receives("RISK R7b0da2 bug");
+}
+
+#[test]
+fn the_session_says_what_happens_with_its_checks() {
+    let mut w = changed(ProjectConfig { checks: only(StepKind::Review), ..Default::default() });
+    let says = |w: &Work, how, why: Option<&str>| Request::SessionChecks {
+        origin: w.origin(),
+        how,
+        why: why.map(str::to_owned),
+    };
+    w.finishes("did X");
     let old = w.runs("review");
-    w.hook("UserPromptSubmit", json!({"prompt": "wait"}));
+    let request = says(&w, SessionChecks::Skip, Some("no"));
+    assert!(w.c.error(request).contains("only while the checks run"), "nobody wrote to it");
+
+    w.hook("UserPromptSubmit", json!({"prompt": "do Y too"}));
+    let agent = Origin { agent: Some(old.clone()), ..w.origin() };
+    let request = Request::SessionChecks { origin: agent, how: SessionChecks::Skip, why: Some("no".into()) };
+    assert!(w.c.error(request).contains("only the session"));
+    let request = says(&w, SessionChecks::Run, None);
+    w.c.ok(request);
     w.c.wait_agent(&old, |agent| agent.status == AgentStatus::Stopped);
     assert_eq!(w.flow().stage, Stage::Continuing);
     // Escape has no hook: Claude says a while later that it is idle.
     w.hook("Notification", json!({"notification_type": "idle_prompt"}));
+    let new = w.runs("review");
+    assert_ne!(new, old);
+
+    w.hook("UserPromptSubmit", json!({"prompt": "do not review it"}));
+    let request = says(&w, SessionChecks::Skip, Some("you asked for it"));
+    w.c.ok(request);
+    w.c.wait_agent(&new, |agent| agent.status == AgentStatus::Stopped);
+    w.hook("Stop", json!({}));
+    w.proposes(&[("api", "feat: api"), ("web", "feat: web")]);
+    let flow = w.at(Stage::Approval);
+    assert_eq!(flow.reason.as_deref(), Some("The agent skipped the checks: you asked for it"));
+}
+
+#[test]
+fn a_change_during_the_checks_is_asked_about_and_left_to_the_session() {
+    let mut w = changed(ProjectConfig { checks: only(StepKind::Review), ..Default::default() });
+    w.finishes("did X");
+    let old = w.runs("review");
+    w.hook("UserPromptSubmit", json!({"prompt": "do Y too"}));
+    w.hook("PostToolUse", json!({"tool_name": "Edit", "tool_input": {}}));
+    w.hook("Stop", json!({}));
+    let flow = w.at(Stage::AskChecks);
+    w.c.wait_agent(&old, |agent| agent.status == AgentStatus::Stopped);
+
+    let decide =
+        |origin, how| Request::DecideChecks { origin, flow: flow.id.clone(), revision: flow.revision, how };
+    // The session does not answer for the user.
+    let request = decide(w.origin(), ChecksDecision::Run);
+    assert!(w.c.error(request).contains("only the user"));
+    w.c.ok(decide(Origin::default(), ChecksDecision::Agent));
+    w.typed("bcode checks skip");
+    let input = String::from_utf8_lossy(&std::fs::read(w.core.path("input")).unwrap()).into_owned();
+    let asked = &input[input.rfind("I leave it to you").unwrap()..];
+    assert!(!asked.contains("bcode ready"), "it has nothing to finish: {asked}");
+    w.hook("UserPromptSubmit", json!({"prompt": "decide"}));
+    let request = Request::SessionChecks { origin: w.origin(), how: SessionChecks::Run, why: None };
+    w.c.ok(request);
+    w.hook("Stop", json!({}));
     assert_ne!(w.runs("review"), old);
+
     let session = w.session.clone();
     let new = w.runs("review");
     w.c.ok(Request::StopFlow { flow: session });
     w.closed();
     w.c.wait_agent(&new, |agent| agent.status == AgentStatus::Stopped);
+}
+
+#[test]
+fn what_a_session_does_on_its_own_is_checked_only_if_the_user_wants() {
+    let mut w = Work::with(ProjectConfig { checks: only(StepKind::Review), ..Default::default() });
+    w.write("api/a.txt", "a\n");
+    w.finishes("did it on my own");
+    let flow = w.at(Stage::AskChecks);
+    assert!(flow.checks.is_empty());
+    let (origin, revision) = (Origin::default(), flow.revision);
+    w.c.ok(Request::DecideChecks { origin, flow: flow.id, revision, how: ChecksDecision::Run });
+    w.runs("review");
 }
 
 #[test]

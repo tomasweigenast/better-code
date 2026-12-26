@@ -37,7 +37,7 @@ pub use wire::*;
 pub use workflow::*;
 
 /// Changes when old clients could no longer understand the core.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// The folder of the data, in the home directory of the user.
 pub const HOME_DIR: &str = ".bc";
@@ -537,13 +537,23 @@ pub enum Request {
         repo: Option<String>,
         message: String,
     },
-    /// Runs or skips the checks in [`Stage::Stopped`]. Only the user skips
-    /// them.
+    /// What to do with the checks in [`Stage::Stopped`] and in
+    /// [`Stage::AskChecks`]. Only the user skips them, or leaves it to the
+    /// session.
     DecideChecks {
         origin: Origin,
         flow: FlowId,
         revision: u64,
-        run: bool,
+        how: ChecksDecision,
+    },
+    /// What the session does with its own checks: while they run and the user
+    /// writes to it, or once the user left it to the session.
+    SessionChecks {
+        origin: Origin,
+        how: SessionChecks,
+        /// Why they are not needed. Only to skip them, and then it has to be there.
+        #[serde(default)]
+        why: Option<String>,
     },
     /// Only for the user. The repositories that are missing in `commits` stay
     /// as they are. Refused, with the approval up to date, if the files are not

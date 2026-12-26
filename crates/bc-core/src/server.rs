@@ -245,8 +245,12 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.propose(&origin, repo.as_deref(), &message)?;
             Reply::Ok
         }
-        Request::DecideChecks { origin, flow, revision, run } => {
-            core.decide_checks(&origin, &flow, revision, run)?;
+        Request::DecideChecks { origin, flow, revision, how } => {
+            core.decide_checks(&origin, &flow, revision, how)?;
+            Reply::Ok
+        }
+        Request::SessionChecks { origin, how, why } => {
+            core.session_checks(&origin, how, why.as_deref())?;
             Reply::Ok
         }
         Request::Approve { origin, flow, revision, commits } => {

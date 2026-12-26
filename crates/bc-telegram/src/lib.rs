@@ -21,8 +21,8 @@ mod runner;
 mod fake;
 
 use bc_proto::{
-    AgentId, Answer, Event, FlowId, Millis, PlanId, QuestionId, RepoCommit, Secret, SessionId, Snapshot,
-    StageId, TelegramStatus,
+    AgentId, Answer, ChecksDecision, Event, FlowId, Millis, PlanId, QuestionId, RepoCommit, Secret,
+    SessionId, Snapshot, StageId, TelegramStatus,
 };
 use serde_json::Value;
 
@@ -63,11 +63,12 @@ pub enum Action {
         conversation: Option<String>,
         command: Command,
     },
-    /// For a session that stopped without finishing: runs its checks, or not.
+    /// For a session that stopped without finishing, or that changed something
+    /// after it had finished: what to do with its checks.
     DecideChecks {
         flow: FlowId,
         revision: u64,
-        run: bool,
+        how: ChecksDecision,
     },
     /// What would be committed, if it is still what the user was shown.
     /// → [`Got::Diff`]
