@@ -277,13 +277,13 @@ impl Workspace {
         panels.get(active).copied()
     }
 
-    fn current_session<'a>(&self, cx: &'a App) -> Option<&'a Session> {
+    pub(crate) fn current_session<'a>(&self, cx: &'a App) -> Option<&'a Session> {
         let panel = self.panel::<SessionPanel>(self.current(cx)?, cx)?;
         self.core.read(cx).snapshot.session(panel.read(cx).session_id())
     }
 
     /// The work whose changes are being reviewed.
-    fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Flow> {
+    pub(crate) fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Flow> {
         let panel = self.panel::<ReviewPanel>(self.current(cx)?, cx)?;
         self.core.read(cx).snapshot.flow(panel.read(cx).flow_id())
     }

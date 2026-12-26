@@ -49,6 +49,42 @@ pub fn rename(
     });
 }
 
+/// Asks for the command of the editor. Empty is Automatic, so anything goes;
+/// `request` gets the text as it was typed.
+pub fn editor_command(
+    current: &str,
+    window: &mut Window,
+    cx: &mut App,
+    request: impl Fn(String) -> Request + 'static,
+) {
+    let input =
+        cx.new(|cx| InputState::new(window, cx).default_value(current.to_owned()).placeholder("Automatic"));
+    input.update(cx, |input, cx| input.focus(window, cx));
+    let request = std::rc::Rc::new(request);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let text = input.read(cx).value().trim().to_owned();
+        let request = request.clone();
+        let muted = cx.theme().muted_foreground;
+        let hint = "The program and its arguments, for example `code --new-window`. The folder is added last. \
+                    Empty is Automatic: VS Code if installed, then Cursor, Zed or Sublime Text, else Finder.";
+        dialog
+            .w(rems(26.).to_pixels(window.rem_size()))
+            .title("Editor command")
+            .child(
+                v_flex()
+                    .pt_2()
+                    .gap_2()
+                    .child(Input::new(&input).id("editor").aria_label("Editor command"))
+                    .child(div().text_sm().text_color(muted).child(hint)),
+            )
+            .on_ok(move |_, window, cx| {
+                Core::send(request(text.clone()), window, cx);
+                true
+            })
+            .footer(footer("Save", true))
+    });
+}
+
 /// The buttons of a form; Enter and Escape do the same.
 pub fn footer(commit: &'static str, enabled: bool) -> DialogFooter {
     DialogFooter::new()
