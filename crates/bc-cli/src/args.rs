@@ -170,6 +170,10 @@ pub enum Command {
         /// What was done, in a few lines; without it or with -, the standard input
         #[arg(allow_hyphen_values = true)]
         summary: Vec<String>,
+        /// What a human has to look at to review it: 3 to 5 short points, at most 600
+        /// characters, and before the summary; - reads them from the standard input
+        #[arg(long, value_name = "POINTS", allow_hyphen_values = true)]
+        review: Option<String>,
     },
     /// Propose the message of a commit, which the user approves
     Propose {
@@ -409,6 +413,14 @@ pub enum Agents {
     },
     /// Stop an agent
     Stop { agent: String },
+    /// Show the commands that an agent left running in the background
+    Commands { agent: String },
+    /// Stop a command of an agent, also one in the background, and not the agent: it sees it fail and goes on
+    StopCommand {
+        agent: String,
+        /// The one to stop, as `bcode agents commands` lists it; not needed if only one runs
+        command: Option<String>,
+    },
     /// Hand the work of an agent over to another one, under the same id
     #[command(group = clap::ArgGroup::new("choice").args(["backend", "model", "effort"]).multiple(true).required(true))]
     Switch {
@@ -1077,7 +1089,7 @@ mod tests {
     #[test]
     fn a_summary_can_be_a_list() {
         let args = Args::try_parse_from(["bcode", "ready", "- one\n- two"]).unwrap();
-        assert!(matches!(args.command, Command::Ready { summary } if summary == ["- one\n- two"]));
+        assert!(matches!(args.command, Command::Ready { summary, .. } if summary == ["- one\n- two"]));
         let help = Args::try_parse_from(["bcode", "ready", "--help"]).err().unwrap();
         assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
     }

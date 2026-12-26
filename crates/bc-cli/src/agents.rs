@@ -9,8 +9,8 @@ use anyhow::{Context, Result, bail, ensure};
 use bc_agents::plain;
 use bc_client::{Client, Refused, Update};
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, AgentUpdate, Change, Entry, Millis, Reply, Request, Snapshot,
-    StartAgent, What, now,
+    Agent, AgentChoice, AgentStatus, AgentUpdate, BackgroundCommand, Change, Entry, Millis, Reply, Request,
+    Snapshot, StartAgent, What, now,
 };
 
 use crate::args;
@@ -67,6 +67,31 @@ pub fn run(command: args::Agents) -> Result<ExitCode> {
             let (mut client, Agent { id: agent, .. }) = find_agent(&agent)?;
             client.request(&Request::StopAgent { agent })?;
         }
+        args::Agents::Commands { agent } => {
+            let (_, agent) = find_agent(&agent)?;
+            if agent.background.is_empty() {
+                print("nothing in the background\n")?;
+            } else {
+                let row = |one: &BackgroundCommand| -> [Cell; 3] {
+                    let id = one.tool.as_deref().unwrap_or("-");
+                    [id.into(), age(now() - one.since).into(), (&*one.command).into()]
+                };
+                print_table(["ID", "RUNNING FOR", "COMMAND"], agent.background.iter().map(row).collect())?;
+            }
+        }
+        args::Agents::StopCommand { agent, command } => {
+            ensure!(
+                input::agent().is_none(),
+                "an agent can't stop a command: only the user can, from the app or with bcode"
+            );
+            let (mut client, Agent { id: agent, .. }) = find_agent(&agent)?;
+            let origin = origin(None)?;
+            let Reply::Text(text) = client.request(&Request::StopCommand { origin, agent, tool: command })?
+            else {
+                bail!("unexpected reply")
+            };
+            say(&text);
+        }
         args::Agents::Switch { agent, choice: args } => {
             let (mut client, agent) = find_agent(&agent)?;
             let mut choice = choice(args);
@@ -109,6 +134,10 @@ fn ls(all: bool, json: bool) -> Result<()> {
 fn row(snapshot: &Snapshot, agent: &Agent) -> [Cell; 8] {
     let doing = agent.doing.as_deref().unwrap_or_default();
     let (state, style, doing) = match &agent.status {
+        AgentStatus::Running if agent.waits => {
+            let commands = agent.background.first().map_or("", |one| &*one.command);
+            ("waiting", Style::Active, commands)
+        }
         AgentStatus::Running => ("working", Style::Active, doing),
         AgentStatus::Stalled { detail, .. } => ("stalled", Style::Attention, &**detail),
         AgentStatus::Done => ("done", Style::Dim, ""),
@@ -391,6 +420,8 @@ mod tests {
             started_at: 0,
             ended_at: None,
             stalled_at: None,
+            background: vec![],
+            waits: false,
         }
     }
 

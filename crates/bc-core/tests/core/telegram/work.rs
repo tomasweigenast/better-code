@@ -72,7 +72,7 @@ impl Phone {
     fn finishes(&mut self) -> Flow {
         self.works();
         let origin = from_session(&self.core, &self.session);
-        self.c.ask(Request::Ready { origin, summary: "did X".into() });
+        self.c.ask(Request::Ready { origin, summary: "did X".into(), review: None });
         self.ends_its_turn();
         self.at(Stage::Approval)
     }
@@ -192,7 +192,7 @@ fn an_old_approval_does_nothing_after_a_restart_and_the_reason_reaches_the_sessi
     p.hook("UserPromptSubmit", json!({"prompt": "use a table"}));
     fs::write(p.core.path("api/a.txt"), "b\n").unwrap();
     let origin = from_session(&p.core, &p.session);
-    p.c.ask(Request::Ready { origin, summary: "did it again".into() });
+    p.c.ask(Request::Ready { origin, summary: "did it again".into(), review: None });
     p.ends_its_turn();
     assert!(p.at(Stage::Approval).revision > first.revision);
 

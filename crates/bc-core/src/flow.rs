@@ -19,8 +19,8 @@ use bc_domain::memory::SESSION_TIMEOUT;
 use bc_domain::{Action, Machine, Message, Outcome, config, guard, judge, wants_compaction};
 use bc_proto::{
     Activity, Agent, AgentChoice, AgentStatus, Before, Change, CheckState, Flow, FlowStart, MessagesBy,
-    Origin, Project, ProjectConfig, ProjectId, RepoChanges, RepoCommit, SessionKind, Stage, Step, StepKind,
-    Trace, TracePlace, now,
+    Origin, Project, ProjectConfig, ProjectId, REVIEW_MAX, RepoChanges, RepoCommit, SessionKind, Stage, Step,
+    StepKind, Trace, TracePlace, now,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ use crate::agents::NewAgent;
 use crate::changes::{Trail, label};
 use crate::core::State;
 use crate::git::{Base, Changes, Git, Repo, repos};
-use crate::live::clip;
+use crate::live::{self, clip};
 use crate::notes::Caller;
 use crate::usage::VERSION;
 use crate::{Core, log};
@@ -121,7 +121,7 @@ struct About {
 impl FlowState {
     /// For a session without a task: nothing is known of what was there before.
     pub fn none(project: ProjectId) -> Self {
-        Self::new(Machine::adopt(String::new(), project, ""), BTreeMap::new())
+        Self::new(Machine::adopt(String::new(), project, "", None), BTreeMap::new())
     }
 
     pub fn new(machine: Machine, base: BTreeMap<PathBuf, Base>) -> Self {
@@ -197,6 +197,13 @@ impl State {
         })
     }
 
+    /// Whether a turn of the session that ends with background work is not the
+    /// end of its task.
+    pub fn waits_on_background(&self, session: &str) -> bool {
+        let flow = self.session_flow(session).and_then(|id| self.flows.get(&id));
+        flow.is_some_and(|flow| flow.machine.waits_on_background())
+    }
+
     /// The flow whose work an agent does, not the ones that it only checks.
     pub fn agent_flow(&self, agent: &str) -> Option<String> {
         let mut flows = self.flows.values().map(FlowState::flow);
@@ -231,9 +238,9 @@ impl Core {
                 (text.trim().to_owned(), None)
             }
             FlowStart::Checks => {
-                let machine = Machine::adopt(session.to_owned(), project, "");
+                let machine = Machine::adopt(session.to_owned(), project, "", None);
                 self.begin(&mut state, FlowState::new(machine, base), None)?;
-                self.turn_over(&mut state, session);
+                self.turn_over(&mut state, session, false);
                 return flow_of(&state, session);
             }
         };
@@ -259,11 +266,20 @@ impl Core {
 
     /// Whoever runs in the session says that its work is done. Returns also the
     /// repositories whose commit message it still has to propose.
-    pub(crate) fn ready(self: &Arc<Self>, origin: &Origin, summary: &str) -> Result<(Flow, Vec<String>)> {
+    pub(crate) fn ready(
+        self: &Arc<Self>,
+        origin: &Origin,
+        summary: &str,
+        review: Option<&str>,
+    ) -> Result<(Flow, Vec<String>)> {
         let Caller { agent, session, .. } = self.caller(origin)?;
         ensure!(!summary.trim().is_empty(), "say what changed: bcode ready \"<summary>\"");
+        ensure!(
+            review.is_none_or(|review| review.chars().count() <= REVIEW_MAX),
+            "the review is longer than {REVIEW_MAX} characters: keep 3 to 5 short points, a sentence each"
+        );
         if let Some(agent) = agent {
-            return self.agent_ready(&agent.id, summary);
+            return self.agent_ready(&agent.id, summary, review);
         }
         let session = session.context("run it from the session that finished")?;
         ensure!(session.kind == SessionKind::Claude, "only a session of Claude can say that it finished");
@@ -273,11 +289,11 @@ impl Core {
         if let Some(flow) = &flow {
             let mut state = self.state();
             ensure!(!self.is_paused(&state, flow), "its plan is stopped: the user has to start it again");
-            self.step(&mut state, flow, |flow, _| flow.machine.ready(summary).map(|()| vec![]))?;
+            self.step(&mut state, flow, |flow, _| flow.machine.ready(summary, review).map(|()| vec![]))?;
         } else {
             let base = self.bases(&repos(&self.store.project(session.project)?), false)?;
             let mut state = self.state();
-            let machine = Machine::adopt(id.to_owned(), session.project, summary);
+            let machine = Machine::adopt(id.to_owned(), session.project, summary, review);
             self.begin(&mut state, FlowState::new(machine, base), None)?;
         }
         let flow = flow.unwrap_or_else(|| id.clone());
@@ -285,14 +301,19 @@ impl Core {
         let mut state = self.state();
         if !is_busy(&state, id) {
             // The user said it, after the turn.
-            self.turn_over(&mut state, &flow);
+            self.turn_over(&mut state, &flow, false);
         }
         Ok((flow_of(&state, &flow)?, missing))
     }
 
     /// The same for the agent that does a stage of a plan. Its checks begin
     /// when it ends.
-    fn agent_ready(self: &Arc<Self>, agent: &str, summary: &str) -> Result<(Flow, Vec<String>)> {
+    fn agent_ready(
+        self: &Arc<Self>,
+        agent: &str,
+        summary: &str,
+        review: Option<&str>,
+    ) -> Result<(Flow, Vec<String>)> {
         let id = {
             let mut state = self.state();
             let id = state.agent_flow(agent);
@@ -300,7 +321,7 @@ impl Core {
             // A stopped agent may take a moment to end.
             let stopped = state.flows.get(&id).is_none_or(|flow| flow.flow().stage == Stage::Stopped);
             ensure!(!stopped && !self.is_paused(&state, &id), "its stage was stopped: nobody waits for this");
-            self.step(&mut state, &id, |flow, _| flow.machine.ready(summary).map(|()| vec![]))?;
+            self.step(&mut state, &id, |flow, _| flow.machine.ready(summary, review).map(|()| vec![]))?;
             id
         };
         let missing = self.without_message(&id)?;
@@ -558,9 +579,19 @@ impl Core {
                 let prompt = text("prompt");
                 self.step_or_log(state, id, |flow, _| flow.machine.prompted(prompt));
             }
-            "Stop" => self.turn_over(state, id),
+            "Stop" => {
+                let background = !live::background_tasks(payload).is_empty();
+                self.turn_over(state, id, background);
+            }
             // A turn that the user cut has no other end.
-            "Notification" if text("notification_type") == "idle_prompt" => self.turn_over(state, id),
+            // A reminder while background work runs is not the end of the turn.
+            "Notification" if text("notification_type") == "idle_prompt" => {
+                let background =
+                    state.snapshot.session(session).is_some_and(|s| s.live.state == Activity::Background);
+                if !background {
+                    self.turn_over(state, id, false);
+                }
+            }
             "SessionStart" if text("source") == "clear" => {
                 self.step_or_log(state, id, |flow, config| flow.machine.cleared(config));
             }
@@ -568,8 +599,12 @@ impl Core {
         }
     }
 
-    fn turn_over(self: &Arc<Self>, state: &mut State, id: &str) {
+    fn turn_over(self: &Arc<Self>, state: &mut State, id: &str, background: bool) {
         let Some(flow) = state.flows.get(id) else { return };
+        // Its background work ends first: then Claude Code starts a new turn.
+        if background && flow.machine.waits_on_background() {
+            return;
+        }
         if !flow.machine.is_question() {
             self.step_or_log(state, id, |flow, config| flow.machine.turn_ended(true, config));
             return;

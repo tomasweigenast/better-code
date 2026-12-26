@@ -71,6 +71,8 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         started_at: 1,
         ended_at,
         stalled_at: None,
+        background: vec![],
+        waits: false,
     }
 }
 
@@ -642,6 +644,7 @@ fn flow(id: &str, plan: Option<PlanRef>) -> Flow {
         revision: 1,
         since: 0,
         summary: None,
+        review: None,
         round: 0,
         max_rounds: 0,
         checks: vec![],
@@ -780,4 +783,12 @@ fn the_notes_of_an_agent() {
     let mine = ["one", "two"].map(|title| s.add_note(of_run(title)).unwrap());
     assert_eq!(s.agent_notes("run").unwrap(), mine);
     assert_eq!(s.agent_notes("other").unwrap(), []);
+}
+
+#[test]
+fn a_flow_stored_before_the_review_loads_without_one() {
+    let mut stored = serde_json::to_value(flow("k", None)).unwrap();
+    stored.as_object_mut().unwrap().remove("review");
+    let loaded: Flow = serde_json::from_value(stored).unwrap();
+    assert_eq!(loaded.review, None);
 }

@@ -37,6 +37,12 @@ Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_fi
 `on_done` (`auto` or `ask`; `auto` by default), `max_rounds`, `permission_mode`, `compact_above`,
 `tests_by`.
 
+`tests_by` says who writes the tests of a stage that has the `tests` check. The default, `check`, is
+the tests agent alone: the implementer is told not to write or change tests. `implementer` also has
+the implementer write them, and the tests agent adds what is missing; use it only when you ask for it.
+In the app, *About this plan* sets it for the plan, and the stage form for one stage, until the stage
+starts.
+
 Some keys from older versions are refused with a message that says what to do:
 `commit.files` (everything a stage changes is committed), `acp_policy`, `compact`,
 `role`.
@@ -109,6 +115,18 @@ are a review and the tests. A check can use another backend (`check_agents`). A
 risk that remains after the rounds, or that the agent dismissed because it says that it
 is not real, always waits for you in the Inbox. `on_done: auto`, the default,
 moves on when the checks pass; `on_done: ask` waits for your approval.
+
+A turn that ends while the session still runs background work (a shell started with `run_in_background`)
+is not the end of the work: the stage stays on its task, no check starts and no round is used, and the session
+shows **Waiting for background work** with what it waits for. When that work ends, Claude Code starts a new turn,
+and the end of that turn is judged as usual. If the agent said that it is done with `bcode ready`, the checks
+start despite the background work, which may be a dev server that never ends. Otherwise, to go on by hand, write to
+the session: the agent can then say that it is done. This needs Claude Code to send the list of background tasks
+with its Stop hook; without it, a turn that ends is judged as before.
+
+The agents of the checks don't give their ok while a command of theirs still runs in the background: `bcode result ok`
+is refused until it ends or is stopped. Such an agent shows **Waiting for a background command** once its turn is over, and
+its panel lists each command, for how long it runs, and **Stop command**. This is only for Claude agents.
 
 A check that could not run (its agent failed, or ended without a result) also waits for you. **Run checks again**, in the
 stage, its review and the Inbox, or `bcode workflow check <plan>/<stage>`, runs only the checks that could not run:

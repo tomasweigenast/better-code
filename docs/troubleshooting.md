@@ -100,6 +100,12 @@ The app starts with a minimal PATH, the one that Finder gives, and it reads the 
 shell for the programs it runs. Check that `claude --version` works in Terminal. If it does
 and the app still cannot find it, say so in an issue, with the output of `which claude`.
 
+## Open in editor shows the folder in Finder, or says the editor is not installed
+
+With **Automatic**, the folder opens in Finder when no editor is installed: that is the last fallback, not an
+editor. Install VS Code, or set the editor in **Settings > General > Editor**. When a command is set and it is not
+found, or it fails, the app says which one, and [Settings](settings.md#open-in-editor) explains what it looks for.
+
 ## Telegram does not send anything: the topics are off
 
 Telegram sends nothing to a bot without topics. **Settings > Telegram** shows **Turn on topics for the bot** when

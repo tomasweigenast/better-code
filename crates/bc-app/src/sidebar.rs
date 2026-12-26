@@ -42,6 +42,7 @@ pub enum Selected {
     Session(SessionId),
     Agent(AgentId),
     Tasks(ProjectId),
+    Memory(ProjectId),
     Plan(PlanId),
     Inbox,
     Settings,
@@ -52,6 +53,8 @@ pub enum Selected {
 enum Line {
     /// The tasks of the project, always there.
     Tasks,
+    /// The memory of the project, if it is on or has something.
+    Memory,
     Plan(Box<Plan>),
     /// The ones that ended before the last one.
     PastPlans(Vec<Plan>),
@@ -69,6 +72,7 @@ impl Line {
     fn id(&self) -> SharedString {
         match self {
             Line::Tasks => "tasks".into(),
+            Line::Memory => "memory".into(),
             Line::Plan(plan) => format!("plan-{}", plan.id),
             Line::PastPlans(_) => "past-plans".into(),
             Line::Session(session) => format!("session-{}", session.id),
@@ -91,7 +95,14 @@ impl Line {
             .into_iter()
             .flat_map(|s| std::iter::once(Self::Session(s.clone().into())).chain(agents(Some(&s.id))));
         let plans = Self::plans(snapshot, project);
-        std::iter::once(Self::Tasks).chain(plans).chain(with_agents).chain(agents(None)).collect()
+        let saved = snapshot.memory(project).is_some_and(|memory| memory.memories + memory.pending > 0);
+        let memory = (snapshot.settings.memory.enabled || saved).then_some(Self::Memory);
+        std::iter::once(Self::Tasks)
+            .chain(memory)
+            .chain(plans)
+            .chain(with_agents)
+            .chain(agents(None))
+            .collect()
     }
 
     /// The plans of a project, each one with what works for it.
@@ -312,9 +323,12 @@ impl Sidebar {
             .context_menu(move |menu, window, cx| project_menu(menu, id, window, cx));
         let (now, duration) = (cx.background_executor().now(), motion::row_duration(cx));
         let mut rows = vec![];
+        let mut empty = true;
         for (line, progress, leaving) in self.lines.get(&id).iter().flat_map(|r| r.iter(now, duration)) {
+            empty &= matches!(line, Line::Tasks | Line::Memory);
             let row = match line {
                 Line::Tasks => self.render_tasks(id, window, cx),
+                Line::Memory => self.render_memory(id, window, cx),
                 Line::Plan(plan) => self.render_plan(plan, window, cx),
                 Line::PastPlans(plans) => self.render_past_plans(id, plans, cx),
                 Line::Session(session) => self.render_session(session, project, window, cx),
@@ -328,7 +342,7 @@ impl Sidebar {
                 .when(leaving, |row| row.child(div().absolute().inset_0().occlude()));
             rows.push(motion::reveal(SharedString::from(format!("row-{}", line.id())), progress, row));
         }
-        if rows.len() == 1 {
+        if empty && !rows.is_empty() {
             let none = div().pl_8().py_1().text_xs().text_color(muted).child("No sessions");
             rows.push(motion::reveal("none", 1., none));
         }
@@ -354,6 +368,29 @@ impl Sidebar {
             })
             .on_click(move |_, window, cx| {
                 Workspace::defer(window, cx, move |w, window, cx| w.show_tasks(project, window, cx));
+            })
+            .into_any_element()
+    }
+
+    fn render_memory(&self, project: ProjectId, window: &mut Window, cx: &mut App) -> AnyElement {
+        let memory = self.core.read(cx).snapshot.memory(project);
+        let summary = memory.map(model::memory::summary).unwrap_or_default();
+        let count = memory.map_or(0, |memory| memory.memories);
+        let selected = self.selected == Some(Selected::Memory(project));
+        let row = self.row(("memory", project as u64), selected, window, cx);
+        let muted = cx.theme().muted_foreground;
+        row.test_support()
+            .aria_label(format!("Memory, {summary}"))
+            .h_7()
+            .text_sm()
+            .child(Icon::new(IconName::BookOpen).small().text_color(muted))
+            .child(div().flex_1().child("Memory"))
+            .when(count > 0, |row| {
+                let count_ = div().text_xs().text_color(muted).child(count.to_string());
+                row.child(motion::fade_in(("remembered", count), count_, cx))
+            })
+            .on_click(move |_, window, cx| {
+                Workspace::defer(window, cx, move |w, window, cx| w.show_memory(project, window, cx));
             })
             .into_any_element()
     }
@@ -475,7 +512,7 @@ impl Sidebar {
         let (id, menu_id) = (agent.id.clone(), agent.id.clone());
         let selected = self.selected == Some(Selected::Agent(agent.id.clone()));
         let label = format!("{}: {}", agent.role, agent.title);
-        let doing = agent.doing.clone().filter(|_| !agent.needs_user());
+        let doing = model::agent_doing(agent).filter(|_| !agent.needs_user());
         let asks = Doing::Asking;
         let asking =
             self.core.read(cx).snapshot.questions.iter().any(|q| q.agent.as_ref() == Some(&agent.id));

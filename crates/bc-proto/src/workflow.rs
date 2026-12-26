@@ -23,6 +23,9 @@ pub struct Task {
     pub created_at: Millis,
 }
 
+/// The most characters that a review may have: three to five short points.
+pub const REVIEW_MAX: usize = 600;
+
 /// Some work since it starts until its changes are committed. A session does
 /// it, or an agent if it is a stage of a plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +48,11 @@ pub struct Flow {
     pub since: Millis,
     /// What the session said that it did.
     pub summary: Option<String>,
+    /// What a human has to look at to review it: at most [`REVIEW_MAX`]
+    /// characters, from the last `bcode ready` that had it. Missing in the
+    /// data of older versions.
+    #[serde(default)]
+    pub review: Option<String>,
     /// Times that the checks sent it back to the session.
     pub round: u32,
     pub max_rounds: u32,

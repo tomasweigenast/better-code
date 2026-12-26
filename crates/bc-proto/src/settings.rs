@@ -21,6 +21,13 @@ pub struct Settings {
     pub keep_awake: bool,
     /// The app plays a short sound when something new waits for the user.
     pub sound: bool,
+    /// The editor that "Open in editor" starts, with its arguments: a command
+    /// that the folder is added to. Empty is automatic: VS Code if it is
+    /// installed, else another known editor, else the system's handler.
+    pub editor: String,
+    /// Clicking Review opens the review in a window of its own, maximized,
+    /// instead of a tab.
+    pub review_window: bool,
 }
 
 /// 0 keeps it for ever.
@@ -57,6 +64,8 @@ impl Default for Settings {
             check_updates: true,
             keep_awake: false,
             sound: true,
+            editor: String::new(),
+            review_window: false,
         }
     }
 }

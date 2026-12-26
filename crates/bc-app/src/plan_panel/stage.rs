@@ -472,6 +472,9 @@ impl StageView {
             .when(!run.folders.is_empty(), |v| v.child(row("Works in", names(run.folders.join(", ")))))
             .when(!after.is_empty(), |v| v.child(row("After", text(after.join(", ")))))
             .child(row("At the end", text(done.into())))
+            .when(run.kind == StageKind::Task && plan::has_tests(&run.checks), |v| {
+                v.child(row("Tests", text(plan::tests_by_name(run.tests_by).into())))
+            })
             .child(row("Branch", names(stage.branch.clone())))
             .when(stage.attempt > 1, |v| v.child(row("Attempt", text(stage.attempt.to_string()))));
 
@@ -638,11 +641,9 @@ impl StageView {
             .text_sm()
             .child(agent_icon(agent, cx))
             .child(div().flex_shrink_0().child(agent.role.clone()))
-            .child(
-                div().flex_1().min_w_0().truncate().text_color(muted).child(
-                    agent.doing.clone().unwrap_or_else(|| format!("{state} · {}", model::worker(agent))),
-                ),
-            )
+            .child(div().flex_1().min_w_0().truncate().text_color(muted).child(
+                model::agent_doing(agent).unwrap_or_else(|| format!("{state} · {}", model::worker(agent))),
+            ))
             .child(
                 div().flex_shrink_0().text_xs().text_color(muted).child(plan::took(end - agent.started_at)),
             )

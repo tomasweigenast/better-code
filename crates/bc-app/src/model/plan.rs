@@ -7,6 +7,7 @@ pub use bc_domain::waits::plan::{step_name, title, work_title};
 use bc_proto::{
     AgentChoice, AgentStatus, Executor, FinishKind, Flow, Millis, Plan, PlanRef, PlanRepo, PlanStage,
     PlanStatus, Project, ProjectConfig, Snapshot, Stage, StageKind, StageStatus, Step, StepKind, StepState,
+    TestsBy,
 };
 
 use super::flow::{self, count};
@@ -246,6 +247,30 @@ pub fn step_help(kind: FinishKind) -> &'static str {
     }
 }
 
+/// Who writes the tests, for who has to choose it.
+pub fn tests_by_name(by: TestsBy) -> &'static str {
+    match by {
+        TestsBy::Check => "Tests agent only",
+        TestsBy::Implementer => "Implementer, then tests agent",
+    }
+}
+
+/// Whether some of the checks is the one of the tests. Only then does who
+/// writes them say anything.
+pub fn has_tests(checks: &[Vec<Step>]) -> bool {
+    checks.iter().flatten().any(|step| step.kind == StepKind::Tests)
+}
+
+/// Whether a stage of the plan that is done by an agent has the tests check.
+pub fn plan_has_tests(plan: &Plan, project: Option<&Project>, config: &ProjectConfig) -> bool {
+    let tasks = |stage: &&bc_proto::StageSpec| stage.kind == StageKind::Task;
+    plan.spec
+        .stages
+        .iter()
+        .filter(tasks)
+        .any(|stage| run(plan, &stage.id, project, config).is_some_and(|run| has_tests(&run.checks)))
+}
+
 /// How far the end of the plan got in a repository.
 pub fn repo_state(plan: &Plan, repo: &PlanRepo) -> String {
     let target = repo.target.as_deref().unwrap_or("its branch");
@@ -337,6 +362,27 @@ pub mod tests {
     use super::super::flow::tests::flow as some_flow;
     use super::super::tests::{agent, question, session};
     use super::*;
+
+    /// Only a plan with a stage that has the tests check says who writes them.
+    #[test]
+    fn the_tests_choice_is_shown_only_with_the_tests_check() {
+        let config = ProjectConfig::default();
+        let mut plan = plan("orders", PlanStatus::Draft);
+        // Without checks of its own, a stage runs the ones of the project.
+        plan.spec.defaults.checks = Some(vec![]);
+        assert!(!has_tests(&[]) && !plan_has_tests(&plan, None, &config));
+        plan.spec.stages[1].options.checks = Some(vec![vec![Step::new(StepKind::Review)]]);
+        assert!(!plan_has_tests(&plan, None, &config), "a review is not the tests");
+        plan.spec.stages[1].options.checks = Some(vec![vec![Step::new(StepKind::Tests)]]);
+        assert!(plan_has_tests(&plan, None, &config));
+        plan.spec.stages[1].options.checks = None;
+        plan.spec.defaults.checks = Some(vec![vec![Step::new(StepKind::Tests)]]);
+        assert!(plan_has_tests(&plan, None, &config), "the plan's default counts too");
+        plan.spec.stages[0].kind = StageKind::Checkpoint;
+        plan.spec.stages[1].kind = StageKind::Checkpoint;
+        plan.spec.stages[2].kind = StageKind::Checkpoint;
+        assert!(!plan_has_tests(&plan, None, &config), "a checkpoint has no tests of its own");
+    }
 
     /// `a`, `b` after it and `c` after both, in api and web.
     pub fn plan(id: &str, status: PlanStatus) -> Plan {

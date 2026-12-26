@@ -53,6 +53,8 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode agents wait <agent>` | Wait for an agent and print its answer. |
 | `bcode agents log <agent>` | Print what an agent did. |
 | `bcode agents stop <agent>` | Stop an agent. |
+| `bcode agents commands <agent>` | The commands that a Claude agent left running in the background, and for how long. |
+| `bcode agents stop-command <agent> [command]` | Stop a command of a Claude agent, also one in the background, and not the agent: it sees the command fail and goes on. With several, say which one by its id. Only the user can do it; an agent can't. It is refused if the command can't be told apart from another one. The app has a **Stop command** button for each. |
 | `bcode agents switch <agent> --backend b [--model m] [--effort e]` | Give the work to another backend, under the same id. |
 | `bcode agents rm <agent>` | Forget an agent whose work is over. |
 | `bcode backends ls \| presets \| show <name> \| add <name> [--preset p] \| rm <name>` | The programs that run agents, besides Claude. |
@@ -70,7 +72,7 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode workflow approve <session>` | Commit and go on with the next task. |
 | `bcode workflow reject <session> [text]` | Send the work back to the session. |
 | `bcode workflow stop <session>` | Forget the task. The session and the files stay. |
-| `bcode ready [summary]` | Say that the task of this session is done. Run by Claude. |
+| `bcode ready [--review points] [summary]` | Say that the task of this session is done. `--review` goes before the summary and is what the reviewer has to look at: 3 to 5 short points, at most 600 characters; `-` reads them from the standard input. Run by Claude. |
 | `bcode propose [--repo name] [message]` | Propose the commit message for the user to approve. Run by an agent. |
 | `bcode diff [files] [--part n]` | See the changes, in parts when they are long. |
 

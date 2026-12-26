@@ -142,6 +142,7 @@ fn row(snapshot: &Snapshot, session: &Session) -> [Cell; 6] {
             Activity::Permission => ("permission".into(), Style::Attention),
             Activity::Waiting if session.live.seen => ("idle".into(), Style::Plain),
             Activity::Waiting => ("waiting".into(), Style::Attention),
+            Activity::Background => ("background".into(), Style::Active),
         },
         SessionStatus::Ended { code: 0 } => ("ended".into(), Style::Dim),
         SessionStatus::Ended { code } => (format!("ended ({code})"), Style::Dim),

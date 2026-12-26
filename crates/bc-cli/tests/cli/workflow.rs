@@ -307,6 +307,29 @@ fn sessions_say_that_they_are_ready() {
 }
 
 #[test]
+fn ready_sends_the_review_and_refuses_one_that_is_too_long() {
+    let core = Core::new();
+    let run = |args: &[&str], input: &[u8]| -> Output {
+        let mut command = bc(core.home.path(), args);
+        command.env("BC_SESSION", "k3f9");
+        run_with_input(command, input)
+    };
+    let output = run(&["ready", "--review", "- one\n- two", "It checks"], b"");
+    assert!(stdout(&output).contains("end it now"), "{}", stderr(&output));
+    let long = "x".repeat(601);
+    let output = run(&["ready", "--review", &long, "It checks"], b"");
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("the most is 600"), "{}", stderr(&output));
+    let output = run(&["ready", "It checks", "--review", "- one"], b"");
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("before the summary"), "{}", stderr(&output));
+    run(&["ready", "--review", "-", "It checks"], b"from the input\n");
+    let sent = core.requests();
+    let reviews: Vec<_> = sent.iter().map(|r| r["review"].clone()).collect();
+    assert_eq!(reviews, [json!("- one\n- two"), json!("from the input")]);
+}
+
+#[test]
 fn agents_propose_messages() {
     let core = Core::new();
     let mut command = bc(core.home.path(), &["propose", "--repo", "api", "-"]);

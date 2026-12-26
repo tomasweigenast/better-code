@@ -8,8 +8,11 @@ mod criteria;
 mod memory;
 mod plans;
 mod questions;
+mod review;
+mod review_window;
 mod seen;
 mod settings;
+mod sizes;
 mod sound;
 mod telegram;
 mod updates;
@@ -59,6 +62,8 @@ struct Fake {
     typed: Arc<Mutex<Vec<u8>>>,
     attached: Mutex<Vec<(String, Sender<ScreenEvent>)>>,
     layout: Mutex<Option<Value>>,
+    /// The UI keys that have their own tests: the sizes that are kept.
+    sizes: Mutex<std::collections::HashMap<String, Value>>,
     /// The check of the release, as the core keeps it.
     release_check: Mutex<Option<Value>>,
     appearance: Mutex<Option<Value>>,
@@ -110,6 +115,13 @@ impl Link for Fake {
                 if let Some(reply) = self.config.lock().handle(request) {
                     return reply;
                 }
+            }
+            Request::GetUi { key } if self::sizes::KEYS.contains(&key.as_str()) => {
+                return Ok(Reply::Value(self.sizes.lock().get(key).cloned()));
+            }
+            Request::SetUi { key, value } if self::sizes::KEYS.contains(&key.as_str()) => {
+                self.sizes.lock().insert(key.clone(), value.clone());
+                return Ok(Reply::Ok);
             }
             Request::GetUi { key } if key == "updates" => {
                 return Ok(Reply::Value(self.release_check.lock().clone()));
@@ -355,6 +367,35 @@ impl<'a> Ui<'a> {
 
     fn sees(&mut self, id: &'static str) -> bool {
         self.act(|window, _| window.try_find(element(window, id)).is_some())
+    }
+
+    /// Turns the wheel over `id` by `down` pixels and draws the frame after it.
+    fn wheel_over(&mut self, id: &'static str, down: f32) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                let wheel = gpui_kit::ScrollEvent {
+                    position: window.find(ElementId::from(id)).bounds().center(),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))),
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    /// Scrolls `scroller` in steps until `target` is drawn. Rows that are off
+    /// screen are not built, so a row further down needs this first. It stops
+    /// after a fixed number of steps, so a target that never comes fails.
+    fn scroll_until_drawn(&mut self, scroller: &'static str, target: &'static str) {
+        for _ in 0..200 {
+            if self.sees(target) {
+                return;
+            }
+            self.wheel_over(scroller, 1_000.);
+        }
+        assert!(self.sees(target), "{target} is never drawn");
     }
 
     fn value(&mut self, id: &'static str) -> Option<String> {

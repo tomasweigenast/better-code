@@ -563,6 +563,42 @@ fn work_that_ends_is_looked_at_once() {
     assert_eq!(w.of_role("memory").len(), 1);
 }
 
+/// What a review finds is about the change, and the one who made it is told.
+#[test]
+fn a_review_is_not_looked_at_on_its_own() {
+    let mut w = Work::new(json!({"extract": true}));
+    let answer = json!({"type": "result", "result": long("Falta validar el monto.")});
+    w.write("answer", &format!("{answer}\n"));
+    for role in ["review", "tests"] {
+        let agent = w.start(role, "look at it");
+        w.ended(&agent.id);
+    }
+    let agent = w.start("explore", "big");
+    w.ended(&agent.id);
+    let looked = w.wait_role("memory", 1);
+    assert!(w.brief(&looked[0]).contains("TASK: big"), "only the other work is looked at");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(w.of_role("memory").len(), 1);
+}
+
+#[test]
+fn who_looks_for_memories_knows_the_rules_and_what_was_rejected() {
+    let mut w = Work::new(json!({"extract": true}));
+    fs::write(w.core.path("api").join("CLAUDE.md"), "Los montos son int64.").unwrap();
+    w.act(MemoryAction::Propose { draft: draft("Lo que nadie quiso", "x") });
+    let proposal = w.pending()[0].id;
+    w.act(MemoryAction::Reject { proposals: vec![proposal], reason: String::new() });
+    let answer = json!({"type": "result", "result": long("Algo")});
+    w.write("answer", &format!("{answer}\n"));
+    let agent = w.start("explore", "big");
+    w.ended(&agent.id);
+    let looked = w.wait_role("memory", 1);
+    let brief = w.brief(&looked[0]);
+    for text in ["Los montos son int64.", "The user rejected these", "- Lo que nadie quiso"] {
+        assert!(brief.contains(text), "no {text:?} in {brief}");
+    }
+}
+
 /// Agents answer in a few words: why it was done is in what they were asked.
 #[test]
 fn work_is_looked_at_with_what_was_asked_and_done() {

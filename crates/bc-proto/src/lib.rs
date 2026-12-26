@@ -390,6 +390,14 @@ pub enum Request {
     StopAgent {
         agent: AgentId,
     },
+    /// Stops the command that a headless agent runs, not the agent: the agent
+    /// sees it fail and goes on. `tool` is the id of its tool call, or None for
+    /// the one command that runs. Only for the user. → [`Reply::Text`]
+    StopCommand {
+        origin: Origin,
+        agent: AgentId,
+        tool: Option<String>,
+    },
     /// Hands the work of an agent, running or stalled, over to another one.
     SwitchAgent {
         agent: AgentId,
@@ -499,10 +507,14 @@ pub enum Request {
         flow: FlowId,
     },
     /// The session finished: what it did, in a few lines. The checks begin
-    /// when its turn ends. → [`Reply::Ready`]
+    /// when its turn ends. `review` is what a human has to look at, at most
+    /// [`REVIEW_MAX`] characters; without it, the last one is forgotten.
+    /// → [`Reply::Ready`]
     Ready {
         origin: Origin,
         summary: String,
+        #[serde(default)]
+        review: Option<String>,
     },
     /// What changed in the project of whoever asks, without the patches.
     /// → [`Reply::Changes`]

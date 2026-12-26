@@ -4,8 +4,10 @@
 
 mod acp;
 mod ask;
+mod background;
 mod cancel;
 mod claude;
+pub mod command;
 mod exec;
 mod files;
 mod guardian;
@@ -25,8 +27,10 @@ mod transcript;
 mod watch;
 
 pub use ask::{Asked, Question, ask};
+pub use background::{Background, Task};
 pub use cancel::Cancel;
 pub use claude::HOOKED_TOOLS;
+pub use command::Stopped;
 pub use files::{snapshot, with_files};
 pub use guardian::{guard, start_guardian};
 pub use handoff::{Handoff, Recorder, handoff, working_changes};

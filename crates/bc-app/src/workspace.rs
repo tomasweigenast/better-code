@@ -36,9 +36,11 @@ use crate::palette;
 use crate::plan_panel::{self, PlanPanel};
 use crate::project_dialog;
 use crate::review_panel::{self, ReviewPanel};
+use crate::review_window;
 use crate::session_panel::{self, SessionPanel};
 use crate::settings_panel::{self, Page, SettingsPanel};
 use crate::sidebar::{Selected, Sidebar};
+use crate::sizes;
 use crate::sound;
 use crate::tasks_panel::{self, TasksPanel};
 use crate::usage_panel::{self, UsagePanel};
@@ -148,15 +150,23 @@ impl Workspace {
                 }
             }),
             cx.observe_window_activation(window, |this, _, cx| this.looked(cx)),
+            cx.observe_window_bounds(window, |_, window, cx| {
+                sizes::window_changed(sizes::WINDOW, window, cx)
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 appearance::system_changed(window.appearance(), cx);
             }),
             cx.on_app_quit(|this, cx| {
                 let saved = this.save.take().map(|_| Core::request(this.layout_request(cx), cx));
+                // The window is saved when it stops moving; this is for a move that did not stop yet.
+                let windows = sizes::flush_windows(cx);
                 async move {
+                    // The app ends anyway; the layout is only a comfort.
                     if let Some(saved) = saved {
-                        // The app ends anyway; the layout is only a comfort.
                         let _ = saved.await;
+                    }
+                    for window in windows {
+                        let _ = window.await;
                     }
                 }
             }),
@@ -180,16 +190,32 @@ impl Workspace {
 
     /// Runs `f` with the workspace of a window, once whatever is being
     /// updated now is done.
+    /// It always runs in the main window: a review in a window of its own asks
+    /// for the sessions and plans of the main one too. That window may cover
+    /// it, so the main one comes to the front.
     pub fn defer(
         window: &mut Window,
         cx: &mut App,
         f: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let Some(workspace) = cx.try_global::<GlobalWorkspace>().map(|g| g.workspace.clone()) else { return };
-        window.defer(cx, move |window, cx| {
-            // Fails when the window is closing.
-            let _ = workspace.update(cx, |workspace, cx| f(workspace, window, cx));
+        let Some(global) = cx.try_global::<GlobalWorkspace>() else { return };
+        let (main, workspace) = (global.window, global.workspace.clone());
+        let elsewhere = !Self::is_main(window, cx);
+        cx.defer(move |cx| {
+            // Fails when the main window is closing.
+            let _ = main.update(cx, |_, window, cx| {
+                let _ = workspace.update(cx, |workspace, cx| f(workspace, window, cx));
+                if elsewhere {
+                    window.activate_window();
+                }
+            });
         });
+    }
+
+    /// Whether this is the window with the tabs, not one of a review.
+    pub fn is_main(window: &Window, cx: &App) -> bool {
+        cx.try_global::<GlobalWorkspace>()
+            .is_some_and(|global| global.window.window_id() == window.window_handle().window_id())
     }
 
     /// Handles an action wherever the focus is, except under a dialog.
@@ -277,13 +303,13 @@ impl Workspace {
         panels.get(active).copied()
     }
 
-    fn current_session<'a>(&self, cx: &'a App) -> Option<&'a Session> {
+    pub(crate) fn current_session<'a>(&self, cx: &'a App) -> Option<&'a Session> {
         let panel = self.panel::<SessionPanel>(self.current(cx)?, cx)?;
         self.core.read(cx).snapshot.session(panel.read(cx).session_id())
     }
 
     /// The work whose changes are being reviewed.
-    fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Flow> {
+    pub(crate) fn current_review<'a>(&self, cx: &'a App) -> Option<&'a Flow> {
         let panel = self.panel::<ReviewPanel>(self.current(cx)?, cx)?;
         self.core.read(cx).snapshot.flow(panel.read(cx).flow_id())
     }
@@ -330,7 +356,9 @@ impl Workspace {
                 self.project = Some(project);
                 selected = Some(Selected::Tasks(project));
             } else if let Some(memory) = self.panel::<MemoryPanel>(current, cx) {
-                self.project = Some(memory.read(cx).project_id());
+                let project = memory.read(cx).project_id();
+                self.project = Some(project);
+                selected = Some(Selected::Memory(project));
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(selected, cx));
@@ -424,6 +452,9 @@ impl Workspace {
         if !self.core.read(cx).snapshot.flow(id).is_some_and(review_panel::shows) {
             return;
         }
+        if review_window::wanted(cx) {
+            return review_window::open(id.clone(), cx);
+        }
         let open = self.all::<ReviewPanel>(cx).into_iter().find(|p| p.read(cx).flow_id() == id);
         match open {
             Some(panel) => self.select(panel.entity_id().into(), window, cx),
@@ -477,6 +508,13 @@ impl Workspace {
                 let panel = cx.new(|cx| MemoryPanel::new(project, window, cx));
                 self.add(panel, None, window, cx);
             }
+        }
+    }
+
+    pub fn show_current_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current_project(cx) {
+            Some(project) => self.show_memory(project, window, cx),
+            None => project_dialog::open(vec![], window, cx),
         }
     }
 

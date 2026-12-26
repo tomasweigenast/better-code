@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use bc_proto::{Entry, What};
+use bc_proto::{Entry, Origin, Request, What};
 
 /// How much of an output is shown: a build log would stop the window.
 const MAX_LINES: usize = 400;
@@ -24,12 +24,27 @@ pub enum Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
+    /// The id of the call: what the core needs to stop its command.
+    pub id: String,
     pub name: String,
     pub summary: String,
     pub input: String,
     /// None while it runs.
     pub output: Option<String>,
     pub failed: bool,
+}
+
+impl Tool {
+    /// Whether the button that stops its command is shown: only for the Bash
+    /// call of a Claude Code agent, while the call runs and the agent is not over.
+    pub fn stoppable(&self, backend: &str, agent_running: bool) -> bool {
+        self.output.is_none() && agent_running && self.name == "Bash" && backend == "claude"
+    }
+}
+
+/// What the button asks the core to do: stop the command of this call.
+pub fn stop_request(agent: &str, tool: &str) -> Request {
+    Request::StopCommand { origin: Origin::default(), agent: agent.into(), tool: Some(tool.into()) }
 }
 
 #[derive(Default)]
@@ -58,8 +73,8 @@ impl Transcript {
             What::Brief { role, text } => Item::Brief { role, text },
             What::Text { text } => Item::Text(text),
             What::Tool { id, name, summary, input } => {
-                self.open.insert(id, self.items.len());
-                Item::Tool(Tool { name, summary, input, output: None, failed: false })
+                self.open.insert(id.clone(), self.items.len());
+                Item::Tool(Tool { id, name, summary, input, output: None, failed: false })
             }
             What::ToolResult { id, output, error } => {
                 let call = self.open.remove(&id);
@@ -177,6 +192,35 @@ mod tests {
         t.add(call("1"));
         assert!(t.ends_with("All good"));
         assert!(!t.ends_with("good"));
+    }
+
+    #[test]
+    fn only_a_running_bash_call_of_claude_can_be_stopped() {
+        let mut t = Transcript::default();
+        t.add(call("1"));
+        let Item::Tool(tool) = &t.items()[0] else { panic!("a tool") };
+        assert!(tool.stoppable("claude", true));
+        assert!(!tool.stoppable("claude", false), "not once the agent is over");
+        assert!(!tool.stoppable("codex", true), "other backends can't be found the same way");
+        let mut done = tool.clone();
+        done.output = Some("ok".into());
+        assert!(!done.stoppable("claude", true), "not once the command ended");
+        let read = Tool { name: "Read".into(), ..tool.clone() };
+        assert!(!read.stoppable("claude", true));
+    }
+
+    #[test]
+    fn the_button_asks_for_the_command_of_its_call() {
+        let mut t = Transcript::default();
+        t.add(call("tool-7"));
+        let Item::Tool(tool) = &t.items()[0] else { panic!("a tool") };
+        match stop_request("k3f9", &tool.id) {
+            Request::StopCommand { origin, agent, tool } => {
+                assert!(origin.agent.is_none());
+                assert_eq!((agent.as_str(), tool.as_deref()), ("k3f9", Some("tool-7")));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

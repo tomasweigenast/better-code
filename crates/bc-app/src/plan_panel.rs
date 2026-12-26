@@ -29,6 +29,7 @@ use crate::flow_view::{approval_buttons, stopped_buttons};
 use crate::menus::plan_menu;
 use crate::model::plan::graph::Node;
 use crate::names;
+use crate::sizes;
 use crate::state_icon::known_plan_icon;
 use crate::workspace::Workspace;
 
@@ -498,8 +499,13 @@ impl Render for PlanPanel {
             }
             let graph = reused(graph.clone().into(), window);
             let least = |width: f32| rems(width).to_pixels(rem)..Pixels::MAX;
+            let default = rems(22.).to_pixels(rem);
+            // One that was left in a wider window leaves room for the detail.
+            let limits = least(16.).start..size.width - least(24.).start;
+            let size = sizes::divider(sizes::PLAN_DETAIL, limits, cx).unwrap_or(default);
             h_resizable("plan-detail-split")
-                .child(resizable_panel().size(rems(22.).to_pixels(rem)).size_range(least(16.)).child(graph))
+                .on_resize(|state, _, cx| sizes::resized(state, sizes::PLAN_DETAIL, cx))
+                .child(resizable_panel().size(size).size_range(least(16.)).child(graph))
                 .child(resizable_panel().size_range(least(24.)).child(detail))
                 .into_any_element()
         });

@@ -61,6 +61,20 @@ impl Ui<'_> {
 }
 
 #[gpui_kit::test]
+async fn the_sidebar_opens_the_memory_of_a_project(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    ui.click("memory-1");
+    assert!(ui.sees("memory-row-1"));
+}
+
+#[gpui_kit::test]
+async fn the_sidebar_has_no_memory_while_it_is_off_and_empty(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, false).await;
+    // Project 1 has something saved, project 2 has not.
+    assert!(ui.sees("memory-1") && !ui.sees("memory-2"));
+}
+
+#[gpui_kit::test]
 async fn memory_lists_the_pinned_first_and_reads_one(cx: &mut TestAppContext) {
     let mut ui = memory_ui(cx, true).await;
     ui.show_memory(1);
@@ -195,6 +209,20 @@ async fn the_inbox_shows_a_proposal_next_to_the_memory_that_it_contradicts(cx: &
     let asked = ui.memory_actions();
     assert_eq!(asked[0], json!({"do": "approve", "proposals": [13], "replace": 6}));
     assert!(!ui.sees("review-similar-13"), "it does not wait any more");
+}
+
+#[gpui_kit::test]
+async fn replacing_a_memory_with_another_topic_is_warned(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    let topic = |topic: &str| MemoryEdit { topic: Some(topic.into()), ..MemoryEdit::default() };
+    ui.cli(MemoryAction::Edit { memory: 6, edit: topic("photos/hud") });
+    ui.click("inbox");
+    assert!(!ui.sees("other-topic-13"), "the proposal has no topic to compare");
+    ui.cli(MemoryAction::EditProposal { proposal: 13, edit: topic("photos/report") });
+    assert!(ui.sees("other-topic-13") && ui.sees("memory-save-13"));
+    ui.show_memory(1);
+    ui.click("proposal-row-13");
+    assert!(ui.sees("other-topic-6"), "the panel says it too");
 }
 
 #[gpui_kit::test]

@@ -61,7 +61,9 @@ thread of their own.
   Telegram token (`telegram.token`, mode `0600`).
 - Skills: the core gives Claude Code a plugin with the `bcode`, `bcode-plan` and `bcode-memory`
   skills. Nothing is written into your repositories.
-- Hooks: each session gets its hooks on the command line (`--settings`). They refuse Claude's questions
+- Hooks: each session gets its hooks on the command line (`--settings`). The `Stop` hook tells whether
+  background work of the session still runs (`background_tasks` of its input): then the turn is not over
+  (see [Plans](plans.md)). They refuse Claude's questions
   (`AskUserQuestion`), its own subagents (`Agent`, or `Task` in older versions, and
   `Workflow`), writes of `plan.yml` files
   anywhere and of anything in the data folder, big reads (the read guard), and commits that name better-code

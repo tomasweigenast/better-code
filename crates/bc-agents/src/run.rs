@@ -11,6 +11,8 @@ use bc_proto::{Entry, Usage, What, now};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::background::Background;
+use crate::command;
 use crate::handoff::{Handoff, Recorder, handoff};
 use crate::process::{Framing, LINE_MAX, Message, Process, Received};
 use crate::registry::{Backend, CLAUDE, Kind};
@@ -118,9 +120,13 @@ pub enum Event {
     /// A process of an agent. It ends before [`run`] returns.
     Started {
         pid: u32,
+        /// Its identity, to find its commands: None if it ended already.
+        identity: Option<command::Ident>,
         backend: String,
     },
     Entry(Entry),
+    /// What it has in the background changed.
+    Background(Background),
     /// What the backend says it used, as far as it says. Also for a run that
     /// failed, and before it does.
     Usage {
@@ -431,7 +437,8 @@ impl Run<'_> {
         let pid = process.pid();
         self.pid = Some(pid);
         self.cancel.wakes(pid, process.sender());
-        (self.on_event)(Event::Started { pid, backend: self.attempt.backend.into() });
+        let identity = command::identity(pid);
+        (self.on_event)(Event::Started { pid, identity, backend: self.attempt.backend.into() });
         self.emit(What::Brief {
             role: self.attempt.request.role.name.clone(),
             text: self.attempt.input.clone(),
@@ -471,6 +478,12 @@ impl Run<'_> {
     pub fn usage(&mut self, usage: Usage) {
         let model = Some(self.attempt.model.clone()).filter(|model| !model.is_empty());
         (self.on_event)(Event::Usage { usage, model });
+    }
+
+    /// What runs in the background is not a silence of the agent.
+    pub fn background(&mut self, background: Background) {
+        self.watch.hold(background.waiting, Instant::now());
+        (self.on_event)(Event::Background(background));
     }
 
     pub fn emit(&mut self, what: What) {

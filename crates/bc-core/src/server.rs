@@ -191,6 +191,9 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.stop_agent(&agent)?;
             Reply::Ok
         }
+        Request::StopCommand { origin, agent, tool } => {
+            Reply::Text(core.stop_command(&origin, &agent, tool.as_deref())?)
+        }
         Request::SwitchAgent { agent, choice } => {
             core.switch_agent(&agent, choice, None)?;
             Reply::Ok
@@ -230,8 +233,8 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.stop_flow(&flow)?;
             Reply::Ok
         }
-        Request::Ready { origin, summary } => {
-            let (flow, missing) = core.ready(&origin, &summary)?;
+        Request::Ready { origin, summary, review } => {
+            let (flow, missing) = core.ready(&origin, &summary, review.as_deref())?;
             Reply::Ready { flow: Box::new(flow), missing }
         }
         Request::Changes { origin } => core.project_changes(&origin)?,

@@ -69,6 +69,8 @@ fn agent(stalled_at: Millis) -> Agent {
         started_at: 1,
         ended_at: None,
         stalled_at: Some(stalled_at),
+        background: vec![],
+        waits: false,
     }
 }
 

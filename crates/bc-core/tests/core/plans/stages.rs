@@ -275,7 +275,7 @@ stages:
     w.until(|s| s.agent(&id).filter(|a| !a.active()).cloned());
     let plan = w.wait(|plan| plan.status == PlanStatus::Stopped);
     assert_eq!(plan.stages[0].status, StageStatus::Cancelled);
-    let late = w.c.error(Request::Ready { origin: Work::by(&agent), summary: "did it".into() });
+    let late = w.c.error(Request::Ready { origin: Work::by(&agent), summary: "did it".into(), review: None });
     assert!(late.contains("stopped"), "{late}");
 
     w.c.ok(w.start_again());
@@ -573,8 +573,73 @@ stages:
     w.change("both", &[("web/new.txt", "new\n")]);
     w.ends_turn(&session, "did both");
     w.is_done();
-    let ended = w.c.snapshot().session(&session.id).cloned().unwrap();
-    assert!(!ended.running(), "{ended:?}");
+    // The stage is done a moment before its session ends.
+    w.c.wait_session(&session.id, |s| !s.running());
     let shell_now = w.c.snapshot().session(&shell.id).cloned().unwrap();
     assert!(shell_now.running(), "the shell ends with its stage: {shell_now:?}");
+}
+
+/// Changes what a stage says about its tests, as the app's stage form does.
+fn edit_tests_by(w: &mut Work, stage: &str, by: Option<TestsBy>) -> Plan {
+    let plan = w.c.snapshot().plans.into_iter().find(|plan| plan.id == w.plan).unwrap();
+    let mut stage = plan.spec.stage(stage).unwrap().clone();
+    stage.options.tests_by = by;
+    let request = Request::EditStage { origin: w.origin(), plan: w.plan.clone(), stage: Box::new(stage) };
+    w.plan_reply(request)
+}
+
+/// The plan's default, as the About panel of the app sets it.
+fn set_default_tests_by(w: &mut Work, by: TestsBy) -> Plan {
+    let plan = w.c.snapshot().plans.into_iter().find(|plan| plan.id == w.plan).unwrap();
+    let mut settings = PlanSettings::from(&plan.spec);
+    settings.defaults.tests_by = Some(by);
+    let request =
+        Request::EditPlan { origin: Origin::default(), plan: w.plan.clone(), settings: Box::new(settings) };
+    w.plan_reply(request)
+}
+
+/// Who writes the tests is changed until a stage starts. A stage that runs
+/// keeps what its prompt was given, whatever the plan says afterwards.
+#[test]
+fn the_tests_choice_is_changed_until_the_stage_starts() {
+    let mut w = Work::new();
+    let text = "name: orders
+defaults: {executor: headless, checks: [tests]}
+finish: [commit]
+stages:
+  - {id: endpoint, prompt: do the endpoint, commit: {message: 'feat: endpoint'}}
+  - {id: page, prompt: do the page, depends_on: [endpoint], commit: {message: 'feat: page'}}
+";
+    let plan = w.plan_reply(w.submitting(text, false));
+    assert_eq!(plan.spec.defaults.tests_by, None);
+    let plan = set_default_tests_by(&mut w, TestsBy::Implementer);
+    assert_eq!(plan.spec.defaults.tests_by, Some(TestsBy::Implementer));
+    let plan = edit_tests_by(&mut w, "page", Some(TestsBy::Check));
+    assert_eq!(plan.spec.stage("page").unwrap().options.tests_by, Some(TestsBy::Check));
+    // Stages that are not started can change it again, and go back to the plan's.
+    let plan = edit_tests_by(&mut w, "page", None);
+    assert_eq!(plan.spec.stage("page").unwrap().options.tests_by, None);
+    let plan = edit_tests_by(&mut w, "page", Some(TestsBy::Check));
+    assert_eq!(plan.spec.stage("page").unwrap().options.tests_by, Some(TestsBy::Check));
+    // The rest of the plan stays as it was.
+    let page = plan.spec.stage("page").unwrap();
+    assert_eq!((page.prompt.as_str(), page.depends_on.len()), ("do the page", 1));
+    assert_eq!(plan.spec.stage("endpoint").unwrap().options.tests_by, None);
+
+    w.c.ok(w.start_again());
+    let implementer = w.worker("endpoint", "implement");
+    assert!(w.brief(&implementer).contains("write the tests of your change"));
+    // Its prompt was given: the plan's default changes for the stages that have not started.
+    let plan = set_default_tests_by(&mut w, TestsBy::Check);
+    assert_eq!(plan.spec.stage("endpoint").unwrap().options.tests_by, Some(TestsBy::Implementer));
+    assert_eq!(plan.spec.stage("page").unwrap().options.tests_by, Some(TestsBy::Check));
+    assert!(w.brief(&implementer).contains("write the tests of your change"));
+    // A stage that is running cannot change.
+    let running = plan.spec.stage("endpoint").unwrap().clone();
+    let request = Request::EditStage {
+        origin: w.origin(),
+        plan: w.plan.clone(),
+        stage: Box::new(StageSpec { options: StageOptions { tests_by: None, ..running.options }, ..running }),
+    };
+    assert!(w.c.error(request).contains("running"));
 }

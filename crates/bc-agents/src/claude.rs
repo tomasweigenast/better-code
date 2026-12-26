@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
 
+use crate::background::Tracker;
 use crate::process::{Framing, LINE_MAX, Message};
 use crate::run::{Attempt, Hooked, Request, Run, RunError};
 use crate::tail::Tail;
@@ -85,7 +86,7 @@ fn allowed(request: &Request) -> Vec<String> {
             continue;
         }
         let dir = if dir.contains(' ') { format!("\"{dir}\"") } else { dir.into_owned() };
-        for command in ["diff", "status", "log", "show"] {
+        for command in ["diff", "status", "log", "show", "ls-files"] {
             if role.allowed.contains(&format!("Bash(git {command}:*)")) {
                 allowed.push(format!("Bash(git -C {dir} {command}:*)"));
             }
@@ -129,14 +130,20 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
     process.close_stdin();
     let mut stream = Stream::default();
     let mut stderr = Tail::new(8 << 10);
+    let mut tracker = Tracker::default();
     let mut hook = HookWatch { hooked: run.attempt.request.hooked.as_ref(), pending: HashMap::new() };
     while let Some(message) = run.next(&mut process)? {
         match message {
             Message::Stdout(line) => {
                 let mut unseen = None;
+                let mut background = json(&line).and_then(|event| tracker.saw(&event));
                 for what in stream.line(&line) {
                     unseen = unseen.or(hook.unseen(&what));
+                    background = tracker.result(&what).or(background);
                     run.emit(what);
+                }
+                if let Some(background) = background {
+                    run.background(background);
                 }
                 if let Some(tool) = unseen {
                     return Err(RunError::Failed(format!(
@@ -365,9 +372,10 @@ mod tests {
         request.add_dirs = vec!["/my docs".into(), "/a,Bash(rm:*)".into(), "/$(id)".into()];
         let allowed = allowed(&request);
         let of_git: Vec<_> = allowed.iter().filter(|tool| tool.contains(" -C ")).collect();
-        assert_eq!(of_git.len(), 8, "{of_git:?}");
+        assert_eq!(of_git.len(), 10, "{of_git:?}");
         assert_eq!(of_git[0], "Bash(git -C /api diff:*)");
-        assert_eq!(of_git[5], "Bash(git -C \"/my docs\" status:*)");
+        assert_eq!(of_git[4], "Bash(git -C /api ls-files:*)");
+        assert_eq!(of_git[6], "Bash(git -C \"/my docs\" status:*)");
         // Only to read.
         request.role = Role::find("merge").unwrap();
         assert!(!super::allowed(&request).iter().any(|tool| tool.contains(" -C ") && tool.contains("add")));

@@ -44,12 +44,14 @@ pub(crate) struct Watch {
     limit: Option<(String, Instant)>,
     /// Requests that wait for the user, not for the agent.
     pub waiting: usize,
+    /// Whether it waits for something that it left running, which has a limit of its own.
+    held: bool,
 }
 
 impl Watch {
     pub fn new(idle: Option<Duration>, now: Instant) -> Self {
         let grace = idle.map_or(GRACE, |idle| idle.min(GRACE));
-        Self { idle, grace, last: now, limit: None, waiting: 0 }
+        Self { idle, grace, last: now, limit: None, waiting: 0, held: false }
     }
 
     /// The agent did something.
@@ -67,6 +69,14 @@ impl Watch {
         }
     }
 
+    /// Its silence counts again from when it does not wait any more.
+    pub fn hold(&mut self, held: bool, now: Instant) {
+        if self.held && !held {
+            self.last = now;
+        }
+        self.held = held;
+    }
+
     /// It was silent until then because it waited for the user. False if that is
     /// older than what it did last.
     pub fn waited(&mut self, until: Option<Instant>) -> bool {
@@ -78,7 +88,7 @@ impl Watch {
     /// When to ask for the [`Watch::verdict`], if nothing happens.
     pub fn deadline(&self) -> Option<Instant> {
         let silence = if self.limit.is_some() { Some(self.grace) } else { self.idle };
-        silence.filter(|_| self.waiting == 0).and_then(|silence| self.last.checked_add(silence))
+        silence.filter(|_| self.waiting == 0 && !self.held).and_then(|silence| self.last.checked_add(silence))
     }
 
     /// Why it should be stopped, if it should.
@@ -171,6 +181,17 @@ mod tests {
         watch.saw(&What::Text { text: "429".into() }, start);
         watch.saw(&What::ToolResult { id: "".into(), output: "429".into(), error: true }, start);
         assert_eq!(watch.verdict(start + s(1000)), None);
+    }
+
+    #[test]
+    fn waiting_for_the_background_is_not_a_stall() {
+        let start = Instant::now();
+        let mut watch = Watch::new(Some(s(10)), start);
+        watch.hold(true, start);
+        assert_eq!((watch.deadline(), watch.verdict(start + s(100))), (None, None));
+        watch.hold(false, start + s(100));
+        assert_eq!(watch.verdict(start + s(105)), None, "it counts from there");
+        assert!(watch.verdict(start + s(110)).is_some());
     }
 
     #[test]

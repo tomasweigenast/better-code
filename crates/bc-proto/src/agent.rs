@@ -47,6 +47,22 @@ pub struct Agent {
     /// same agent is another one.
     #[serde(default)]
     pub stalled_at: Option<Millis>,
+    /// What it left running in the background, while it works or waits for it.
+    #[serde(default)]
+    pub background: Vec<BackgroundCommand>,
+    /// Whether it ended its turn and only waits for them: then it goes on.
+    #[serde(default)]
+    pub waits: bool,
+}
+
+/// A command that an agent left running in the background.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundCommand {
+    /// The tool call that started it, to stop it. None if it is not known.
+    pub tool: Option<String>,
+    /// The command in a line, or what it is.
+    pub command: String,
+    pub since: Millis,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

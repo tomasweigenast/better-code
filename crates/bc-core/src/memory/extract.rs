@@ -20,7 +20,7 @@ use bc_store::MemoryJob;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use super::{EXTRACTOR, OFF, SCANNER};
+use super::{EXTRACTOR, OFF, SCANNER, is_internal};
 use crate::agents::NewAgent;
 use crate::live::clip;
 use crate::{Core, log};
@@ -38,8 +38,16 @@ const BRIEF_MAX: usize = 2000;
 const ENTRIES_MAX: usize = 1 << 20;
 /// Characters of the titles that an agent is told not to repeat.
 const EXISTING_MAX: usize = 8000;
-/// Its answers are messages of commits, which are in git.
-const COMMIT: &str = "commit";
+/// Characters of the instructions of a project that it is told not to repeat.
+const RULES_MAX: usize = 32_000;
+/// The rejected titles that it is told, the last ones.
+const REJECTED_MAX: usize = 60;
+/// Where a project keeps the instructions that agents already get.
+const RULES: [&str; 3] = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
+/// What these say is about the change at hand, and whoever made the change is
+/// told, so it is in the work that is looked at when that ends. The answers of
+/// the last one are messages of commits, which are in git.
+const NOT_LOOKED_AT: [&str; 3] = ["review", "tests", "commit"];
 
 /// The jobs that somebody is looking at.
 #[derive(Default)]
@@ -62,7 +70,7 @@ impl Core {
     /// Looks at the work of an agent. Before it is over for everybody else: if
     /// the core dies in between, it is not lost.
     pub(crate) fn remember_agent(self: &Arc<Self>, agent: &Agent, brief: &str, answer: &str) {
-        if [EXTRACTOR, SCANNER, COMMIT].contains(&&*agent.role) || !self.extracts() {
+        if is_internal(&agent.role) || NOT_LOOKED_AT.contains(&&*agent.role) || !self.extracts() {
             return;
         }
         let text = match self.work_of(agent, brief, answer) {
@@ -196,6 +204,14 @@ impl Core {
             &[
                 ("transcript", &job.text),
                 ("existing", &self.existing(job.project)?),
+                ("rejected", &self.rejected(job.project)?),
+                (
+                    "rules",
+                    &rules(
+                        project.folders.iter().map(|folder| &*folder.path),
+                        std::env::home_dir().as_deref(),
+                    ),
+                ),
                 ("folders", &folders(&project)),
                 ("max", &EXTRACT_MAX.to_string()),
             ],
@@ -287,6 +303,12 @@ impl Core {
         Ok(agent)
     }
 
+    /// The titles that the user did not want, the last ones first.
+    fn rejected(&self, project: ProjectId) -> Result<String> {
+        let titles = self.store.rejected_titles(project, REJECTED_MAX)?;
+        Ok(titles.iter().map(|title| format!("- {title}\n")).collect())
+    }
+
     /// The titles that there are, saved or proposed, the last ones first.
     fn existing(&self, project: ProjectId) -> Result<String> {
         let saved = self.store.recent_memories(project, None, usize::MAX)?;
@@ -301,6 +323,29 @@ impl Core {
         }
         Ok(if text.is_empty() { "(none)".to_owned() } else { text })
     }
+}
+
+/// The instructions that the agents of a project get anyway, redacted. Claude
+/// Code reads also the ones above a folder: inside the home of the user, so do we.
+fn rules<'a>(folders: impl IntoIterator<Item = &'a Path>, home: Option<&Path>) -> String {
+    let mut seen = BTreeSet::new();
+    let mut texts: Vec<String> = vec![];
+    for folder in folders {
+        let above = folder.ancestors().skip(1);
+        let above = above.take_while(|dir| home.is_some_and(|home| *dir != home && dir.starts_with(home)));
+        for dir in std::iter::once(folder).chain(above) {
+            for name in RULES {
+                // Most of them are not there, and one is often a link to another.
+                let Ok(path) = dir.join(name).canonicalize() else { continue };
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                let Ok(text) = fs::read_to_string(&path) else { continue };
+                texts.push(redact(text.trim()));
+            }
+        }
+    }
+    texts.join("\n\n").chars().take(RULES_MAX).collect()
 }
 
 /// Their names, if there are several to choose from.
@@ -406,6 +451,25 @@ mod tests {
         fs::write(&path, format!("{long}\n{}\n", said("assistant", 2, json!("The end")))).unwrap();
         assert_eq!(read_talk(&path, None).unwrap().text, "AGENT: The end\n\n");
         assert!(read_talk(&dir.path().join("nope"), None).is_err());
+    }
+
+    #[test]
+    fn the_rules_of_a_project_are_the_ones_that_its_agents_get() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let api = home.join("work/api");
+        fs::create_dir_all(&api).unwrap();
+        let write = |path: &str, text: &str| fs::write(home.join(path), text).unwrap();
+        write("CLAUDE.md", "of the home");
+        write("work/CLAUDE.md", "of the workspace");
+        write("work/api/CLAUDE.md", "of the api, password=hunter2secret9");
+        // Two folders of the same workspace: what is above is there once.
+        let folders = [&*api, &*api];
+        assert_eq!(rules(folders, Some(home)), "of the api, password=[REDACTED]\n\nof the workspace");
+        assert!(!rules(folders, None).contains("workspace"), "nothing above without a home");
+        write("work/api/CLAUDE.md", &"x".repeat(RULES_MAX * 2));
+        assert_eq!(rules(folders, Some(home)).len(), RULES_MAX);
+        assert_eq!(rules([], Some(home)), "");
     }
 
     #[test]

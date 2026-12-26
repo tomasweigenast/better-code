@@ -68,6 +68,8 @@ fn pointer(key: GeneralKey) -> &'static str {
         GeneralKey::CheckUpdates => "/check_updates",
         GeneralKey::KeepAwake => "/keep_awake",
         GeneralKey::Sound => "/sound",
+        GeneralKey::Editor => "/editor",
+        GeneralKey::ReviewWindow => "/review_window",
     }
 }
 

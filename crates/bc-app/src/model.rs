@@ -127,6 +127,7 @@ pub fn agents<'a>(snapshot: &'a Snapshot, project: ProjectId, session: Option<&s
 /// One word for the state of an agent.
 pub fn agent_state(agent: &Agent) -> &'static str {
     match agent.status {
+        AgentStatus::Running if agent.waits => "Waiting for a background command",
         AgentStatus::Running => "Working",
         AgentStatus::Stalled { .. } => "Needs you",
         AgentStatus::Done => "Done",
@@ -134,6 +135,11 @@ pub fn agent_state(agent: &Agent) -> &'static str {
         AgentStatus::Stopped => "Stopped",
         AgentStatus::Interrupted => "Interrupted",
     }
+}
+
+/// What it does now. While it waits, the last thing that it did says nothing.
+pub fn agent_doing(agent: &Agent) -> Option<String> {
+    agent.doing.clone().filter(|_| !agent.waits)
 }
 
 /// Who works, e.g. "codex · gpt-5".
@@ -293,6 +299,8 @@ pub mod tests {
             started_at: 1,
             ended_at: None,
             stalled_at: None,
+            background: vec![],
+            waits: false,
         }
     }
 
