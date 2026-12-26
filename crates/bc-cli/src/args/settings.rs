@@ -48,6 +48,8 @@ pub enum GeneralKey {
     KeepAwake,
     /// Play a short sound in the app when something new waits for you
     Sound,
+    /// Open the review in a window of its own, maximized, instead of a tab
+    ReviewWindow,
 }
 
 #[derive(Subcommand)]
