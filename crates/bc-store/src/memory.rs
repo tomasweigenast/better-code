@@ -335,6 +335,17 @@ impl Store {
         Ok(out)
     }
 
+    /// The titles of the proposals that the user rejected, the last ones first.
+    pub fn rejected_titles(&self, project: ProjectId, limit: usize) -> Result<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut query = conn.prepare_cached(
+            "SELECT title FROM memory_proposals WHERE project = ?1 AND status = 'rejected'
+             ORDER BY closed_at DESC, id DESC LIMIT ?2",
+        )?;
+        let titles = query.query_map(params![project, i64::try_from(limit)?], |r| r.get(0))?;
+        Ok(titles.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The proposal, while it waits. Once approved or rejected it is not here.
     pub fn proposal(&self, project: ProjectId, id: ProposalId) -> Result<Option<Proposal>> {
         let conn = self.conn.lock();

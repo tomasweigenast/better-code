@@ -67,4 +67,4 @@ pub const EXTRACT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The most memories one codebase analysis may propose.
 pub const SCAN_MAX: usize = 15;
 /// The most memories one extraction may propose.
-pub const EXTRACT_MAX: usize = 5;
+pub const EXTRACT_MAX: usize = 3;

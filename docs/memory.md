@@ -31,11 +31,16 @@ All the commands are in [Command line](cli.md#memory).
 Only you save memories. Agents propose them, while they work or when some work ends, and the proposals wait in the
 **Inbox**. To propose only while they work, use `bcode config general set memory-extract off`.
 
+When a session, a stage or an agent ends, a small model reads what was done and proposes 3 memories at most. It is told
+what is saved, what you rejected and what the `CLAUDE.md` and `AGENTS.md` of the project say, so that it does not repeat
+them. The work of the review and tests agents is not read on its own: what they find is about the change at hand.
+
 `bcode memory scan --focus auth` sends an agent to read the project and propose up to 15 memories.
 
 If a proposal is like something saved, both are shown together:
 
-- **Replace**: it takes the place of the saved one, which stays in its history.
+- **Replace**: it takes the place of the saved one, which stays in its history. If their topics differ, a warning says
+  so: they may only share words.
 - **Save**: both stay. It is not offered if they have the same topic.
 - **Discard**: only the saved one stays.
 

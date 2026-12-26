@@ -305,6 +305,19 @@ fn a_failed_reject_leaves_every_proposal_pending() {
 }
 
 #[test]
+fn the_last_rejected_titles_are_the_first() {
+    let (_dir, s) = store();
+    let (p, other) = (project(&s, "alpha"), project(&s, "beta"));
+    for title in ["Uno", "Dos", "Tres"] {
+        let id = proposal_id(s.propose(p, &draft(title, "x"), &by("a")).unwrap());
+        s.reject(p, &[id], "").unwrap();
+    }
+    s.propose(p, &draft("Pendiente", "x"), &by("a")).unwrap();
+    assert_eq!(s.rejected_titles(p, 2).unwrap(), ["Tres", "Dos"]);
+    assert!(s.rejected_titles(other, 9).unwrap().is_empty());
+}
+
+#[test]
 fn empty_lists_mean_all_that_wait() {
     let (_dir, s) = store();
     let p = project(&s, "alpha");

@@ -49,7 +49,7 @@ const PROMPTS: &[Prompt] = prompts! {
         "Reason shown to Claude when it tries to write a plan.yml file, into better-code's data or, in a plan stage, outside its folders.",
     "memory.context" ("items", "count")
         "Goes before what an agent is asked, or at the start of a session: what is remembered of the project.",
-    "memory.extract" ("transcript", "existing", "folders", "max")
+    "memory.extract" ("transcript", "existing", "rejected", "rules", "folders", "max")
         "Brief of the memory agent, that looks for memories to propose in work that ended.",
     "memory.keywords" ()
         "System prompt of the model that writes the keywords of memories that have none (bcode memory keywords --fill). It answers JSON: {\"<number>\": \"...\"}.",
@@ -361,7 +361,7 @@ mod tests {
         ("hooks.read_guard", 500),
         ("hooks.write_guard", 500),
         ("memory.context", 500),
-        ("memory.extract", 1300),
+        ("memory.extract", 2400),
         ("memory.keywords", 700),
         ("memory.pick", 600),
         ("memory.pick_user", 200),
