@@ -868,7 +868,9 @@ impl Render for Workspace {
         // The tabs get their final width at once, because resizing a terminal
         // makes its program draw everything again. Only the sidebar slides.
         let shown = motion::toggle("sidebar", self.sidebar_open, window, cx);
-        let sidebar = AnyView::from(self.sidebar.clone()).cached(StyleRefinement::default().size_full());
+        // Not for a screen reader: what is reused from the last frame is missing in what it reads.
+        let whole = StyleRefinement::default().size_full();
+        let sidebar = gpui_kit::base::cached_unless_a11y(self.sidebar.clone().into(), whole, window);
         let sliding = |sidebar| {
             div()
                 .absolute()
@@ -879,7 +881,7 @@ impl Render for Workspace {
                 .child(sidebar)
         };
         let (inside, over) = match (self.sidebar_open, shown < 1.) {
-            (true, false) => (Some(sidebar.into_any_element()), None),
+            (true, false) => (Some(sidebar), None),
             (true, true) => (
                 Some(
                     div().relative().size_full().overflow_hidden().child(sliding(sidebar)).into_any_element(),
