@@ -363,7 +363,6 @@ pub mod tests {
     use super::super::tests::{agent, question, session};
     use super::*;
 
-    /// `a`, `b` after it and `c` after both, in api and web.
     /// Only a plan with a stage that has the tests check says who writes them.
     #[test]
     fn the_tests_choice_is_shown_only_with_the_tests_check() {
@@ -385,6 +384,7 @@ pub mod tests {
         assert!(!plan_has_tests(&plan, None, &config), "a checkpoint has no tests of its own");
     }
 
+    /// `a`, `b` after it and `c` after both, in api and web.
     pub fn plan(id: &str, status: PlanStatus) -> Plan {
         let stage = |id: &str, after: &[&str]| StageSpec {
             id: id.into(),
