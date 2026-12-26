@@ -17,7 +17,7 @@ use bc_proto::{Millis, now};
 
 /// Start times are shown in whole seconds, and a tool call is logged a little
 /// after its command starts: this much either way still counts as the command.
-const SLACK: Millis = 2_000;
+pub const SLACK: Millis = 2_000;
 /// Between two looks at the process table while the command ends.
 const POLL: Duration = Duration::from_millis(50);
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
@@ -70,11 +70,10 @@ pub fn identity(_pid: u32) -> Option<Ident> {
 }
 
 /// Stops the command that the agent started at `since` (the time of its tool
-/// call), and what that command started, but nothing else. `until` is when the
-/// next tool call of the agent began, if it made one: its processes are not
-/// this command's. The agent is left alone, and so are its other children.
+/// call), and what that command started, but nothing else. The agent is left
+/// alone, and so are its other children.
 #[cfg(unix)]
-pub fn stop(agent: &Ident, since: Millis, until: Option<Millis>, grace: Duration) -> Result<Stopped> {
+pub fn stop(agent: &Ident, since: Millis, grace: Duration) -> Result<Stopped> {
     if !may_signal(agent.pid) {
         bail!("process {} is not an agent", agent.pid);
     }
@@ -86,7 +85,6 @@ pub fn stop(agent: &Ident, since: Millis, until: Option<Millis>, grace: Duration
         .iter()
         .filter(|proc| proc.ppid == agent.pid && !proc.zombie)
         .filter(|proc| proc.started_ms >= since - SLACK)
-        .filter(|proc| until.is_none_or(|until| proc.started_ms < until - SLACK))
         .filter(|proc| is_shell(&proc.comm))
         .collect();
     let root = match roots.as_slice() {
@@ -124,7 +122,7 @@ pub fn stop(agent: &Ident, since: Millis, until: Option<Millis>, grace: Duration
 }
 
 #[cfg(not(unix))]
-pub fn stop(_agent: &Ident, _since: Millis, _until: Option<Millis>, _grace: Duration) -> Result<Stopped> {
+pub fn stop(_agent: &Ident, _since: Millis, _grace: Duration) -> Result<Stopped> {
     bail!("stopping one command is not supported on this system")
 }
 
@@ -369,7 +367,7 @@ mod process_tests {
             snapshot().unwrap().into_iter().filter(|p| p.ppid == command).map(|p| p.ident.pid).collect();
         assert_eq!(descendants.len(), 2, "the command started two sleeps");
 
-        let stopped = stop(&agent.ident(), since, None, Duration::from_secs(2)).unwrap();
+        let stopped = stop(&agent.ident(), since, Duration::from_secs(2)).unwrap();
         assert_eq!(stopped, Stopped::Killed(1 + descendants.len()));
         settle();
         assert!(!Agent::alive(command));
@@ -385,7 +383,7 @@ mod process_tests {
         let since = pass_time();
         let command = agent.run("sh -c \"trap '' TERM; sleep 300\"");
         settle();
-        let stopped = stop(&agent.ident(), since, None, Duration::from_millis(300)).unwrap();
+        let stopped = stop(&agent.ident(), since, Duration::from_millis(300)).unwrap();
         assert!(matches!(stopped, Stopped::Killed(n) if n >= 1), "{stopped:?}");
         settle();
         assert!(!Agent::alive(command));
@@ -401,7 +399,7 @@ mod process_tests {
         let grandchildren: Vec<u32> =
             snapshot().unwrap().into_iter().filter(|p| p.ppid == command).map(|p| p.ident.pid).collect();
         assert_eq!(grandchildren.len(), 1);
-        let stopped = stop(&agent.ident(), since, None, Duration::from_secs(2)).unwrap();
+        let stopped = stop(&agent.ident(), since, Duration::from_secs(2)).unwrap();
         assert!(matches!(stopped, Stopped::Killed(n) if n >= 2), "{stopped:?}");
         settle();
         assert!(!Agent::alive(command) && !Agent::alive(grandchildren[0]));
@@ -413,7 +411,7 @@ mod process_tests {
         let since = pass_time();
         agent.run("sh -c 'sleep 0.1'");
         thread::sleep(Duration::from_millis(600));
-        assert_eq!(stop(&agent.ident(), since, None, Duration::from_secs(1)).unwrap(), Stopped::Ended);
+        assert_eq!(stop(&agent.ident(), since, Duration::from_secs(1)).unwrap(), Stopped::Ended);
     }
 
     #[test]
@@ -423,25 +421,9 @@ mod process_tests {
         let first = agent.run("sh -c 'sleep 300; true'");
         let second = agent.run("sh -c 'sleep 300; true'");
         settle();
-        let stopped = stop(&agent.ident(), since, None, Duration::from_secs(1)).unwrap();
+        let stopped = stop(&agent.ident(), since, Duration::from_secs(1)).unwrap();
         assert_eq!(stopped, Stopped::Ambiguous(2));
         assert!(Agent::alive(first) && Agent::alive(second));
-    }
-
-    #[test]
-    fn a_command_that_started_after_the_next_tool_call_is_not_this_one() {
-        let mut agent = Agent::start();
-        let since = pass_time();
-        let next_call = now();
-        thread::sleep(Duration::from_millis(2_500));
-        let later = agent.run("sh -c 'sleep 300; true'");
-        settle();
-        // The agent made a call after this one: what started after it is not this.
-        assert_eq!(
-            stop(&agent.ident(), since, Some(next_call), Duration::from_secs(1)).unwrap(),
-            Stopped::Ended
-        );
-        assert!(Agent::alive(later));
     }
 
     #[test]
@@ -451,9 +433,9 @@ mod process_tests {
         let command = agent.run("sh -c 'sleep 300; true'");
         settle();
         let wrong = Ident::new(agent.child.id(), "Mon Jan  1 00:00:00 1990".into());
-        assert_eq!(stop(&wrong, since, None, Duration::from_secs(1)).unwrap(), Stopped::Ended);
+        assert_eq!(stop(&wrong, since, Duration::from_secs(1)).unwrap(), Stopped::Ended);
         assert!(Agent::alive(command), "the identity must match before anything is signaled");
-        assert!(stop(&Ident::new(1, String::new()), since, None, Duration::from_secs(1)).is_err());
+        assert!(stop(&Ident::new(1, String::new()), since, Duration::from_secs(1)).is_err());
     }
 
     #[test]

@@ -53,7 +53,7 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode agents wait <agent>` | Wait for an agent and print its answer. |
 | `bcode agents log <agent>` | Print what an agent did. |
 | `bcode agents stop <agent>` | Stop an agent. |
-| `bcode agents stop-command <agent>` | Stop the command that a Claude agent is running (the one Bash call), and not the agent: the agent sees the command fail and goes on. Only the user can do it; an agent can't. The app has a **Stop command** button on the call. |
+| `bcode agents stop-command <agent>` | Stop the command that a Claude agent is running (the one Bash call), and not the agent: the agent sees the command fail and goes on. Only the user can do it; an agent can't. It is refused when the agent runs several commands at once, since they can't be told apart. The app has a **Stop command** button on the call. |
 | `bcode agents switch <agent> --backend b [--model m] [--effort e]` | Give the work to another backend, under the same id. |
 | `bcode agents rm <agent>` | Forget an agent whose work is over. |
 | `bcode backends ls \| presets \| show <name> \| add <name> [--preset p] \| rm <name>` | The programs that run agents, besides Claude. |

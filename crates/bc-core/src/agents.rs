@@ -74,7 +74,49 @@ pub(crate) struct ToolCall {
     name: String,
     /// When it was logged, the start of its command if it runs one.
     at: Millis,
-    done: bool,
+    /// When its result came.
+    ended: Option<Millis>,
+    /// Whether its command may go on after its result.
+    background: bool,
+}
+
+/// The call whose command has to stop: `tool`, or the only one that runs. None
+/// if it ended. The processes of the agent do not say which call they are of, so
+/// it is refused when the command of another call could be taken for this one:
+/// calls that are made together run at once, or wait for each other.
+fn call_to_stop<'a>(tools: &'a [ToolCall], tool: Option<&str>) -> Result<Option<&'a ToolCall>> {
+    let running: Vec<&ToolCall> =
+        tools.iter().filter(|call| call.ended.is_none() && call.name == "Bash").collect();
+    let call = match tool {
+        Some(id) => {
+            let call = tools.iter().rev().find(|call| call.id == id);
+            let call = call.with_context(|| format!("the agent has no tool call {id}"))?;
+            ensure!(call.name == "Bash", "{} is not a command", call.name);
+            call
+        }
+        None => match running.first() {
+            Some(call) => call,
+            None => return Ok(None),
+        },
+    };
+    if call.ended.is_some() {
+        return Ok(None);
+    }
+    ensure!(
+        running.len() == 1,
+        "the agent made {} commands at once, and it is not known which process is of which: \
+         wait for the others to end, or stop the agent",
+        running.len()
+    );
+    // It may have started up to its end, and start times are only near.
+    let near = call.at - 2 * command::SLACK;
+    let hidden = tools.iter().any(|other| other.background && other.ended.is_some_and(|at| at >= near));
+    ensure!(
+        !hidden,
+        "the agent left another command in the background at the same time, and it is not known which \
+         process is of which: stop the agent instead"
+    );
+    Ok(Some(call))
 }
 
 /// How long a command has to end after SIGTERM, before SIGKILL.
@@ -318,12 +360,19 @@ impl Core {
         let mut state = self.state();
         let Some(work) = state.work.get_mut(id) else { return };
         match &entry.what {
-            What::Tool { id, name, .. } => {
-                work.tools.push(ToolCall { id: id.clone(), name: name.clone(), at: entry.at, done: false });
-            }
-            What::ToolResult { id, .. } => {
-                if let Some(call) = work.tools.iter_mut().rev().find(|call| !call.done && call.id == *id) {
-                    call.done = true;
+            What::Tool { id, name, input, .. } => work.tools.push(ToolCall {
+                id: id.clone(),
+                name: name.clone(),
+                at: entry.at,
+                ended: None,
+                background: name == "Bash" && input.contains("run_in_background"),
+            }),
+            What::ToolResult { id, output, .. } => {
+                let open = |call: &&mut ToolCall| call.ended.is_none() && call.id == *id;
+                if let Some(call) = work.tools.iter_mut().rev().find(open) {
+                    call.ended = Some(entry.at);
+                    // Claude also sends to the background a command that takes long.
+                    call.background |= call.name == "Bash" && output.contains("background");
                 }
             }
             _ => {}
@@ -344,43 +393,16 @@ impl Core {
             "the commands of a {} agent can't be stopped yet: stop the agent instead",
             record.backend
         );
-        let (process, since, until, entries) = {
+        let (process, since, entries) = {
             let state = self.state();
             let Some(work) = state.work.get(agent) else { return Ok("the agent is not working".into()) };
-            let index = match tool {
-                Some(tool) => work
-                    .tools
-                    .iter()
-                    .position(|call| call.id == tool)
-                    .with_context(|| format!("there is no tool call {tool} in agent {agent}"))?,
-                None => {
-                    let running: Vec<usize> = work
-                        .tools
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, call)| !call.done && call.name == "Bash")
-                        .map(|(ix, _)| ix)
-                        .collect();
-                    match running.as_slice() {
-                        [] => return Ok("no command of the agent is running".into()),
-                        [only] => *only,
-                        many => bail!(
-                            "{} commands run at once: stop the agent, or use the Stop command button of the app",
-                            many.len()
-                        ),
-                    }
-                }
+            let Some(call) = call_to_stop(&work.tools, tool)? else {
+                return Ok("no such command is running: it already ended".into());
             };
-            let call = &work.tools[index];
-            ensure!(call.name == "Bash", "{} is not a command", call.name);
-            if call.done {
-                return Ok("the command already ended".into());
-            }
-            let Some(process) = work.process.clone() else { return Ok("the command already ended".into()) };
-            let until = work.tools.get(index + 1).map(|next| next.at);
-            (process, call.at, until, work.entries.clone())
+            let Some(process) = work.process.clone() else { return Ok("the agent already ended".into()) };
+            (process, call.at, work.entries.clone())
         };
-        match command::stop(&process, since, until, KILL_GRACE)? {
+        match command::stop(&process, since, KILL_GRACE)? {
             Stopped::Ended => Ok("the command already ended".into()),
             Stopped::Ambiguous(n) => bail!(
                 "{n} commands of the agent started at the same time, so it is not known which one this is: stop the agent instead"
@@ -391,7 +413,7 @@ impl Core {
                 if let Some(entries) = entries {
                     let _ = entries.send(Entry { at: now(), what: note });
                 }
-                Ok(format!("command stopped ({n} processes)"))
+                Ok(format!("command stopped, with {n} processes in all"))
             }
         }
     }
@@ -895,6 +917,36 @@ pub(crate) fn check_backend_free(state: &State, name: &str, settings: &Settings)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bash(id: &str, at: Millis, ended: Option<Millis>, background: bool) -> ToolCall {
+        ToolCall { id: id.into(), name: "Bash".into(), at, ended, background }
+    }
+
+    #[test]
+    fn the_command_to_stop_is_the_only_one_that_can_be() {
+        let read = ToolCall { name: "Read".into(), ..bash("r", 100_000, None, false) };
+        let tools = [bash("a", 90_000, Some(99_900), false), bash("b", 100_000, None, false), read];
+        for tool in [None, Some("b")] {
+            let call = call_to_stop(&tools, tool).unwrap().expect("it runs, with a read beside it");
+            assert_eq!(call.id, "b");
+        }
+        assert!(call_to_stop(&tools, Some("a")).unwrap().is_none(), "it ended");
+        assert!(call_to_stop(&tools[..1], None).unwrap().is_none());
+        assert!(call_to_stop(&tools, Some("r")).is_err(), "it is not a command");
+        assert!(call_to_stop(&tools, Some("x")).is_err());
+    }
+
+    #[test]
+    fn a_command_that_could_be_another_one_is_not_stopped() {
+        // Made together: the second may wait for the first, which would be the one found.
+        let both = [bash("a", 100_000, None, false), bash("b", 100_000, None, false)];
+        for tool in [None, Some("a"), Some("b")] {
+            assert!(call_to_stop(&both, tool).is_err());
+        }
+        let background = |ended| [bash("a", 90_000, Some(ended), true), bash("b", 100_000, None, false)];
+        assert!(call_to_stop(&background(99_000), Some("b")).is_err(), "a server that just started");
+        assert!(call_to_stop(&background(91_000), Some("b")).unwrap().is_some(), "an old one is told apart");
+    }
 
     #[test]
     fn what_an_agent_is_doing() {
