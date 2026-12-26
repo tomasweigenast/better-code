@@ -134,11 +134,15 @@ pub fn stop(_agent: &Ident, _since: Millis, _until: Option<Millis>, _grace: Dura
 fn grow(table: &[Proc], set: &mut Vec<Ident>, since: Millis) {
     let mut next = 0;
     while next < set.len() {
-        let parent = set[next].pid;
-        for proc in table {
-            let known = set.iter().any(|ident| ident.pid == proc.ident.pid);
-            if proc.ppid == parent && !known && !proc.zombie && proc.started_ms >= since - SLACK {
-                set.push(proc.ident.clone());
+        // Only from a member that is still the same process: a pid that is gone
+        // may have been taken, and its children are not ours.
+        let member = set[next].clone();
+        if table.iter().any(|proc| is(proc, &member)) {
+            for proc in table {
+                let known = set.iter().any(|ident| ident.pid == proc.ident.pid);
+                if proc.ppid == member.pid && !known && !proc.zombie && proc.started_ms >= since - SLACK {
+                    set.push(proc.ident.clone());
+                }
             }
         }
         next += 1;
