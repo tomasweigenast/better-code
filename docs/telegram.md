@@ -63,8 +63,8 @@ other one.
   the project, the bot says so and does nothing.
 - **When a turn ends.** The answer of the session is sent to its topic. A long answer is split into several
   messages. If the prompt was written at the Mac, the topic quotes it, cut short. A turn that you started from
-  Telegram rings your phone once, when its answer is complete. A turn that ends while the session still runs
-  background work is not complete: its answer waits for the turn that ends after that work.
+  Telegram rings your phone once, when its answer is complete. In a session with a task, a turn that
+  ends while background work still runs is not complete: its answer waits for the turn that ends after that work.
 
 ## Permissions, questions and the Inbox
 

@@ -197,6 +197,13 @@ impl State {
         })
     }
 
+    /// Whether a turn of the session that ends with background work is not the
+    /// end of its task.
+    pub fn waits_on_background(&self, session: &str) -> bool {
+        let flow = self.session_flow(session).and_then(|id| self.flows.get(&id));
+        flow.is_some_and(|flow| flow.machine.waits_on_background())
+    }
+
     /// The flow whose work an agent does, not the ones that it only checks.
     pub fn agent_flow(&self, agent: &str) -> Option<String> {
         let mut flows = self.flows.values().map(FlowState::flow);

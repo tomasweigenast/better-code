@@ -72,15 +72,8 @@ pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
         },
         "PreCompact" => enter(live, Activity::Compacting, now),
         "Stop" => {
-            let background = background_tasks(payload);
-            if background.is_empty() {
-                wait(live, false, now);
-                live.message = some(clip(&p.last_assistant_message, 300));
-            } else {
-                // Not a finished turn: what it waits for is what the user sees.
-                enter(live, Activity::Background, now);
-                live.message = some(clip(&format!("Waiting for: {}", background.join(", ")), 300));
-            }
+            wait(live, false, now);
+            live.message = some(clip(&p.last_assistant_message, 300));
         }
         _ => {}
     }
@@ -96,6 +89,13 @@ fn enter(live: &mut Live, state: Activity, now: Millis) {
     }
     live.tool = None;
     live.permission = None;
+}
+
+/// Its turn ended, and its task goes on when the background work does: what it
+/// waits for is what the user sees.
+pub fn wait_background(live: &mut Live, tasks: &[String], now: Millis) {
+    enter(live, Activity::Background, now);
+    live.message = some(clip(&format!("Waiting for: {}", tasks.join(", ")), 300));
 }
 
 /// Waits for the user, who has to do something if it `asks`.
@@ -344,19 +344,20 @@ mod tests {
 
     #[test]
     fn a_turn_that_ends_with_background_work_is_not_waiting_for_the_user() {
-        let shell = json!({"background_tasks": [{"id": "t1", "type": "shell", "status": "running", "description": "integration run"}]});
-        let mut events = vec![("UserPromptSubmit", json!({})), ("Stop", shell.clone())];
-        let live = after(&events);
+        let mut live = after(&[("UserPromptSubmit", json!({}))]);
+        wait_background(&mut live, &["integration run".into()], 2);
+        // The reminder of Claude Code changes nothing.
+        hook(&mut live, "Notification", &json!({"notification_type": "idle_prompt"}), 3);
         assert_eq!(
             (live.state, live.message.as_deref()),
             (Activity::Background, Some("Waiting for: integration run"))
         );
         assert!(!live.asks && !live.seen, "nothing is asked of the user");
         // The work ends and Claude Code starts a new turn, which ends normally.
-        events.push(("UserPromptSubmit", json!({})));
-        assert_eq!(after(&events).state, Activity::Working);
-        events.push(("Stop", json!({"background_tasks": []})));
-        assert_eq!(after(&events).state, Activity::Waiting);
+        hook(&mut live, "UserPromptSubmit", &json!({}), 4);
+        assert_eq!(live.state, Activity::Working);
+        hook(&mut live, "Stop", &json!({}), 5);
+        assert_eq!(live.state, Activity::Waiting);
     }
 
     #[test]

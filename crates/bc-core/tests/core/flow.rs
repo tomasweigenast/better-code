@@ -1375,6 +1375,7 @@ fn an_explicit_ready_goes_on_with_a_background_shell_still_running() {
     w.ready("did one");
     // The dev server never ends, but the agent said that it is done.
     w.hook("Stop", background("dev server"));
+    assert_eq!(live(&mut w), Activity::Waiting);
     w.runs("review");
 }
 

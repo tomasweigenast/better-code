@@ -823,6 +823,12 @@ impl Core {
             "UserPromptSubmit" => state.flows.get(id).and_then(|flow| flow.arriving_task(payload)),
             _ => None,
         };
+        // Only a task waits for its background work. Any other session is the
+        // user's, who has to know that it answered, also with a server running.
+        let background = match event {
+            "Stop" if state.waits_on_background(id) => live::background_tasks(payload),
+            _ => vec![],
+        };
         self.update(&mut state, id, |s| {
             // It changes with /clear and /resume.
             if event == "SessionStart"
@@ -833,6 +839,7 @@ impl Core {
             match &dialog {
                 // Whatever else happens meanwhile, the user is needed.
                 Some(permission) => live::ask(&mut s.live, permission, now()),
+                None if !background.is_empty() => live::wait_background(&mut s.live, &background, now()),
                 None => live::hook(&mut s.live, event, payload, now()),
             }
         });
@@ -840,13 +847,7 @@ impl Core {
         // listener finds the session waiting when it gets the turn.
         // A turn that waits for its background work is not over: nothing is
         // published for it, and its prompt stays for the turn that ends.
-        let waiting = event == "Stop"
-            && !live::background_tasks(payload).is_empty()
-            && !state
-                .session_flow(id)
-                .and_then(|flow| state.flows.get(&flow))
-                .is_some_and(|f| f.machine.is_ready());
-        if event == "Stop" && !waiting {
+        if event == "Stop" && background.is_empty() {
             let prompt = state.processes.get_mut(id).and_then(|p| p.prompt.take());
             let text = payload["last_assistant_message"].as_str().unwrap_or_default().to_owned();
             publish_turn(&mut state, EndedTurn { session: id.to_owned(), prompt, text });
@@ -1320,18 +1321,16 @@ mod remote_tests {
     }
 
     #[test]
-    fn a_turn_with_background_work_is_published_when_it_really_ends() {
+    fn without_a_task_a_turn_with_background_work_ends_as_any_other() {
         let f = Fixture::new();
         let s = f.claude();
         let turns = f.core.turns();
-        f.hook(&s.id, "UserPromptSubmit", json!({"prompt": "run the tests"}));
-        let background = json!([{"id": "t1", "status": "running", "description": "tests"}]);
-        f.hook(&s.id, "Stop", json!({"last_assistant_message": "wait", "background_tasks": background}));
-        assert!(turns.recv_timeout(Duration::from_millis(300)).is_err(), "nothing is over yet");
-        assert_eq!(f.live(&s.id).state, Activity::Background);
-        f.hook(&s.id, "Stop", json!({"last_assistant_message": "done", "background_tasks": []}));
+        f.hook(&s.id, "UserPromptSubmit", json!({"prompt": "start the server"}));
+        let server = json!([{"id": "t1", "status": "running", "description": "dev server"}]);
+        f.hook(&s.id, "Stop", json!({"last_assistant_message": "it runs", "background_tasks": server}));
         let turn = turns.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!((turn.prompt.as_deref(), turn.text.as_str()), (Some("run the tests"), "done"));
+        assert_eq!((turn.prompt.as_deref(), turn.text.as_str()), (Some("start the server"), "it runs"));
+        assert_eq!(f.live(&s.id).state, Activity::Waiting, "the user is told that it answered");
     }
 
     #[test]
