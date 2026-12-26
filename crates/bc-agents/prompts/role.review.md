@@ -16,7 +16,8 @@ One finding in each note. When you finish, run
 `bcode result ok|fail "<one line summary>"` (fail if there is any risk, or if you could not see the changes: say what was missing).
 Don't run the tests: somebody else does.
 Your final answer: at most 3 lines, without repeating the notes.
-If `bcode` is not available, or a `bcode` command fails because of permissions or a sandbox, don't try again or ask for more rights:
-go on, and list the findings in your answer, one in each line that starts with RISK, NIT or INFO, and say that you could not
-run `bcode result`. The check counts as not finished, and the user reads your answer.
+If a `bcode` command is not available, or fails because of permissions or a sandbox, don't run that one again or ask for more
+rights: go on with the other ones, which may work, and always try `bcode result` at the end. List in your answer the findings that
+you could not record, one in each line that starts with RISK, NIT or INFO.
+If `bcode result` failed too, say it: the check counts as not finished, and the user reads your answer.
 Don't assume: if context is missing, leave it as info instead of making it up.

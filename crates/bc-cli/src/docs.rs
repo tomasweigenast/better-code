@@ -204,7 +204,36 @@ pub fn skills_named(text: &str) -> Vec<String> {
 mod tests {
     use std::collections::BTreeSet;
 
+    use bc_agents::{Prompts, Role};
+
     use super::*;
+
+    /// The full name of the command that starts after `bcode `, without its values.
+    /// None for a shape (`bcode <command>`) or a group that is only mentioned.
+    fn command_named(root: &Command, rest: &str) -> Option<String> {
+        let words = words(rest);
+        let mut node = root;
+        let mut path = String::from("bcode");
+        for word in &words {
+            let Some(sub) = node.find_subcommand(&word.text).filter(|_| !word.quoted) else {
+                // Sessions are allowed to delegate to some roles, not to all.
+                let role = path == "bcode delegate" && !word.text.contains('<');
+                return role.then(|| format!("{path} {}", word.text));
+            };
+            node = sub;
+            path = format!("{path} {}", word.text);
+            if node.get_subcommands().next().is_none() && word.text != "delegate" {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    /// The commands written as code in a text.
+    fn commands_written(root: &Command, text: &str) -> Vec<String> {
+        let lines = command_lines(text).into_iter().filter(|(code, _)| *code);
+        lines.filter_map(|(_, rest)| command_named(root, &rest)).collect()
+    }
 
     fn root() -> Command {
         let mut root = Args::command();
@@ -253,6 +282,99 @@ mod tests {
             let named = check_line(&root(), rest, true).unwrap_or_else(|e| panic!("{allowed}: {e}"));
             assert!(named >= 1, "{allowed} names a command");
         }
+    }
+
+    /// The roles that are told a prompt. None if it is for a session, or for
+    /// nobody that runs commands.
+    fn roles_told(prompt: &str) -> Vec<&str> {
+        if let Some(role) = prompt.strip_prefix("role.") {
+            return vec![role];
+        }
+        match prompt {
+            "workflow.review_brief" => vec!["review"],
+            "workflow.tests_brief" => vec!["tests"],
+            "workflow.custom_brief" => vec!["step", "step-edit"],
+            "workflow.commit_brief" | "workflow.commit_repo" => vec!["commit"],
+            "plan.stage" | "plan.resume" | "plan.fix" | "plan.checkpoint" => vec!["implement"],
+            "plan.conflict" => vec!["merge"],
+            "memory.extract" => vec!["memory"],
+            "memory.scan" => vec!["memory-scan"],
+            "agent.handoff" => vec!["review", "tests", "read", "analyze", "implement", "explore"],
+            other => {
+                assert!(!other.ends_with("_brief"), "say which role is told {other}");
+                vec![]
+            }
+        }
+    }
+
+    /// Whether `command` is one of `allowed` or goes under one of them.
+    fn covers<'a>(allowed: impl IntoIterator<Item = &'a str>, command: &str) -> bool {
+        allowed
+            .into_iter()
+            .any(|one| command.strip_prefix(one).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')))
+    }
+
+    fn may_run(role: &Role, command: &str) -> bool {
+        role.runs_commands()
+            || covers(
+                role.allowed.iter().filter_map(|tool| tool.strip_prefix("Bash(")?.strip_suffix(":*)")),
+                command,
+            )
+    }
+
+    /// An agent has nobody to ask: a command that it is told to run and is not
+    /// allowed is refused, and its work ends without a result.
+    #[test]
+    fn agents_may_run_every_command_that_their_prompts_tell_them() {
+        let root = root();
+        let mut refused = vec![];
+        for prompt in Prompts::list() {
+            for role in roles_told(prompt.key) {
+                let role = Role::find(role).unwrap_or_else(|| panic!("there is no role {role}"));
+                let commands = commands_written(&root, prompt.default);
+                let missing = commands.iter().filter(|command| !may_run(&role, command));
+                refused.extend(missing.map(|command| format!("{}: {command} ({})", role.name, prompt.key)));
+            }
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
+    }
+
+    #[test]
+    fn only_the_review_may_answer_the_criteria_without_running_anything_else() {
+        let may = |role: &str| may_run(&Role::find(role).unwrap(), "bcode criterion");
+        assert!(may("review"));
+        for role in ["read", "explore", "analyze", "commit", "memory"] {
+            assert!(!may(role), "{role}");
+        }
+    }
+
+    /// The ones that a session has to ask the user for: they decide for the
+    /// user, or start something that changes files.
+    const ASKED: [&str; 11] = [
+        "bcode config set",
+        "bcode delegate tests",
+        "bcode plan answer",
+        "bcode plan retry",
+        "bcode plan start",
+        "bcode plan submit",
+        "bcode plan switch",
+        "bcode queue add",
+        "bcode workflow approve",
+        "bcode workflow skip",
+        "bcode workflow check",
+    ];
+
+    #[test]
+    fn sessions_may_run_every_command_that_the_skills_tell_them() {
+        let root = root();
+        let mut refused = vec![];
+        for (name, text) in texts().iter().filter(|(name, _)| name.starts_with("skill ")) {
+            let commands = commands_written(&root, text);
+            let missing =
+                commands.iter().filter(|c| !covers(bc_core::ALLOWED_COMMANDS, c) && !covers(ASKED, c));
+            refused.extend(missing.map(|command| format!("{name}: {command}")));
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
     }
 
     #[test]
