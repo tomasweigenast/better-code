@@ -544,3 +544,37 @@ stages:
     w.c.ok(Work::approve(&flow));
     w.is_done();
 }
+
+#[test]
+fn a_shell_beside_a_stage_opens_in_its_first_worktree_and_outlives_it() {
+    let mut w = Work::new();
+    w.start(
+        "name: orders
+defaults: {executor: session, checks: []}
+finish: [commit]
+stages:
+  - id: both
+    prompt: do both
+    folders: [web, api]
+    commit: {message: 'feat: both', messages: {web: 'feat: web'}}
+",
+    );
+    let session = w.session("both");
+    let shell = w.c.session(Request::StartSession(StartSession {
+        place: Place::Folder(session.folder),
+        kind: SessionKind::Shell,
+        name: None,
+        args: vec!["cat".into()],
+        size: Size::default(),
+        beside: Some(session.id.clone()),
+    }));
+    assert_eq!((shell.cwd.clone(), shell.plan.clone()), (w.tree("both", "web"), None));
+    w.receives(&session, "do both");
+    w.change("both", &[("web/new.txt", "new\n")]);
+    w.ends_turn(&session, "did both");
+    w.is_done();
+    let ended = w.c.snapshot().session(&session.id).cloned().unwrap();
+    assert!(!ended.running(), "{ended:?}");
+    let shell_now = w.c.snapshot().session(&shell.id).cloned().unwrap();
+    assert!(shell_now.running(), "the shell ends with its stage: {shell_now:?}");
+}

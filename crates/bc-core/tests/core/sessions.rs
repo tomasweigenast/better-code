@@ -476,6 +476,7 @@ fn mistakes_are_explained() {
             name: None,
             args: args.iter().map(|s| s.to_string()).collect(),
             size: Size::default(),
+            beside: None,
         })
     };
     let error = c.error(start(&core.path("api"), &["cat"]));

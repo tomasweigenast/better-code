@@ -667,7 +667,7 @@ pub fn new_session_menu(menu: PopupMenu, project: ProjectId, cx: &App) -> PopupM
     let Some(project) = core.read(cx).snapshot.project(project) else { return menu };
     let start = |label: String, kind: SessionKind, folder: FolderId| {
         item(label, move |window, cx| {
-            Workspace::defer(window, cx, move |w, window, cx| w.start(kind, folder, None, window, cx))
+            Workspace::defer(window, cx, move |w, window, cx| w.start(kind, folder, None, None, window, cx))
         })
         .icon(kind_icon(kind))
     };

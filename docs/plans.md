@@ -55,6 +55,8 @@ bcode plan logs orders endpoint -f # what the agents of a stage do, live
 `validate` prints the waves. For the example above: `contract` runs first, then
 `endpoint` and `page` at the same time, and the merge order is contract, endpoint, page.
 
+A shell split beside a session (cmd-D, cmd-shift-D) starts in the directory where that session works, such as the worktree of its stage, not in the project folder.
+
 In the app, a plan is a graph. Each stage card shows its branch, who does it with
 its model and effort, and its checks with their state, without opening the stage.
 Click a stage to see its prompt, its checks, what the agents did, and the changes

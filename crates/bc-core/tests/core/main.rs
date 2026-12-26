@@ -15,3 +15,4 @@ mod sessions;
 mod settings;
 mod telegram;
 mod usage;
+mod worktrees;

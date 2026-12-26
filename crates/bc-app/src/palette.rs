@@ -225,7 +225,9 @@ pub fn choose_folder(kind: SessionKind, mut project: Project, window: &mut Windo
             detail: model::short_path(&folder.path).into(),
             key: None,
             run: Box::new(move |window, cx| {
-                Workspace::defer(window, cx, move |w, window, cx| w.start(kind, folder.id, None, window, cx));
+                Workspace::defer(window, cx, move |w, window, cx| {
+                    w.start(kind, folder.id, None, None, window, cx)
+                });
             }),
         })
         .collect();

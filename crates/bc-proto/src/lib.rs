@@ -181,6 +181,11 @@ pub struct StartSession {
     pub args: Vec<String>,
     #[serde(default)]
     pub size: Size,
+    /// A session whose project and folder the new one takes, and whose
+    /// directory it works in: where the session works now, not the folder.
+    /// If it is unknown, `place` is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside: Option<SessionId>,
 }
 
 /// Where a `bcode` command runs, which tells who runs it.
