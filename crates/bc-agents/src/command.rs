@@ -7,6 +7,9 @@
 //! only what descends from it is signaled. Everything is checked again, by pid
 //! and start time, right before each signal, since pids are reused.
 
+// Elsewhere it only says that it is not supported.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::collections::BTreeSet;
 use std::process::Command;
 use std::thread;

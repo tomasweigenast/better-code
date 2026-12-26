@@ -104,9 +104,15 @@ impl Probe for System {
     }
 }
 
+#[cfg(unix)]
 fn executable(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     file.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn executable(file: &Path) -> bool {
+    file.is_file()
 }
 
 /// How the folder is opened.
