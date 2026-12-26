@@ -524,14 +524,44 @@ fn end_card(plan: &Plan, stopped: bool, core: &Core) -> Card {
     }
 }
 
+/// The graph of a panel, as a view of its own. What is beside it draws the
+/// panel again in each frame of a scroll: the graph, which has a card for each
+/// stage, is then the same as in the last one.
+pub struct GraphView {
+    panel: WeakEntity<PlanPanel>,
+    #[cfg(test)]
+    pub draws: usize,
+    _subscription: Subscription,
+}
+
+impl GraphView {
+    pub(super) fn new(panel: &Entity<PlanPanel>, cx: &mut Context<Self>) -> Self {
+        Self {
+            panel: panel.downgrade(),
+            #[cfg(test)]
+            draws: 0,
+            // A panel that shows something else does not draw its children again.
+            _subscription: cx.observe(panel, |_, _, cx| cx.notify()),
+        }
+    }
+}
+
+impl Render for GraphView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.draws += 1;
+        }
+        // Fails when the tab is closing.
+        let graph = self.panel.update(cx, |panel, cx| panel.render_graph(window, cx));
+        graph.unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 impl PlanPanel {
-    pub(super) fn render_graph(
-        &self,
-        seen: &Seen,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Seen { plan, graph, cards, .. } = seen;
+    fn render_graph(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(seen) = &self.seen else { return div().into_any_element() };
+        let Seen { plan, graph, cards, .. } = &**seen;
         let rem = window.rem_size();
         let size = |n: f32| rems(n).to_pixels(rem);
         let width = size(WIDTH);

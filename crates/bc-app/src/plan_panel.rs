@@ -35,7 +35,7 @@ use crate::workspace::Workspace;
 use about::AboutView;
 use criteria::CriteriaSheet;
 use end::EndView;
-use graph::Seen;
+use graph::{GraphView, Seen};
 use stage::StageView;
 
 pub const PANEL_NAME: &str = "plan";
@@ -59,6 +59,7 @@ pub struct PlanPanel {
     /// None when the plan is not there any more.
     seen: Option<Rc<Seen>>,
     focus: FocusHandle,
+    graph: Entity<GraphView>,
     detail: Option<Detail>,
     /// The stages that are being edited, which wait for the user to go back.
     edited: HashMap<StageId, Entity<StageView>>,
@@ -84,7 +85,9 @@ impl PlanPanel {
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
         ];
+        let panel = cx.entity();
         let mut this = Self {
+            graph: cx.new(|cx| GraphView::new(&panel, cx)),
             plan,
             core,
             seen: None,
@@ -132,6 +135,11 @@ impl PlanPanel {
             self.nodes.entry(id).or_insert_with(|| cx.focus_handle());
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn graph_view(&self) -> Entity<GraphView> {
+        self.graph.clone()
     }
 
     #[cfg(test)]
@@ -337,12 +345,18 @@ impl PlanPanel {
     }
 
     /// What the user chose, with the button that goes back to the graph.
-    fn render_detail(&self, detail: &Detail, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let view: AnyView = match detail {
-            Detail::About(view) => view.clone().into(),
-            Detail::Criteria(view) => view.clone().into(),
-            Detail::Stage(_, view) => view.clone().into(),
-            Detail::End(view) => view.clone().into(),
+    fn render_detail(
+        &self,
+        detail: &Detail,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = match detail {
+            Detail::About(view) => view.clone().into_any_element(),
+            Detail::Criteria(view) => view.clone().into_any_element(),
+            // It says when it shows something else, so a graph that moves does not draw it again.
+            Detail::Stage(_, view) => reused(view.clone().into(), window),
+            Detail::End(view) => view.clone().into_any_element(),
         };
         div().id("plan-detail").test_support().relative().size_full().child(view).child(
             div().absolute().top_2().right_2().child(
@@ -355,6 +369,12 @@ impl PlanPanel {
             ),
         )
     }
+}
+
+/// A view that fills its place and is drawn again only when it says so. Not for
+/// a screen reader: what is reused is missing in what it reads.
+fn reused(view: AnyView, window: &Window) -> AnyElement {
+    gpui_kit::base::cached_unless_a11y(view, StyleRefinement::default().size_full(), window)
 }
 
 /// The room at the right of the first line of a detail, for its close button.
@@ -462,19 +482,21 @@ impl Render for PlanPanel {
         let Some(seen) = self.seen.clone() else { return view };
         let view = view.child(self.render_header(&seen, cx));
         let Some(detail) = self.detail.clone() else {
-            return view.child(div().flex_1().min_h_0().child(self.render_graph(&seen, window, cx)));
+            return view.child(div().flex_1().min_h_0().child(reused(self.graph.clone().into(), window)));
         };
+        let graph = self.graph.clone();
         let panel = cx.entity().downgrade();
         let beside = container_query(move |size, window, cx| {
             let rem = window.rem_size();
             let wide = size.width >= rems(BESIDE).to_pixels(rem);
             // Fails when the tab is closing.
-            let parts = panel.update(cx, |this, cx| {
-                let graph = wide.then(|| this.render_graph(&seen, window, cx));
-                (graph, this.render_detail(&detail, cx).into_any_element())
-            });
-            let Ok((graph, detail)) = parts else { return div().into_any_element() };
-            let Some(graph) = graph else { return detail };
+            let detail =
+                panel.update(cx, |this, cx| this.render_detail(&detail, window, cx).into_any_element());
+            let Ok(detail) = detail else { return div().into_any_element() };
+            if !wide {
+                return detail;
+            }
+            let graph = reused(graph.clone().into(), window);
             let least = |width: f32| rems(width).to_pixels(rem)..Pixels::MAX;
             h_resizable("plan-detail-split")
                 .child(resizable_panel().size(rems(22.).to_pixels(rem)).size_range(least(16.)).child(graph))

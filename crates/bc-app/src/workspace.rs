@@ -1,6 +1,7 @@
 //! The window: the sidebar and the tabs, kept in step with the core.
 
 mod layout;
+mod skin;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -12,8 +13,8 @@ use bc_proto::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef, PanelId, PanelInfo,
-    PanelStyle, panel_handle, register_panel,
+    DockArea, DockEvent, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId, PanelInfo, PanelStyle,
+    panel_handle, register_panel,
 };
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
@@ -129,7 +130,7 @@ pub fn register_panels(cx: &mut App) {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
-        let (area, skin) = DockSkin::dock_area("workspace", None, window, cx);
+        let (area, skin) = skin::dock_area("workspace", window, cx);
         skin.set_panel_style(PanelStyle::TabBar, cx);
         skin.set_close_button_visible(true, cx);
         skin.set_toggle_button_visible(false, cx);

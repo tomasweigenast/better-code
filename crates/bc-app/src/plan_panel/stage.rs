@@ -73,6 +73,8 @@ struct Seen {
     flow: Option<Flow>,
     /// Whether the user decided about its flow.
     decided: bool,
+    /// Whether the core is of another version, which hides some of the buttons.
+    stale: bool,
     session: Option<Session>,
     /// The ones that the state has.
     agents: Vec<Agent>,
@@ -96,6 +98,7 @@ impl Seen {
             shown_time: time.map(Span::text),
             spent: usage::line(&usage::of_stage(snapshot, &plan.id, &stage.id)),
             decided: flow.is_some_and(|flow| core.is_decided(flow)),
+            stale: core.stale(),
             flow: flow.cloned(),
             session: stage.session.as_ref().and_then(|id| snapshot.session(id)).cloned(),
             agents: snapshot.agents.iter().filter(|a| a.plan.as_ref() == Some(work)).cloned().collect(),
@@ -138,6 +141,8 @@ pub struct StageView {
     _reading_agents: Task<()>,
     _reading_changes: Task<()>,
     _subscription: Subscription,
+    #[cfg(test)]
+    pub draws: usize,
 }
 
 impl StageView {
@@ -169,6 +174,8 @@ impl StageView {
             _reading_changes: Task::ready(()),
             _subscription: cx.observe(&core, |this, _, cx| this.follow(cx)),
             core,
+            #[cfg(test)]
+            draws: 0,
         };
         this.follow(cx);
         this
@@ -778,6 +785,10 @@ fn empty(text: &'static str, cx: &App) -> AnyElement {
 
 impl Render for StageView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.draws += 1;
+        }
         let view = v_flex().size_full().min_w_0().track_focus(&self.focus).bg(cx.theme().background);
         let Some(seen) = self.seen.clone() else { return view };
         let Some((plan, stage)) = self.plan() else { return view };

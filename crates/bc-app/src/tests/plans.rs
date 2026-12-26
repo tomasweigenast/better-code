@@ -502,6 +502,77 @@ async fn the_whole_prompt_can_be_selected_and_copied(cx: &mut TestAppContext) {
     assert!(copied.trim() == wanted, "not only the prompt: {:.200}", copied);
 }
 
+impl Ui<'_> {
+    /// How many times the graph and the stage beside it were drawn. It draws nothing.
+    fn draws(&mut self) -> (usize, usize) {
+        let workspace = self.workspace.clone();
+        self.cx.update(|cx| {
+            let current = workspace.read(cx).current(cx).unwrap();
+            let panel = workspace.read(cx).panel::<PlanPanel>(current, cx).unwrap();
+            let (graph, stage) = (panel.read(cx).graph_view(), panel.read(cx).stage_view());
+            (graph.read(cx).draws, stage.map_or(0, |stage| stage.read(cx).draws))
+        })
+    }
+
+    /// Turns the wheel once and draws the frame that comes after it, with what
+    /// is reused of the last one. The other helpers draw everything again.
+    fn wheel(&mut self, id: &'static str, down: f32) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                let wheel = gpui_kit::ScrollEvent {
+                    position: window.find(id).bounds().center(),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))),
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+async fn a_scroll_draws_only_what_moves(cx: &mut TestAppContext) {
+    let mut ui = seeing_prompt(cx, long_prompt()).await;
+    // Small, so that there is graph to scroll too.
+    ui.cx.simulate_window_resize(ui.window, gpui_kit::size(px(1100.), px(320.)));
+    ui.settle();
+    // The first one ends what `settle` left to draw.
+    ui.wheel("stage-task", 60.);
+    let (graph, stage) = ui.draws();
+    for _ in 0..5 {
+        ui.wheel("stage-task", 60.);
+    }
+    let after = ui.draws();
+    assert_eq!(after.0, graph, "the graph does not move with the prompt");
+    assert!(after.1 > stage, "the prompt moved");
+
+    let (graph, stage) = ui.draws();
+    for _ in 0..5 {
+        ui.wheel("plan-graph", 20.);
+    }
+    let after = ui.draws();
+    assert!(after.0 > graph, "the graph moved");
+    assert_eq!(after.1, stage, "the stage does not move with the graph");
+}
+
+#[gpui_kit::test]
+async fn the_graph_beside_a_stage_shows_what_happens(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    ui.click("stage-a");
+    let before = ui.label("stage-a");
+    ui.plan(running("m", [Done, Running, Pending]));
+    assert_ne!(ui.label("stage-a"), before, "its card says that it is done");
+    ui.click("stage-b");
+    let is_shown =
+        |ui: &mut Ui, id: &'static str| ui.act(|window, _| window.find(id).selected() == Some(true));
+    assert!(is_shown(&mut ui, "stage-b") && !is_shown(&mut ui, "stage-a"));
+    ui.click("close-detail");
+    assert!(!is_shown(&mut ui, "stage-b"));
+}
+
 #[gpui_kit::test]
 async fn only_what_a_stage_shows_draws_it_again(cx: &mut TestAppContext) {
     use StageStatus::*;
