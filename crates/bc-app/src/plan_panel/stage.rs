@@ -30,8 +30,11 @@ use crate::menus::{stage_menu, switch_stage_menu};
 use crate::model::plan::{self, Doing};
 use crate::model::{self, checks, flow};
 use crate::names;
-use crate::prose::prose;
+use crate::prose::Page;
 use crate::state_icon::{agent_icon, doing_icon, state_icon};
+
+/// How wide what is read may get.
+const COLUMN: f32 = 56.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -64,6 +67,8 @@ pub struct StageView {
     /// For when what had the focus goes away.
     focus: FocusHandle,
     tab: Tab,
+    /// What it has to do, below its facts.
+    task: Entity<Page>,
     checks: Entity<ChecksView>,
     /// Everyone who worked on it, the last ones first.
     agents: Vec<Agent>,
@@ -84,7 +89,16 @@ pub struct StageView {
 impl StageView {
     pub fn new(work: PlanRef, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
+        let view = cx.entity().downgrade();
+        // Fails when the tab was closed.
+        let facts = move |_: &mut Window, cx: &mut App| {
+            div()
+                .id("stage-facts")
+                .test_support()
+                .children(view.upgrade().and_then(|view| view.read(cx).render_facts(true, cx)))
+        };
         let mut this = Self {
+            task: cx.new(|cx| Page::new(facts, cx)),
             checks: cx.new(|cx| ChecksView::new(work.flow(), cx)),
             work,
             focus: cx.focus_handle(),
@@ -305,7 +319,28 @@ impl StageView {
         plan.spec.stage(&self.id()).is_some_and(|spec| spec.kind == StageKind::Task)
     }
 
-    fn render_task(&self, plan: &Plan, stage: &PlanStage, run: &StageRun, cx: &App) -> AnyElement {
+    fn render_task(&self, run: &StageRun, cx: &mut Context<Self>) -> AnyElement {
+        let prompt = run.prompt.trim();
+        if prompt.is_empty() {
+            return scrolls("stage-task", div().children(self.render_facts(false, cx)));
+        }
+        let page = self.task.update(cx, |page, cx| page.show(prompt, cx)).pl_4().text_sm();
+        // The page is as wide as the tab, with its scrollbar at the edge, and
+        // what is left over beside the column is room at its right.
+        let page = container_query(move |size, window, _| {
+            let rem = window.rem_size();
+            let over = size.width - rems(COLUMN).to_pixels(rem);
+            page.pr(over.max(px(0.)) + rems(1.).to_pixels(rem))
+        });
+        div().id("stage-task").test_support().size_full().pb_4().child(page).into_any_element()
+    }
+
+    /// Who does it and where, and what happened to it. Before a prompt, with the title of the prompt.
+    fn render_facts(&self, before_prompt: bool, cx: &App) -> Option<Div> {
+        let (plan, stage) = self.plan(cx)?;
+        let core = self.core.read(cx);
+        let config = core.config(plan.project).cloned().unwrap_or_default();
+        let run = plan::run(plan, &stage.id, core.snapshot.project(plan.project), &config)?;
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let mut named_here = names::of_plan(plan);
@@ -346,7 +381,7 @@ impl StageView {
         };
         let text = |text: String| div().child(text).into_any_element();
         let names = |text: String| div().child(names::stand_out(text, &named_here, cx)).into_any_element();
-        let who = plan::worker(run);
+        let who = plan::worker(&run);
         let who = if self.is_task(plan) && plan::is_switchable(plan, stage) {
             let work = self.work.clone();
             let label = format!("Done by {who}, hand over");
@@ -377,13 +412,6 @@ impl StageView {
             .child(row("Branch", names(stage.branch.clone())))
             .when(stage.attempt > 1, |v| v.child(row("Attempt", text(stage.attempt.to_string()))));
 
-        let prompt = Some(run.prompt.trim()).filter(|prompt| !prompt.is_empty()).map(|prompt| {
-            // The prompt is the one part that scrolls, and it lays out only the
-            // lines in view: it takes the height left below the facts.
-            let text = prose(named("prompt", &self.work.flow()), prompt.to_owned()).scrollable(true);
-            let text = div().id("stage-prompt").test_support().flex_1().min_h_0().text_sm().child(text);
-            section("What to do", cx).flex_1().min_h_0().child(text)
-        });
         let commits: Vec<_> = stage
             .repos
             .iter()
@@ -399,41 +427,26 @@ impl StageView {
                     .child(commit_list(commits, cx))
             }))
         });
-        let facts = v_flex()
-            .px_4()
+        let parts = v_flex()
             .py_4()
             .gap_6()
-            .max_w(rems(56.))
             .when(error.is_some() || reason.is_some() || !warnings.is_empty(), |v| {
                 v.child(v_flex().gap_2().children(error).children(reason).children(warnings))
             })
             .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
             .children(commits);
-        match prompt {
-            // Without a prompt there is nothing to give the rest of the height to.
-            None => scrolls("stage-task", facts),
-            Some(prompt) => v_flex()
-                .size_full()
-                .child(
-                    // Half of the height at most, so the prompt keeps room; more
-                    // than that scrolls by itself.
-                    div()
-                        .id("stage-facts")
-                        .flex_shrink_0()
-                        .max_h(relative(0.5))
-                        .overflow_y_scrollbar()
-                        .child(facts.w_full()),
-                )
-                .child(v_flex().flex_1().min_h_0().px_4().pb_4().max_w(rems(56.)).child(prompt))
-                .into_any_element(),
-        }
+        Some(match before_prompt {
+            // The text goes right below its title, as in any other section.
+            true => parts.pb_0().child(section("What to do", cx)),
+            false => parts.px_4().max_w(rems(COLUMN)),
+        })
     }
 
     fn render_checks(&self, run: &StageRun, stage: &PlanStage, cx: &App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let flow = self.flow(cx).filter(|flow| !flow.checks.is_empty());
-        let column = v_flex().px_4().py_4().gap_3().max_w(rems(56.));
+        let column = v_flex().px_4().py_4().gap_3().max_w(rems(COLUMN));
         if let Some(flow) = flow {
             let round = flow::round(flow).map(|round| format!("{round} · "));
             let about = format!("{}{}", round.unwrap_or_default(), flow::checks_result(&flow.checks));
@@ -617,7 +630,7 @@ impl StageView {
                     .on_click(cx.listener(|this, _, _, cx| this.read_changes(cx))),
             )
         });
-        let column = v_flex().px_4().py_4().gap_4().max_w(rems(56.));
+        let column = v_flex().px_4().py_4().gap_4().max_w(rems(COLUMN));
         scrolls("stage-changes", column.children(refresh).children(problem).children(repos))
     }
 
@@ -758,7 +771,7 @@ impl Render for StageView {
                 Some(spec) => criteria::stage_list(spec, &stage, cx),
                 None => div().into_any_element(),
             },
-            Tab::Task => self.render_task(&plan, &stage, &run, cx),
+            Tab::Task => self.render_task(&run, cx),
             Tab::Checks => self.render_checks(&run, &stage, cx),
             Tab::Work => self.render_work(&stage, cx),
             Tab::Changes => self.render_changes(&stage, cx),

@@ -394,63 +394,105 @@ async fn an_agent_that_asks_is_seen_waiting(cx: &mut TestAppContext) {
     assert!(ui.sees("wait-question-1"));
 }
 
-#[gpui_kit::test]
-async fn a_long_prompt_is_the_only_part_that_scrolls(cx: &mut TestAppContext) {
+/// A plan whose first stage has this prompt, open in that stage.
+async fn seeing_prompt(cx: &mut TestAppContext, prompt: String) -> Ui<'_> {
     use StageStatus::*;
-    let mut long = running("m", [Running, Pending, Pending]);
-    long.project = 2;
-    let lines: String = (1..=400).map(|n| format!("Paragraph {n} of the prompt.\n\n")).collect();
-    long.spec.stages[0].prompt = format!("{lines}THE END OF THE PROMPT");
-    let mut ui = seeing(cx, long).await;
+    let mut plan = running("m", [Running, Pending, Pending]);
+    plan.project = 2;
+    plan.spec.stages[0].prompt = prompt;
+    let mut ui = seeing(cx, plan).await;
     ui.click("stage-a");
+    ui
+}
 
-    // The facts stay where they are: the prompt takes the height below them.
+fn long_prompt() -> String {
+    let lines: String = (1..=400).map(|n| format!("Paragraph {n} of the prompt.\n\n")).collect();
+    format!("{lines}THE END OF THE PROMPT")
+}
+
+impl Ui<'_> {
+    /// How many of the painted texts have this one inside.
+    fn painted(&mut self, wanted: &str) -> usize {
+        self.act(|window, _| {
+            let texts = gpui_kit::base::test_support::texts(window);
+            texts.iter().filter(|text| text.text().contains(wanted)).count()
+        })
+    }
+
+    /// Where a painted text starts.
+    fn place(&mut self, wanted: &str) -> gpui_kit::Pixels {
+        self.act(|window, _| {
+            let texts = gpui_kit::base::test_support::texts(window);
+            let text = texts.iter().find(|text| text.text().contains(wanted)).expect(wanted);
+            text.bounds().top()
+        })
+    }
+
+    fn scroll_over(&mut self, id: &'static str, down: f32) {
+        let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down)));
+        self.act(|window, cx| window.scroll(id, delta, cx));
+        self.settle();
+    }
+}
+
+#[gpui_kit::test]
+async fn the_facts_and_a_long_prompt_scroll_as_one_page(cx: &mut TestAppContext) {
+    let mut ui = seeing_prompt(cx, long_prompt()).await;
     assert!(ui.sees("switch-stage"));
-    let (prompt, window_height) =
-        ui.act(|window, _| (window.find("stage-prompt").bounds(), window.viewport_size().height));
-    assert!(prompt.bottom() <= window_height, "the prompt ends in the window");
-    assert!(prompt.size.height < window_height / 2., "the prompt does not take the whole window");
+    let (page, window_height) =
+        ui.act(|window, _| (window.find("stage-task").bounds(), window.viewport_size().height));
+    assert!(page.bottom() <= window_height, "the page ends in the window");
+    assert_eq!(ui.painted("bc-head"), 0, "how the head is written is not seen");
 
     // Only what is in view is painted, not the 400 paragraphs.
-    let painted = |ui: &mut Ui| {
-        ui.act(|window, _| {
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .filter(|text| text.text().starts_with("Paragraph"))
-                .count()
-        })
-    };
-    assert!(painted(&mut ui) < 50, "the paragraphs out of view are not laid out");
+    let painted = ui.painted("Paragraph");
+    assert!((1..50).contains(&painted), "{painted} paragraphs are laid out");
 
-    // Scrolling the prompt reaches its end.
-    let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.)));
-    ui.act(|window, cx| window.scroll("stage-prompt", down, cx));
-    ui.settle();
-    let end = ui.act(|window, _| {
-        gpui_kit::base::test_support::texts(window)
-            .iter()
-            .any(|text| text.text().contains("THE END OF THE PROMPT"))
-    });
-    assert!(end, "the end of the prompt is in view after scrolling");
-    assert!(ui.sees("switch-stage"), "the facts did not scroll away with it");
+    ui.scroll_over("stage-task", 100_000.);
+    assert_eq!(ui.painted("THE END OF THE PROMPT"), 1, "the end is in view after scrolling");
+    assert!(!ui.sees("switch-stage"), "the facts went away with the scroll");
+}
+
+#[gpui_kit::test]
+async fn the_wheel_over_the_facts_scrolls_the_prompt(cx: &mut TestAppContext) {
+    let mut ui = seeing_prompt(cx, long_prompt()).await;
+    let before = ui.place("Paragraph 5 of");
+    ui.scroll_over("switch-stage", 40.);
+    assert_eq!(before - ui.place("Paragraph 5 of"), px(40.));
+}
+
+#[gpui_kit::test]
+async fn a_prompt_goes_right_below_the_facts(cx: &mut TestAppContext) {
+    let mut ui = seeing_prompt(cx, "Do it well.".into()).await;
+    let facts = ui.act(|window, _| window.find("stage-facts").bounds());
+    assert!(facts.size.height < px(300.), "the facts take only what they need: {:?}", facts.size.height);
+    let gap = ui.place("Do it well.") - facts.bottom();
+    assert!(gap >= px(0.) && gap < px(16.), "{gap:?} from the facts to the text");
+}
+
+#[gpui_kit::test]
+async fn the_facts_above_a_prompt_are_live(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing_prompt(cx, long_prompt()).await;
+    let mut plan = running("m", [Failed, Pending, Pending]);
+    plan.project = 2;
+    plan.spec.stages[0].prompt = long_prompt();
+    plan.stages[0].error = Some("The disk is full".into());
+    ui.plan(plan);
+    assert!(ui.sees("stage-error"));
+    // Its menus work from inside the list.
+    ui.click("switch-stage");
+    ui.choose(1);
+    assert_eq!(ui.did().last().unwrap()["op"], "switch_stage");
 }
 
 #[gpui_kit::test]
 async fn the_whole_prompt_can_be_selected_and_copied(cx: &mut TestAppContext) {
-    use StageStatus::*;
-    let mut long = running("m", [Running, Pending, Pending]);
-    long.project = 2;
-    let lines: String = (1..=400).map(|n| format!("Paragraph {n} of the prompt.\n\n")).collect();
-    long.spec.stages[0].prompt = format!("{lines}THE END OF THE PROMPT");
-    let mut ui = seeing(cx, long).await;
-    ui.click("stage-a");
-    ui.act(|window, cx| window.click(ElementId::from("stage-prompt"), cx));
+    let mut ui = seeing_prompt(cx, long_prompt()).await;
+    ui.act(|window, cx| window.click(ElementId::from("stage-task"), cx));
     ui.act(|window, cx| window.dispatch_action(Box::new(gpui_kit::base::input::SelectAll), cx));
     ui.settle();
     let copied = ui.act(gpui_kit::base::TextSelection::selected_text);
-    assert!(
-        copied.contains("Paragraph 1 of the prompt.") && copied.contains("THE END OF THE PROMPT"),
-        "{}",
-        copied.len()
-    );
+    let wanted = long_prompt().replace("\n\n", "\n");
+    assert!(copied.trim() == wanted, "not only the prompt: {:.200}", copied);
 }
