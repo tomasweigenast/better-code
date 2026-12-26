@@ -5,8 +5,8 @@ use std::thread;
 use std::time::Duration;
 
 use bc_proto::{
-    Before, Change, ChangedFile, DiffPart, Event, FileChange, Flow, Hello, LineCount, Reply, RepoChanges,
-    Request, Snapshot, Stage, send,
+    Before, Change, ChangedFile, Check, CheckState, DiffPart, Event, FileChange, Flow, Hello, LineCount,
+    Reply, RepoChanges, Request, Snapshot, Stage, send,
 };
 use serde_json::{Value, json};
 
@@ -35,6 +35,19 @@ fn repo(name: &str) -> RepoChanges {
 /// It waits for approval, with changes in two repositories.
 fn approval(session: &str) -> Flow {
     Flow { repos: vec![repo("api"), repo("web")], ..flow(session, Stage::Approval) }
+}
+
+fn check(name: &str) -> Check {
+    Check {
+        name: name.into(),
+        group: 0,
+        agent: None,
+        state: CheckState::Passed,
+        summary: None,
+        findings: vec![],
+        unread: vec![],
+        denied: vec![],
+    }
 }
 
 /// The usual state, plus another session, "d4e5", and these flows.
@@ -161,12 +174,26 @@ fn decides_about_the_only_session_that_waits() {
 }
 
 #[test]
+fn runs_again_the_checks_that_could_not_run() {
+    let mut broken = approval("d4e5");
+    broken.checks = vec![Check { state: CheckState::Error, ..check("review") }];
+    let core = with(vec![approval("k3f9"), broken]);
+    assert_eq!(core.ok(&["wf", "check"]), "checking d4e5 (claude)\n");
+    let sent = decisions(&core);
+    assert_eq!((&sent[0]["op"], &sent[0]["run"]), (&json!("decide_checks"), &json!(true)));
+    assert_eq!(
+        core.error(&["wf", "check", "k3f9"]),
+        "k3f9 (fix login) has no checks to run; it is waiting for approval"
+    );
+}
+
+#[test]
 fn does_not_guess_what_to_decide_about() {
     let core = with(vec![approval("k3f9"), approval("d4e5")]);
     let error = core.error(&["wf", "approve", "--yes"]);
     assert_eq!(error, "which session? More than one waits for approval: k3f9 (fix login), d4e5 (claude)");
     let error = core.error(&["wf", "check"]);
-    let expected = "no session of \"Shop\" is stopped without having finished; see `bcode workflow status`";
+    let expected = "no session of \"Shop\" has checks to run; see `bcode workflow status`";
     assert_eq!(error, expected);
     let error = core.error(&["wf", "skip", "k3f9"]);
     assert_eq!(error, "k3f9 (fix login) is not stopped; it is waiting for approval");

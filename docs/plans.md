@@ -108,6 +108,10 @@ risk that remains after the rounds, or that the agent dismissed because it says 
 is not real, always waits for you in the Inbox. `on_done: auto`, the default,
 moves on when the checks pass; `on_done: ask` waits for your approval.
 
+A check that could not run (its agent failed, or ended without a result) also waits for you. **Run checks again**, in the
+stage, its review and the Inbox, or `bcode workflow check <plan>/<stage>`, runs only the checks that could not run:
+the round, the work and the other verdicts stay. If the files changed since they were shown to you, all the checks run.
+
 In `defaults`, `on_done` is the plan's default for the stages that do not set their own.
 In the app, *About this plan* has the switch "Wait for my OK after every stage", which sets it
 to `ask`. The default is read again when a stage's checks end, so turning it on also stops the

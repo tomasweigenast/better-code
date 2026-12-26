@@ -4,7 +4,7 @@
 use anyhow::{Result, bail, ensure};
 use bc_proto::{
     AgentStatus, Before, Check, CheckState, Dismissed, Flow, FlowId, Note, NoteKind, PlanRef, ProjectConfig,
-    ProjectId, QuestionId, RepoChanges, RepoCommit, SessionId, Stage, Step,
+    ProjectId, QuestionId, RepoChanges, RepoCommit, SessionId, Stage, Step, StepKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -507,6 +507,47 @@ impl Machine {
         Ok(self.draft(Some(SKIPPED.into()), config))
     }
 
+    /// Runs the checks that could not run, and what goes after them. The round
+    /// and the verdicts of the others stay, unless the files `changed` since:
+    /// then nothing that was checked counts.
+    pub fn check_again(
+        &mut self,
+        revision: u64,
+        changed: bool,
+        config: &ProjectConfig,
+    ) -> Result<Vec<Action>> {
+        self.check_approval(revision)?;
+        ensure!(self.flow.can_check_again(), "all its checks could run: approve it, or send it back");
+        if changed {
+            return Ok(self.run_checks(config));
+        }
+        let failed = self.flow.checks.iter().filter(|check| check.state == CheckState::Error);
+        self.group = failed.map(|check| check.group).min().unwrap_or_default();
+        // What the ones before it left to the user is still there.
+        let before = |check: &&Check| check.group < self.group;
+        let before: Vec<_> = self.flow.checks.iter().filter(before).collect();
+        self.doubts = if before.iter().any(|check| check.state == CheckState::Failed) {
+            Some(UNRESOLVED.into())
+        } else {
+            unread(&before)
+        };
+        for check in self.flow.checks.iter_mut().filter(|check| check.state == CheckState::Error) {
+            (check.state, check.summary) = (CheckState::Pending, None);
+            check.findings.clear();
+            check.unread.clear();
+            check.denied.clear();
+        }
+        Ok(self.run_group(config))
+    }
+
+    /// Whether a review of this round gave its verdict.
+    pub fn is_reviewed(&self) -> bool {
+        let mut reviews = self.steps.iter().flatten().filter(|step| step.kind == StepKind::Review);
+        let answered = |check: &Check| matches!(check.state, CheckState::Passed | CheckState::Failed);
+        let checks = &self.flow.checks;
+        reviews.any(|step| checks.iter().any(|check| check.name == step.name && answered(check)))
+    }
+
     fn stop_checks(&mut self) {
         (self.ready, self.interrupted, self.unsent) = (false, None, None);
         self.flow.checks.clear();
@@ -602,11 +643,7 @@ impl Machine {
         if !errors.is_empty() {
             return self.draft(Some(format!("A check could not run. {}", errors.join("; "))), config);
         }
-        let unread = group.iter().find(|check| !check.unread.is_empty()).map(|check| {
-            let (name, n) = (&check.name, check.unread.len());
-            let files = if n == 1 { "one of the files" } else { &format!("{n} of the files") };
-            format!("The check \"{name}\" did not look at {files} that changed.")
-        });
+        let unread = unread(&group);
         let failed: Vec<_> = group.into_iter().filter(|check| check.state == CheckState::Failed).collect();
         if !failed.is_empty() {
             if self.flow.round < self.flow.max_rounds {
@@ -788,6 +825,14 @@ impl Machine {
             Stage::Clearing => vec![Action::Clear],
         }
     }
+}
+
+/// What to tell the user about the first check that did not look at everything.
+fn unread(checks: &[&Check]) -> Option<String> {
+    let check = checks.iter().find(|check| !check.unread.is_empty())?;
+    let (name, n) = (&check.name, check.unread.len());
+    let files = if n == 1 { "one of the files" } else { &format!("{n} of the files") };
+    Some(format!("The check \"{name}\" did not look at {files} that changed."))
 }
 
 fn some(text: &str) -> Option<String> {

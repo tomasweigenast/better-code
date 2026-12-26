@@ -552,6 +552,9 @@ pub enum WorkflowCommand {
         repo: Option<String>,
     },
     /// Run the checks for a session that stopped without saying that it finished
+    ///
+    /// Of work that waits for your approval because a check could not run, it runs that one again. The
+    /// others stay, unless the files changed since.
     Check { session: Option<String> },
     /// Go on without the checks for a session that stopped
     Skip { session: Option<String> },

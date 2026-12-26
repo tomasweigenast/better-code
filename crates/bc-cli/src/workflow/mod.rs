@@ -145,7 +145,8 @@ fn diff(session: Option<String>, repo: Option<String>, project: Option<String>) 
 }
 
 fn decide(session: Option<String>, run: bool, project: Option<String>) -> Result<()> {
-    let Chosen { mut client, flow, name, .. } = choose(session, project, Wanted::Stopped)?;
+    let wanted = if run { Wanted::Checks } else { Wanted::Stopped };
+    let Chosen { mut client, flow, name, .. } = choose(session, project, wanted)?;
     let Flow { id, revision, .. } = flow;
     client.request(&Request::DecideChecks { origin: origin(None)?, flow: id, revision, run })?;
     print(&if run { format!("checking {name}\n") } else { format!("{name} goes on without checks\n") })
@@ -195,6 +196,8 @@ struct Chosen {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wanted {
     Stopped,
+    /// Stopped, or with a check that could not run.
+    Checks,
     Approval,
     Changes,
     Any,
@@ -204,6 +207,7 @@ impl Wanted {
     fn fits(self, flow: &Flow) -> bool {
         match self {
             Self::Stopped => flow.stage == Stage::Stopped,
+            Self::Checks => flow.stage == Stage::Stopped || flow.can_check_again(),
             Self::Approval => flow.stage == Stage::Approval,
             Self::Changes => !flow.repos.is_empty(),
             Self::Any => true,
@@ -214,6 +218,7 @@ impl Wanted {
     fn refusal(self) -> &'static str {
         match self {
             Self::Stopped => "is not stopped",
+            Self::Checks => "has no checks to run",
             Self::Approval => "does not wait for approval",
             Self::Changes => "has no changes to show yet",
             Self::Any => "has no task",
@@ -224,6 +229,7 @@ impl Wanted {
     fn name(self) -> &'static str {
         match self {
             Self::Stopped => "is stopped without having finished",
+            Self::Checks => "has checks to run",
             Self::Approval => "waits for approval",
             Self::Changes => "has changes to show",
             Self::Any => "has a task",
@@ -234,6 +240,7 @@ impl Wanted {
     fn several(self) -> &'static str {
         match self {
             Self::Stopped => "are stopped without having finished",
+            Self::Checks => "have checks to run",
             Self::Approval => "wait for approval",
             Self::Changes => "have changes to show",
             Self::Any => "have a task",

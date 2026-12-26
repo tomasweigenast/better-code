@@ -65,6 +65,15 @@ impl Flow {
     pub fn needs_user(&self) -> bool {
         matches!(self.stage, Stage::Stopped | Stage::Approval)
     }
+
+    /// Whether it waits for the approval because a check could not run, so that
+    /// the user can run it again. Not once a part of it is committed: the
+    /// checks would see only the rest.
+    pub fn can_check_again(&self) -> bool {
+        self.stage == Stage::Approval
+            && self.checks.iter().any(|check| check.state == CheckState::Error)
+            && self.repos.iter().all(|repo| repo.commit.is_none())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

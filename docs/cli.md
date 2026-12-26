@@ -65,7 +65,7 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode workflow start [task]` | Give a session a task. Without one, the next task of the queue. |
 | `bcode workflow status` | How the tasks go. |
 | `bcode workflow diff` | The changes that wait for approval, as a patch. |
-| `bcode workflow check <session>` | Run the checks for a session that stopped without saying it finished. |
+| `bcode workflow check <session>` | Run the checks for a session that stopped without saying it finished, or run again the ones that could not run. `<session>` can also be a stage, `<plan>/<stage>`. |
 | `bcode workflow skip <session>` | Go on without the checks. |
 | `bcode workflow approve <session>` | Commit and go on with the next task. |
 | `bcode workflow reject <session> [text]` | Send the work back to the session. |

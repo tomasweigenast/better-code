@@ -8,6 +8,5 @@ Each bug or failing test goes in its own note, in the language of the request:
 Your final answer: at most 3 lines.
 If a `bcode` command is not available, or fails because of permissions or a sandbox, don't run that one again or ask for more
 rights: go on with the other ones, which may work, and always try `bcode result` at the end. List in your answer the bugs that
-you could not record, one in each line that starts with RISK, NIT or INFO. Say also whether the tests
-pass.
-If `bcode result` failed too, say it: the check counts as not finished, and the user reads your answer.
+you could not record, one in each line that starts with RISK, NIT or INFO. Say also whether
+the tests pass. If `bcode result` failed too, say it: the check counts as not finished, and the user reads your answer.

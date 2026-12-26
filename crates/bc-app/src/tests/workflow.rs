@@ -56,6 +56,38 @@ async fn reviewing(cx: &mut TestAppContext) -> Ui<'_> {
 }
 
 #[gpui_kit::test]
+async fn a_check_that_could_not_run_runs_again_from_where_it_waits(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![session("a", 1, Activity::Waiting)]).await;
+    ui.flow(approval());
+    ui.click("inbox");
+    assert!(!ui.sees("check-again-flow-a"), "all its checks could run");
+
+    let broken =
+        |revision: u64| Flow { revision, checks: vec![check("review", CheckState::Error)], ..approval() };
+    ui.flow(broken(8));
+    let again = |revision: u64| {
+        json!({
+            "op": "decide_checks", "origin": bc_proto::Origin::default(), "flow": "a",
+            "revision": revision, "run": true,
+        })
+    };
+    ui.click("check-again-flow-a");
+    assert_eq!(ui.link.asked(), [again(8)]);
+    assert!(ui.disabled("check-again-flow-a"), "one decision is enough");
+
+    ui.flow(broken(9));
+    ui.click("review-flow-a");
+    ui.click("check-again-review");
+    assert_eq!(ui.link.asked(), [again(9)]);
+
+    // A core from before it does not know how.
+    ui.flow(broken(10));
+    ui.link.update(Update::Running { version: "0.9.0".into() });
+    ui.settle();
+    assert!(!ui.sees("check-again-review"));
+}
+
+#[gpui_kit::test]
 async fn tasks_are_added_to_the_queue(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, vec![idle("a", 1), idle("b", 2)]).await;
     ui.click("tasks-1");

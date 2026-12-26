@@ -251,6 +251,92 @@ fn waits_for_the_session_to_say_that_it_finished() {
     assert_eq!(runs(&m.decide_checks(revision(&m), true, &config).unwrap()), ["review"]);
 }
 
+/// A check that ended without its verdict.
+fn broken() -> Outcome {
+    judge(&AgentStatus::Done, vec![]).unwrap()
+}
+
+#[test]
+fn a_check_that_could_not_run_runs_again_and_the_others_stay() {
+    let checks = vec![vec![Step::new(StepKind::Review), Step::new(StepKind::Tests)]];
+    let config = ProjectConfig { checks, auto_approve: true, ..config() };
+    let mut m = begin("p");
+    finish(&mut m, "done", &config);
+    m.checked("review", false, found(NoteKind::Risk, "a.go:1 bug"), &config);
+    m.prompted("fix it");
+    assert_eq!(runs(&finish(&mut m, "fixed", &config)), ["review", "tests"]);
+    m.checked("review", false, found(NoteKind::Nit, "a.go:2 ugly"), &config);
+    assert!(m.is_reviewed());
+    m.checked("tests", true, broken(), &config);
+    m.drafted(changes(), None, &config);
+    assert!(m.flow().can_check_again());
+    let round = m.flow().round;
+
+    let seen = revision(&m);
+    assert_eq!(runs(&m.check_again(seen, false, &config).unwrap()), ["tests"]);
+    assert_eq!((stage(&m), m.flow().round), (Stage::Checking, round));
+    assert_eq!(m.flow().checks[0].state, CheckState::Passed);
+    assert_eq!(m.flow().checks[0].findings.len(), 1, "what the review found is still there");
+    assert!(m.check_again(seen, false, &config).is_err(), "it was already decided");
+    // A core that stops now runs only that one too.
+    assert_eq!(runs(&m.clone().resume(vec![], &config)), ["tests"]);
+    assert_eq!(m.checked("tests", true, ok(), &config), [DRAFT]);
+    let actions = m.drafted(changes(), None, &config);
+    assert!(matches!(actions[..], [Action::Commit(_)]), "nothing is left to ask: {actions:?}");
+}
+
+#[test]
+fn the_checks_that_were_waiting_go_after_the_one_that_runs_again() {
+    let config = config();
+    let mut m = begin("p");
+    finish(&mut m, "done", &config);
+    m.checked("review", false, broken(), &config);
+    m.drafted(changes(), None, &config);
+    assert_eq!(runs(&m.check_again(revision(&m), false, &config).unwrap()), ["review"]);
+    assert!(!m.is_reviewed());
+    assert_eq!(runs(&m.checked("review", false, ok(), &config)), ["tests"]);
+}
+
+#[test]
+fn a_risk_that_was_left_is_still_there_after_another_check_runs_again() {
+    let config = ProjectConfig { max_rounds: 0, auto_approve: true, ..config() };
+    let mut m = begin("p");
+    finish(&mut m, "done", &config);
+    m.checked("review", false, found(NoteKind::Risk, "a.go:1 bug"), &config);
+    m.checked("tests", true, broken(), &config);
+    m.drafted(changes(), None, &config);
+    assert_eq!(runs(&m.check_again(revision(&m), false, &config).unwrap()), ["tests"]);
+    assert_eq!(m.checked("tests", true, ok(), &config), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, &config), [], "it is not approved by itself");
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, UNRESOLVED));
+}
+
+#[test]
+fn all_the_checks_run_again_if_the_files_changed() {
+    let config = config();
+    let mut m = begin("p");
+    finish(&mut m, "done", &config);
+    m.checked("review", false, ok(), &config);
+    m.checked("tests", true, broken(), &config);
+    m.drafted(changes(), None, &config);
+    assert_eq!(runs(&m.check_again(revision(&m), true, &config).unwrap()), ["review"]);
+    assert!(!m.is_reviewed(), "it was about the other files");
+}
+
+#[test]
+fn only_a_check_that_could_not_run_runs_again() {
+    let config = only(StepKind::Review);
+    let mut m = begin("p");
+    assert!(m.check_again(revision(&m), false, &config).is_err(), "it still works");
+    finish(&mut m, "done", &config);
+    m.checked("review", false, ok(), &config);
+    m.drafted(changes(), None, &config);
+    let before = m.clone();
+    assert!(!m.flow().can_check_again());
+    assert!(m.check_again(revision(&m), false, &config).is_err());
+    assert_eq!(m, before);
+}
+
 #[test]
 fn follow_ups_need_new_checks_and_a_new_approval() {
     let config = ProjectConfig {

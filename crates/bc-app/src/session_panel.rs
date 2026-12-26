@@ -15,7 +15,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::{Connection, Core};
-use crate::flow_view::{review_button, stopped_buttons};
+use crate::flow_view::{approval_buttons, stopped_buttons};
 use crate::menus::{SplitRight, session_menu};
 use crate::model::{self, Wait};
 use crate::motion;
@@ -280,7 +280,7 @@ impl SessionPanel {
         let flow = flow.filter(|f| f.needs_user() && session.running() && self.core.read(cx).is_connected());
         if let Some(flow) = flow {
             let actions = match flow.stage {
-                Stage::Approval => vec![review_button(flow, "bar")],
+                Stage::Approval => approval_buttons(flow, "bar", cx),
                 _ => stopped_buttons(flow, "bar", cx).into(),
             };
             let text = model::flow::stage_sentence(flow);

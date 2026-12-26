@@ -25,7 +25,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::Core;
-use crate::flow_view::{review_button, stopped_buttons};
+use crate::flow_view::{approval_buttons, stopped_buttons};
 use crate::menus::plan_menu;
 use crate::model::plan::graph::Node;
 use crate::names;
@@ -238,7 +238,7 @@ impl PlanPanel {
         };
         if let Some((flow, _)) = &seen.end {
             return match flow.stage {
-                bc_proto::Stage::Approval => vec![review_button(flow, "end")],
+                bc_proto::Stage::Approval => approval_buttons(flow, "end", cx),
                 _ => stopped_buttons(flow, "end", cx).into(),
             };
         }

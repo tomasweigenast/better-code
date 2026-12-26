@@ -375,6 +375,9 @@ fn everything_comes_back_after_a_restart() {
     let ids: std::collections::HashSet<_> = ids.lines().collect();
     assert_eq!(ids.len(), 4, "{ids:?}");
     assert!(ran("--resume", &talked) && ran("--session-id", &silent), "{runs:?}");
+    // What it may run is of the core that runs now, not of the one that started it.
+    let allowed = |r: &String| bc_core::ALLOWED_COMMANDS.iter().all(|command| r.contains(command));
+    assert!(runs[2..].iter().all(allowed), "{runs:?}");
 
     assert_eq!(c.snapshot().session(&shell.id).unwrap().status, SessionStatus::Interrupted);
     assert_eq!(c.snapshot().session(&ended.id).unwrap().status, SessionStatus::Ended { code: 0 });
