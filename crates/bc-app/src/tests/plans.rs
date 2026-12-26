@@ -1,13 +1,18 @@
 //! Plans: what waits, the graph, a stage and the end.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use bc_proto::{
-    Before, CheckState, FinishKind, Kept, Plan, PlanRef, PlanStatus, Stage, StageStatus, StepState,
+    AgentStatus, Before, CheckState, FinishKind, Kept, Plan, PlanRef, PlanStatus, ProjectConfig, Stage,
+    StageStatus, StepState,
 };
 
 use super::*;
 use crate::model::flow::tests::{check, file, repo};
 use crate::model::plan::tests::{plan, running, stage_flow};
-use crate::model::tests::question;
+use crate::model::tests::{agent, question};
+use crate::plan_panel::PlanPanel;
 
 impl Ui<'_> {
     fn plan(&mut self, plan: Plan) {
@@ -495,4 +500,57 @@ async fn the_whole_prompt_can_be_selected_and_copied(cx: &mut TestAppContext) {
     let copied = ui.act(gpui_kit::base::TextSelection::selected_text);
     let wanted = long_prompt().replace("\n\n", "\n");
     assert!(copied.trim() == wanted, "not only the prompt: {:.200}", copied);
+}
+
+#[gpui_kit::test]
+async fn only_what_a_stage_shows_draws_it_again(cx: &mut TestAppContext) {
+    use StageStatus::*;
+    let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;
+    ui.click("stage-a");
+    let workspace = ui.workspace.clone();
+    let drawn = Rc::new(Cell::new((0, 0)));
+    let _observed = ui.act(|_, cx| {
+        let current = workspace.read(cx).current(cx).unwrap();
+        let panel = workspace.read(cx).panel::<PlanPanel>(current, cx).unwrap();
+        let stage = panel.read(cx).stage_view().unwrap();
+        let (of_panel, of_stage) = (drawn.clone(), drawn.clone());
+        [
+            cx.observe(&panel, move |_, _| of_panel.update(|(panel, stage)| (panel + 1, stage))),
+            cx.observe(&stage, move |_, _| of_stage.update(|(panel, stage)| (panel, stage + 1))),
+        ]
+    });
+    let since = |ui: &mut Ui| {
+        ui.settle();
+        drawn.take()
+    };
+    since(&mut ui);
+
+    // The work of others, which the core tells several times a second.
+    let mut other = agent("other", None, AgentStatus::Running);
+    for doing in ["Read: a.rs", "Edit: b.rs"] {
+        other.doing = Some(doing.into());
+        ui.link.change(Change::Agent(Box::new(other.clone())));
+        assert_eq!(since(&mut ui), (0, 0), "{doing}");
+    }
+    ui.plan(plan("another", PlanStatus::Draft));
+    assert_eq!(since(&mut ui), (0, 0), "another plan");
+
+    // Who works on it is shown in both.
+    let mut own = agent("own", None, AgentStatus::Running);
+    own.plan = Some(PlanRef::stage("m", "a"));
+    own.usage.cost = Some(bc_proto::Usd(1_500_000_000));
+    ui.link.change(Change::Agent(Box::new(own.clone())));
+    let (panel, stage) = since(&mut ui);
+    assert!(panel > 0 && stage > 0, "what it has used is in both: {panel}, {stage}");
+    // What it does is only in the stage.
+    own.doing = Some("Edit: c.rs".into());
+    ui.link.change(Change::Agent(Box::new(own)));
+    let (panel, stage) = since(&mut ui);
+    assert!(panel == 0 && stage > 0, "{panel}, {stage}");
+
+    // The checks of a stage come from the settings of its project.
+    let config = ProjectConfig { checks: vec![], ..ProjectConfig::default() };
+    ui.link.change(Change::Project(Project { config, ..project(1, "one", &["solo"]) }));
+    let (panel, stage) = since(&mut ui);
+    assert!(panel > 0 && stage > 0, "{panel}, {stage}");
 }

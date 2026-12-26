@@ -1,10 +1,12 @@
 //! A stage of a plan: what it has to do, what the checks found, who worked on
 //! it and what changed.
 
+use std::rc::Rc;
+
 use bc_domain::plan::StageRun;
 use bc_proto::{
-    Agent, AgentId, CommitInfo, Flow, OnDone, Origin, Plan, PlanRef, PlanStage, Reply, RepoChanges, Request,
-    Stage, StageId, StageKind, StageStatus, now,
+    Agent, AgentId, CommitInfo, Flow, OnDone, Origin, Plan, PlanRef, PlanStage, ProjectConfig, Reply,
+    RepoChanges, Request, Session, Stage, StageId, StageKind, StageStatus, now,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -16,6 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::criteria;
+use super::graph::Span;
 use super::stage_form::StageForm;
 use super::{alert, detail_header};
 use crate::agent_panel::AgentPanel;
@@ -28,7 +31,7 @@ use crate::flow_view::{
 };
 use crate::menus::{stage_menu, switch_stage_menu};
 use crate::model::plan::{self, Doing};
-use crate::model::{self, checks, flow};
+use crate::model::{self, checks, flow, usage};
 use crate::names;
 use crate::prose::Page;
 use crate::state_icon::{agent_icon, doing_icon, state_icon};
@@ -55,6 +58,55 @@ struct Version {
     agents: Vec<(AgentId, bool)>,
 }
 
+/// Everything that is shown of the state. It is worked out when the state
+/// changes and not when the stage is drawn, which happens in each frame of a
+/// scroll.
+#[derive(PartialEq)]
+struct Seen {
+    plan: Rc<Plan>,
+    run: StageRun,
+    doing: Doing,
+    time: Option<Span>,
+    /// The time that was shown: when it is another, it is drawn again.
+    shown_time: Option<String>,
+    spent: String,
+    flow: Option<Flow>,
+    /// Whether the user decided about its flow.
+    decided: bool,
+    session: Option<Session>,
+    /// The ones that the state has.
+    agents: Vec<Agent>,
+}
+
+impl Seen {
+    /// With the plan of `before` if it is still the same: it can be long.
+    fn new(work: &PlanRef, before: Option<&Seen>, core: &Core) -> Option<Self> {
+        let snapshot = &core.snapshot;
+        let plan = snapshot.plan(&work.plan)?;
+        let stage = plan.stage(work.stage.as_deref()?)?;
+        let default = ProjectConfig::default();
+        let config = core.config(plan.project).unwrap_or(&default);
+        let time = stage.started_at.filter(|_| stage.ended_at.is_some() || stage.status.active());
+        let time = time.map(|start| Span { start, end: stage.ended_at });
+        let flow = snapshot.flow(&work.flow());
+        Some(Self {
+            run: plan::run(plan, &stage.id, snapshot.project(plan.project), config)?,
+            doing: plan::doing(snapshot, plan, stage),
+            time,
+            shown_time: time.map(Span::text),
+            spent: usage::line(&usage::of_stage(snapshot, &plan.id, &stage.id)),
+            decided: flow.is_some_and(|flow| core.is_decided(flow)),
+            flow: flow.cloned(),
+            session: stage.session.as_ref().and_then(|id| snapshot.session(id)).cloned(),
+            agents: snapshot.agents.iter().filter(|a| a.plan.as_ref() == Some(work)).cloned().collect(),
+            plan: match before {
+                Some(before) if *before.plan == *plan => before.plan.clone(),
+                _ => Rc::new(plan.clone()),
+            },
+        })
+    }
+}
+
 /// What a stage changed.
 struct Changes {
     repos: Vec<RepoChanges>,
@@ -64,6 +116,8 @@ struct Changes {
 pub struct StageView {
     work: PlanRef,
     core: Entity<Core>,
+    /// None when the stage is not there any more.
+    seen: Option<Rc<Seen>>,
     /// For when what had the focus goes away.
     focus: FocusHandle,
     tab: Tab,
@@ -101,6 +155,7 @@ impl StageView {
             task: cx.new(|cx| Page::new(facts, cx)),
             checks: cx.new(|cx| ChecksView::new(work.flow(), cx)),
             work,
+            seen: None,
             focus: cx.focus_handle(),
             tab: Tab::Task,
             agents: vec![],
@@ -128,32 +183,34 @@ impl StageView {
         self.work.stage.clone().unwrap_or_default()
     }
 
-    fn plan<'a>(&self, cx: &'a App) -> Option<(&'a Plan, &'a PlanStage)> {
-        let plan = self.core.read(cx).snapshot.plan(&self.work.plan)?;
+    fn plan(&self) -> Option<(&Plan, &PlanStage)> {
+        let plan = &*self.seen.as_ref()?.plan;
         Some((plan, plan.stage(self.work.stage.as_deref()?)?))
     }
 
-    fn flow<'a>(&self, cx: &'a App) -> Option<&'a Flow> {
-        self.core.read(cx).snapshot.flow(&self.work.flow())
+    fn flow(&self) -> Option<&Flow> {
+        self.seen.as_ref()?.flow.as_ref()
     }
 
-    fn version(&self, cx: &App) -> Option<Version> {
-        let (_, stage) = self.plan(cx)?;
-        let agents = self.core.read(cx).snapshot.agents.iter();
+    fn version(&self) -> Option<Version> {
+        let (_, stage) = self.plan()?;
+        let agents = self.seen.iter().flat_map(|seen| &seen.agents);
         Some(Version {
             status: stage.status,
             attempt: stage.attempt,
-            flow: self.flow(cx).map(|flow| flow.revision),
-            agents: agents
-                .filter(|agent| agent.plan.as_ref() == Some(&self.work))
-                .map(|agent| (agent.id.clone(), agent.active()))
-                .collect(),
+            flow: self.flow().map(|flow| flow.revision),
+            agents: agents.map(|agent| (agent.id.clone(), agent.active())).collect(),
         })
     }
 
+    /// Looks at the state again, and is drawn again only if it shows something else.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let version = self.version(cx);
+        let seen = Seen::new(&self.work, self.seen.as_deref(), self.core.read(cx));
+        if self.seen.as_deref() != seen.as_ref() {
+            self.seen = seen.map(Rc::new);
+            cx.notify();
+        }
+        let version = self.version();
         if !self.core.read(cx).is_connected() || version.is_none() {
             return;
         }
@@ -221,6 +278,7 @@ impl StageView {
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        cx.notify();
         self.follow(cx);
     }
 
@@ -270,7 +328,7 @@ impl StageView {
         doing: &Doing,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let mut actions: Vec<Button> = match self.flow(cx) {
+        let mut actions: Vec<Button> = match self.flow() {
             Some(flow) if flow.stage == Stage::Approval => vec![review_button(flow, "stage")],
             Some(flow) if flow.stage == Stage::Stopped => {
                 let session = flow.session.clone().map(|id| {
@@ -337,10 +395,8 @@ impl StageView {
 
     /// Who does it and where, and what happened to it. Before a prompt, with the title of the prompt.
     fn render_facts(&self, before_prompt: bool, cx: &App) -> Option<Div> {
-        let (plan, stage) = self.plan(cx)?;
-        let core = self.core.read(cx);
-        let config = core.config(plan.project).cloned().unwrap_or_default();
-        let run = plan::run(plan, &stage.id, core.snapshot.project(plan.project), &config)?;
+        let (plan, stage) = self.plan()?;
+        let run = &self.seen.as_ref()?.run;
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let mut named_here = names::of_plan(plan);
@@ -366,7 +422,7 @@ impl StageView {
                 )
             })
             .collect();
-        let reason = self.flow(cx).filter(|flow| flow.needs_user()).and_then(|flow| flow.reason.clone());
+        let reason = self.flow().filter(|flow| flow.needs_user()).and_then(|flow| flow.reason.clone());
         let reason = reason
             .map(|text| alert("stage-reason", IconName::TriangleAlert, theme.warning, text, &named_here, cx));
 
@@ -381,7 +437,7 @@ impl StageView {
         };
         let text = |text: String| div().child(text).into_any_element();
         let names = |text: String| div().child(names::stand_out(text, &named_here, cx)).into_any_element();
-        let who = plan::worker(&run);
+        let who = plan::worker(run);
         let who = if self.is_task(plan) && plan::is_switchable(plan, stage) {
             let work = self.work.clone();
             let label = format!("Done by {who}, hand over");
@@ -433,7 +489,7 @@ impl StageView {
             .when(error.is_some() || reason.is_some() || !warnings.is_empty(), |v| {
                 v.child(v_flex().gap_2().children(error).children(reason).children(warnings))
             })
-            .children(self.flow(cx).and_then(|flow| dismissed_section(flow, cx)))
+            .children(self.flow().and_then(|flow| dismissed_section(flow, cx)))
             .child(facts)
             .children(commits);
         Some(match before_prompt {
@@ -445,7 +501,7 @@ impl StageView {
 
     fn render_checks(&self, run: &StageRun, stage: &PlanStage, cx: &App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let flow = self.flow(cx).filter(|flow| !flow.checks.is_empty());
+        let flow = self.flow().filter(|flow| !flow.checks.is_empty());
         let column = v_flex().px_4().py_4().gap_3().max_w(rems(COLUMN));
         if let Some(flow) = flow {
             let round = flow::round(flow).map(|round| format!("{round} · "));
@@ -482,8 +538,8 @@ impl StageView {
     fn render_work(&self, stage: &PlanStage, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
-        let snapshot = &self.core.read(cx).snapshot;
-        let session = stage.session.as_ref().and_then(|id| snapshot.session(id)).map(|session| {
+        let seen = self.seen.as_deref();
+        let session = seen.and_then(|seen| seen.session.as_ref()).map(|session| {
             let icon = state_icon(session, None, cx);
             h_flex()
                 .gap_2()
@@ -521,7 +577,8 @@ impl StageView {
             .iter()
             .map(|agent| {
                 // The state knows better what it does now.
-                let agent = snapshot.agent(&agent.id).unwrap_or(agent);
+                let known = seen.and_then(|seen| seen.agents.iter().find(|known| known.id == agent.id));
+                let agent = known.unwrap_or(agent);
                 self.render_agent(agent, chosen.as_ref() == Some(&agent.id), cx)
             })
             .collect();
@@ -722,33 +779,24 @@ fn empty(text: &'static str, cx: &App) -> AnyElement {
 impl Render for StageView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = v_flex().size_full().min_w_0().track_focus(&self.focus).bg(cx.theme().background);
-        let Some((plan, stage)) = self.plan(cx).map(|(plan, stage)| (plan.clone(), stage.clone())) else {
-            return view;
-        };
-        let core = self.core.read(cx);
-        let config = core.config(plan.project).cloned().unwrap_or_default();
-        let project = core.snapshot.project(plan.project);
-        let Some(run) = plan::run(&plan, &stage.id, project, &config) else { return view };
-        let doing = plan::doing(&core.snapshot, &plan, &stage);
-        let end = stage.ended_at.or_else(|| stage.status.active().then(now));
-        let time = stage.started_at.zip(end).map(|(start, end)| plan::took(end - start));
-        let spent =
-            crate::model::usage::line(&crate::model::usage::of_stage(&core.snapshot, &plan.id, &stage.id));
-        let about =
-            [Some(doing.label()), time, Some(spent)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let title = plan::title(&plan, &stage.id).to_owned();
-        let header = detail_header(doing_icon(&doing, cx).into_any_element(), title, about, cx);
+        let Some(seen) = self.seen.clone() else { return view };
+        let Some((plan, stage)) = self.plan() else { return view };
+        let Seen { run, doing, .. } = &*seen;
+        let about = [Some(doing.label()), seen.time.map(Span::text), Some(seen.spent.clone())];
+        let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let title = plan::title(plan, &stage.id).to_owned();
+        let header = detail_header(doing_icon(doing, cx).into_any_element(), title, about, cx);
         if let Some(form) = &self.form {
             let border = cx.theme().border;
             let form = div().flex_1().min_h_0().border_t_1().border_color(border).child(form.clone());
             return view.child(header).child(form);
         }
-        let actions = self.render_actions(&plan, &stage, &doing, cx);
-        let menu = self.render_menu(&plan, &stage).map(|menu| div().flex_shrink_0().mt_neg_1().child(menu));
+        let actions = self.render_actions(plan, stage, doing, cx);
+        let menu = self.render_menu(plan, stage).map(|menu| div().flex_shrink_0().mt_neg_1().child(menu));
         // A stage without criteria has no tab for them.
         let criteria = plan.spec.stage(&stage.id).filter(|spec| !spec.criteria.is_empty());
         let mut names = vec![(Tab::Task, SharedString::from("Task"))];
-        names.extend(criteria.map(|spec| (Tab::Criteria, criteria::tab(spec, &stage))));
+        names.extend(criteria.map(|spec| (Tab::Criteria, criteria::tab(spec, stage))));
         names.extend(
             [(Tab::Checks, "Checks"), (Tab::Work, "Work"), (Tab::Changes, "Changes")]
                 .map(|(tab, name)| (tab, name.into())),
@@ -768,13 +816,13 @@ impl Render for StageView {
             }));
         let body = match order[current] {
             Tab::Criteria => match criteria {
-                Some(spec) => criteria::stage_list(spec, &stage, cx),
+                Some(spec) => criteria::stage_list(spec, stage, cx),
                 None => div().into_any_element(),
             },
-            Tab::Task => self.render_task(&run, cx),
-            Tab::Checks => self.render_checks(&run, &stage, cx),
-            Tab::Work => self.render_work(&stage, cx),
-            Tab::Changes => self.render_changes(&stage, cx),
+            Tab::Task => self.render_task(run, cx),
+            Tab::Checks => self.render_checks(run, stage, cx),
+            Tab::Work => self.render_work(stage, cx),
+            Tab::Changes => self.render_changes(stage, cx),
         };
         view.child(header.children(menu))
             .children(actions)

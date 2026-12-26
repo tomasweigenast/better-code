@@ -145,26 +145,29 @@ pub fn step_icon(state: StepState, cx: &App) -> impl IntoElement + use<> {
     moving_icon(format!("{state:?}"), name, color, motion, cx)
 }
 
-fn plan_look(plan: &Plan, snapshot: &Snapshot, cx: &App) -> (IconName, Hsla) {
+fn plan_look(plan: &Plan, needs_user: bool, cx: &App) -> (IconName, Hsla) {
     let theme = cx.theme();
     match plan.status {
         PlanStatus::Draft => (IconName::CirclePlay, theme.warning),
         PlanStatus::Stopped => (IconName::CirclePause, theme.muted_foreground),
         PlanStatus::Done => (IconName::CircleCheck, theme.success),
-        PlanStatus::Running | PlanStatus::Closing if plan::needs_user(snapshot, plan) => {
-            (IconName::TriangleAlert, theme.warning)
-        }
+        PlanStatus::Running | PlanStatus::Closing if needs_user => (IconName::TriangleAlert, theme.warning),
         PlanStatus::Running | PlanStatus::Closing => (IconName::LoaderCircle, theme.info),
     }
 }
 
 pub fn still_plan_icon(plan: &Plan, snapshot: &Snapshot, cx: &App) -> Icon {
-    let (name, color) = plan_look(plan, snapshot, cx);
+    let (name, color) = plan_look(plan, plan::needs_user(snapshot, plan), cx);
     Icon::new(name).small().text_color(color)
 }
 
 pub fn plan_icon(plan: &Plan, snapshot: &Snapshot, cx: &App) -> impl IntoElement + use<> {
-    let (name, color) = plan_look(plan, snapshot, cx);
+    known_plan_icon(plan, plan::needs_user(snapshot, plan), cx)
+}
+
+/// For who knows already whether the plan needs the user.
+pub fn known_plan_icon(plan: &Plan, needs_user: bool, cx: &App) -> impl IntoElement + use<> {
+    let (name, color) = plan_look(plan, needs_user, cx);
     let motion = motion(State::Working).filter(|_| name == IconName::LoaderCircle);
     moving_icon(name.path().to_string(), name, color, motion, cx)
 }
