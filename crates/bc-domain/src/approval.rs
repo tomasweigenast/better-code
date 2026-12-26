@@ -209,6 +209,7 @@ mod tests {
             revision: 7,
             since: 3,
             summary: None,
+            review: None,
             round: 0,
             max_rounds: 2,
             checks: vec![],

@@ -68,7 +68,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Workflow(args) => workflow::run(args)?,
         Command::Plan(args) => plan::run(args)?,
         Command::Diff { files, part } => diff::run(files, part)?,
-        Command::Ready { summary } => workflow::ready(&summary)?,
+        Command::Ready { summary, review } => workflow::ready(&summary, review)?,
         Command::Propose { repo, message } => workflow::propose(repo, &message)?,
         Command::Config(args) => config::run(args)?,
         Command::Memory(args) => return memory::run(args),

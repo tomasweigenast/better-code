@@ -520,6 +520,9 @@ fn flows() -> serde_json::Value {
             "summary": "The login retries up to three times, only after a timeout. `web` shows *Trying \
                         again…* meanwhile. I also made the store **sync** its file, which was what made \
                         the test flaky.",
+            "review": "- The retries wait 2 seconds each: check that is the delay you want.\n- `web` shows *Trying \
+                       again…*: that text is new, so it needs a translation.\n- The store syncs its file on every \
+                       write: slower, but it was the cause of the flaky test.",
             "round": 2, "max_rounds": 2,
             "reason": "The review still finds a risk after 2 rounds",
             "dismissed": [{

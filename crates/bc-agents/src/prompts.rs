@@ -390,7 +390,7 @@ mod tests {
         ("workflow.continue", 400),
         ("workflow.custom_brief", 600),
         ("workflow.fix", 800),
-        ("workflow.ready", 600),
+        ("workflow.ready", 1100),
         ("workflow.reject", 200),
         ("workflow.reject_empty", 200),
         ("workflow.review_brief", 500),

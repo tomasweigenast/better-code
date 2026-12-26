@@ -499,10 +499,14 @@ pub enum Request {
         flow: FlowId,
     },
     /// The session finished: what it did, in a few lines. The checks begin
-    /// when its turn ends. → [`Reply::Ready`]
+    /// when its turn ends. `review` is what a human has to look at, at most
+    /// [`REVIEW_MAX`] characters; without it, the last one is forgotten.
+    /// → [`Reply::Ready`]
     Ready {
         origin: Origin,
         summary: String,
+        #[serde(default)]
+        review: Option<String>,
     },
     /// What changed in the project of whoever asks, without the patches.
     /// → [`Reply::Changes`]

@@ -34,7 +34,9 @@ pub(super) fn approval(title: &str, flow: &Flow) -> String {
     if let Some(reason) = flow.reason.as_deref().filter(|reason| !reason.trim().is_empty()) {
         lines.push(format!("⚠ {}", marks(&clip(&one_line(reason), 400), true)));
     }
-    if let Some(summary) = flow.summary.as_deref().filter(|summary| !summary.trim().is_empty()) {
+    // The points to look at, when there are some: a long summary is what makes cards too long.
+    let said = flow.review.as_deref().filter(|review| !review.trim().is_empty()).or(flow.summary.as_deref());
+    if let Some(summary) = said.filter(|summary| !summary.trim().is_empty()) {
         lines.push(marks(&clip(summary.trim(), 700), true));
     }
     lines.push(String::new());

@@ -136,7 +136,7 @@ impl Work {
     }
 
     fn ready(&mut self, summary: &str) {
-        let request = Request::Ready { origin: self.origin(), summary: summary.into() };
+        let request = Request::Ready { origin: self.origin(), summary: summary.into(), review: None };
         assert!(matches!(self.c.ask(request), Reply::Ready { .. }));
     }
 
@@ -838,7 +838,10 @@ fn work_that_was_not_a_task() {
     let request = Request::Propose { origin: agent, repo: None, message: "x".into() };
     assert!(w.c.error(request).contains("nobody asked you"));
     let nobody = Origin { directory: w.core.path("api"), ..Origin::default() };
-    assert!(w.c.error(Request::Ready { origin: nobody, summary: "x".into() }).contains("from the session"));
+    assert!(
+        w.c.error(Request::Ready { origin: nobody, summary: "x".into(), review: None })
+            .contains("from the session")
+    );
 }
 
 #[test]
@@ -1164,12 +1167,33 @@ fn the_agent_that_writes_the_messages_has_all_it_needs() {
 }
 
 #[test]
+fn the_review_of_a_round_replaces_the_one_before() {
+    let config = ProjectConfig { checks: vec![], ..Default::default() };
+    let mut w = changed(config);
+    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
+    let ready = |w: &mut Work, review: Option<String>| {
+        w.c.ask(Request::Ready { origin: w.origin(), summary: "did X".into(), review })
+    };
+    assert!(matches!(ready(&mut w, Some("- check the retry".into())), Reply::Ready { .. }));
+    assert_eq!(w.flow().review.as_deref(), Some("- check the retry"));
+    let refused = ready(&mut w, Some("x".repeat(REVIEW_MAX + 1)));
+    assert!(matches!(refused, Reply::Error(_)), "{refused:?}");
+    assert_eq!(w.flow().review.as_deref(), Some("- check the retry"));
+    assert!(matches!(ready(&mut w, None), Reply::Ready { .. }));
+    assert_eq!(w.flow().review, None);
+}
+
+#[test]
 fn the_session_can_propose_the_messages() {
     let config = ProjectConfig { checks: vec![], messages: MessagesBy::Session, ..Default::default() };
     let mut w = changed(config);
     w.write("web/.gitignore", "x\n");
     w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
-    let ready = |w: &mut Work| match w.c.ask(Request::Ready { origin: w.origin(), summary: "did X".into() }) {
+    let ready = |w: &mut Work| match w.c.ask(Request::Ready {
+        origin: w.origin(),
+        summary: "did X".into(),
+        review: None,
+    }) {
         Reply::Ready { missing, .. } => missing,
         other => panic!("{other:?}"),
     };

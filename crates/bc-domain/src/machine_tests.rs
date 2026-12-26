@@ -23,7 +23,7 @@ fn begin(task: &str) -> Machine {
 
 /// The session says that it finished, and ends its turn.
 fn finish(machine: &mut Machine, summary: &str, config: &ProjectConfig) -> Vec<Action> {
-    machine.ready(summary).unwrap();
+    machine.ready(summary, None).unwrap();
     machine.turn_ended(true, config)
 }
 
@@ -186,7 +186,7 @@ fn ignores_what_is_out_of_place() {
 
     finish(&mut m, "x", &config);
     assert_eq!(m.checked("tests", true, ok(), &config), [], "not its turn yet");
-    assert!(m.ready("again").is_err());
+    assert!(m.ready("again", None).is_err());
     assert_eq!(m.turn_ended(true, &config), []);
     assert_eq!(stage(&m), Stage::Checking);
     let broken = judge(&AgentStatus::Failed { error: "boom".into() }, vec![]).unwrap();
@@ -436,7 +436,7 @@ fn the_end_of_an_earlier_turn_says_nothing() {
     m.prompted("p");
     assert_eq!(m.unsent(), None);
     // What it said before the user went on does not count.
-    m.ready("done").unwrap();
+    m.ready("done", None).unwrap();
     m.prompted("wait, also this");
     m.turn_ended(true, &config);
     assert_eq!(stage(&m), Stage::Stopped);
@@ -463,7 +463,7 @@ fn asks_about_what_nobody_has_seen() {
     assert_eq!(m.proposed()[0].leave_out, ["old"]);
     assert_eq!(stage(&drafted(vec![repo(&[("old", Before::Yes)])], None)), Stage::Clearing);
 
-    let mut m = Machine::adopt("s1".into(), 1, " fixed it ");
+    let mut m = Machine::adopt("s1".into(), 1, " fixed it ", None);
     assert_eq!(m.flow().summary.as_deref(), Some("fixed it"));
     assert_eq!(m.clone().resume(vec![], &config), [DRAFT]);
     assert_eq!(m.turn_ended(true, &config), [DRAFT]);
@@ -535,7 +535,7 @@ fn goes_on_after_a_restart() {
     m.prompted("p");
     assert_eq!(m.resume(vec![], &config), [Action::Send(Message::Continue)]);
     m.prompted("continue");
-    m.ready("done").unwrap();
+    m.ready("done", None).unwrap();
     assert_eq!(runs(&m.clone().resume(vec![], &config)), ["review"], "it was about to end its turn");
     m.turn_ended(true, &config);
 
@@ -911,11 +911,21 @@ fn a_turn_that_ends_with_background_work_is_not_the_end_of_the_work() {
     let mut m = begin("add the endpoint");
     assert!(m.waits_on_background(), "it works on its task");
     // Said that it is done: nothing waits for the background work any more.
-    m.ready("did it").unwrap();
+    m.ready("did it", None).unwrap();
     assert!(!m.waits_on_background());
     // Checks are running: no turn of the session waits for them.
     let mut m = begin("add the endpoint");
-    m.ready("did it").unwrap();
+    m.ready("did it", None).unwrap();
     m.turn_ended(true, &config());
     assert!(!m.waits_on_background());
+}
+
+#[test]
+fn a_round_without_a_review_forgets_the_one_before() {
+    let mut m = Machine::adopt("s1".into(), 1, "first", Some(" look at the token "));
+    assert_eq!(m.flow().review.as_deref(), Some("look at the token"));
+    m.ready("second", None).unwrap();
+    assert_eq!(m.flow().review, None);
+    m.ready("third", Some("look here")).unwrap();
+    assert_eq!(m.flow().review.as_deref(), Some("look here"));
 }

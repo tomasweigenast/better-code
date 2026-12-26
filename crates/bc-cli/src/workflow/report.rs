@@ -219,6 +219,7 @@ pub mod tests {
             revision: 5,
             since: now(),
             summary: None,
+            review: None,
             round: 1,
             max_rounds: 2,
             checks: vec![],

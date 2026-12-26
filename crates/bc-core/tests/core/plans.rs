@@ -237,7 +237,7 @@ impl Work {
     }
 
     fn is_ready(&mut self, origin: Origin, summary: &str) {
-        let reply = self.c.ask(Request::Ready { origin, summary: summary.into() });
+        let reply = self.c.ask(Request::Ready { origin, summary: summary.into(), review: None });
         assert!(matches!(reply, Reply::Ready { .. }), "{reply:?}");
     }
 

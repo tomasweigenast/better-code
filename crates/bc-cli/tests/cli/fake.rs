@@ -404,6 +404,7 @@ pub fn flow(session: &str, stage: Stage) -> Flow {
         revision: 5,
         since: now() - 3 * 60_000 - 500,
         summary: None,
+        review: None,
         round: 0,
         max_rounds: 2,
         checks: vec![],

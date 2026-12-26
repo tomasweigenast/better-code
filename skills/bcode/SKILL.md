@@ -144,8 +144,16 @@ better-code can give you a task, check what you did, and commit it once the user
 when the task says so, or the user asks for it, tell that you finished:
 
 ```sh
-bcode ready "The login rejects expired tokens. New test for it; the rest pass."
+bcode ready --review "- The 401 now also comes for tokens that expire in the same second: check the clock in tests.
+- Not tested against the real login service." "The login rejects expired tokens. New test for it; the rest pass."
 ```
+
+`--review` goes before the summary. It is what the person who reviews the change has to look at: 3 to 5 short points, about a
+sentence each, at most 600 characters (the command refuses more). Only what they must decide or check:
+a decision you took that they may disagree with, behaviour that changes for users, the riskiest place
+to look first with its file, what you did not test, and anything that departs from the request. No
+list of what you changed, no praise. If there is nothing like that, write one line that says so. Use
+the language of the request. For long points, `--review -` reads them from the standard input.
 
 - It is the very last thing: when everything is done, say what changed in a few lines, and
   end your turn without doing anything else. The checks start then.
