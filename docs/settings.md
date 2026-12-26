@@ -13,6 +13,7 @@ bcode config general set transcript-days 30  # the agents that ended, with what 
 bcode config general set keep-awake on       # keep the Mac awake while work runs, plugged in only
 bcode config general set sound off           # the app makes no sound
 bcode config general set editor "code --new-window"   # what Open in editor starts; empty is automatic
+bcode config general set review-window on    # Review opens in a window of its own, maximized
 bcode config general reset telemetry
 ```
 
@@ -31,9 +32,16 @@ bcode config general reset telemetry
 | `keep-awake` | off | Keep the Mac awake while a session, an agent or a plan runs. Only while it is plugged in. |
 | `sound` | on | The app plays a short sound when something new waits for you. |
 | `editor` | empty | The editor for Open in editor: a command, with its arguments. Empty is automatic. |
+| `review-window` | off | Clicking Review opens the review in a window of its own, maximized, instead of a tab. |
 
 `keep-awake` is also **Keep the Mac awake** in **Settings > General**. It uses `caffeinate`, and only while work
 runs: when nothing runs, the Mac sleeps as usual. Closing the lid still puts a Mac to sleep.
+
+`review-window` is also **Review in a window** in **Settings > General**. The review opens in its own window, which fills
+the usable area of the screen where the main window is (the menu bar and the Dock stay visible, and the window keeps its
+title bar). It is a normal window of the same Space, not the full screen of macOS. The first one is maximized; when you
+move or resize it, its place and size are kept for the next review window. Esc or Cmd+W closes it, and a draft that you
+wrote stays. The window closes by itself when the work no longer waits for your review, as the tab does.
 
 `sound` is also **Play a sound** in **Settings > General**. The app plays it each time something new waits for you, also
 when you are looking at it: a permission, a question, work that needs your approval, an agent or a plan that cannot go

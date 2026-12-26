@@ -11,6 +11,7 @@ use super::{Restore, SIDEBAR_RANGE, Workspace};
 use crate::core::Core;
 use crate::model::{self, Subject};
 use crate::review_panel;
+use crate::sizes;
 
 const LAYOUT: &str = "layout";
 const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -18,6 +19,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 impl Workspace {
     pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore = Restore::Loading;
+        sizes::load_dividers(cx);
         let saved = Core::request(Request::GetUi { key: LAYOUT.into() }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let saved = saved.await;

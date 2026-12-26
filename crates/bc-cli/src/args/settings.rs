@@ -50,6 +50,8 @@ pub enum GeneralKey {
     Sound,
     /// The editor of "Open in editor": a command, with its arguments; empty is automatic
     Editor,
+    /// Open the review in a window of its own, maximized, instead of a tab
+    ReviewWindow,
 }
 
 #[derive(Subcommand)]

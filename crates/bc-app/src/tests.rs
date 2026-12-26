@@ -8,8 +8,10 @@ mod criteria;
 mod memory;
 mod plans;
 mod questions;
+mod review_window;
 mod seen;
 mod settings;
+mod sizes;
 mod sound;
 mod telegram;
 mod updates;
@@ -59,6 +61,8 @@ struct Fake {
     typed: Arc<Mutex<Vec<u8>>>,
     attached: Mutex<Vec<(String, Sender<ScreenEvent>)>>,
     layout: Mutex<Option<Value>>,
+    /// The UI keys that have their own tests: the sizes that are kept.
+    sizes: Mutex<std::collections::HashMap<String, Value>>,
     /// The check of the release, as the core keeps it.
     release_check: Mutex<Option<Value>>,
     appearance: Mutex<Option<Value>>,
@@ -110,6 +114,13 @@ impl Link for Fake {
                 if let Some(reply) = self.config.lock().handle(request) {
                     return reply;
                 }
+            }
+            Request::GetUi { key } if key == "dividers" || key == "window" => {
+                return Ok(Reply::Value(self.sizes.lock().get(key).cloned()));
+            }
+            Request::SetUi { key, value } if key == "dividers" || key == "window" => {
+                self.sizes.lock().insert(key.clone(), value.clone());
+                return Ok(Reply::Ok);
             }
             Request::GetUi { key } if key == "updates" => {
                 return Ok(Reply::Value(self.release_check.lock().clone()));

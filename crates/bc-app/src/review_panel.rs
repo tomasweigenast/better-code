@@ -31,6 +31,7 @@ use crate::model::{self, flow, plan};
 use crate::motion;
 use crate::names;
 use crate::prose::prose;
+use crate::sizes;
 use crate::state_icon::stage_icon;
 use crate::workspace::Workspace;
 
@@ -95,6 +96,10 @@ impl ReviewPanel {
                 _ => {}
             }),
             cx.on_focus_in(&focus, window, |_, window, cx| {
+                // In a window of its own it is not a tab of the main one.
+                if !Workspace::is_main(window, cx) {
+                    return;
+                }
                 let panel = cx.entity_id().into();
                 Workspace::defer(window, cx, move |workspace, _, cx| workspace.set_current(panel, cx));
             }),
@@ -126,6 +131,12 @@ impl ReviewPanel {
 
     pub fn flow_id(&self) -> &FlowId {
         &self.id
+    }
+
+    /// Whether Escape belongs to what is open in the review (a diff, or the
+    /// text of a send back) rather than to the window.
+    pub fn wants_escape(&self) -> bool {
+        self.rejecting || self.diff.is_some()
     }
 
     fn flow(&self, cx: &App) -> Option<Flow> {
@@ -757,7 +768,7 @@ impl BasePanel for ReviewPanel {
 }
 
 /// What the work is called, by itself or in its plan.
-fn title(snapshot: &Snapshot, flow: &Flow) -> String {
+pub(crate) fn title(snapshot: &Snapshot, flow: &Flow) -> String {
     match &flow.plan {
         Some(of) => plan::work_title(snapshot, of),
         None => flow::title(flow),
@@ -817,9 +828,16 @@ impl Render for ReviewPanel {
             // Fails when the tab is closing.
             let body = panel.update(cx, |this, cx| this.render_body(&flow, &draft, cx)).ok();
             let decision = body.map(|body| decision(body, footer.into_any_element()));
+            let limits = rems(24.).to_pixels(rem)..Pixels::MAX;
+            let first = resizable_panel().size_range(limits.clone()).children(decision);
+            let first = match sizes::divider(sizes::REVIEW_DIFF, limits.clone(), cx) {
+                Some(size) => first.size(size),
+                None => first,
+            };
             h_resizable("review-diff")
-                .child(resizable_panel().size_range(rems(24.).to_pixels(rem)..Pixels::MAX).children(decision))
-                .child(resizable_panel().size_range(rems(24.).to_pixels(rem)..Pixels::MAX).child(diff))
+                .on_resize(|state, _, cx| sizes::resized(state, sizes::REVIEW_DIFF, cx))
+                .child(first)
+                .child(resizable_panel().size_range(limits).child(diff))
                 .into_any_element()
         });
         view.child(header).child(div().flex_1().min_h_0().child(beside))

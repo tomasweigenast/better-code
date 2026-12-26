@@ -25,6 +25,9 @@ pub struct Settings {
     /// that the folder is added to. Empty is automatic: VS Code if it is
     /// installed, else another known editor, else the system's handler.
     pub editor: String,
+    /// Clicking Review opens the review in a window of its own, maximized,
+    /// instead of a tab.
+    pub review_window: bool,
 }
 
 /// 0 keeps it for ever.
@@ -62,6 +65,7 @@ impl Default for Settings {
             keep_awake: false,
             sound: true,
             editor: String::new(),
+            review_window: false,
         }
     }
 }
