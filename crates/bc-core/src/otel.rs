@@ -7,7 +7,7 @@
 //! without telemetry.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -26,17 +26,33 @@ const CONNECTIONS_MAX: usize = 16;
 const REQUESTS_MAX: usize = 1000;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECTION_TIME: Duration = Duration::from_secs(120);
-const POLL: Duration = Duration::from_millis(20);
+/// How long to wait after a connection that could not be accepted.
+const RETRY: Duration = Duration::from_millis(100);
+
+/// The receiver, which ends when this is dropped with its core.
+pub(crate) struct Receiver {
+    endpoint: String,
+    address: SocketAddr,
+}
+
+impl Drop for Receiver {
+    /// The thread is waiting for a connection: this one makes it look at
+    /// whether the core is still there.
+    fn drop(&mut self) {
+        let _ = TcpStream::connect_timeout(&self.address, Duration::from_secs(1));
+    }
+}
 
 impl Core {
     /// The endpoint of the receiver, which starts with the first session that
     /// needs it. `None` if it cannot start.
     pub(crate) fn telemetry_endpoint(self: &Arc<Self>) -> Option<String> {
-        self.telemetry.get_or_init(|| start(Arc::downgrade(self))).clone()
+        let receiver = self.telemetry.get_or_init(|| start(Arc::downgrade(self)));
+        receiver.as_ref().map(|receiver| receiver.endpoint.clone())
     }
 }
 
-fn start(core: Weak<Core>) -> Option<String> {
+fn start(core: Weak<Core>) -> Option<Receiver> {
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(listener) => listener,
         Err(e) => {
@@ -44,14 +60,13 @@ fn start(core: Weak<Core>) -> Option<String> {
             return None;
         }
     };
-    listener.set_nonblocking(true).ok()?;
-    let port = listener.local_addr().ok()?.port();
+    let address = listener.local_addr().ok()?;
     let token = uuid::Uuid::new_v4().simple().to_string();
-    let endpoint = format!("http://127.0.0.1:{port}/{token}");
+    let endpoint = format!("http://{address}/{token}");
     let spawned =
         thread::Builder::new().name("telemetry".into()).spawn(move || accept(core, listener, &token));
     match spawned {
-        Ok(_) => Some(endpoint),
+        Ok(_) => Some(Receiver { endpoint, address }),
         Err(e) => {
             log!("telemetry is off: {e}");
             None
@@ -64,10 +79,12 @@ fn accept(core: Weak<Core>, listener: TcpListener, token: &str) {
     let open = Arc::new(AtomicUsize::new(0));
     let token = Arc::new(token.to_owned());
     loop {
+        // Waits as long as it takes, without using the CPU: [`Receiver`] ends the wait.
+        let accepted = listener.accept();
         if core.strong_count() == 0 {
             return;
         }
-        match listener.accept() {
+        match accepted {
             Ok((stream, _)) if open.load(Ordering::Relaxed) < CONNECTIONS_MAX => {
                 open.fetch_add(1, Ordering::Relaxed);
                 let (core, token, count) = (core.clone(), Arc::clone(&token), Arc::clone(&open));
@@ -81,7 +98,7 @@ fn accept(core: Weak<Core>, listener: TcpListener, token: &str) {
             }
             // Too many at once: the newcomer is dropped, and Claude Code tries again later.
             Ok(_) => {}
-            Err(_) => thread::sleep(POLL),
+            Err(_) => thread::sleep(RETRY),
         }
     }
 }
@@ -103,9 +120,6 @@ enum Failure {
 }
 
 fn connection(core: &Weak<Core>, stream: TcpStream, token: &str) -> std::io::Result<()> {
-    // On macOS an accepted socket inherits the listener's O_NONBLOCK: a body that
-    // comes after its head would then be read as closed.
-    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(READ_TIMEOUT))?;
     let started = Instant::now();
@@ -363,15 +377,9 @@ mod tests {
     #[test]
     fn a_body_that_comes_after_its_head_is_read() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
-            let stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(_) => thread::sleep(POLL),
-                }
-            };
+            let (stream, _) = listener.accept().unwrap();
             // No core: a body that was read is answered with 503, one that was lost is not answered.
             connection(&Weak::new(), stream, "tok")
         });
@@ -389,6 +397,36 @@ mod tests {
         client.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 503"), "{answer:?}");
         server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn the_receiver_ends_with_its_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::Config {
+            home: dir.path().to_owned(),
+            claude: vec!["false".into()],
+            claude_dir: dir.path().join("claude-dir"),
+            shell: "/bin/sh".into(),
+            bc: dir.path().join("bcode"),
+            env: Some(vec![]),
+            silent_start: Duration::from_secs(3600),
+            idle_timeout: None,
+            settle: Duration::ZERO,
+            clear_timeout: Duration::from_secs(1),
+            caffeinate: None,
+            telegram_api: String::new(),
+        };
+        let core = Core::open(config).unwrap();
+        core.telemetry_endpoint().unwrap();
+        let address = core.telemetry.get().unwrap().as_ref().unwrap().address;
+        assert!(TcpStream::connect(address).is_ok());
+        drop(core);
+        let started = Instant::now();
+        // Not by connecting, which would wake it: its port is free again.
+        while TcpListener::bind(address).is_err() {
+            assert!(started.elapsed() < Duration::from_secs(10), "it still has its port");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

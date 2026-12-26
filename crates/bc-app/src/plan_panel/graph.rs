@@ -1,9 +1,11 @@
 //! The drawing of what goes after what. Work comes from above.
 
+use std::rc::Rc;
+
 use bc_domain::plan::StageRun;
 use bc_proto::{
-    AgentChoice, BackendInfo, Check, CheckState, OnDone, Plan, PlanRef, PlanStage, PlanStatus, ProjectConfig,
-    Snapshot, Stage, StageId, StageKind, StageStatus, Step, StepState, now,
+    AgentChoice, BackendInfo, Check, CheckState, Flow, Millis, OnDone, Plan, PlanRef, PlanStage, PlanStatus,
+    ProjectConfig, Snapshot, Stage, StageId, StageKind, StageStatus, Step, StepState, now,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt;
@@ -14,9 +16,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::PlanPanel;
+use crate::core::Core;
 use crate::menus::closed_stage_menu;
 use crate::model::plan::graph::{Graph, Line, Node, graph};
-use crate::model::plan::{self};
+use crate::model::plan::{self, Doing};
+use crate::model::usage;
 use crate::motion;
 use crate::names;
 use crate::state_icon::{doing_icon, step_icon};
@@ -38,14 +42,55 @@ const TITLE: f32 = 2.3;
 /// The checks that a card lists, besides the ones that failed or run.
 const CARD_CHECKS: usize = 3;
 
+/// Everything that the panel shows of the state. It is worked out when the
+/// state changes and not when the panel is drawn, which happens in each frame
+/// of a scroll.
+#[derive(PartialEq)]
+pub(super) struct Seen {
+    pub(super) plan: Rc<Plan>,
+    pub(super) needs_user: bool,
+    /// What the header says before the time that the plan takes.
+    pub(super) facts: Vec<String>,
+    /// What it says after it.
+    pub(super) spent: String,
+    /// The flow of the end, when it stopped because it needs the user, and
+    /// whether the user decided about it.
+    pub(super) end: Option<(Flow, bool)>,
+    graph: Graph,
+    /// Of the nodes of the graph, in their order.
+    cards: Vec<Card>,
+    /// The times that were shown: when one is another, it is drawn again.
+    times: Vec<Option<String>>,
+}
+
+/// How long something takes, or took if it ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Span {
+    pub(super) start: Millis,
+    pub(super) end: Option<Millis>,
+}
+
+impl Span {
+    pub(super) fn text(self) -> String {
+        plan::took(self.end.unwrap_or_else(now) - self.start)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum CardIcon {
+    Stage(Doing),
+    End(StepState),
+}
+
 /// What a node says.
+#[derive(Clone, PartialEq)]
 struct Card {
-    icon: AnyElement,
+    icon: CardIcon,
     title: SharedString,
     doing: SharedString,
     /// The names in it.
     names: Vec<String>,
-    time: Option<String>,
+    time: Option<Span>,
     /// Whether nothing happens in it, now or ever.
     quiet: bool,
     needs_user: bool,
@@ -62,6 +107,7 @@ struct Card {
 }
 
 /// A check in a card.
+#[derive(Clone, PartialEq)]
 struct CardCheck {
     name: SharedString,
     state: StepState,
@@ -370,91 +416,129 @@ fn key(node: &Node) -> StageId {
     }
 }
 
-impl PlanPanel {
-    fn stage_card(&self, plan: &Plan, id: &str, cx: &App) -> Option<Card> {
-        let stage = plan.stage(id)?;
-        let core = self.core.read(cx);
+impl Seen {
+    /// With the plan of `before` if it is still the same: it can be long.
+    pub(super) fn new(plan: &Plan, before: Option<&Seen>, core: &Core) -> Self {
         let snapshot = &core.snapshot;
-        let doing = plan::doing(snapshot, plan, stage);
-        let end = stage.ended_at.or_else(|| stage.status.active().then(now));
-        let default = ProjectConfig::default();
-        let config = core.config(plan.project).unwrap_or(&default);
-        let run = plan::run(plan, id, snapshot.project(plan.project), config);
-        let (checks, more) = listed(stage_checks(snapshot, &core.backends, plan, stage, run.as_ref()));
-        Some(Card {
-            icon: doing_icon(&doing, cx).into_any_element(),
-            title: plan::title(plan, id).to_owned().into(),
-            doing: doing.label().into(),
-            names: vec![],
-            time: stage.started_at.zip(end).map(|(start, end)| plan::took(end - start)),
-            quiet: matches!(
-                stage.status,
-                StageStatus::Pending | StageStatus::Blocked | StageStatus::Cancelled
-            ),
-            needs_user: doing.needs_user(),
-            branch: (!stage.branch.is_empty()).then(|| stage.branch.clone()),
-            agent: run.as_ref().and_then(|run| stage_agent(snapshot, &core.backends, stage, run)),
-            checks,
-            more,
-            waits: run.as_ref().is_some_and(|run| run.on_done == OnDone::Ask)
-                && still_stops(snapshot, plan, stage),
-        })
-    }
-
-    fn end_card(&self, plan: &Plan, cx: &App) -> Card {
-        let failed = plan.failed_step().is_some();
-        let state = match plan.status {
-            PlanStatus::Done => StepState::Done,
-            _ if failed => StepState::Failed,
-            PlanStatus::Closing => StepState::Running,
-            _ => StepState::Pending,
+        let plan = match before {
+            Some(before) if *before.plan == *plan => before.plan.clone(),
+            _ => Rc::new(plan.clone()),
         };
-        let repos: Vec<_> = plan.repos.iter().map(|repo| repo.name.clone()).collect();
-        let doing = match plan.status {
-            PlanStatus::Closing | PlanStatus::Done => plan::describe(&self.core.read(cx).snapshot, plan),
-            _ => repos.join(", "),
-        };
-        Card {
-            icon: step_icon(state, cx).into_any_element(),
-            title: "All together".into(),
-            doing: doing.into(),
-            names: names::of_plan(plan).into_iter().map(str::to_owned).collect(),
-            time: None,
-            quiet: state == StepState::Pending,
-            needs_user: failed || self.end_flow(cx).is_some(),
-            branch: None,
-            agent: None,
-            checks: vec![],
-            more: 0,
-            waits: false,
+        let mut facts = vec![plan::describe(snapshot, &plan)];
+        if plan.status != PlanStatus::Done && plan.spec.defaults.on_done == Some(OnDone::Ask) {
+            facts.push("Each stage waits for your OK".to_owned());
         }
+        let end = PlanRef { plan: plan.id.clone(), stage: None };
+        let end = snapshot.flow(&end.flow()).filter(|flow| flow.needs_user()).cloned();
+        let end = end.map(|flow| {
+            let decided = core.is_decided(&flow);
+            (flow, decided)
+        });
+        let mut graph = graph(&plan);
+        let mut cards = Vec::with_capacity(graph.nodes.len());
+        graph.nodes.retain(|placed| {
+            let card = match &placed.node {
+                Node::Stage(id) => stage_card(&plan, id, core),
+                Node::End => Some(end_card(&plan, end.is_some(), core)),
+            };
+            let there = card.is_some();
+            cards.extend(card);
+            there
+        });
+        let mut seen = Self {
+            needs_user: plan::needs_user(snapshot, &plan),
+            facts,
+            spent: usage::line(&usage::of_plan(snapshot, &plan.id)),
+            end,
+            graph,
+            cards,
+            times: vec![],
+            plan,
+        };
+        seen.times = std::iter::once(seen.time())
+            .chain(seen.cards.iter().map(|card| card.time))
+            .map(|time| time.map(Span::text))
+            .collect();
+        seen
     }
 
+    /// How long the plan takes.
+    pub(super) fn time(&self) -> Option<Span> {
+        self.plan.started_at.map(|start| Span { start, end: self.plan.ended_at })
+    }
+}
+
+fn stage_card(plan: &Plan, id: &str, core: &Core) -> Option<Card> {
+    let stage = plan.stage(id)?;
+    let snapshot = &core.snapshot;
+    let doing = plan::doing(snapshot, plan, stage);
+    // One that neither ended nor works has no time to show.
+    let time = stage.started_at.filter(|_| stage.ended_at.is_some() || stage.status.active());
+    let default = ProjectConfig::default();
+    let config = core.config(plan.project).unwrap_or(&default);
+    let run = plan::run(plan, id, snapshot.project(plan.project), config);
+    let (checks, more) = listed(stage_checks(snapshot, &core.backends, plan, stage, run.as_ref()));
+    Some(Card {
+        icon: CardIcon::Stage(doing.clone()),
+        title: plan::title(plan, id).to_owned().into(),
+        doing: doing.label().into(),
+        names: vec![],
+        time: time.map(|start| Span { start, end: stage.ended_at }),
+        quiet: matches!(stage.status, StageStatus::Pending | StageStatus::Blocked | StageStatus::Cancelled),
+        needs_user: doing.needs_user(),
+        branch: (!stage.branch.is_empty()).then(|| stage.branch.clone()),
+        agent: run.as_ref().and_then(|run| stage_agent(snapshot, &core.backends, stage, run)),
+        checks,
+        more,
+        waits: run.as_ref().is_some_and(|run| run.on_done == OnDone::Ask)
+            && still_stops(snapshot, plan, stage),
+    })
+}
+
+fn end_card(plan: &Plan, stopped: bool, core: &Core) -> Card {
+    let failed = plan.failed_step().is_some();
+    let state = match plan.status {
+        PlanStatus::Done => StepState::Done,
+        _ if failed => StepState::Failed,
+        PlanStatus::Closing => StepState::Running,
+        _ => StepState::Pending,
+    };
+    let repos: Vec<_> = plan.repos.iter().map(|repo| repo.name.clone()).collect();
+    let doing = match plan.status {
+        PlanStatus::Closing | PlanStatus::Done => plan::describe(&core.snapshot, plan),
+        _ => repos.join(", "),
+    };
+    Card {
+        icon: CardIcon::End(state),
+        title: "All together".into(),
+        doing: doing.into(),
+        names: names::of_plan(plan).into_iter().map(str::to_owned).collect(),
+        time: None,
+        quiet: state == StepState::Pending,
+        needs_user: failed || stopped,
+        branch: None,
+        agent: None,
+        checks: vec![],
+        more: 0,
+        waits: false,
+    }
+}
+
+impl PlanPanel {
     pub(super) fn render_graph(
         &self,
-        plan: &Plan,
+        seen: &Seen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let graph = graph(plan);
+        let Seen { plan, graph, cards, .. } = seen;
         let rem = window.rem_size();
         let size = |n: f32| rems(n).to_pixels(rem);
         let width = size(WIDTH);
         let x = move |at: f32| size(AROUND) + width * at;
-        let cards: Vec<_> = graph
-            .nodes
-            .iter()
-            .filter_map(|placed| {
-                let card = match &placed.node {
-                    Node::Stage(id) => self.stage_card(plan, id, cx),
-                    Node::End => Some(self.end_card(plan, cx)),
-                }?;
-                Some((placed, card))
-            })
-            .collect();
         // Every card of a row is as high as the tallest of them.
         let mut heights = vec![HEIGHT; graph.rows];
-        for (placed, card) in &cards {
+        for (placed, card) in graph.nodes.iter().zip(cards) {
             if let Some(height) = heights.get_mut(placed.row) {
                 *height = height.max(card.height());
             }
@@ -507,9 +591,9 @@ impl PlanPanel {
             },
         );
         let mut nodes = vec![];
-        for (placed, card) in cards {
+        for (placed, card) in graph.nodes.iter().zip(cards) {
             let selected = shown.as_ref() == Some(&placed.node);
-            let node = self.render_node(&graph, &placed.node, card, selected, cx);
+            let node = self.render_node(&placed.node, card, selected, cx);
             nodes.push(
                 div()
                     .absolute()
@@ -553,14 +637,7 @@ impl PlanPanel {
             .into_any_element()
     }
 
-    fn render_node(
-        &self,
-        graph: &Graph,
-        node: &Node,
-        card: Card,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_node(&self, node: &Node, card: &Card, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let name = match node {
@@ -573,7 +650,7 @@ impl PlanPanel {
         }
         let names: Vec<_> = card.names.iter().map(|name| &**name).collect();
         let check_rows: Vec<AnyElement> = card.checks.iter().map(|check| check_line(check, cx)).collect();
-        let (graph, here) = (graph.clone(), node.clone());
+        let here = node.clone();
         let keys = cx.listener(move |this: &mut Self, event: &KeyDownEvent, window, cx| {
             let (right, down) = match event.keystroke.key.as_str() {
                 "left" => (-1, 0),
@@ -582,13 +659,14 @@ impl PlanPanel {
                 "down" => (0, 1),
                 _ => return,
             };
-            let Some(next) = graph.next(&here, right, down) else { return };
+            let next = this.seen.as_ref().and_then(|seen| seen.graph.next(&here, right, down)).cloned();
+            let Some(next) = next else { return };
             cx.stop_propagation();
-            if let Some(focus) = this.nodes.get(&key(next)) {
+            if let Some(focus) = this.nodes.get(&key(&next)) {
                 window.focus(focus, cx);
             }
             if this.shown().is_some() {
-                this.show(next, window, cx);
+                this.show(&next, window, cx);
             }
         });
         let waits = card.waits.then(|| waiting(SharedString::from(format!("waits-{name}")), cx));
@@ -620,7 +698,10 @@ impl PlanPanel {
                 Node::End if card.quiet => {
                     Icon::new(IconName::GitMerge).small().text_color(muted).into_any_element()
                 }
-                _ => card.icon,
+                _ => match &card.icon {
+                    CardIcon::Stage(doing) => doing_icon(doing, cx).into_any_element(),
+                    CardIcon::End(state) => step_icon(*state, cx).into_any_element(),
+                },
             }))
             .child(
                 v_flex()
@@ -635,7 +716,7 @@ impl PlanPanel {
                             .line_height(relative(1.3))
                             .font_weight(FontWeight::MEDIUM)
                             .when(card.quiet, |title| title.text_color(muted))
-                            .child(card.title),
+                            .child(card.title.clone()),
                     )
                     .child(
                         h_flex()
@@ -644,21 +725,20 @@ impl PlanPanel {
                             .items_center()
                             .text_xs()
                             .text_color(muted)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(names::stand_out(card.doing, &names, cx)),
-                            )
+                            .child(div().flex_1().min_w_0().truncate().child(names::stand_out(
+                                card.doing.clone(),
+                                &names,
+                                cx,
+                            )))
                             .children(waits)
-                            .children(card.time.map(|time| div().flex_shrink_0().child(time))),
+                            .children(card.time.map(|time| div().flex_shrink_0().child(time.text()))),
                     )
                     .children(
                         card.branch
+                            .clone()
                             .map(|branch| line(div().font_weight(FontWeight::BOLD).child(branch), muted)),
                     )
-                    .children(card.agent.map(|agent| line(agent, muted)))
+                    .children(card.agent.clone().map(|agent| line(agent, muted)))
                     .children(check_rows)
                     .when(card.more > 0, |v| v.child(line(format!("{} more", card.more), muted))),
             )

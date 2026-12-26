@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use bc_proto::{Flow, OnDone, Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, StageKind, now};
+use bc_proto::{Origin, Plan, PlanId, PlanRef, PlanStatus, Request, StageId, StageKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
@@ -27,14 +27,15 @@ use serde_json::json;
 use crate::core::Core;
 use crate::flow_view::{review_button, stopped_buttons};
 use crate::menus::plan_menu;
-use crate::model::plan::{self, graph::Node};
+use crate::model::plan::graph::Node;
 use crate::names;
-use crate::state_icon::plan_icon;
+use crate::state_icon::known_plan_icon;
 use crate::workspace::Workspace;
 
 use about::AboutView;
 use criteria::CriteriaSheet;
 use end::EndView;
+use graph::Seen;
 use stage::StageView;
 
 pub const PANEL_NAME: &str = "plan";
@@ -55,6 +56,8 @@ enum Detail {
 pub struct PlanPanel {
     plan: PlanId,
     core: Entity<Core>,
+    /// None when the plan is not there any more.
+    seen: Option<Rc<Seen>>,
     focus: FocusHandle,
     detail: Option<Detail>,
     /// The stages that are being edited, which wait for the user to go back.
@@ -84,6 +87,7 @@ impl PlanPanel {
         let mut this = Self {
             plan,
             core,
+            seen: None,
             focus,
             detail: None,
             edited: HashMap::new(),
@@ -95,7 +99,7 @@ impl PlanPanel {
         };
         this.follow(cx);
         // A plan that has not started opens on its criteria: they are approved first.
-        let draft = this.plan(cx).filter(|plan| plan.status == PlanStatus::Draft).cloned();
+        let draft = this.plan().filter(|plan| plan.status == PlanStatus::Draft).cloned();
         if let Some(plan) = draft.filter(|plan| plan.spec.stages.iter().any(|s| s.kind == StageKind::Task)) {
             let sheet = cx.new(|cx| CriteriaSheet::new(&plan, window, cx));
             this.criteria = Some(sheet.clone());
@@ -108,24 +112,34 @@ impl PlanPanel {
         &self.plan
     }
 
-    fn plan<'a>(&self, cx: &'a App) -> Option<&'a Plan> {
-        self.core.read(cx).snapshot.plan(&self.plan)
+    fn plan(&self) -> Option<&Plan> {
+        self.seen.as_ref().map(|seen| &*seen.plan)
     }
 
-    /// The flow of the end, when it stopped because it needs the user.
-    fn end_flow(&self, cx: &App) -> Option<Flow> {
-        let end = PlanRef { plan: self.plan.clone(), stage: None };
-        self.core.read(cx).snapshot.flow(&end.flow()).filter(|flow| flow.needs_user()).cloned()
-    }
-
+    /// Looks at the state again, and is drawn again only if it shows something else.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        let core = self.core.read(cx);
+        let plan = core.snapshot.plan(&self.plan);
+        let seen = plan.map(|plan| Seen::new(plan, self.seen.as_deref(), core));
+        if self.seen.as_deref() == seen.as_ref() {
+            return;
+        }
+        self.seen = seen.map(Rc::new);
         let stages: Vec<_> =
-            self.plan(cx).into_iter().flat_map(|plan| &plan.stages).map(|stage| stage.id.clone()).collect();
+            self.plan().into_iter().flat_map(|plan| &plan.stages).map(|stage| stage.id.clone()).collect();
         self.nodes.retain(|id, _| id.is_empty() || stages.contains(id));
         for id in stages.into_iter().chain([StageId::new()]) {
             self.nodes.entry(id).or_insert_with(|| cx.focus_handle());
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn stage_view(&self) -> Option<Entity<StageView>> {
+        match &self.detail {
+            Some(Detail::Stage(_, view)) => Some(view.clone()),
+            _ => None,
+        }
     }
 
     /// The node that is shown beside the graph.
@@ -151,7 +165,7 @@ impl PlanPanel {
                 Detail::End(cx.new(|cx| EndView::new(plan, cx)))
             }
             Node::Stage(id) => {
-                if self.plan(cx).is_none_or(|plan| plan.stage(id).is_none()) {
+                if self.plan().is_none_or(|plan| plan.stage(id).is_none()) {
                     return;
                 }
                 let work = PlanRef::stage(&self.plan, id);
@@ -212,7 +226,8 @@ impl PlanPanel {
     }
 
     /// The one thing that the plan needs from the user, if there is one.
-    fn render_action(&self, plan: &Plan, cx: &App) -> Vec<Button> {
+    fn render_action(&self, seen: &Seen, cx: &App) -> Vec<Button> {
+        let plan = &seen.plan;
         let origin = Origin::default();
         let send = |id: &'static str, label: &'static str, request: Request| {
             Button::new(id)
@@ -221,10 +236,10 @@ impl PlanPanel {
                 .label(label)
                 .on_click(move |_, window, cx| Core::send(request.clone(), window, cx))
         };
-        if let Some(flow) = self.end_flow(cx) {
+        if let Some((flow, _)) = &seen.end {
             return match flow.stage {
-                bc_proto::Stage::Approval => vec![review_button(&flow, "end")],
-                _ => stopped_buttons(&flow, "end", cx).into(),
+                bc_proto::Stage::Approval => vec![review_button(flow, "end")],
+                _ => stopped_buttons(flow, "end", cx).into(),
             };
         }
         let id = plan.id.clone();
@@ -253,17 +268,14 @@ impl PlanPanel {
         }
     }
 
-    fn render_header(&self, plan: &Plan, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_header(&self, seen: &Seen, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let snapshot = &self.core.read(cx).snapshot;
-        let mut facts = vec![plan::describe(snapshot, plan)];
-        if plan.status != PlanStatus::Done && plan.spec.defaults.on_done == Some(OnDone::Ask) {
-            facts.push("Each stage waits for your OK".to_owned());
-        }
-        facts.extend(plan.started_at.map(|start| plan::took(plan.ended_at.unwrap_or_else(now) - start)));
-        facts.push(crate::model::usage::line(&crate::model::usage::of_plan(snapshot, &plan.id)));
-        let icon = plan_icon(plan, snapshot, cx).into_any_element();
-        let actions = self.render_action(plan, cx);
+        let plan = &*seen.plan;
+        let mut facts = seen.facts.clone();
+        facts.extend(seen.time().map(|time| time.text()));
+        facts.push(seen.spent.clone());
+        let icon = known_plan_icon(plan, seen.needs_user, cx).into_any_element();
+        let actions = self.render_action(seen, cx);
         let id = plan.id.clone();
         h_flex()
             .flex_shrink_0()
@@ -409,15 +421,14 @@ impl BasePanel for PlanPanel {
 impl Panel for PlanPanel {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.plan.clone();
-        let plan = self.plan(cx);
-        let snapshot = &self.core.read(cx).snapshot;
+        let seen = self.seen.as_deref();
         h_flex()
             .id(SharedString::from(format!("tab-plan-{id}")))
             .gap_2()
             .max_w_56()
             .text_sm()
-            .children(plan.map(|plan| plan_icon(plan, snapshot, cx)))
-            .child(div().min_w_0().truncate().children(plan.map(|plan| plan.label().to_owned())))
+            .children(seen.map(|seen| known_plan_icon(&seen.plan, seen.needs_user, cx)))
+            .child(div().min_w_0().truncate().children(seen.map(|seen| seen.plan.label().to_owned())))
             .context_menu(move |menu, _, cx| plan_menu(menu, &id, cx))
     }
 
@@ -448,10 +459,10 @@ impl Render for PlanPanel {
                 }
             }),
         );
-        let Some(plan) = self.plan(cx).cloned() else { return view };
-        let view = view.child(self.render_header(&plan, cx));
+        let Some(seen) = self.seen.clone() else { return view };
+        let view = view.child(self.render_header(&seen, cx));
         let Some(detail) = self.detail.clone() else {
-            return view.child(div().flex_1().min_h_0().child(self.render_graph(&plan, window, cx)));
+            return view.child(div().flex_1().min_h_0().child(self.render_graph(&seen, window, cx)));
         };
         let panel = cx.entity().downgrade();
         let beside = container_query(move |size, window, cx| {
@@ -459,7 +470,7 @@ impl Render for PlanPanel {
             let wide = size.width >= rems(BESIDE).to_pixels(rem);
             // Fails when the tab is closing.
             let parts = panel.update(cx, |this, cx| {
-                let graph = wide.then(|| this.render_graph(&plan, window, cx));
+                let graph = wide.then(|| this.render_graph(&seen, window, cx));
                 (graph, this.render_detail(&detail, cx).into_any_element())
             });
             let Ok((graph, detail)) = parts else { return div().into_any_element() };

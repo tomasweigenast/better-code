@@ -44,8 +44,8 @@ pub struct Core {
     /// Held while commits are made.
     pub(crate) committing: Mutex<()>,
     env: OnceLock<Vec<(String, String)>>,
-    /// The endpoint of the telemetry receiver, if it could start.
-    pub(crate) telemetry: OnceLock<Option<String>>,
+    /// The telemetry receiver, if it could start.
+    pub(crate) telemetry: OnceLock<Option<crate::otel::Receiver>>,
     pub(crate) answers: Answers,
     pub(crate) extractions: Extractions,
     /// Held while something is read for its memories.
