@@ -70,7 +70,7 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode workflow approve <session>` | Commit and go on with the next task. |
 | `bcode workflow reject <session> [text]` | Send the work back to the session. |
 | `bcode workflow stop <session>` | Forget the task. The session and the files stay. |
-| `bcode ready [summary]` | Say that the task of this session is done. Run by Claude. |
+| `bcode ready [--review points] [summary]` | Say that the task of this session is done. `--review` goes before the summary and is what the reviewer has to look at: 3 to 5 short points, at most 600 characters; `-` reads them from the standard input. Run by Claude. |
 | `bcode propose [--repo name] [message]` | Propose the commit message for the user to approve. Run by an agent. |
 | `bcode diff [files] [--part n]` | See the changes, in parts when they are long. |
 

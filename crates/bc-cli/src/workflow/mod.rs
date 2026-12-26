@@ -10,7 +10,9 @@ use std::io::{self, IsTerminal};
 
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::{Client, call};
-use bc_proto::{Flow, FlowStart, PlanRef, Project, Reply, Request, Session, SessionKind, Snapshot, Stage};
+use bc_proto::{
+    Flow, FlowStart, PlanRef, Project, REVIEW_MAX, Reply, Request, Session, SessionKind, Snapshot, Stage,
+};
 
 use crate::args::{self, WorkflowCommand};
 use crate::input::{origin, required, stdin, value, word};
@@ -46,9 +48,25 @@ pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
     }
 }
 
-pub fn ready(summary: &[String]) -> Result<()> {
+pub fn ready(summary: &[String], review: Option<String>) -> Result<()> {
+    // The summary takes every word after it, so a flag that comes after it is text.
+    ensure!(
+        !summary.iter().any(|word| word == "--review" || word.starts_with("--review=")),
+        "--review goes before the summary: bcode ready --review \"<points>\" \"<what you changed>\""
+    );
     let summary = required(summary, "what did you do? Say it in a few lines")?;
-    let Reply::Ready { missing, .. } = call(&Request::Ready { origin: origin(None)?, summary })? else {
+    let review =
+        review.map(value).transpose()?.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+    if let Some(review) = &review {
+        let length = review.chars().count();
+        ensure!(
+            length <= REVIEW_MAX,
+            "the review is {length} characters; the most is {REVIEW_MAX}. Keep 3 to 5 short points, a sentence \
+             each, and say only what a human has to decide or check"
+        );
+    }
+    let Reply::Ready { missing, .. } = call(&Request::Ready { origin: origin(None)?, summary, review })?
+    else {
         bail!("unexpected reply")
     };
     if missing.is_empty() {
