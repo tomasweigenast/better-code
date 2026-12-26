@@ -625,3 +625,69 @@ fn wrong_agents_are_not_started() {
     let (_, agent, _) = watch(&core, &agent.id);
     assert!(matches!(&agent.status, AgentStatus::Failed { error } if error.contains("/no/such/program")));
 }
+
+/// Whether a process is gone, or only a zombie that its parent did not reap yet.
+fn gone(pid: &str) -> bool {
+    let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    stat.is_empty() || stat.starts_with('Z')
+}
+
+#[test]
+fn a_user_stops_one_command_and_the_agent_goes_on() {
+    let core = Core::new();
+    core.project();
+    core.script(
+        "headless",
+        r#"
+cat > /dev/null
+line '{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 1000"}}'
+sh -c 'sleep 1000; true' &
+echo $! > "$BC_HOME/command"
+wait_for stopped
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Exit code 143","is_error":true}]}}'
+answer "went on"
+"#,
+    );
+    let mut c = core.connect();
+    let agent = c.agent(Request::StartAgent(start(&core, "x", None)));
+    let command = core.read("command");
+
+    // An agent may not stop its own command, nor the ones of another agent.
+    let by_agent = Origin { agent: Some(agent.id.clone()), ..Origin::default() };
+    let refused = c.error(Request::StopCommand { origin: by_agent, agent: agent.id.clone(), tool: None });
+    assert!(refused.contains("only the user can stop a command"), "{refused}");
+
+    // The tool call reaches the core a moment after its command starts.
+    let end = Instant::now() + WAIT;
+    let text = loop {
+        let request = Request::StopCommand { origin: Origin::default(), agent: agent.id.clone(), tool: None };
+        match c.ask(request) {
+            Reply::Text(text) if text.starts_with("command stopped") => break text,
+            Reply::Text(_) if Instant::now() < end => thread::sleep(Duration::from_millis(20)),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(text.contains("processes"), "{text}");
+    let end = Instant::now() + WAIT;
+    while !gone(&command) {
+        assert!(Instant::now() < end, "the command {command} is alive");
+        thread::sleep(Duration::from_millis(10));
+    }
+    core.touch("stopped");
+
+    let (what, last, answer) = watch(&core, &agent.id);
+    assert_eq!((last.status, answer.as_deref()), (AgentStatus::Done, Some("went on")));
+    let stopped = what
+        .iter()
+        .any(|w| matches!(w, What::Note { text } if text.starts_with("The user stopped this command")));
+    assert!(stopped, "the transcript says that the user stopped it");
+    assert!(
+        what.iter().any(|w| matches!(w, What::ToolResult { error: true, .. })),
+        "the agent got its failed command"
+    );
+
+    // Once the agent is over there is nothing to stop.
+    let request = Request::StopCommand { origin: Origin::default(), agent: agent.id, tool: None };
+    assert!(matches!(c.ask(request), Reply::Text(_)));
+}

@@ -413,6 +413,8 @@ pub enum Agents {
     },
     /// Stop an agent
     Stop { agent: String },
+    /// Stop the command that an agent is running, and not the agent: it sees the command fail and goes on
+    StopCommand { agent: String },
     /// Hand the work of an agent over to another one, under the same id
     #[command(group = clap::ArgGroup::new("choice").args(["backend", "model", "effort"]).multiple(true).required(true))]
     Switch {

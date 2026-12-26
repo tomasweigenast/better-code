@@ -10,12 +10,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use bc_agents::command::{self, Ident};
 use bc_agents::{
     CLAUDE, Cancel, Event, ExecSpec, Handoff, OnStall, Prompts, Reason, Recorder, Registry, Role, RunError,
-    handoff, presets, snapshot, validate_name, with_files,
+    Stopped, handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Millis, PlanRef, Project, SessionId,
+    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Millis, Origin, PlanRef, Project, SessionId,
     Settings, StallReason, StartAgent, Usage, What, now,
 };
 use parking_lot::Mutex;
@@ -59,7 +60,25 @@ pub(crate) struct Work {
     pub trail: Arc<Mutex<Trail>>,
     /// Whether its hook told anything.
     pub hooked: bool,
+    /// The process of the agent that runs now, to find its commands.
+    process: Option<Ident>,
+    /// Its tool calls of the run, in order, so that a command can be found.
+    tools: Vec<ToolCall>,
+    /// Writes to its transcript while it runs, for what the user did to it.
+    entries: Option<SyncSender<Entry>>,
 }
+
+/// A tool call of an agent, until its result.
+pub(crate) struct ToolCall {
+    id: String,
+    name: String,
+    /// When it was logged, the start of its command if it runs one.
+    at: Millis,
+    done: bool,
+}
+
+/// How long a command has to end after SIGTERM, before SIGKILL.
+const KILL_GRACE: Duration = Duration::from_secs(2);
 
 /// Some work for an agent.
 pub(crate) struct NewAgent {
@@ -257,6 +276,9 @@ impl Core {
             trail,
             stint,
             hooked: false,
+            process: None,
+            tools: vec![],
+            entries: None,
         };
         state.work.insert(agent.id.clone(), work);
         self.publish(&mut state, Change::Agent(Box::new(agent.clone())));
@@ -291,6 +313,89 @@ impl Core {
         Ok(agent)
     }
 
+    /// Keeps the tool calls of the run that is at work, and which of them ended.
+    fn track_tool(&self, id: &str, entry: &Entry) {
+        let mut state = self.state();
+        let Some(work) = state.work.get_mut(id) else { return };
+        match &entry.what {
+            What::Tool { id, name, .. } => {
+                work.tools.push(ToolCall { id: id.clone(), name: name.clone(), at: entry.at, done: false });
+            }
+            What::ToolResult { id, .. } => {
+                if let Some(call) = work.tools.iter_mut().rev().find(|call| !call.done && call.id == *id) {
+                    call.done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Stops the command of a tool call of an agent that runs it, and not the
+    /// agent: the agent sees its command fail and goes on. Only the user can do
+    /// it. `tool` None is the one command that runs.
+    pub(crate) fn stop_command(&self, origin: &Origin, agent: &str, tool: Option<&str>) -> Result<String> {
+        ensure!(
+            origin.agent.is_none(),
+            "only the user can stop a command: an agent can't stop its own commands or those of another agent"
+        );
+        let record = self.existing_agent(agent)?;
+        ensure!(
+            record.backend == CLAUDE,
+            "the commands of a {} agent can't be stopped yet: stop the agent instead",
+            record.backend
+        );
+        let (process, since, until, entries) = {
+            let state = self.state();
+            let Some(work) = state.work.get(agent) else { return Ok("the agent is not working".into()) };
+            let index = match tool {
+                Some(tool) => work
+                    .tools
+                    .iter()
+                    .position(|call| call.id == tool)
+                    .with_context(|| format!("there is no tool call {tool} in agent {agent}"))?,
+                None => {
+                    let running: Vec<usize> = work
+                        .tools
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, call)| !call.done && call.name == "Bash")
+                        .map(|(ix, _)| ix)
+                        .collect();
+                    match running.as_slice() {
+                        [] => return Ok("no command of the agent is running".into()),
+                        [only] => *only,
+                        many => bail!(
+                            "{} commands run at once: stop the agent, or use the Stop command button of the app",
+                            many.len()
+                        ),
+                    }
+                }
+            };
+            let call = &work.tools[index];
+            ensure!(call.name == "Bash", "{} is not a command", call.name);
+            if call.done {
+                return Ok("the command already ended".into());
+            }
+            let Some(process) = work.process.clone() else { return Ok("the command already ended".into()) };
+            let until = work.tools.get(index + 1).map(|next| next.at);
+            (process, call.at, until, work.entries.clone())
+        };
+        match command::stop(&process, since, until, KILL_GRACE)? {
+            Stopped::Ended => Ok("the command already ended".into()),
+            Stopped::Ambiguous(n) => bail!(
+                "{n} commands of the agent started at the same time, so it is not known which one this is: stop the agent instead"
+            ),
+            Stopped::Killed(n) => {
+                // The user sees it in the transcript, where the command was.
+                let note = What::Note { text: "The user stopped this command. The agent goes on.".into() };
+                if let Some(entries) = entries {
+                    let _ = entries.send(Entry { at: now(), what: note });
+                }
+                Ok(format!("command stopped ({n} processes)"))
+            }
+        }
+    }
+
     /// Stops an agent that is still at work after this long.
     fn stop_later(self: &Arc<Self>, id: &str, limit: Duration) {
         let (core, id, until) = (Arc::clone(self), id.to_owned(), Instant::now() + limit);
@@ -314,9 +419,17 @@ impl Core {
     /// transcript is complete and nothing of it runs.
     fn work(self: &Arc<Self>, id: &str, job: Job) -> (AgentStatus, Option<String>) {
         let (entries, written) = sync_channel(QUEUE);
+        if let Some(work) = self.state().work.get_mut(id) {
+            work.entries = Some(entries.clone());
+        }
         thread::scope(|scope| {
             scope.spawn(|| self.write_transcript(id, written));
-            self.run_agent(id, job, entries)
+            let result = self.run_agent(id, job, entries);
+            // The writer ends when no sender is left, so this one goes too.
+            if let Some(work) = self.state().work.get_mut(id) {
+                work.entries = None;
+            }
+            result
         })
     }
 
@@ -356,7 +469,11 @@ impl Core {
         loop {
             let result =
                 bc_agents::run(&job.registry, &prompts, &job.request, &job.cancel, |event| match event {
-                    Event::Started { backend, .. } => {
+                    Event::Started { backend, identity, .. } => {
+                        if let Some(work) = self.state().work.get_mut(id) {
+                            work.process = identity;
+                            work.tools.clear();
+                        }
                         self.update_agent(&mut self.state(), id, |agent| {
                             if agent.backend != backend {
                                 // A fallback, with its own defaults.
@@ -366,6 +483,7 @@ impl Core {
                         });
                     }
                     Event::Entry(entry) => {
+                        self.track_tool(id, &entry);
                         recorder.record(&entry.what);
                         let _ = entries.send(shortened(entry));
                     }

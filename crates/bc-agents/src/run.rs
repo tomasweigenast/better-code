@@ -11,6 +11,7 @@ use bc_proto::{Entry, Usage, What, now};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::command;
 use crate::handoff::{Handoff, Recorder, handoff};
 use crate::process::{Framing, LINE_MAX, Message, Process, Received};
 use crate::registry::{Backend, CLAUDE, Kind};
@@ -118,6 +119,8 @@ pub enum Event {
     /// A process of an agent. It ends before [`run`] returns.
     Started {
         pid: u32,
+        /// Its identity, to find its commands: None if it ended already.
+        identity: Option<command::Ident>,
         backend: String,
     },
     Entry(Entry),
@@ -431,7 +434,8 @@ impl Run<'_> {
         let pid = process.pid();
         self.pid = Some(pid);
         self.cancel.wakes(pid, process.sender());
-        (self.on_event)(Event::Started { pid, backend: self.attempt.backend.into() });
+        let identity = command::identity(pid);
+        (self.on_event)(Event::Started { pid, identity, backend: self.attempt.backend.into() });
         self.emit(What::Brief {
             role: self.attempt.request.role.name.clone(),
             text: self.attempt.input.clone(),
