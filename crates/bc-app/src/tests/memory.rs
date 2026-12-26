@@ -61,6 +61,20 @@ impl Ui<'_> {
 }
 
 #[gpui_kit::test]
+async fn the_sidebar_opens_the_memory_of_a_project(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    ui.click("memory-1");
+    assert!(ui.sees("memory-row-1"));
+}
+
+#[gpui_kit::test]
+async fn the_sidebar_has_no_memory_while_it_is_off_and_empty(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, false).await;
+    // Project 1 has something saved, project 2 has not.
+    assert!(ui.sees("memory-1") && !ui.sees("memory-2"));
+}
+
+#[gpui_kit::test]
 async fn memory_lists_the_pinned_first_and_reads_one(cx: &mut TestAppContext) {
     let mut ui = memory_ui(cx, true).await;
     ui.show_memory(1);

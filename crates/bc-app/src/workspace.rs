@@ -330,7 +330,9 @@ impl Workspace {
                 self.project = Some(project);
                 selected = Some(Selected::Tasks(project));
             } else if let Some(memory) = self.panel::<MemoryPanel>(current, cx) {
-                self.project = Some(memory.read(cx).project_id());
+                let project = memory.read(cx).project_id();
+                self.project = Some(project);
+                selected = Some(Selected::Memory(project));
             }
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.select(selected, cx));
@@ -477,6 +479,13 @@ impl Workspace {
                 let panel = cx.new(|cx| MemoryPanel::new(project, window, cx));
                 self.add(panel, None, window, cx);
             }
+        }
+    }
+
+    pub fn show_current_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current_project(cx) {
+            Some(project) => self.show_memory(project, window, cx),
+            None => project_dialog::open(vec![], window, cx),
         }
     }
 

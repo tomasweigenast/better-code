@@ -12,6 +12,9 @@ bcode memory approve --all           # or: bcode memory approve p12 p13; bcode m
 bcode memory disable                 # stop; what is saved stays
 ```
 
+To see the memories of a project in the app, click **Memory** under it in the sidebar. It is there while the memory is on
+or has something saved. Cmd+Shift+M opens the one of the current project.
+
 All the commands are in [Command line](cli.md#memory).
 
 ## What a memory has

@@ -44,6 +44,7 @@ actions!(
         RemoveTask,
         ShowAll,
         ShowInbox,
+        ShowMemory,
         ShowTasks,
         ShowUsage,
         OpenMemorySettings,
@@ -91,6 +92,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new("cmd-i", ShowInbox, None),
         KeyBinding::new("cmd-j", ShowTasks, None),
+        KeyBinding::new("cmd-shift-m", ShowMemory, None),
         KeyBinding::new("cmd-u", ShowUsage, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
@@ -120,6 +122,7 @@ pub fn init(cx: &mut App) {
     });
     Workspace::on_action(cx, |w, _: &ShowInbox, window, cx| w.show_inbox(window, cx));
     Workspace::on_action(cx, |w, _: &ShowTasks, window, cx| w.show_current_tasks(window, cx));
+    Workspace::on_action(cx, |w, _: &ShowMemory, window, cx| w.show_current_memory(window, cx));
     Workspace::on_action(cx, |w, _: &ShowUsage, window, cx| w.show_usage(window, cx));
     Workspace::on_action(cx, |w, _: &OpenSettings, window, cx| w.show_settings(Page::General, window, cx));
     Workspace::on_action(cx, |_, _: &InstallCommand, window, cx| change_command(true, window, cx));
@@ -208,6 +211,7 @@ pub fn shortcuts() -> Vec<(&'static str, Vec<Command>)> {
                 ("Command palette", Box::new(CommandPalette)),
                 ("Inbox", Box::new(ShowInbox)),
                 ("Tasks of the project", Box::new(ShowTasks)),
+                ("Memory of the project", Box::new(ShowMemory)),
                 ("Usage", Box::new(ShowUsage)),
                 ("Toggle sidebar", Box::new(ToggleSidebar)),
                 ("Settings", Box::new(OpenSettings)),

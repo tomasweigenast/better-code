@@ -14,8 +14,8 @@ use gpui_kit::*;
 use crate::core::Core;
 use crate::menus::{
     ClosePanel, NewClaudeSession, NewProject, NewShell, NextTab, OpenBackendsSettings, OpenMemorySettings,
-    OpenPromptsSettings, OpenSettings, PreviousTab, QuitAndStop, ShowInbox, ShowTasks, ShowUsage, SplitDown,
-    SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance, UseSystemAppearance,
+    OpenPromptsSettings, OpenSettings, PreviousTab, QuitAndStop, ShowInbox, ShowMemory, ShowTasks, ShowUsage,
+    SplitDown, SplitRight, ToggleSidebar, UseDarkAppearance, UseLightAppearance, UseSystemAppearance,
 };
 use crate::model;
 use crate::names;
@@ -184,6 +184,7 @@ pub fn open_commands(window: &mut Window, cx: &mut App) {
         Entry::action(IconName::FolderPlus, "New project…", NewProject, window),
         Entry::action(IconName::Inbox, "Show inbox", ShowInbox, window),
         Entry::action(IconName::ListTodo, "Show tasks", ShowTasks, window),
+        Entry::action(IconName::BookOpen, "Show memory", ShowMemory, window),
         Entry::action(IconName::CircleDollarSign, "Show usage", ShowUsage, window),
         Entry::action(IconName::PanelRight, "New shell on the right", SplitRight, window),
         Entry::action(IconName::PanelBottom, "New shell below", SplitDown, window),
