@@ -27,6 +27,7 @@ mod project_dialog;
 mod prose;
 mod question_form;
 mod review_panel;
+mod review_window;
 mod screen;
 mod session_panel;
 mod settings_panel;
@@ -113,10 +114,14 @@ fn main() {
         #[cfg(unix)]
         install_command_and_updates(cx);
         install_sound(cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+        cx.on_window_closed(|cx, id| {
+            // A review window alone does not keep the app alive; the main one
+            // closing takes the reviews with it, and the app.
+            if review_window::closed(id, cx) {
+                return;
             }
+            review_window::close_all(cx);
+            cx.quit();
         })
         .detach();
         cx.on_system_notification_response(|response, cx| {
@@ -136,18 +141,18 @@ const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
 fn open_main(cx: &mut App) {
     let opened = std::rc::Rc::new(std::cell::Cell::new(false));
     let (first, second) = (opened.clone(), opened);
-    let loaded = sizes::load_window(cx);
+    let loaded = sizes::load_window(sizes::WINDOW, cx);
     cx.spawn(async move |cx| {
         let saved = loaded.await;
         if !first.replace(true) {
-            let _ = cx.update(|cx| open_main_window(saved, cx));
+            cx.update(|cx| open_main_window(saved, cx));
         }
     })
     .detach();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(WINDOW_WAIT).await;
         if !second.replace(true) {
-            let _ = cx.update(|cx| open_main_window(None, cx));
+            cx.update(|cx| open_main_window(None, cx));
         }
     })
     .detach();

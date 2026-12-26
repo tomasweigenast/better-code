@@ -129,6 +129,12 @@ impl ReviewPanel {
         &self.id
     }
 
+    /// Whether Escape belongs to what is open in the review (a diff, or the
+    /// text of a send back) rather than to the window.
+    pub fn wants_escape(&self) -> bool {
+        self.rejecting || self.diff.is_some()
+    }
+
     fn flow(&self, cx: &App) -> Option<Flow> {
         self.core.read(cx).snapshot.flow(&self.id).filter(|flow| shows(flow)).cloned()
     }
@@ -758,7 +764,7 @@ impl BasePanel for ReviewPanel {
 }
 
 /// What the work is called, by itself or in its plan.
-fn title(snapshot: &Snapshot, flow: &Flow) -> String {
+pub(crate) fn title(snapshot: &Snapshot, flow: &Flow) -> String {
     match &flow.plan {
         Some(of) => plan::work_title(snapshot, of),
         None => flow::title(flow),

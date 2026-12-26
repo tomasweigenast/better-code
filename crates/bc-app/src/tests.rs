@@ -8,6 +8,7 @@ mod criteria;
 mod memory;
 mod plans;
 mod questions;
+mod review_window;
 mod seen;
 mod settings;
 mod sizes;

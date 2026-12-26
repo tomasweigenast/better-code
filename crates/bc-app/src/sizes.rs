@@ -20,6 +20,8 @@ use crate::core::Core;
 pub const DIVIDERS: &str = "dividers";
 /// The main window, as `{ x, y, width, height, mode }`.
 pub const WINDOW: &str = "window";
+/// The window of a review that is opened in a window of its own.
+pub const REVIEW_WINDOW: &str = "review-window";
 /// How long a window must stay still before its place is saved.
 pub const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -34,11 +36,11 @@ pub struct Sizes {
     /// over them, and what changed meanwhile is written once they are.
     loaded: bool,
     unsaved: bool,
-    /// The window as the user last left it, before any clamping.
-    pub window: Option<Saved>,
-    /// The window waiting for its save.
-    pending_window: Option<Saved>,
-    window_save: Option<Task<()>>,
+    /// The windows as the user last left them, before any clamping, by key.
+    prefs: BTreeMap<&'static str, Saved>,
+    /// The windows that moved and are not saved yet.
+    pending: BTreeMap<&'static str, Saved>,
+    save: Option<Task<()>>,
 }
 
 impl Global for Sizes {}
@@ -192,47 +194,54 @@ pub fn load_dividers(cx: &mut App) {
     .detach();
 }
 
-/// Reads the saved window. Fails softly: the window then opens as a new one.
-pub fn load_window(cx: &mut App) -> Task<Option<Saved>> {
-    let saved = Core::request(Request::GetUi { key: WINDOW.into() }, cx);
+/// Reads the saved place of a window. Fails softly: the window then opens as a new one.
+pub fn load_window(key: &'static str, cx: &mut App) -> Task<Option<Saved>> {
+    let saved = Core::request(Request::GetUi { key: key.into() }, cx);
     cx.spawn(async move |cx| {
         let Ok(Reply::Value(Some(value))) = saved.await else { return None };
         let window = parse_window(&value);
-        cx.update(|cx| cx.default_global::<Sizes>().window = window);
+        if let Some(window) = window {
+            cx.update(|cx| cx.default_global::<Sizes>().prefs.insert(key, window));
+        }
         window
     })
 }
 
-/// Remembers the place of the main window, once it stays still. A window held
+/// Remembers the place of a window, once it stays still. A window held
 /// smaller by the screen does not replace the preference.
-pub fn window_changed(window: &Window, cx: &mut App) {
+pub fn window_changed(key: &'static str, window: &Window, cx: &mut App) {
     let saved = current(window);
     let usable = usable_of(window, cx);
     let sizes = cx.default_global::<Sizes>();
-    if let Some(preference) = sizes.window
+    if let Some(preference) = sizes.prefs.get(key)
         && held_by_screen(preference.bounds, saved.bounds, usable)
     {
         return;
     }
-    sizes.pending_window = Some(saved);
+    sizes.pending.insert(key, saved);
     let save = cx.spawn(async move |cx| {
         cx.background_executor().timer(WINDOW_SAVE_DELAY).await;
-        let _ = cx.update(|cx| {
-            if let Some(saved) = flush_window(cx) {
-                saved.detach();
+        cx.update(|cx| {
+            for save in flush_windows(cx) {
+                save.detach();
             }
         });
     });
-    cx.default_global::<Sizes>().window_save = Some(save);
+    cx.default_global::<Sizes>().save = Some(save);
 }
 
-/// Sends the window that was changed and not saved yet, if any.
-pub fn flush_window(cx: &mut App) -> Option<Task<anyhow::Result<Reply>>> {
+/// Sends the windows that were changed and not saved yet.
+pub fn flush_windows(cx: &mut App) -> Vec<Task<anyhow::Result<Reply>>> {
     let sizes = cx.default_global::<Sizes>();
-    sizes.window_save = None;
-    let saved = sizes.pending_window.take()?;
-    sizes.window = Some(saved);
-    Some(Core::request(Request::SetUi { key: WINDOW.into(), value: window_value(saved) }, cx))
+    sizes.save = None;
+    let pending = std::mem::take(&mut sizes.pending);
+    pending
+        .into_iter()
+        .map(|(key, saved)| {
+            cx.default_global::<Sizes>().prefs.insert(key, saved);
+            Core::request(Request::SetUi { key: key.into(), value: window_value(saved) }, cx)
+        })
+        .collect()
 }
 
 /// The place and the size of a window as they are kept.
@@ -283,94 +292,27 @@ pub fn main_window_bounds(saved: Option<Saved>, cx: &App) -> WindowBounds {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The place of a window as it was last left, or none.
+pub fn preference(key: &'static str, cx: &App) -> Option<Saved> {
+    cx.try_global::<Sizes>()?.prefs.get(key).copied()
+}
 
-    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
-    }
-
-    #[test]
-    fn dividers_that_are_broken_are_dropped() {
-        let value: Value = serde_json::from_str(
-            r#"{ "review.diff": 640.5, "plan.detail": "wide", "bad": -3, "zero": 0, "n": null }"#,
-        )
-        .unwrap();
-        let parsed = parse_dividers(&value);
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed["review.diff"], 640.5);
-        assert!(parse_dividers(&Value::from(42)).is_empty());
-        assert!(parse_dividers(&Value::Null).is_empty());
-    }
-
-    #[test]
-    fn a_divider_is_clamped_to_its_limits() {
-        let limits = px(384.)..Pixels::MAX;
-        assert_eq!(clamp_divider(100., limits.clone()), px(384.));
-        assert_eq!(clamp_divider(900., limits), px(900.));
-    }
-
-    #[test]
-    fn the_window_round_trips_through_its_value() {
-        let saved = Saved { bounds: rect(10., 20., 1240., 800.), mode: Mode::Maximized };
-        assert_eq!(parse_window(&window_value(saved)), Some(saved));
-    }
-
-    #[test]
-    fn a_broken_window_is_not_parsed() {
-        let window = |text: &str| parse_window(&serde_json::from_str::<Value>(text).unwrap());
-        assert_eq!(window(r#"{ "x": 1, "y": 2, "width": 0, "height": 5, "mode": "windowed" }"#), None);
-        assert_eq!(window(r#"{ "x": 1, "y": 2, "width": 5, "height": 5, "mode": "tiny" }"#), None);
-        assert_eq!(window(r#"{ "x": 1, "width": 5, "height": 5, "mode": "windowed" }"#), None);
-        assert_eq!(window(r#""garbage""#), None);
-    }
-
-    #[test]
-    fn a_window_bigger_than_the_screen_is_fitted_and_moved_inside() {
-        let usable = rect(0., 25., 1440., 875.);
-        let min = WINDOW_MIN;
-        let saved = Saved { bounds: rect(1200., 900., 2000., 1000.), mode: Mode::Windowed };
-        let fitted = fit(saved, usable, min).bounds;
-        assert_eq!(fitted, rect(0., 25., 1440., 875.));
-        // The preference itself is untouched: fit returns a new value.
-        assert_eq!(saved.bounds.size.width, px(2000.));
-    }
-
-    #[test]
-    fn a_window_smaller_than_the_minimum_gets_the_minimum() {
-        let usable = rect(0., 0., 1440., 900.);
-        let saved = Saved { bounds: rect(100., 100., 100., 100.), mode: Mode::Windowed };
-        assert_eq!(fit(saved, usable, WINDOW_MIN).bounds.size, WINDOW_MIN);
-    }
-
-    #[test]
-    fn a_window_off_the_screen_comes_back_on_it() {
-        let usable = rect(0., 0., 1440., 900.);
-        let saved = Saved { bounds: rect(-500., 5000., 800., 600.), mode: Mode::Windowed };
-        assert_eq!(fit(saved, usable, WINDOW_MIN).bounds, rect(0., 300., 800., 600.));
-    }
-
-    #[test]
-    fn a_small_window_held_by_a_small_screen_keeps_the_preference() {
-        let preference = rect(0., 0., 1440., 900.);
-        let usable = rect(0., 0., 1024., 700.);
-        // Held by the screen: smaller than the preference where the screen is too.
-        assert!(held_by_screen(preference, rect(0., 0., 1024., 700.), usable));
-        // The user made it smaller on a screen that could show it all: a change.
-        assert!(!held_by_screen(preference, rect(0., 0., 1000., 600.), rect(0., 0., 1920., 1080.)));
-        // Bigger than the preference: a change.
-        assert!(!held_by_screen(preference, rect(0., 0., 1440., 900.), usable));
-    }
-
-    #[test]
-    fn the_usable_area_is_the_one_of_the_screen_the_window_is_on_or_the_first() {
-        let first = (rect(0., 0., 1440., 900.), rect(0., 25., 1440., 875.));
-        let second = (rect(1440., 0., 1920., 1080.), rect(1440., 0., 1920., 1055.));
-        let displays = [first, second];
-        assert_eq!(usable_area(point(px(1500.), px(10.)), &displays), Some(second.1));
-        // A screen that is gone: the first one.
-        assert_eq!(usable_area(point(px(9000.), px(10.)), &displays), Some(first.1));
-        assert_eq!(usable_area(point(px(0.), px(0.)), &[]), None);
+/// Where a review window opens: as it was left, fitted to the screens that
+/// there are now. Without a saved place it is maximized: it fills the usable
+/// area of the screen, with its title bar and in the same Space.
+pub fn maximized_bounds(saved: Option<Saved>, screen: Option<Bounds<Pixels>>, cx: &App) -> WindowBounds {
+    let displays: Vec<_> = cx.displays().iter().map(|d| (d.bounds(), d.visible_bounds())).collect();
+    let usable_default = screen.unwrap_or(Bounds::new(point(px(0.), px(0.)), WINDOW_DEFAULT));
+    match saved {
+        Some(saved) => {
+            let usable = usable_area(saved.bounds.origin, &displays).unwrap_or(usable_default);
+            let fitted = fit(saved, usable, WINDOW_MIN).bounds;
+            match saved.mode {
+                Mode::Windowed => WindowBounds::Windowed(fitted),
+                Mode::Maximized => WindowBounds::Maximized(fitted),
+                Mode::Fullscreen => WindowBounds::Maximized(fitted),
+            }
+        }
+        None => WindowBounds::Maximized(usable_default),
     }
 }

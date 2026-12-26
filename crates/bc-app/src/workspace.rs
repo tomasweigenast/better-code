@@ -36,6 +36,7 @@ use crate::palette;
 use crate::plan_panel::{self, PlanPanel};
 use crate::project_dialog;
 use crate::review_panel::{self, ReviewPanel};
+use crate::review_window;
 use crate::session_panel::{self, SessionPanel};
 use crate::settings_panel::{self, Page, SettingsPanel};
 use crate::sidebar::{Selected, Sidebar};
@@ -149,20 +150,22 @@ impl Workspace {
                 }
             }),
             cx.observe_window_activation(window, |this, _, cx| this.looked(cx)),
-            cx.observe_window_bounds(window, |_, window, cx| sizes::window_changed(window, cx)),
+            cx.observe_window_bounds(window, |_, window, cx| {
+                sizes::window_changed(sizes::WINDOW, window, cx)
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 appearance::system_changed(window.appearance(), cx);
             }),
             cx.on_app_quit(|this, cx| {
                 let saved = this.save.take().map(|_| Core::request(this.layout_request(cx), cx));
                 // The window is saved when it stops moving; this is for a move that did not stop yet.
-                let window = sizes::flush_window(cx);
+                let windows = sizes::flush_windows(cx);
                 async move {
                     // The app ends anyway; the layout is only a comfort.
                     if let Some(saved) = saved {
                         let _ = saved.await;
                     }
-                    if let Some(window) = window {
+                    for window in windows {
                         let _ = window.await;
                     }
                 }
@@ -187,15 +190,20 @@ impl Workspace {
 
     /// Runs `f` with the workspace of a window, once whatever is being
     /// updated now is done.
+    /// It always runs in the main window: a review in a window of its own asks
+    /// for the sessions and plans of the main one too.
     pub fn defer(
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut App,
         f: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let Some(workspace) = cx.try_global::<GlobalWorkspace>().map(|g| g.workspace.clone()) else { return };
-        window.defer(cx, move |window, cx| {
-            // Fails when the window is closing.
-            let _ = workspace.update(cx, |workspace, cx| f(workspace, window, cx));
+        let Some(global) = cx.try_global::<GlobalWorkspace>() else { return };
+        let (main, workspace) = (global.window, global.workspace.clone());
+        cx.defer(move |cx| {
+            // Fails when the main window is closing.
+            let _ = main.update(cx, |_, window, cx| {
+                let _ = workspace.update(cx, |workspace, cx| f(workspace, window, cx));
+            });
         });
     }
 
@@ -432,6 +440,9 @@ impl Workspace {
         // It may have been decided meanwhile.
         if !self.core.read(cx).snapshot.flow(id).is_some_and(review_panel::shows) {
             return;
+        }
+        if review_window::wanted(cx) {
+            return review_window::open(id.clone(), cx);
         }
         let open = self.all::<ReviewPanel>(cx).into_iter().find(|p| p.read(cx).flow_id() == id);
         match open {
