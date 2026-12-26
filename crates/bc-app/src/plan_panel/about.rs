@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use bc_proto::{
     AgentChoice, FinishKind, OnDone, Origin, Plan, PlanId, PlanSettings, PlanStatus, Request, StepKind,
+    TestsBy,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
@@ -134,6 +135,50 @@ impl AboutView {
         .into_any_element()
     }
 
+    /// Who writes the tests of the stages that do not choose it. Shown only when
+    /// some stage of the plan has the tests check.
+    fn render_tests_by(
+        &self,
+        plan: &Plan,
+        settings: &PlanSettings,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tests = {
+            let core = self.core.read(cx);
+            let project = core.snapshot.project(plan.project);
+            let config = core.config(plan.project).cloned().unwrap_or_default();
+            plan::plan_has_tests(plan, project, &config)
+        };
+        if !tests {
+            return None;
+        }
+        let current = settings.defaults.tests_by.unwrap_or_default();
+        let view = cx.entity().downgrade();
+        let button = Button::new("tests-by")
+            .small()
+            .outline()
+            .accessibility_label(format!("Who writes the tests: {}", plan::tests_by_name(current)))
+            .label(plan::tests_by_name(current))
+            .dropdown_caret(true)
+            .disabled(locked)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                [TestsBy::Check, TestsBy::Implementer].into_iter().fold(menu, |menu, choice| {
+                    let view = view.clone();
+                    let item = PopupMenuItem::new(plan::tests_by_name(choice)).checked(choice == current);
+                    menu.item(item.on_click(move |_, window, cx| {
+                        // Fails when it was closed.
+                        let _ = view.update(cx, |view, cx| {
+                            view.change(|s| s.defaults.tests_by = Some(choice), window, cx);
+                        });
+                    }))
+                })
+            });
+        let help = "The stages with the tests check that do not choose their own. A stage that has \
+                    started keeps what it had.";
+        Some(row("Who writes the tests", help, button.into_any_element(), cx).into_any_element())
+    }
+
     fn render_step(
         &self,
         kind: FinishKind,
@@ -242,6 +287,7 @@ impl Render for AboutView {
             .map(|text| div().text_sm().child(prose("plan-description", text.to_owned())));
         let parallel = self.render_parallel(&settings, locked, cx);
         let wait = self.render_wait_for_ok(&settings, locked, cx);
+        let tests_by = self.render_tests_by(&plan, &settings, locked, cx);
         let steps: Vec<_> =
             plan::STEPS.iter().map(|kind| self.render_step(*kind, &settings, locked, cx)).collect();
         let review = self.render_agent(
@@ -297,7 +343,8 @@ impl Render for AboutView {
                 section("While it runs", cx)
                     .gap_3()
                     .child(row("At the same time", "How many stages run at once, at most.", parallel, cx))
-                    .child(wait),
+                    .child(wait)
+                    .children(tests_by),
             )
             .child(section("When every stage is done", cx).gap_3().children(steps))
             .when(!locked, |column| column.child(agents));

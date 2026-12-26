@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use bc_domain::plan::ancestors;
 use bc_proto::{
-    AgentChoice, CommitSpec, Executor, OnDone, Origin, Plan, PlanRef, Request, StageKind, StageSpec,
+    AgentChoice, CommitSpec, Executor, OnDone, Origin, Plan, PlanRef, Request, StageKind, StageSpec, Step,
+    TestsBy,
 };
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -284,11 +285,16 @@ impl StageForm {
             .into_any_element()
     }
 
-    fn render_checks(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
-        let own = self.checks.is_some();
+    /// The checks that a stage without its own ones runs.
+    fn usual_checks(&self, plan: &Plan, cx: &App) -> Vec<Vec<Step>> {
         let config = self.core.read(cx).config(plan.project);
         let usual = config.map(|config| config.checks.clone()).unwrap_or_default();
-        let usual = plan.spec.defaults.checks.clone().unwrap_or(usual);
+        plan.spec.defaults.checks.clone().unwrap_or(usual)
+    }
+
+    fn render_checks(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
+        let own = self.checks.is_some();
+        let usual = self.usual_checks(plan, cx);
         let kinds = [(false, "usual-checks", "The usual ones"), (true, "own-checks", "Its own")];
         let kinds = kinds.map(|(kind, id, label)| {
             let usual = usual.clone();
@@ -302,6 +308,39 @@ impl StageForm {
         });
         let kinds = ButtonGroup::new("checks-of").outline().small().disabled(self.saving).children(kinds);
         v_flex().gap_3().child(h_flex().child(kinds)).children(self.checks.clone()).into_any_element()
+    }
+
+    /// Only with the tests check: who writes them. A stage that does not say it
+    /// has what the plan says, and it keeps its own choice only if it differs.
+    fn render_tests_by(&self, plan: &Plan, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let checks = match &self.checks {
+            Some(checks) => checks.read(cx).checks(cx),
+            None => self.usual_checks(plan, cx),
+        };
+        if !plan::has_tests(&checks) {
+            return None;
+        }
+        let inherited = plan.spec.defaults.tests_by.unwrap_or_default();
+        let own = self.stage.options.tests_by;
+        let chosen = own.unwrap_or(inherited);
+        let choices = [TestsBy::Check, TestsBy::Implementer];
+        let group = ButtonGroup::new("tests-by").outline().small().disabled(self.saving).children(
+            choices.map(|choice| {
+                Button::new(SharedString::from(format!("tests-by-{choice:?}").to_lowercase()))
+                    .label(plan::tests_by_name(choice))
+                    .selected(choice == chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change(cx, |stage| {
+                            stage.options.tests_by = (choice != inherited).then_some(choice);
+                        });
+                    }))
+            }),
+        );
+        let inherits = own.is_none().then(|| {
+            let text = format!("From the plan: {}", plan::tests_by_name(inherited));
+            div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+        });
+        Some(v_flex().gap_2().child(h_flex().child(group)).children(inherits).into_any_element())
     }
 
     /// Only with several repositories there is something to tell apart.
@@ -369,6 +408,9 @@ impl Render for StageForm {
         }
         let checks = self.render_checks(&plan, cx);
         fields.push(field("Checks", None, checks, cx));
+        if task && let Some(tests) = self.render_tests_by(&plan, cx) {
+            fields.push(field("Who writes the tests", None, tests, cx));
+        }
         if task {
             let done = self.render_done(&plan, cx);
             fields.push(field("When it is ready", None, h_flex().child(done), cx));

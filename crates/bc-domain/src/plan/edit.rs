@@ -54,6 +54,14 @@ pub fn edit_settings(plan: &mut Plan, settings: PlanSettings, places: &[Place]) 
     let PlanSettings { max_parallel, defaults, check_agents, conflict_agent, merge, finish } = settings;
     let mut spec =
         PlanSpec { max_parallel, defaults, check_agents, conflict_agent, merge, finish, ..plan.spec.clone() };
+    // A stage that is running keeps the tests choice that its prompts were given.
+    let (before, after) = (plan.spec.defaults.tests_by, spec.defaults.tests_by);
+    if before.unwrap_or_default() != after.unwrap_or_default() {
+        let running = spec.stages.iter_mut().filter(|stage| stage.options.tests_by.is_none());
+        for stage in running.filter(|stage| plan.stage(&stage.id).is_some_and(|run| run.status.active())) {
+            stage.options.tests_by = Some(before.unwrap_or_default());
+        }
+    }
     checked(&mut spec)?;
     for stage in spec.stages.iter().filter(|stage| changeable(plan, stage)) {
         check_stage_places(stage, places)?;

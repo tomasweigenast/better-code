@@ -44,10 +44,12 @@ says:
 - the files that it may change, and the ones that it must not;
 - the contract with the other stages: names, types, routes, formats, written out;
 - when it is done, and the commands that prove it (format, lint, build);
-- the tests. With the `tests` check, that check writes them: list the cases that matter. With
-  `tests_by: implementer`, or without that check, ask for them in the prompt. Each stage runs only the
-  tests that cover what it changes, and the whole suite runs once, at the end: don't ask for it in a
-  stage. If the project has several kinds of tests (unit, integration, end to end), say the command
+- the tests. A stage that changes behaviour has the `tests` check, and the tests agent writes them: the
+  prompt lists the cases that matter, and doesn't ask the implementer for tests or to change them. Leave
+  `tests_by` out (`check` is the default: only the tests agent writes them); `tests_by: implementer` is
+  only for when the user asks for it. A stage with nothing to test, such as docs or a pure move, has no
+  `tests` check. Each stage runs only the tests that cover what it changes, and the whole suite runs
+  once, at the end: don't ask for it in a stage. If the project has several kinds of tests (unit, integration, end to end), say the command
   that runs some of them by name, and what they need to have running.
 
 Don't ask it to commit, push, merge or create branches, nor to write reports or notes in files.
@@ -173,7 +175,7 @@ finish: [commit, merge, tests, clean]
 **Options**, in `defaults` and in each stage: `executor`, `backend`, `model`, `effort`, `checks`,
 `on_done` (`auto` by default), `max_rounds` (times that the checks can send the work back), `permission_mode` (of
 Claude in a session; `auto` by default, so that it doesn't wait for permissions that nobody
-sees), `compact_above` (percentage of its context) and `tests_by` (`check` or `implementer`).
+sees), `compact_above` (percentage of its context) and `tests_by` (`check`, the default, or `implementer` when the user asks).
 Without `checks` or `max_rounds`, the settings of the project count.
 
 **`checks`** is a list of groups that run one after the other. Each item is `review`, `tests`, a
