@@ -48,6 +48,8 @@ pub enum GeneralKey {
     KeepAwake,
     /// Play a short sound in the app when something new waits for you
     Sound,
+    /// The editor of "Open in editor": a command, with its arguments; empty is automatic
+    Editor,
 }
 
 #[derive(Subcommand)]
