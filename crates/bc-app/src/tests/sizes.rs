@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::sizes::{self, REVIEW_DIFF};
 
+/// What the fake core keeps for these tests.
+pub const KEYS: [&str; 3] = [sizes::DIVIDERS, sizes::WINDOW, sizes::REVIEW_WINDOW];
+
 fn stored(link: &Fake, key: &str) -> Option<Value> {
     link.sizes.lock().get(key).cloned()
 }
@@ -64,4 +67,27 @@ async fn broken_saved_sizes_do_not_stop_the_app(cx: &mut TestAppContext) {
     ui.cx.simulate_window_resize(ui.window, size(px(1000.), px(600.)));
     ui.wait(1000);
     assert_eq!(stored(&link, "window").expect("saved")["width"].as_f64(), Some(1000.));
+}
+
+#[gpui_kit::test]
+async fn the_first_divider_that_is_moved_is_kept(cx: &mut TestAppContext) {
+    let link = Arc::new(Fake::default());
+    let mut ui = Ui::new(cx, link.clone()).await;
+    ui.snapshot(vec![]);
+    assert!(stored(&link, "dividers").is_none(), "nothing was ever saved");
+    ui.cx.update(|cx| sizes::remember_divider(REVIEW_DIFF, px(700.), cx));
+    ui.settle();
+    assert_eq!(stored(&link, "dividers"), Some(json!({ REVIEW_DIFF: 700.0 })));
+}
+
+#[gpui_kit::test]
+async fn the_place_of_the_review_window_is_read_when_the_app_starts(cx: &mut TestAppContext) {
+    let link = Arc::new(Fake::default());
+    let place = json!({ "x": 10.0, "y": 20.0, "width": 900.0, "height": 700.0, "mode": "windowed" });
+    link.sizes.lock().insert("review-window".into(), place.clone());
+    let mut ui = Ui::new(cx, link).await;
+    ui.snapshot(vec![]);
+    let kept = ui.cx.update(|cx| sizes::preference(sizes::REVIEW_WINDOW, cx));
+    assert_eq!(kept, sizes::parse_window(&place));
+    assert!(kept.is_some());
 }

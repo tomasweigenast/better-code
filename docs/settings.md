@@ -76,6 +76,11 @@ If the app cannot open the folder, it shows why, and names this setting: the com
 with an error, or the quotes in the setting do not close. An app started from Finder has a short PATH, so
 better-code also looks for the editors in `/usr/local/bin`, `/opt/homebrew/bin` and inside the applications.
 
+## Sizes
+
+The app keeps the place and size of its window, the width of the sidebar, the splits between tabs, and the dividers of a
+review and of a plan: the next one opens as you left the last one. There is nothing to turn on.
+
 ## Remote control
 
 The Telegram bot is set up in **Settings > Telegram**, not here. See [Telegram](telegram.md).

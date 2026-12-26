@@ -20,6 +20,8 @@ impl Workspace {
     pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore = Restore::Loading;
         sizes::load_dividers(cx);
+        // For the next review that opens in a window of its own.
+        sizes::load_window(sizes::REVIEW_WINDOW, cx).detach();
         let saved = Core::request(Request::GetUi { key: LAYOUT.into() }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let saved = saved.await;

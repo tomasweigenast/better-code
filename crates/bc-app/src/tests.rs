@@ -115,10 +115,10 @@ impl Link for Fake {
                     return reply;
                 }
             }
-            Request::GetUi { key } if key == "dividers" || key == "window" => {
+            Request::GetUi { key } if self::sizes::KEYS.contains(&key.as_str()) => {
                 return Ok(Reply::Value(self.sizes.lock().get(key).cloned()));
             }
-            Request::SetUi { key, value } if key == "dividers" || key == "window" => {
+            Request::SetUi { key, value } if self::sizes::KEYS.contains(&key.as_str()) => {
                 self.sizes.lock().insert(key.clone(), value.clone());
                 return Ok(Reply::Ok);
             }

@@ -500,7 +500,9 @@ impl Render for PlanPanel {
             let graph = reused(graph.clone().into(), window);
             let least = |width: f32| rems(width).to_pixels(rem)..Pixels::MAX;
             let default = rems(22.).to_pixels(rem);
-            let size = sizes::divider(sizes::PLAN_DETAIL, least(16.), cx).unwrap_or(default);
+            // One that was left in a wider window leaves room for the detail.
+            let limits = least(16.).start..size.width - least(24.).start;
+            let size = sizes::divider(sizes::PLAN_DETAIL, limits, cx).unwrap_or(default);
             h_resizable("plan-detail-split")
                 .on_resize(|state, _, cx| sizes::resized(state, sizes::PLAN_DETAIL, cx))
                 .child(resizable_panel().size(size).size_range(least(16.)).child(graph))

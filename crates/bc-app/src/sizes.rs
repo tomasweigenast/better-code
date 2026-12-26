@@ -176,9 +176,11 @@ fn save_dividers(cx: &mut App) {
 pub fn load_dividers(cx: &mut App) {
     let saved = Core::request(Request::GetUi { key: DIVIDERS.into() }, cx);
     cx.spawn(async move |cx| {
-        let Ok(Reply::Value(Some(value))) = saved.await else {
+        let value = match saved.await {
+            // Nothing was saved yet: from now on it is.
+            Ok(Reply::Value(value)) => value.unwrap_or_default(),
             // Not read: nothing is written over the saved sizes.
-            return;
+            _ => return,
         };
         cx.update(|cx| {
             let sizes = cx.default_global::<Sizes>();
@@ -201,7 +203,10 @@ pub fn load_window(key: &'static str, cx: &mut App) -> Task<Option<Saved>> {
         let Ok(Reply::Value(Some(value))) = saved.await else { return None };
         let window = parse_window(&value);
         if let Some(window) = window {
-            cx.update(|cx| cx.default_global::<Sizes>().prefs.insert(key, window));
+            // One that was moved meanwhile is newer.
+            cx.update(|cx| {
+                cx.default_global::<Sizes>().prefs.entry(key).or_insert(window);
+            });
         }
         window
     })

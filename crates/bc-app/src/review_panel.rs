@@ -830,7 +830,9 @@ impl Render for ReviewPanel {
             let decision = body.map(|body| decision(body, footer.into_any_element()));
             let limits = rems(24.).to_pixels(rem)..Pixels::MAX;
             let first = resizable_panel().size_range(limits.clone()).children(decision);
-            let first = match sizes::divider(sizes::REVIEW_DIFF, limits.clone(), cx) {
+            // One that was left in a wider window leaves room for the diff.
+            let fits = limits.start..size.width - limits.start;
+            let first = match sizes::divider(sizes::REVIEW_DIFF, fits, cx) {
                 Some(size) => first.size(size),
                 None => first,
             };
