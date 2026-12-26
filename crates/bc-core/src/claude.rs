@@ -68,9 +68,10 @@ pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
 /// What sessions run without asking: it only talks to the user, to other
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
-pub const ALLOWED: [&str; 35] = [
+pub const ALLOWED: [&str; 36] = [
     "bcode ask",
     "bcode ready",
+    "bcode checks",
     "bcode diff",
     "bcode propose",
     "bcode plan new",

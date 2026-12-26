@@ -175,6 +175,10 @@ pub enum Command {
         #[arg(long, value_name = "POINTS", allow_hyphen_values = true)]
         review: Option<String>,
     },
+    /// Say what happens with the checks of this session's work: while they run and the user
+    /// writes to it, or when the user leaves it to the agent
+    #[command(subcommand)]
+    Checks(SessionChecks),
     /// Propose the message of a commit, which the user approves
     Propose {
         /// The repository; it can be missing if only one has changes
@@ -563,12 +567,18 @@ pub enum WorkflowCommand {
         #[arg(long, value_name = "NAME")]
         repo: Option<String>,
     },
-    /// Run the checks for a session that stopped without saying that it finished
+    /// Run the checks for a session that stopped without saying that it finished, or that
+    /// changed something after it had finished
     ///
     /// Of work that waits for your approval because a check could not run, it runs that one again. The
     /// others stay, unless the files changed since.
-    Check { session: Option<String> },
-    /// Go on without the checks for a session that stopped
+    Check {
+        session: Option<String>,
+        /// Let the agent decide whether they run, if it had finished
+        #[arg(long)]
+        agent: bool,
+    },
+    /// Go on without the checks for a session that waits for that decision
     Skip { session: Option<String> },
     /// Commit the changes and go on with the next task
     ///
@@ -864,6 +874,19 @@ pub enum Key {
     CompactAbove,
     /// The checks, as JSON; `bcode config checks` is easier
     Checks,
+}
+
+#[derive(Subcommand)]
+pub enum SessionChecks {
+    /// Run all of them, from the start, when the turn ends
+    Run,
+    /// Let the ones that run go on, whatever changed until now
+    Keep,
+    /// Go to the user's approval without them
+    Skip {
+        /// Why they are not needed, which the user sees; without it or with -, the standard input
+        why: Vec<String>,
+    },
 }
 
 /// Groups run one after the other; the checks of a group, at the same time.

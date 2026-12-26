@@ -178,7 +178,7 @@ fn ignores_what_is_out_of_place() {
     let before = m.clone();
     assert!(m.approve(revision(&m), vec![], &config).is_err());
     assert!(m.reject(revision(&m), "").is_err());
-    assert!(m.decide_checks(revision(&m), true, &config).is_err());
+    assert!(m.decide_checks(revision(&m), ChecksDecision::Run, &config).is_err());
     assert_eq!((m.cleared(&config), m.committed(&config)), (vec![], vec![]));
     assert_eq!(m.checked("review", false, ok(), &config), []);
     assert_eq!(m.drafted(changes(), None, &config), []);
@@ -242,13 +242,13 @@ fn waits_for_the_session_to_say_that_it_finished() {
     assert_eq!(revision(&m), stopped, "it already ended");
     m.prompted("go on");
     assert_eq!((stage(&m), m.request().as_str()), (Stage::Working, "p"));
-    assert!(m.decide_checks(stopped, true, &config).is_err(), "it was about the other turn");
+    assert!(m.decide_checks(stopped, ChecksDecision::Run, &config).is_err(), "it was about the other turn");
     assert_eq!(runs(&finish(&mut m, "done", &config)), ["review"]);
 
     // The user can also say it for the session.
     let mut m = begin("p");
     m.turn_ended(true, &config);
-    assert_eq!(runs(&m.decide_checks(revision(&m), true, &config).unwrap()), ["review"]);
+    assert_eq!(runs(&m.decide_checks(revision(&m), ChecksDecision::Run, &config).unwrap()), ["review"]);
 }
 
 /// A check that ended without its verdict.
@@ -362,17 +362,17 @@ fn follow_ups_need_new_checks_and_a_new_approval() {
     assert!(m.approve(old, vec![], &config).is_err(), "it was withdrawn");
 
     assert_eq!(m.turn_ended(true, &config), [], "it waits for the user");
-    assert_eq!(stage(&m), Stage::Stopped);
+    assert_eq!(stage(&m), Stage::AskChecks);
     let first = revision(&m);
     m.prompted("second follow-up");
-    assert!(m.decide_checks(first, true, &config).is_err(), "it was about the other turn");
+    assert!(m.decide_checks(first, ChecksDecision::Run, &config).is_err(), "it was about the other turn");
     m.turn_ended(true, &config);
     let second = revision(&m);
     assert_ne!(first, second);
-    assert_eq!(runs(&m.decide_checks(second, true, &config).unwrap()), ["review"]);
+    assert_eq!(runs(&m.decide_checks(second, ChecksDecision::Run, &config).unwrap()), ["review"]);
     assert_eq!(m.request(), "original task\n\nfirst follow-up\n\nsecond follow-up");
     assert_eq!(m.flow().round, 0, "all the rounds again");
-    assert!(m.decide_checks(second, true, &config).is_err(), "it was already decided");
+    assert!(m.decide_checks(second, ChecksDecision::Run, &config).is_err(), "it was already decided");
     m.checked("review", false, risk(), &config);
     m.drafted(changes(), None, &config);
     assert_eq!(reason(&m), UNRESOLVED);
@@ -382,8 +382,8 @@ fn follow_ups_need_new_checks_and_a_new_approval() {
     m.turn_ended(true, &config);
     let saved = serde_json::to_string(&m).unwrap();
     let mut m: Machine = serde_json::from_str(&saved).unwrap();
-    assert_eq!((m.resume(vec![], &config), stage(&m)), (vec![], Stage::Stopped));
-    assert_eq!(m.decide_checks(revision(&m), false, &config).unwrap(), [DRAFT]);
+    assert_eq!((m.resume(vec![], &config), stage(&m)), (vec![], Stage::AskChecks));
+    assert_eq!(m.decide_checks(revision(&m), ChecksDecision::Skip, &config).unwrap(), [DRAFT]);
     m.drafted(changes(), None, &config);
     assert_eq!((stage(&m), reason(&m)), (Stage::Approval, SKIPPED), "even when it approves by itself");
     let mut m: Machine = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
@@ -406,25 +406,311 @@ fn a_question_about_the_result_does_not_change_the_approval() {
     assert_eq!((stage(&m), reason(&m), m.flow().repos.len()), (Stage::Approval, "api: git failed", 1));
     m.prompted("change it");
     m.turn_ended(true, &config);
-    assert_eq!(stage(&m), Stage::Stopped);
-    // If the session says that it finished there is nothing to ask.
+    assert_eq!(stage(&m), Stage::AskChecks);
+    // Also when the session says that it finished.
     m.prompted("and this");
-    assert_eq!(runs(&finish(&mut m, "changed", &config)), ["review"]);
-    assert_eq!(m.flow().summary.as_deref(), Some("changed"));
+    assert_eq!(finish(&mut m, "changed", &config), []);
+    assert_eq!((stage(&m), m.flow().summary.as_deref()), (Stage::AskChecks, Some("changed")));
 }
 
 #[test]
-fn a_message_during_the_checks_starts_them_again() {
+fn saying_that_it_finished_without_changes_does_not_change_the_approval() {
+    let config = only(StepKind::Review);
+    let mut m = approval(&config);
+    m.prompted("is it done?");
+    m.ready("it was done", None).unwrap();
+    assert!(m.is_question());
+    assert_eq!(m.turn_ended(false, &config), []);
+    assert_eq!((stage(&m), m.is_ready()), (Stage::Approval, false));
+}
+
+/// It waits for the user, with a review that passed.
+fn approval(config: &ProjectConfig) -> Machine {
+    let mut m = begin("p");
+    finish(&mut m, "done", config);
+    m.checked("review", false, ok(), config);
+    m.drafted(changes(), None, config);
+    assert_eq!(stage(&m), Stage::Approval);
+    m
+}
+
+/// The user writes while its review runs.
+fn talking(config: &ProjectConfig) -> Machine {
+    let mut m = begin("p");
+    finish(&mut m, "done", config);
+    let before = revision(&m);
+    assert_eq!(m.prompted("one more thing"), [], "the checks go on");
+    assert_eq!((stage(&m), revision(&m)), (Stage::Checking, before));
+    assert!(m.is_talking());
+    m
+}
+
+/// It changed after the user wrote to it, and the user is asked.
+fn asking(config: &ProjectConfig) -> Machine {
+    let mut m = approval(config);
+    m.prompted("change it");
+    assert_eq!(finish(&mut m, "changed", config), []);
+    assert_eq!(stage(&m), Stage::AskChecks);
+    assert!(m.flow().needs_user());
+    m
+}
+
+#[test]
+fn the_checks_go_on_while_the_session_answers() {
+    let config = config();
+    let mut m = talking(&config);
+    assert_eq!(m.turn_ended(true, &config), [], "the review still runs");
+    assert!(!m.is_talking());
+    assert_eq!(runs(&m.checked("review", false, ok(), &config)), ["tests"]);
+    assert_eq!(m.request(), "p\n\none more thing");
+}
+
+#[test]
+fn what_a_check_finds_waits_until_the_session_answered() {
+    let config = config();
+    let mut m = talking(&config);
+    assert_eq!(m.checked("review", false, ok(), &config), []);
+    assert_eq!((stage(&m), m.flow().checks[0].state), (Stage::Checking, CheckState::Passed));
+    assert_eq!(runs(&m.turn_ended(true, &config)), ["tests"]);
+
+    let mut m = talking(&config);
+    assert_eq!(m.checked("review", false, found(NoteKind::Risk, "bug"), &config), []);
+    let actions = m.turn_ended(true, &config);
+    assert!(matches!(actions[..], [Action::Send(Message::Fix { .. })]), "{actions:?}");
+    assert_eq!((stage(&m), m.flow().round), (Stage::Fixing, 1));
+}
+
+#[test]
+fn nothing_is_committed_while_the_session_answers() {
+    let config = ProjectConfig { auto_approve: true, ..only(StepKind::Review) };
+    let mut m = talking(&config);
+    assert_eq!(m.checked("review", false, ok(), &config), []);
+    assert_eq!(m.turn_ended(true, &config), [DRAFT]);
+    // Nor while the message of the commit is written.
+    assert_eq!(m.prompted("what did you change?"), [Action::StopAgents]);
+    assert_eq!(m.drafted(changes(), None, &config), []);
+    assert_eq!(m.turn_ended(true, &config), [DRAFT], "without new checks");
+    assert!(matches!(m.drafted(changes(), None, &config)[..], [Action::Commit(_)]));
+}
+
+#[test]
+fn a_change_while_the_message_is_written_is_asked_about() {
+    let config = only(StepKind::Review);
+    for says in [false, true] {
+        let mut m = begin("p");
+        finish(&mut m, "done", &config);
+        m.checked("review", false, ok(), &config);
+        m.prompted("one more thing");
+        if says {
+            drop(m.ready("changed", None).unwrap())
+        } else {
+            m.edited()
+        }
+        assert_eq!(m.turn_ended(true, &config), []);
+        assert_eq!(stage(&m), Stage::AskChecks);
+    }
+}
+
+#[test]
+fn a_change_that_the_session_says_nothing_about_stops_the_checks() {
+    let config = config();
+    let mut m = talking(&config);
+    m.edited();
+    assert_eq!(m.turn_ended(true, &config), [Action::StopAgents]);
+    assert_eq!((stage(&m), m.flow().checks[0].state), (Stage::AskChecks, CheckState::Pending));
+    assert_eq!(m.checked("review", false, ok(), &config), [], "it was stopped");
+}
+
+#[test]
+fn the_session_keeps_the_checks_that_run() {
+    let config = config();
+    let mut m = talking(&config);
+    m.edited();
+    assert_eq!(m.session_checks(SessionChecks::Keep, "").unwrap(), []);
+    assert_eq!((m.turn_ended(true, &config), stage(&m)), (vec![], Stage::Checking));
+
+    // Only what it had changed until then.
+    let mut m = talking(&config);
+    m.session_checks(SessionChecks::Keep, "").unwrap();
+    m.edited();
+    m.turn_ended(true, &config);
+    assert_eq!(stage(&m), Stage::AskChecks);
+}
+
+#[test]
+fn the_session_runs_the_checks_again() {
+    let config = config();
+    for ready in [false, true] {
+        let mut m = talking(&config);
+        m.edited();
+        let actions = match ready {
+            true => m.ready("changed", None),
+            false => m.session_checks(SessionChecks::Run, ""),
+        };
+        assert_eq!((actions.unwrap(), stage(&m)), (vec![Action::StopAgents], Stage::Continuing));
+        assert_eq!(m.checked("review", false, ok(), &config), [], "it was stopped");
+        assert_eq!(runs(&m.turn_ended(true, &config)), ["review"]);
+        assert_eq!(m.flow().summary.as_deref(), Some(if ready { "changed" } else { "done" }));
+    }
+}
+
+#[test]
+fn the_session_skips_the_checks_if_the_user_says_so() {
+    let config = ProjectConfig { auto_approve: true, ..config() };
+    let mut m = talking(&config);
+    assert!(m.session_checks(SessionChecks::Skip, " ").is_err(), "it says why");
+    assert_eq!(m.session_checks(SessionChecks::Skip, "you said so").unwrap(), [Action::StopAgents]);
+    assert_eq!(m.turn_ended(true, &config), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, &config), [], "the user always sees it");
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, "The agent skipped the checks: you said so"));
+
+    // It does not count for what the user asks next.
+    let mut m = talking(&config);
+    m.session_checks(SessionChecks::Skip, "you said so").unwrap();
+    m.prompted("now do Z too");
+    assert_eq!((m.turn_ended(true, &config), stage(&m)), (vec![], Stage::AskChecks));
+}
+
+#[test]
+fn the_session_says_nothing_about_the_checks_when_nobody_left_it_to_it() {
+    let config = only(StepKind::Review);
+    let refused = |m: &Machine| {
+        for how in [SessionChecks::Run, SessionChecks::Keep, SessionChecks::Skip] {
+            assert!(m.clone().session_checks(how, "why").is_err(), "{how:?} in {:?}", stage(m));
+        }
+    };
+    let mut m = begin("p");
+    refused(&m);
+    finish(&mut m, "done", &config);
+    refused(&m);
+    let mut m = approval(&config);
+    refused(&m);
+    m.prompted("change it");
+    refused(&m);
+    refused(&asking(&config));
+}
+
+#[test]
+fn the_user_decides_about_what_changed_after_it_finished() {
+    let config = ProjectConfig { auto_approve: true, ..only(StepKind::Review) };
+    let shown = ProjectConfig { auto_approve: false, ..config.clone() };
+    let mut m = asking(&shown);
+    assert!(m.decide_checks(revision(&m) - 1, ChecksDecision::Run, &config).is_err(), "it changed since");
+    assert!(m.ready("again", None).is_err());
+    assert_eq!(runs(&m.decide_checks(revision(&m), ChecksDecision::Run, &config).unwrap()), ["review"]);
+
+    let mut m = asking(&shown);
+    assert_eq!(m.decide_checks(revision(&m), ChecksDecision::Skip, &config).unwrap(), [DRAFT]);
+    assert_eq!(m.drafted(changes(), None, &config), []);
+    assert_eq!((stage(&m), reason(&m)), (Stage::Approval, SKIPPED));
+
+    // Writing to it again is not a decision.
+    let mut m = asking(&shown);
+    m.prompted("and this");
+    assert_eq!((m.turn_ended(false, &config), stage(&m)), (vec![], Stage::AskChecks));
+}
+
+#[test]
+fn the_user_leaves_the_checks_to_the_session() {
+    let config = only(StepKind::Review);
+    let left = || {
+        let mut m = asking(&config);
+        let actions = m.decide_checks(revision(&m), ChecksDecision::Agent, &config).unwrap();
+        assert_eq!((actions, stage(&m)), (vec![Action::Send(Message::Decide)], Stage::Continuing));
+        m.prompted("decide");
+        m
+    };
+    let mut m = left();
+    assert!(m.session_checks(SessionChecks::Keep, "").is_err(), "none runs");
+    assert_eq!(m.session_checks(SessionChecks::Run, "").unwrap(), []);
+    assert_eq!(runs(&m.turn_ended(true, &config)), ["review"]);
+
+    let mut m = left();
+    m.session_checks(SessionChecks::Skip, "only a comment").unwrap();
+    assert_eq!(m.turn_ended(true, &config), [DRAFT]);
+    m.drafted(changes(), None, &config);
+    assert_eq!(reason(&m), "The agent skipped the checks: only a comment");
+
+    let mut m = left();
+    assert_eq!(runs(&finish(&mut m, "done", &config)), ["review"]);
+
+    let mut m = left();
+    assert_eq!(m.turn_ended(true, &config), []);
+    assert_eq!((stage(&m), reason(&m)), (Stage::AskChecks, UNDECIDED));
+
+    // One that did not finish has nothing to decide.
+    let mut m = begin("p");
+    m.turn_ended(true, &config);
+    assert!(m.decide_checks(revision(&m), ChecksDecision::Agent, &config).is_err());
+}
+
+#[test]
+fn work_that_the_session_did_on_its_own_is_asked_about() {
+    let config = only(StepKind::Review);
+    let mut m = Machine::volunteer("s1".into(), 1, "fixed it", None);
+    assert_eq!((m.turn_ended(true, &config), stage(&m)), (vec![], Stage::AskChecks));
+    // The user asked for these.
+    let mut m = Machine::adopt("s1".into(), 1, "", None);
+    assert_eq!(runs(&m.turn_ended(true, &config)), ["review"]);
+    // There is nothing to ask about.
+    let mut m = Machine::volunteer("s1".into(), 1, "fixed it", None);
+    assert_eq!(m.turn_ended(true, &ProjectConfig { checks: vec![], ..config }), [DRAFT]);
+}
+
+#[test]
+fn what_was_sent_back_is_checked_without_asking() {
+    let config = only(StepKind::Review);
+    let mut m = approval(&config);
+    m.reject(revision(&m), "use a map").unwrap();
+    m.prompted("use a map");
+    assert_eq!(runs(&finish(&mut m, "a map", &config)), ["review"]);
+}
+
+#[test]
+fn the_checks_go_on_if_the_session_ends_while_it_answers() {
+    let config = config();
+    let mut m = talking(&config);
+    m.checked("review", false, ok(), &config);
+    assert_eq!(runs(&m.session_ended(&config)), ["tests"]);
+
+    let mut m = talking(&config);
+    m.edited();
+    assert_eq!((m.session_ended(&config), stage(&m)), (vec![Action::StopAgents], Stage::AskChecks));
+}
+
+#[test]
+fn a_restart_while_the_session_answers_loses_no_check() {
+    let config = config();
+    let again = |m: &Machine| serde_json::from_str::<Machine>(&serde_json::to_string(m).unwrap()).unwrap();
+    let mut m = talking(&config);
+    assert_eq!(runs(&again(&m).resume(vec![], &config)), ["review"], "it did not answer");
+    m.checked("review", false, ok(), &config);
+    assert_eq!(runs(&again(&m).resume(vec![], &config)), ["tests"], "it had answered");
+    m.edited();
+    let mut m = again(&m);
+    m.resume(vec![], &config);
+    assert_eq!(stage(&m), Stage::AskChecks);
+
+    // It had said that it finished, and its turn was not over.
+    let mut m = approval(&only(StepKind::Review));
+    m.prompted("change it");
+    m.ready("changed", None).unwrap();
+    let mut m = again(&m);
+    assert_eq!((m.resume(vec![], &config), stage(&m)), (vec![], Stage::AskChecks));
+}
+
+#[test]
+fn reads_what_an_earlier_version_saved() {
     let config = config();
     let mut m = begin("p");
     finish(&mut m, "done", &config);
-    m.checked("review", false, ok(), &config);
-    assert_eq!(m.prompted("one more thing"), [Action::StopAgents]);
-    assert_eq!(stage(&m), Stage::Continuing);
-    assert_eq!(m.checked("tests", true, ok(), &config), [], "it was stopped");
-    let actions = m.turn_ended(true, &config);
-    assert_eq!((runs(&actions), m.flow().summary.as_deref()), (vec!["review"], Some("done")));
-    assert_eq!(m.request(), "p\n\none more thing");
+    m.follow_up("wait", Interrupted::Checks);
+    m.talk = None;
+    let mut saved = serde_json::to_value(&m).unwrap();
+    assert_eq!(saved["interrupted"], "checks");
+    assert!(saved.as_object_mut().unwrap().remove("talk").is_some());
+    let mut m: Machine = serde_json::from_value(saved).unwrap();
+    assert_eq!(runs(&m.turn_ended(true, &config)), ["review"]);
 }
 
 #[test]
@@ -476,7 +762,7 @@ fn a_commit_that_fails_goes_back_to_the_user() {
     let config = config();
     let mut m = begin("p");
     m.turn_ended(true, &config);
-    m.decide_checks(revision(&m), false, &config).unwrap();
+    m.decide_checks(revision(&m), ChecksDecision::Skip, &config).unwrap();
     m.drafted(changes(), None, &config);
     let shown = revision(&m);
     m.approve(shown, m.proposed(), &config).unwrap();
@@ -494,14 +780,14 @@ fn nothing_to_commit_is_not_a_commit() {
     let config = config();
     let mut m = begin("p");
     m.turn_ended(true, &config);
-    m.decide_checks(revision(&m), false, &config).unwrap();
+    m.decide_checks(revision(&m), ChecksDecision::Skip, &config).unwrap();
     m.drafted(vec![], None, &config);
     assert_eq!(m.approve(revision(&m), vec![], &config).unwrap(), [Action::Clear]);
 
     let config = ProjectConfig { clear: false, ..config };
     let mut m = begin("p");
     m.turn_ended(true, &config);
-    m.decide_checks(revision(&m), false, &config).unwrap();
+    m.decide_checks(revision(&m), ChecksDecision::Skip, &config).unwrap();
     m.drafted(vec![], None, &config);
     assert_eq!(m.approve(revision(&m), vec![], &config).unwrap(), [Action::Next]);
 }
@@ -510,18 +796,18 @@ fn nothing_to_commit_is_not_a_commit() {
 fn the_end_of_the_session_is_told_only_if_it_had_something_to_do() {
     let config = config();
     let mut m = begin("p");
-    m.session_ended();
+    m.session_ended(&config);
     assert_eq!((stage(&m), reason(&m)), (Stage::Stopped, ENDED));
     // It was resumed.
     m.prompted("go on");
     assert_eq!((stage(&m), reason(&m)), (Stage::Working, ""));
     assert_eq!(m.session_resumed(), []);
     finish(&mut m, "x", &config);
-    m.session_ended();
+    m.session_ended(&config);
     assert_eq!(stage(&m), Stage::Checking);
     // What it was not told waits for it.
     let actions = m.checked("review", false, found(NoteKind::Risk, "bug"), &config);
-    m.session_ended();
+    m.session_ended(&config);
     assert_eq!((stage(&m), m.session_resumed()), (Stage::Stopped, actions));
     assert_eq!(stage(&m), Stage::Fixing);
 }

@@ -122,8 +122,8 @@ impl Core {
             Action::Command { session, conversation, command } => {
                 self.remote_command(session, conversation.as_deref(), command)?;
             }
-            Action::DecideChecks { flow, revision, run } => {
-                self.decide_checks(&user, flow, *revision, *run)?;
+            Action::DecideChecks { flow, revision, how } => {
+                self.decide_checks(&user, flow, *revision, *how)?;
             }
             Action::ReadDiff { flow, revision } => {
                 return Ok(Got::Diff(self.approval_diff(flow, *revision)?));

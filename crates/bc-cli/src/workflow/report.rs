@@ -24,6 +24,7 @@ pub fn stage(stage: Stage) -> &'static str {
         Stage::Fixing => "correcting what was found",
         Stage::Continuing => "talking with the user after having finished",
         Stage::Stopped => "stopped without having finished",
+        Stage::AskChecks => "changed after having finished",
         Stage::Checking => "checking",
         Stage::Drafting => "writing the commit messages",
         Stage::Approval => "waiting for approval",
@@ -49,7 +50,7 @@ pub fn whole(snapshot: &Snapshot, flow: &Flow) -> String {
     if let Some(reason) = &flow.reason {
         field(&mut out, "Why", reason);
     }
-    if flow.stage == Stage::Stopped {
+    if matches!(flow.stage, Stage::Stopped | Stage::AskChecks) {
         field(&mut out, "Next", &after_stop(flow));
     }
     if !flow.checks.is_empty() {
@@ -79,7 +80,11 @@ pub fn dismissed(out: &mut String, flow: &Flow) {
 pub fn after_stop(flow: &Flow) -> String {
     // Without a session, a command does not choose the stage of a plan.
     let id = flow.plan.as_ref().map(|_| format!(" {}", flow.id)).unwrap_or_default();
-    format!("`bcode workflow check{id}`, `bcode workflow skip{id}`, or talk to the session")
+    let agent = match flow.stage {
+        Stage::AskChecks => format!("`bcode workflow check{id} --agent` to let the agent decide, "),
+        _ => String::new(),
+    };
+    format!("`bcode workflow check{id}`, {agent}`bcode workflow skip{id}`, or talk to the session")
 }
 
 /// A text with a title. Its other lines go under the first one.

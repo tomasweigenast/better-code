@@ -21,7 +21,7 @@ use gpui_kit::*;
 
 use crate::core::{Core, show_error};
 use crate::flow_view::{
-    approval_buttons, button, checks_row, go_to, go_to_owner, go_to_stage, named, stopped_buttons,
+    approval_buttons, button, checks_buttons, checks_row, go_to, go_to_owner, go_to_stage, named,
 };
 use crate::memory_panel::similar;
 use crate::menus::{flow_menu, hand_over_menu};
@@ -290,7 +290,7 @@ impl InboxPanel {
         });
         let buttons = match approval {
             true => approval_buttons(flow, id, cx),
-            false => stopped_buttons(flow, id, cx).into(),
+            false => checks_buttons(flow, id, cx),
         };
         let buttons = buttons.into_iter().map(|b| if leaving { b.disabled(true) } else { b });
         let actions = h_flex().gap_2().children(buttons);

@@ -37,6 +37,8 @@ const PROMPTS: &[Prompt] = prompts! {
         "Brief of the read agent: the question and the selected files.",
     "agent.handoff" ("brief", "from", "reason", "changes", "tools", "messages")
         "Brief of an agent that takes over the work of another one that hung, hit a usage limit or was switched by the user.",
+    "hooks.checks_running" ("checks")
+        "Told to Claude when the user writes to a session while the checks of its work run.",
     "hooks.commit_guard" ("place", "text")
         "Reason shown to Claude when a commit message or a pull request tells that an AI was there.",
     "hooks.deny_agent" ()
@@ -105,6 +107,8 @@ const PROMPTS: &[Prompt] = prompts! {
         "Sent to a session whose turn was cut because better-code stopped.",
     "workflow.custom_brief" ("name", "instructions", "repos", "before", "prompt", "summary", "settled")
         "Brief of a check that the user defined.",
+    "workflow.decide_checks" ()
+        "Sent to the session when you leave it to the agent whether the checks run again.",
     "workflow.fix" ("checks", "findings")
         "Sent to the session when a check finds a risk or failing tests.",
     "workflow.ready" ()
@@ -355,6 +359,7 @@ mod tests {
         ("agent.acp_permissions", 600),
         ("agent.files", 200),
         ("agent.handoff", 500),
+        ("hooks.checks_running", 1100),
         ("hooks.commit_guard", 400),
         ("hooks.deny_agent", 500),
         ("hooks.deny_ask", 700),
@@ -389,6 +394,7 @@ mod tests {
         ("workflow.compact", 800),
         ("workflow.continue", 400),
         ("workflow.custom_brief", 600),
+        ("workflow.decide_checks", 700),
         ("workflow.fix", 800),
         ("workflow.ready", 1100),
         ("workflow.reject", 200),

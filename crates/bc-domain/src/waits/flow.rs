@@ -11,6 +11,7 @@ pub fn stage(stage: Stage) -> &'static str {
         Stage::Fixing => "Fixing",
         Stage::Continuing => "Continuing",
         Stage::Stopped => "Not finished?",
+        Stage::AskChecks => "Run checks?",
         Stage::Checking => "Checking",
         Stage::Drafting => "Writing the message",
         Stage::Approval => "To approve",
@@ -27,6 +28,10 @@ pub fn stage_sentence(flow: &Flow) -> String {
         Stage::Fixing => "Fixes what you asked for".into(),
         Stage::Continuing => "Goes on after it had finished, because you wrote to it".into(),
         Stage::Stopped => "Ended its turn without saying that it finished".into(),
+        Stage::AskChecks if flow.reason.is_some() => {
+            "The agent did not say whether the checks have to run: it is up to you".into()
+        }
+        Stage::AskChecks => "Its changes wait for you to say whether the checks run".into(),
         Stage::Checking => match running_checks(flow) {
             names if names.is_empty() => "Waits for the checks".into(),
             names => format!("Being checked: {names}"),

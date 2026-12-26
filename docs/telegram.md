@@ -16,7 +16,7 @@ You can:
 - Answer the questions of a session, with its options or with text.
 - See the screen of a session, and stop its turn, also one that began at the Mac.
 - Approve the work of a session or of a stage, which commits it, or send it back with a reason.
-- Run the checks of a session that stopped, or go on without them.
+- Run the checks of a session that stopped or changed something, leave that to the agent, or go on without them.
 - Start a plan that is ready, and retry what failed in one.
 - Stop an agent that stalled, or hand its work over to another one.
 - Send `/compact` and `/clear` to a session.
@@ -100,6 +100,8 @@ at the Mac.
   - If the files changed since the card was sent, nothing is committed: you get a card with what there is now.
 - **A session that stopped** without saying that it finished: **Run checks**, or **Skip checks**, which goes to your
   approval.
+- **Work that changed after it had finished**, because you wrote to its session: **Run checks**, **Let agent decide**, or
+  **Don't run**, which goes to your approval.
 - **A plan that is ready.** The card shows its stages, and **Start** starts it. When a stage fails, or the end of the
   plan does, **Try again** retries it. If several stages failed, there is a button for each one.
 - **An agent that stalled.** The card says why, and the last thing it did. **Stop** asks you to confirm.

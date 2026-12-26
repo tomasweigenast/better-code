@@ -1,6 +1,8 @@
 //! What several places show about a flow.
 
-use bc_proto::{AgentId, ChangedFile, Check, FileChange, Flow, Origin, PlanRef, Request, SessionId};
+use bc_proto::{
+    AgentId, ChangedFile, Check, ChecksDecision, FileChange, Flow, Origin, PlanRef, Request, SessionId, Stage,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::tooltip::Tooltip;
@@ -102,22 +104,32 @@ pub fn check_again_as(flow: &Flow, id: &str, stale: bool, decided: bool) -> Opti
     let known = flow.can_check_again() && !stale;
     let button =
         || button("check-again", id, "Run checks again").tooltip("Runs the checks that could not run");
-    known.then(|| decide_checks(button(), flow, true, decided))
+    known.then(|| decide_checks(button(), flow, ChecksDecision::Run, decided))
 }
 
-/// What the user can do with a session that stopped without finishing.
-pub fn stopped_buttons(flow: &Flow, id: &str, cx: &App) -> [Button; 2] {
-    let run = button("run-checks", id, "Run checks").primary();
-    let skip = button("skip-checks", id, "Skip checks").tooltip("Goes to your approval as it is");
+/// What the user can do with work whose checks wait for them: of a session that
+/// stopped without finishing, or that changed something after it had finished.
+pub fn checks_buttons(flow: &Flow, id: &str, cx: &App) -> Vec<Button> {
     let decided = Core::global(cx).read(cx).is_decided(flow);
-    [decide_checks(run, flow, true, decided), decide_checks(skip, flow, false, decided)]
+    let run = button("run-checks", id, "Run checks").primary();
+    let agent = button("agent-checks", id, "Let agent decide")
+        .tooltip("The agent says whether what changed has to be checked");
+    let asks = flow.stage == Stage::AskChecks;
+    let skip = button("skip-checks", id, if asks { "Don't run" } else { "Skip checks" })
+        .tooltip("Goes to your approval as it is");
+    let mut buttons = vec![decide_checks(run, flow, ChecksDecision::Run, decided)];
+    if asks {
+        buttons.push(decide_checks(agent, flow, ChecksDecision::Agent, decided));
+    }
+    buttons.push(decide_checks(skip, flow, ChecksDecision::Skip, decided));
+    buttons
 }
 
-fn decide_checks(button: Button, flow: &Flow, run: bool, decided: bool) -> Button {
+fn decide_checks(button: Button, flow: &Flow, how: ChecksDecision, decided: bool) -> Button {
     let flow = flow.clone();
     button.disabled(decided).on_click(move |_, window, cx| {
         let (session, revision) = (flow.id.clone(), flow.revision);
-        let request = Request::DecideChecks { origin: Origin::default(), flow: session, revision, run };
+        let request = Request::DecideChecks { origin: Origin::default(), flow: session, revision, how };
         Core::decide(&flow, request, window, cx, |e, window, cx| show_error(&e, window, cx));
     })
 }

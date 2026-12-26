@@ -98,7 +98,7 @@ fn check_again(flow: &Flow) -> Request {
         origin: Origin::default(),
         flow: flow.id.clone(),
         revision: flow.revision,
-        run: true,
+        how: ChecksDecision::Run,
     }
 }
 
@@ -186,8 +186,8 @@ fn an_agent_cannot_have_the_checks_run_again() {
     let review = w.worker("endpoint", "review");
     w.ends(&review);
     let flow = w.approval("endpoint");
-    let Request::DecideChecks { flow: id, revision, run, .. } = check_again(&flow) else { unreachable!() };
-    let reply = w.c.ask(Request::DecideChecks { origin: Work::by(&review), flow: id, revision, run });
+    let Request::DecideChecks { flow: id, revision, how, .. } = check_again(&flow) else { unreachable!() };
+    let reply = w.c.ask(Request::DecideChecks { origin: Work::by(&review), flow: id, revision, how });
     assert!(matches!(&reply, Reply::Error(e) if e.contains("only the user")), "{reply:?}");
     assert_eq!(w.approval("endpoint").revision, flow.revision);
 }

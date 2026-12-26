@@ -11,7 +11,8 @@ use std::io::{self, IsTerminal};
 use anyhow::{Context, Result, bail, ensure};
 use bc_client::{Client, call};
 use bc_proto::{
-    Flow, FlowStart, PlanRef, Project, REVIEW_MAX, Reply, Request, Session, SessionKind, Snapshot, Stage,
+    ChecksDecision, Flow, FlowStart, PlanRef, Project, REVIEW_MAX, Reply, Request, Session, SessionChecks,
+    SessionKind, Snapshot, Stage,
 };
 
 use crate::args::{self, WorkflowCommand};
@@ -33,8 +34,11 @@ pub fn run(args::Workflow { command, project }: args::Workflow) -> Result<()> {
         }
         WorkflowCommand::Status { session, json } => status(session, json, project),
         WorkflowCommand::Diff { session, repo } => diff(session, repo, project),
-        WorkflowCommand::Check { session } => decide(session, true, project),
-        WorkflowCommand::Skip { session } => decide(session, false, project),
+        WorkflowCommand::Check { session, agent } => {
+            let how = if agent { ChecksDecision::Agent } else { ChecksDecision::Run };
+            decide(session, how, project)
+        }
+        WorkflowCommand::Skip { session } => decide(session, ChecksDecision::Skip, project),
         WorkflowCommand::Approve(args) => approve(args, project),
         WorkflowCommand::Reject { words } => reject(&words, project),
         WorkflowCommand::Stop { session } => {
@@ -71,7 +75,8 @@ pub fn ready(summary: &[String], review: Option<String>) -> Result<()> {
     };
     if missing.is_empty() {
         return print(
-            "Noted. The checks start when your turn ends: end it now, without doing anything else.\n",
+            "Noted. The checks start when your turn ends, or the user is asked about them: end it now, without \
+             doing anything else.\n",
         );
     }
     let commands: Vec<_> =
@@ -79,9 +84,23 @@ pub fn ready(summary: &[String], review: Option<String>) -> Result<()> {
     print(&format!(
         "Noted. Only the commit messages are missing. Propose one for each of these repositories, about what \
          changed and why, in the style of its last commits and without mentioning agents or AI:\n{}\
-         Then end your turn, without doing anything else: the checks start.\n",
+         Then end your turn, without doing anything else: the checks start, or the user is asked about them.\n",
         commands.concat()
     ))
+}
+
+/// What the session does with the checks of its own work.
+pub fn checks(command: args::SessionChecks) -> Result<()> {
+    let (how, why, said) = match command {
+        args::SessionChecks::Run => (SessionChecks::Run, None, "all the checks start when your turn ends"),
+        args::SessionChecks::Keep => (SessionChecks::Keep, None, "the checks go on"),
+        args::SessionChecks::Skip { why } => {
+            let why = required(&why, "say why the checks are not needed: the user sees it")?;
+            (SessionChecks::Skip, Some(why), "the work goes to the user's approval when your turn ends")
+        }
+    };
+    call(&Request::SessionChecks { origin: origin(None)?, how, why })?;
+    print(&format!("Noted: {said}.\n"))
 }
 
 pub fn propose(repo: Option<String>, message: &[String]) -> Result<()> {
@@ -162,12 +181,20 @@ fn diff(session: Option<String>, repo: Option<String>, project: Option<String>) 
     Ok(())
 }
 
-fn decide(session: Option<String>, run: bool, project: Option<String>) -> Result<()> {
-    let wanted = if run { Wanted::Checks } else { Wanted::Stopped };
+fn decide(session: Option<String>, how: ChecksDecision, project: Option<String>) -> Result<()> {
+    let wanted = match how {
+        ChecksDecision::Run => Wanted::Checks,
+        ChecksDecision::Agent => Wanted::Changed,
+        ChecksDecision::Skip => Wanted::Stopped,
+    };
     let Chosen { mut client, flow, name, .. } = choose(session, project, wanted)?;
     let Flow { id, revision, .. } = flow;
-    client.request(&Request::DecideChecks { origin: origin(None)?, flow: id, revision, run })?;
-    print(&if run { format!("checking {name}\n") } else { format!("{name} goes on without checks\n") })
+    client.request(&Request::DecideChecks { origin: origin(None)?, flow: id, revision, how })?;
+    print(&match how {
+        ChecksDecision::Run => format!("checking {name}\n"),
+        ChecksDecision::Agent => format!("{name} decides whether the checks run\n"),
+        ChecksDecision::Skip => format!("{name} goes on without checks\n"),
+    })
 }
 
 fn reject(words: &[String], project: Option<String>) -> Result<()> {
@@ -213,8 +240,11 @@ struct Chosen {
 /// What a flow must be waiting for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wanted {
+    /// Stopped, or changed after it had finished.
     Stopped,
-    /// Stopped, or with a check that could not run.
+    /// Changed after it had finished.
+    Changed,
+    /// The same as stopped, or with a check that could not run.
     Checks,
     Approval,
     Changes,
@@ -224,8 +254,9 @@ enum Wanted {
 impl Wanted {
     fn fits(self, flow: &Flow) -> bool {
         match self {
-            Self::Stopped => flow.stage == Stage::Stopped,
-            Self::Checks => flow.stage == Stage::Stopped || flow.can_check_again(),
+            Self::Stopped => matches!(flow.stage, Stage::Stopped | Stage::AskChecks),
+            Self::Changed => flow.stage == Stage::AskChecks,
+            Self::Checks => Self::Stopped.fits(flow) || flow.can_check_again(),
             Self::Approval => flow.stage == Stage::Approval,
             Self::Changes => !flow.repos.is_empty(),
             Self::Any => true,
@@ -236,6 +267,7 @@ impl Wanted {
     fn refusal(self) -> &'static str {
         match self {
             Self::Stopped => "is not stopped",
+            Self::Changed => "did not change after having finished",
             Self::Checks => "has no checks to run",
             Self::Approval => "does not wait for approval",
             Self::Changes => "has no changes to show yet",
@@ -246,7 +278,8 @@ impl Wanted {
     /// What to say of the ones that fit.
     fn name(self) -> &'static str {
         match self {
-            Self::Stopped => "is stopped without having finished",
+            Self::Stopped => "waits for you to decide about its checks",
+            Self::Changed => "changed after having finished",
             Self::Checks => "has checks to run",
             Self::Approval => "waits for approval",
             Self::Changes => "has changes to show",
@@ -257,7 +290,8 @@ impl Wanted {
     /// The same, of several.
     fn several(self) -> &'static str {
         match self {
-            Self::Stopped => "are stopped without having finished",
+            Self::Stopped => "wait for you to decide about their checks",
+            Self::Changed => "changed after having finished",
             Self::Checks => "have checks to run",
             Self::Approval => "wait for approval",
             Self::Changes => "have changes to show",

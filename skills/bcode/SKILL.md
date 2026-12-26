@@ -156,7 +156,7 @@ list of what you changed, no praise. If there is nothing like that, write one li
 the language of the request. For long points, `--review -` reads them from the standard input.
 
 - It is the very last thing: when everything is done, say what changed in a few lines, and
-  end your turn without doing anything else. The checks start then.
+  end your turn without doing anything else. The checks start then, or the user is asked whether they run.
 - Don't run it if something is missing or you wait for an answer.
 - A background command (`run_in_background`) that still runs when you end your turn does not end the
   task: better-code shows the session as waiting for it, and Claude Code starts a new turn when it ends.
@@ -165,6 +165,12 @@ the language of the request. For long points, `--review -` reads them from the s
 - Don't commit, push, tag or merge meanwhile: better-code commits what the user approves.
 - If `bcode ready` answers that commit messages are missing, propose them before you end your
   turn: `bcode propose --repo <name> "<message>"`. Propose one again if it no longer fits.
+- If the user writes to you while the checks run, answer: they go on meanwhile. If you change something, say what
+  happens with them before you end your turn: `bcode checks keep` if it is too small to matter for them,
+  `bcode checks run` to start them again (`bcode ready` does it too). `bcode checks skip "<why>"` only if the user
+  asks not to check it.
+- If you change something after the checks, `bcode ready` does not start them again: the user is asked. If they leave
+  it to you, a message says so: answer with `bcode checks run` or `bcode checks skip "<why>"`.
 - What has to be corrected arrives as a message. Correct it and end with `bcode ready` again.
 - `bcode workflow status` shows how it goes, and `bcode queue ls` the tasks that wait. Use
   `bcode queue add "<task>"` only if the user asks for it.

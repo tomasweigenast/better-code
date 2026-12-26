@@ -36,6 +36,7 @@ fn stage_look(stage: Stage, cx: &App) -> (IconName, Hsla) {
     let theme = cx.theme();
     match stage {
         Stage::Stopped => (IconName::CirclePause, theme.warning),
+        Stage::AskChecks => (IconName::CircleQuestionMark, theme.warning),
         Stage::Approval => (IconName::GitCommitHorizontal, theme.warning),
         _ => (IconName::LoaderCircle, theme.info),
     }
@@ -82,7 +83,7 @@ pub fn state_icon(session: &Session, flow: Option<&Flow>, cx: &App) -> AnyElemen
 pub fn stage_icon(stage: Stage, cx: &App) -> impl IntoElement + use<> {
     let (name, color) = stage_look(stage, cx);
     let motion = match stage {
-        Stage::Stopped | Stage::Approval => None,
+        Stage::Stopped | Stage::AskChecks | Stage::Approval => None,
         _ => motion(State::Working),
     };
     moving_icon(format!("{stage:?}"), name, color, motion, cx)
@@ -123,7 +124,7 @@ pub fn doing_icon(doing: &Doing, cx: &App) -> impl IntoElement + use<> {
     let (name, color) = doing_look(doing, cx);
     let turns = match doing {
         Doing::Preparing => true,
-        Doing::Working(stage) => !matches!(stage, Stage::Stopped | Stage::Approval),
+        Doing::Working(stage) => !matches!(stage, Stage::Stopped | Stage::AskChecks | Stage::Approval),
         _ => false,
     };
     let motion = match doing {

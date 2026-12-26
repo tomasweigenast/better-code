@@ -853,6 +853,7 @@ impl Core {
             publish_turn(&mut state, EndedTurn { session: id.to_owned(), prompt, text });
         }
         self.flow_hook(&mut state, id, event, payload);
+        let checks = if event == "UserPromptSubmit" { self.checks_hint(&state, id) } else { None };
         drop(state);
         if event == "SessionEnd" && payload["reason"] == "clear" {
             // The conversation ends, and the session goes on with another.
@@ -861,6 +862,9 @@ impl Core {
         if let Some(work) = work {
             let block = self.session_memory(id, &work);
             return Ok(if block.is_empty() { HookOutput::default() } else { tell(event, &block) });
+        }
+        if let Some(checks) = checks {
+            return Ok(tell(event, &checks));
         }
         Ok(answer.and_then(|a| a.recv().ok()).unwrap_or_default())
     }
