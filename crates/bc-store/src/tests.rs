@@ -71,6 +71,8 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         started_at: 1,
         ended_at,
         stalled_at: None,
+        background: vec![],
+        waits: false,
     }
 }
 

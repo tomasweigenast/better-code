@@ -82,7 +82,7 @@ impl Fake {
                 Event::Started { pid, backend, .. } => started.push((pid, backend)),
                 Event::Entry(entry) => entries.push(entry.what),
                 Event::Usage { usage: spent, model } => usage.push((spent, model)),
-                Event::Ended => {}
+                Event::Background(_) | Event::Ended => {}
             }
         });
         Done { result, entries, started, usage }

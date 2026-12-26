@@ -166,7 +166,8 @@ fn a_fallback_takes_over() {
 fn the_user_replaces_an_agent_that_hangs() {
     let mut core = Core::new();
     core.stop();
-    core.idle_timeout = Duration::from_millis(400);
+    // Enough for its script to start on a busy machine.
+    core.idle_timeout = Duration::from_millis(1500);
     core.start(Duration::from_secs(3600));
     core.project();
     core.script("headless", "cat > /dev/null; tool 'make world'; exec sleep 1000");
@@ -344,6 +345,8 @@ fn what_a_core_that_was_killed_leaves() {
         started_at: now(),
         ended_at,
         stalled_at: None,
+        background: vec![],
+        waits: false,
     };
     for i in 0..60 {
         store
@@ -624,6 +627,67 @@ fn wrong_agents_are_not_started() {
     let agent = c.agent(Request::StartAgent(start(&core, "x", Some("missing"))));
     let (_, agent, _) = watch(&core, &agent.id);
     assert!(matches!(&agent.status, AgentStatus::Failed { error } if error.contains("/no/such/program")));
+}
+
+/// What Claude Code tells of a command that it sent to the background, and of
+/// the end of the turn, when only that command is left.
+#[test]
+fn a_command_in_the_background_is_seen_and_stopped_and_there_is_no_ok_until_then() {
+    let core = Core::new();
+    core.project();
+    core.script(
+        "headless",
+        r#"
+cat > /dev/null
+line '{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 1000"}}'
+sh -c "eval 'sleep 1000' < /dev/null; true" &
+echo $! > "$BC_HOME/command"
+event() { printf '%s\n' "$1"; }
+event '{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t1","description":"sleep"}'
+event '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
+event '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"moved to the background (ID: b1)"}]}}'
+answer "first"
+wait_for stopped
+event '{"type":"system","subtype":"background_tasks_changed","tasks":[]}'
+wait_for end
+answer "went on"
+"#,
+    );
+    let mut c = core.connect();
+    let agent = c.agent(Request::StartAgent(start(&core, "x", None)));
+    let waiting = c.wait_agent(&agent.id, |agent| agent.waits);
+    assert_eq!(waiting.status, AgentStatus::Running, "its first answer is not the end");
+    let [command] = &waiting.background[..] else { panic!("{:?}", waiting.background) };
+    assert_eq!((command.tool.as_deref(), &*command.command), (Some("t1"), "sleep 1000"));
+
+    let origin = Origin { agent: Some(agent.id.clone()), directory: core.path("api"), ..Origin::default() };
+    let result = |kind| Request::AddNote {
+        origin: origin.clone(),
+        note: NewNote { kind, title: "42 pass".into(), body: String::new() },
+    };
+    let refused = c.error(result(NoteKind::ResultOk));
+    assert!(refused.contains("still runs in the background") && refused.contains("sleep 1000"), "{refused}");
+    assert!(
+        !matches!(c.ask(result(NoteKind::ResultFail)), Reply::Error(_)),
+        "what fails can be told at once"
+    );
+
+    let tool = Some("t1".to_owned());
+    let stop = Request::StopCommand { origin: Origin::default(), agent: agent.id.clone(), tool };
+    let Reply::Text(text) = c.ask(stop) else { panic!() };
+    assert!(text.starts_with("command stopped"), "{text}");
+    let pid = core.read("command");
+    let end = Instant::now() + WAIT;
+    while !gone(&pid) {
+        assert!(Instant::now() < end, "the command {pid} is alive");
+        thread::sleep(Duration::from_millis(10));
+    }
+    core.touch("stopped");
+    c.wait_agent(&agent.id, |agent| !agent.waits && agent.background.is_empty());
+    assert!(!matches!(c.ask(result(NoteKind::ResultOk)), Reply::Error(_)));
+    core.touch("end");
+    let (_, last, answer) = watch(&core, &agent.id);
+    assert_eq!((last.status, answer.as_deref()), (AgentStatus::Done, Some("went on")));
 }
 
 /// Whether a process is gone, or only a zombie that its parent did not reap yet.

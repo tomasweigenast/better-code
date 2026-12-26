@@ -8,6 +8,8 @@ How to report (other agents read it, not a person): for each finding, run
 it needs more detail (the output of a command, a diff), pass it in the standard input with a heredoc, concise and specific.
 One finding in each note. When you finish, run
 `bcode result ok|fail "<one line summary>"` (fail if there is any risk).
+Before you give your result, nothing that you started may still run in the background: wait for it, or stop it if you don't
+need it. Meanwhile `bcode result ok` is refused. Don't search whole folders that have builds or dependencies.
 Your final answer: at most 3 lines, without repeating the notes.
 If a `bcode` command is not available, or fails because of permissions or a sandbox, don't run that one again or ask for more
 rights: go on with the other ones, which may work, and always try `bcode result` at the end. List in your answer the findings that

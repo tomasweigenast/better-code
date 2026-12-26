@@ -384,6 +384,34 @@ async fn the_work_of_a_plan_is_under_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_command_in_the_background_is_seen_and_can_be_stopped(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![session("a", 1, Activity::Working)]).await;
+    let command = |tool: &str, command: &str| bc_proto::BackgroundCommand {
+        tool: Some(tool.into()),
+        command: command.into(),
+        since: 0,
+    };
+    let working = Agent { doing: Some("Bash: ls".into()), ..agent("x", None, AgentStatus::Running) };
+    let waiting = Agent {
+        background: vec![command("t1", "grep -r a"), command("t2", "sleep 9")],
+        waits: true,
+        ..working.clone()
+    };
+    ui.link.change(Change::Agent(Box::new(waiting)));
+    ui.settle();
+    assert!(ui.label("agent-x").unwrap().ends_with("Waiting for a background command"));
+    ui.click("agent-x");
+    ui.link.asked();
+    ui.click("stop-background-1");
+    let asked = ui.link.asked();
+    assert_eq!((&asked[0]["agent"], &asked[0]["tool"]), (&json!("x"), &json!("t2")));
+    ui.link.change(Change::Agent(Box::new(working)));
+    ui.settle();
+    assert!(!ui.sees("stop-background-0"));
+    assert!(ui.label("agent-x").unwrap().ends_with("Working"));
+}
+
+#[gpui_kit::test]
 async fn an_agent_that_asks_is_seen_waiting(cx: &mut TestAppContext) {
     use StageStatus::*;
     let mut ui = seeing(cx, running("m", [Running, Pending, Pending])).await;

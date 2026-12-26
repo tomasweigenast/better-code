@@ -453,6 +453,8 @@ pub fn agent(id: &str) -> Agent {
         started_at: now() - 3 * 60_000 - 500,
         ended_at: None,
         stalled_at: None,
+        background: vec![],
+        waits: false,
     }
 }
 

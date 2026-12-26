@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
 
+use crate::background::Tracker;
 use crate::process::{Framing, LINE_MAX, Message};
 use crate::run::{Attempt, Hooked, Request, Run, RunError};
 use crate::tail::Tail;
@@ -129,14 +130,20 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
     process.close_stdin();
     let mut stream = Stream::default();
     let mut stderr = Tail::new(8 << 10);
+    let mut tracker = Tracker::default();
     let mut hook = HookWatch { hooked: run.attempt.request.hooked.as_ref(), pending: HashMap::new() };
     while let Some(message) = run.next(&mut process)? {
         match message {
             Message::Stdout(line) => {
                 let mut unseen = None;
+                let mut background = json(&line).and_then(|event| tracker.saw(&event));
                 for what in stream.line(&line) {
                     unseen = unseen.or(hook.unseen(&what));
+                    background = tracker.result(&what).or(background);
                     run.emit(what);
+                }
+                if let Some(background) = background {
+                    run.background(background);
                 }
                 if let Some(tool) = unseen {
                     return Err(RunError::Failed(format!(

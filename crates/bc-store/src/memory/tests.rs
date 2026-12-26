@@ -570,6 +570,8 @@ fn a_version_four_database_keeps_every_row() {
             started_at: 1,
             ended_at: None,
             stalled_at: None,
+            background: vec![],
+            waits: false,
         },
         "brief",
     )

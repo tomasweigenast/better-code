@@ -245,6 +245,62 @@ impl AgentPanel {
         Some(motion::fade_in("problem", bar, cx))
     }
 
+    /// What it left running in the background, and how to stop it.
+    fn render_background(&self, agent: &Agent, cx: &App) -> Option<impl IntoElement + use<>> {
+        if agent.background.is_empty() || !agent.active() {
+            return None;
+        }
+        let theme = cx.theme();
+        let rows = agent.background.iter().enumerate().map(|(ix, command)| {
+            let stop = command.tool.clone().map(|tool| {
+                let id = agent.id.clone();
+                Button::new(SharedString::from(format!("stop-background-{ix}")))
+                    .xsmall()
+                    .outline()
+                    .label("Stop command")
+                    .on_click(move |_, window, cx| Core::send(stop_request(&id, &tool), window, cx))
+            });
+            h_flex()
+                .id(("background", ix))
+                .test_support()
+                .aria_label(command.command.clone())
+                .gap_2()
+                .child(Icon::new(IconName::SquareTerminal).small().flex_shrink_0().text_color(theme.info))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_xs()
+                        .child(command.command.split_whitespace().collect::<Vec<_>>().join(" ")),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("running for {}", model::ago(now(), command.since))),
+                )
+                .children(stop)
+        });
+        let title = match agent.waits {
+            true => "It ended its turn, and goes on when this ends",
+            false => "In the background",
+        };
+        let view = v_flex()
+            .flex_shrink_0()
+            .gap_1()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.info.opacity(0.06))
+            .child(div().text_xs().text_color(theme.muted_foreground).child(title))
+            .children(rows);
+        Some(motion::fade_in("background", view, cx))
+    }
+
     fn render_item(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -299,7 +355,7 @@ impl AgentPanel {
         // Only while its command runs: the Bash tool of Claude Code, which the core can find.
         let backend = self.agent(cx).map(|agent| agent.backend.clone()).unwrap_or_default();
         let stop = tool.stoppable(&backend, !self.complete).then(|| {
-            let (agent, call) = (self.agent_id().clone(), tool.clone());
+            let (agent, call) = (self.agent_id().clone(), tool.id.clone());
             Button::new(("stop-command", ix))
                 .ghost()
                 .xsmall()
@@ -474,6 +530,7 @@ impl Render for AgentPanel {
             list(self.list.clone(), cx.processor(|this, ix, _, cx| this.render_item(ix, cx))).size_full();
         view.children(self.inside.is_none().then(|| self.render_header(&agent, cx)))
             .children(self.render_problem(&agent, cx))
+            .children(self.render_background(&agent, cx))
             .child(
                 div()
                     .relative()

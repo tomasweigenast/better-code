@@ -641,11 +641,9 @@ impl StageView {
             .text_sm()
             .child(agent_icon(agent, cx))
             .child(div().flex_shrink_0().child(agent.role.clone()))
-            .child(
-                div().flex_1().min_w_0().truncate().text_color(muted).child(
-                    agent.doing.clone().unwrap_or_else(|| format!("{state} · {}", model::worker(agent))),
-                ),
-            )
+            .child(div().flex_1().min_w_0().truncate().text_color(muted).child(
+                model::agent_doing(agent).unwrap_or_else(|| format!("{state} · {}", model::worker(agent))),
+            ))
             .child(
                 div().flex_shrink_0().text_xs().text_color(muted).child(plan::took(end - agent.started_at)),
             )

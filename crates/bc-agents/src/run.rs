@@ -11,6 +11,7 @@ use bc_proto::{Entry, Usage, What, now};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::background::Background;
 use crate::command;
 use crate::handoff::{Handoff, Recorder, handoff};
 use crate::process::{Framing, LINE_MAX, Message, Process, Received};
@@ -124,6 +125,8 @@ pub enum Event {
         backend: String,
     },
     Entry(Entry),
+    /// What it has in the background changed.
+    Background(Background),
     /// What the backend says it used, as far as it says. Also for a run that
     /// failed, and before it does.
     Usage {
@@ -475,6 +478,12 @@ impl Run<'_> {
     pub fn usage(&mut self, usage: Usage) {
         let model = Some(self.attempt.model.clone()).filter(|model| !model.is_empty());
         (self.on_event)(Event::Usage { usage, model });
+    }
+
+    /// What runs in the background is not a silence of the agent.
+    pub fn background(&mut self, background: Background) {
+        self.watch.hold(background.waiting, Instant::now());
+        (self.on_event)(Event::Background(background));
     }
 
     pub fn emit(&mut self, what: What) {

@@ -4,6 +4,7 @@
 
 mod acp;
 mod ask;
+mod background;
 mod cancel;
 mod claude;
 pub mod command;
@@ -26,6 +27,7 @@ mod transcript;
 mod watch;
 
 pub use ask::{Asked, Question, ask};
+pub use background::{Background, Task};
 pub use cancel::Cancel;
 pub use claude::HOOKED_TOOLS;
 pub use command::Stopped;

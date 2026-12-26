@@ -1,10 +1,10 @@
 //! Stopping one command of a headless agent, and not the agent. The agent sees
 //! its command fail and goes on.
 //!
-//! A command is found the way the Go version of better-code found it: the
-//! processes that descend from the agent, and started since the tool call began.
-//! Only one shell started by the agent in that window may be the command, and
-//! only what descends from it is signaled. Everything is checked again, by pid
+//! A command is a shell that the agent started since the tool call began, and
+//! whose arguments have the text of the command. If a hook of the user changed
+//! that text, the only shell there is, if nothing else of the agent may run.
+//! Only what descends from it is signaled. Everything is checked again, by pid
 //! and start time, right before each signal, since pids are reused.
 
 // Elsewhere it only says that it is not supported.
@@ -74,9 +74,10 @@ pub fn identity(_pid: u32) -> Option<Ident> {
 
 /// Stops the command that the agent started at `since` (the time of its tool
 /// call), and what that command started, but nothing else. The agent is left
-/// alone, and so are its other children.
+/// alone, and so are its other children. `alone` is whether no other command of
+/// the agent may be running: then the only shell is this one, whatever it says.
 #[cfg(unix)]
-pub fn stop(agent: &Ident, since: Millis, grace: Duration) -> Result<Stopped> {
+pub fn stop(agent: &Ident, since: Millis, command: &str, alone: bool, grace: Duration) -> Result<Stopped> {
     if !may_signal(agent.pid) {
         bail!("process {} is not an agent", agent.pid);
     }
@@ -90,10 +91,16 @@ pub fn stop(agent: &Ident, since: Millis, grace: Duration) -> Result<Stopped> {
         .filter(|proc| proc.started_ms >= since - SLACK)
         .filter(|proc| is_shell(&proc.comm))
         .collect();
-    let root = match roots.as_slice() {
-        [] => return Ok(Stopped::Ended),
-        [root] => root.ident.clone(),
-        many => return Ok(Stopped::Ambiguous(many.len())),
+    let same: Vec<&Proc> = roots
+        .iter()
+        .copied()
+        .filter(|proc| arguments(proc.ident.pid).is_some_and(|args| runs(&args, command)))
+        .collect();
+    let root = match (roots.as_slice(), same.as_slice()) {
+        ([], _) => return Ok(Stopped::Ended),
+        (_, [root]) => root.ident.clone(),
+        ([root], []) if alone => root.ident.clone(),
+        (many, _) => return Ok(Stopped::Ambiguous(many.len())),
     };
     let mut set = vec![root];
     grow(&table, &mut set, since);
@@ -125,7 +132,13 @@ pub fn stop(agent: &Ident, since: Millis, grace: Duration) -> Result<Stopped> {
 }
 
 #[cfg(not(unix))]
-pub fn stop(_agent: &Ident, _since: Millis, _grace: Duration) -> Result<Stopped> {
+pub fn stop(
+    _agent: &Ident,
+    _since: Millis,
+    _command: &str,
+    _alone: bool,
+    _grace: Duration,
+) -> Result<Stopped> {
     bail!("stopping one command is not supported on this system")
 }
 
@@ -174,6 +187,25 @@ fn signal(ident: &Ident, sig: libc::c_int) -> bool {
 /// Never pid 0 or 1, and never better-code itself.
 fn may_signal(pid: u32) -> bool {
     pid > 1 && pid != std::process::id()
+}
+
+/// Whether a shell with these arguments runs this command. Claude Code gives it
+/// as `… eval '<command>' < /dev/null …`, and `ps` shows a line end as `\012`:
+/// only letters and digits are compared, and all of them have to be there.
+fn runs(args: &str, command: &str) -> bool {
+    let plain = |text: &str| -> String {
+        text.replace("\\012", "").chars().filter(char::is_ascii_alphanumeric).collect()
+    };
+    let body = args.split_once("eval ").map_or(args, |(_, body)| body);
+    let (body, command) = (plain(body), plain(command));
+    let rest = body.strip_prefix(&command).filter(|_| !command.is_empty());
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with("devnull"))
+}
+
+#[cfg(unix)]
+fn arguments(pid: u32) -> Option<String> {
+    let output = Command::new("ps").args(["-ww", "-o", "command=", "-p", &pid.to_string()]).output().ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn is_shell(comm: &str) -> bool {
@@ -267,6 +299,17 @@ mod tests {
         assert!(is_shell("-bash"));
         assert!(!is_shell("node"));
         assert!(!is_shell("sleep"));
+    }
+
+    #[test]
+    fn a_shell_is_known_by_its_command() {
+        // As Claude Code starts it, and `ps` shows it.
+        let args = r#"/bin/zsh -c source /x/snapshot.sh 2>/dev/null || true && eval 'B=/w/api\012grep -rhoE "[a-z]+" "$B" | sort' < /dev/null && pwd -P >| /tmp/claude-7ec2-cwd"#;
+        assert!(runs(args, "B=/w/api\ngrep -rhoE \"[a-z]+\" \"$B\" | sort"));
+        assert!(!runs(args, "B=/w/api\ngrep -rhoE"), "only the start of it");
+        assert!(!runs(args, "sort") && !runs(args, "") && !runs(args, "|"));
+        let quoted = "sh -c eval 'echo '\\''hi'\\'' there' < /dev/null";
+        assert!(runs(quoted, "echo 'hi' there"));
     }
 
     #[test]
@@ -370,7 +413,7 @@ mod process_tests {
             snapshot().unwrap().into_iter().filter(|p| p.ppid == command).map(|p| p.ident.pid).collect();
         assert_eq!(descendants.len(), 2, "the command started two sleeps");
 
-        let stopped = stop(&agent.ident(), since, Duration::from_secs(2)).unwrap();
+        let stopped = stop(&agent.ident(), since, "x", true, Duration::from_secs(2)).unwrap();
         assert_eq!(stopped, Stopped::Killed(1 + descendants.len()));
         settle();
         assert!(!Agent::alive(command));
@@ -386,7 +429,7 @@ mod process_tests {
         let since = pass_time();
         let command = agent.run("sh -c \"trap '' TERM; sleep 300\"");
         settle();
-        let stopped = stop(&agent.ident(), since, Duration::from_millis(300)).unwrap();
+        let stopped = stop(&agent.ident(), since, "x", true, Duration::from_millis(300)).unwrap();
         assert!(matches!(stopped, Stopped::Killed(n) if n >= 1), "{stopped:?}");
         settle();
         assert!(!Agent::alive(command));
@@ -402,7 +445,7 @@ mod process_tests {
         let grandchildren: Vec<u32> =
             snapshot().unwrap().into_iter().filter(|p| p.ppid == command).map(|p| p.ident.pid).collect();
         assert_eq!(grandchildren.len(), 1);
-        let stopped = stop(&agent.ident(), since, Duration::from_secs(2)).unwrap();
+        let stopped = stop(&agent.ident(), since, "x", true, Duration::from_secs(2)).unwrap();
         assert!(matches!(stopped, Stopped::Killed(n) if n >= 2), "{stopped:?}");
         settle();
         assert!(!Agent::alive(command) && !Agent::alive(grandchildren[0]));
@@ -414,7 +457,7 @@ mod process_tests {
         let since = pass_time();
         agent.run("sh -c 'sleep 0.1'");
         thread::sleep(Duration::from_millis(600));
-        assert_eq!(stop(&agent.ident(), since, Duration::from_secs(1)).unwrap(), Stopped::Ended);
+        assert_eq!(stop(&agent.ident(), since, "x", true, Duration::from_secs(1)).unwrap(), Stopped::Ended);
     }
 
     #[test]
@@ -424,9 +467,31 @@ mod process_tests {
         let first = agent.run("sh -c 'sleep 300; true'");
         let second = agent.run("sh -c 'sleep 300; true'");
         settle();
-        let stopped = stop(&agent.ident(), since, Duration::from_secs(1)).unwrap();
+        let stopped = stop(&agent.ident(), since, "x", true, Duration::from_secs(1)).unwrap();
         assert_eq!(stopped, Stopped::Ambiguous(2));
         assert!(Agent::alive(first) && Agent::alive(second));
+    }
+
+    #[test]
+    fn of_two_commands_the_one_with_that_text_is_stopped() {
+        let mut agent = Agent::start();
+        let since = pass_time();
+        let first = agent.run("sh -c \"eval 'sleep 301' < /dev/null; true\"");
+        let second = agent.run("sh -c \"eval 'sleep 302' < /dev/null; true\"");
+        settle();
+        let stop =
+            |command: &str| stop(&agent.ident(), since, command, false, Duration::from_secs(1)).unwrap();
+        // One that waits for its turn is none of those that run.
+        assert_eq!(stop("sleep 303"), Stopped::Ambiguous(2));
+        assert!(matches!(stop("sleep 302"), Stopped::Killed(_)));
+        settle();
+        assert!(Agent::alive(first) && !Agent::alive(second));
+        assert_eq!(
+            stop("sleep 303"),
+            Stopped::Ambiguous(1),
+            "it is not alone, so the other one is not taken"
+        );
+        assert!(Agent::alive(first));
     }
 
     #[test]
@@ -436,9 +501,9 @@ mod process_tests {
         let command = agent.run("sh -c 'sleep 300; true'");
         settle();
         let wrong = Ident::new(agent.child.id(), "Mon Jan  1 00:00:00 1990".into());
-        assert_eq!(stop(&wrong, since, Duration::from_secs(1)).unwrap(), Stopped::Ended);
+        assert_eq!(stop(&wrong, since, "x", true, Duration::from_secs(1)).unwrap(), Stopped::Ended);
         assert!(Agent::alive(command), "the identity must match before anything is signaled");
-        assert!(stop(&Ident::new(1, String::new()), since, Duration::from_secs(1)).is_err());
+        assert!(stop(&Ident::new(1, String::new()), since, "x", true, Duration::from_secs(1)).is_err());
     }
 
     #[test]

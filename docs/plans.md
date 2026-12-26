@@ -124,6 +124,10 @@ start despite the background work, which may be a dev server that never ends. Ot
 the session: the agent can then say that it is done. This needs Claude Code to send the list of background tasks
 with its Stop hook; without it, a turn that ends is judged as before.
 
+The agents of the checks don't give their ok while a command of theirs still runs in the background: `bcode result ok`
+is refused until it ends or is stopped. Such an agent shows **Waiting for a background command** once its turn is over, and
+its panel lists each command, for how long it runs, and **Stop command**. This is only for Claude agents.
+
 A check that could not run (its agent failed, or ended without a result) also waits for you. **Run checks again**, in the
 stage, its review and the Inbox, or `bcode workflow check <plan>/<stage>`, runs only the checks that could not run:
 the round, the work and the other verdicts stay. If the files changed since they were shown to you, all the checks run.

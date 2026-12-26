@@ -1,13 +1,25 @@
 //! What agents tell each other, and who runs a `bcode` command.
 
-use anyhow::{Result, ensure};
-use bc_proto::{Agent, NOTE_TITLE_MAX, NewNote, Note, Origin, PlanRef, ProjectId, Session, now};
+use anyhow::{Result, bail, ensure};
+use bc_proto::{Agent, NOTE_TITLE_MAX, NewNote, Note, NoteKind, Origin, PlanRef, ProjectId, Session, now};
 use serde_json::json;
 
 use crate::Core;
 
 /// Notes that are listed.
 const NOTES: usize = 500;
+
+/// Why an agent can't say yet that all is fine: it left something running.
+fn unfinished(agent: &Agent) -> Option<String> {
+    let commands = agent.background.iter().map(|one| format!("\n  {}", one.command)).collect::<String>();
+    (!agent.background.is_empty()).then(|| {
+        format!(
+            "you can't give your ok yet: this still runs in the background:{commands}\n\
+             If you need it, end your turn: you get another one when it ends, and you give your result then. \
+             If you don't, stop it with the tool that stops tasks, and give your result."
+        )
+    })
+}
 
 /// Whoever runs a `bcode` command, as far as we know them.
 pub(crate) struct Caller {
@@ -55,6 +67,11 @@ impl Core {
             "the title has {length} characters, at most {NOTE_TITLE_MAX}: put the detail in the body"
         );
         let Caller { project, agent, session, plan } = self.caller(origin)?;
+        // Whoever approves while something still runs does not know how it ends.
+        if let Some(running) = agent.as_ref().filter(|_| note.kind == NoteKind::ResultOk).and_then(unfinished)
+        {
+            bail!(running);
+        }
         let author = match (&agent, &session) {
             (Some(agent), _) => format!("{} ({})", agent.role, agent.backend),
             (None, Some(session)) => session.label().to_owned(),

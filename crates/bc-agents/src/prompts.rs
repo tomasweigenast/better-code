@@ -383,7 +383,7 @@ mod tests {
         ("role.review", 2900),
         ("role.step", 1700),
         ("role.step-edit", 1800),
-        ("role.tests", 1300),
+        ("role.tests", 1500),
         ("workflow.commit_brief", 500),
         ("workflow.commit_repo", 200),
         ("workflow.compact", 800),

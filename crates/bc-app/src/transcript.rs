@@ -43,8 +43,8 @@ impl Tool {
 }
 
 /// What the button asks the core to do: stop the command of this call.
-pub fn stop_request(agent: &str, tool: &Tool) -> Request {
-    Request::StopCommand { origin: Origin::default(), agent: agent.into(), tool: Some(tool.id.clone()) }
+pub fn stop_request(agent: &str, tool: &str) -> Request {
+    Request::StopCommand { origin: Origin::default(), agent: agent.into(), tool: Some(tool.into()) }
 }
 
 #[derive(Default)]
@@ -214,7 +214,7 @@ mod tests {
         let mut t = Transcript::default();
         t.add(call("tool-7"));
         let Item::Tool(tool) = &t.items()[0] else { panic!("a tool") };
-        match stop_request("k3f9", tool) {
+        match stop_request("k3f9", &tool.id) {
             Request::StopCommand { origin, agent, tool } => {
                 assert!(origin.agent.is_none());
                 assert_eq!((agent.as_str(), tool.as_deref()), ("k3f9", Some("tool-7")));

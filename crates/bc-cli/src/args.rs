@@ -413,8 +413,14 @@ pub enum Agents {
     },
     /// Stop an agent
     Stop { agent: String },
-    /// Stop the command that an agent is running, and not the agent: it sees the command fail and goes on
-    StopCommand { agent: String },
+    /// Show the commands that an agent left running in the background
+    Commands { agent: String },
+    /// Stop a command of an agent, also one in the background, and not the agent: it sees it fail and goes on
+    StopCommand {
+        agent: String,
+        /// The one to stop, as `bcode agents commands` lists it; not needed if only one runs
+        command: Option<String>,
+    },
     /// Hand the work of an agent over to another one, under the same id
     #[command(group = clap::ArgGroup::new("choice").args(["backend", "model", "effort"]).multiple(true).required(true))]
     Switch {

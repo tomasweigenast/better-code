@@ -512,7 +512,7 @@ impl Sidebar {
         let (id, menu_id) = (agent.id.clone(), agent.id.clone());
         let selected = self.selected == Some(Selected::Agent(agent.id.clone()));
         let label = format!("{}: {}", agent.role, agent.title);
-        let doing = agent.doing.clone().filter(|_| !agent.needs_user());
+        let doing = model::agent_doing(agent).filter(|_| !agent.needs_user());
         let asks = Doing::Asking;
         let asking =
             self.core.read(cx).snapshot.questions.iter().any(|q| q.agent.as_ref() == Some(&agent.id));

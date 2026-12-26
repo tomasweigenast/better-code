@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use bc_agents::command::{self, Ident};
 use bc_agents::{
-    CLAUDE, Cancel, Event, ExecSpec, Handoff, OnStall, Prompts, Reason, Recorder, Registry, Role, RunError,
-    Stopped, handoff, presets, snapshot, validate_name, with_files,
+    Background, CLAUDE, Cancel, Event, ExecSpec, Handoff, OnStall, Prompts, Reason, Recorder, Registry, Role,
+    RunError, Stopped, Task, handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, Change, Entry, Millis, Origin, PlanRef, Project, SessionId,
-    Settings, StallReason, StartAgent, Usage, What, now,
+    Agent, AgentChoice, AgentStatus, BackendInfo, BackgroundCommand, Change, Entry, Millis, Origin, PlanRef,
+    Project, SessionId, Settings, StallReason, StartAgent, Usage, What, now,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -68,57 +68,60 @@ pub(crate) struct Work {
     entries: Option<SyncSender<Entry>>,
 }
 
-/// A tool call of an agent, until its result.
+/// A tool call of an agent.
 pub(crate) struct ToolCall {
     id: String,
     name: String,
+    /// What it was given: of Bash, the command.
+    input: String,
     /// When it was logged, the start of its command if it runs one.
     at: Millis,
     /// When its result came.
     ended: Option<Millis>,
-    /// Whether its command may go on after its result.
+    /// Whether its command goes on in the background, as far as its answer says.
     background: bool,
 }
 
-/// The call whose command has to stop: `tool`, or the only one that runs. None
-/// if it ended. The processes of the agent do not say which call they are of, so
-/// it is refused when the command of another call could be taken for this one:
-/// calls that are made together run at once, or wait for each other.
-fn call_to_stop<'a>(tools: &'a [ToolCall], tool: Option<&str>) -> Result<Option<&'a ToolCall>> {
-    let running: Vec<&ToolCall> =
-        tools.iter().filter(|call| call.ended.is_none() && call.name == "Bash").collect();
-    let call = match tool {
-        Some(id) => {
+/// The call whose command has to stop, and whether no other command of the
+/// agent may be running. `live` are the calls that have theirs in the
+/// background. Without `tool`, the only one that runs. None if it ended.
+fn call_to_stop<'a>(
+    tools: &'a [ToolCall],
+    live: &[&str],
+    tool: Option<&str>,
+) -> Result<Option<(&'a ToolCall, bool)>> {
+    let runs = |call: &&ToolCall| call.name == "Bash" && (call.ended.is_none() || live.contains(&&*call.id));
+    let running: Vec<&ToolCall> = tools.iter().filter(runs).collect();
+    let call = match (tool, running.as_slice()) {
+        (Some(id), _) => {
             let call = tools.iter().rev().find(|call| call.id == id);
             let call = call.with_context(|| format!("the agent has no tool call {id}"))?;
             ensure!(call.name == "Bash", "{} is not a command", call.name);
             call
         }
-        None => match running.first() {
-            Some(call) => call,
-            None => return Ok(None),
-        },
+        (None, []) => return Ok(None),
+        (None, [only]) => only,
+        (None, many) => {
+            let list = many.iter().map(|call| format!("\n  {}  {}", call.id, clip(&call.input, 80)));
+            bail!("{} commands run: say which one to stop:{}", many.len(), list.collect::<String>())
+        }
     };
-    if call.ended.is_some() {
+    if !runs(&call) {
         return Ok(None);
     }
-    ensure!(
-        running.len() == 1,
-        "the agent made {} commands at once, and it is not known which process is of which: \
-         wait for the others to end, or stop the agent",
-        running.len()
-    );
-    // It may have started up to its end, and start times are only near.
+    let twin = running.iter().any(|other| other.id != call.id && other.input == call.input);
+    ensure!(!twin, "the agent runs the same command twice, so it is not known which process is of which");
+    // One that was left in the background, but is not among the live ones yet,
+    // may have started up to its answer. And start times are only near.
     let near = call.at - 2 * command::SLACK;
-    let hidden = tools.iter().any(|other| other.background && other.ended.is_some_and(|at| at >= near));
-    ensure!(
-        !hidden,
-        "the agent left another command in the background at the same time, and it is not known which \
-         process is of which: stop the agent instead"
-    );
-    Ok(Some(call))
+    let hidden = tools
+        .iter()
+        .any(|other| other.id != call.id && other.background && other.ended.is_some_and(|at| at >= near));
+    Ok(Some((call, running.len() == 1 && !hidden)))
 }
 
+/// Of a command in the background, how many characters are shown.
+const COMMAND_MAX: usize = 300;
 /// How long a command has to end after SIGTERM, before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
@@ -307,6 +310,8 @@ impl Core {
             started_at: now(),
             ended_at: None,
             stalled_at: None,
+            background: vec![],
+            waits: false,
         };
         self.store.add_agent(&agent, &brief)?;
         let stint = Stint { task, ..Stint::default() };
@@ -363,6 +368,7 @@ impl Core {
             What::Tool { id, name, input, .. } => work.tools.push(ToolCall {
                 id: id.clone(),
                 name: name.clone(),
+                input: input.clone(),
                 at: entry.at,
                 ended: None,
                 background: name == "Bash" && input.contains("run_in_background"),
@@ -379,6 +385,26 @@ impl Core {
         }
     }
 
+    /// Keeps what an agent has in the background.
+    fn track_background(&self, id: &str, background: Background) {
+        let mut state = self.state();
+        let known = state.snapshot.agent(id).map(|agent| agent.background.clone()).unwrap_or_default();
+        let Some(work) = state.work.get(id) else { return };
+        let command = |task: Task| {
+            let call = work.tools.iter().rev().find(|call| Some(&call.id) == task.tool.as_ref());
+            let command = call.map_or(task.description, |call| call.input.clone());
+            let command = clip(&redact(command.trim()), COMMAND_MAX);
+            let before = known.iter().find(|old| old.tool == task.tool && old.command == command);
+            let since = call.map(|call| call.at).or(before.map(|old| old.since)).unwrap_or_else(now);
+            BackgroundCommand { tool: task.tool, command, since }
+        };
+        let commands: Vec<_> = background.tasks.into_iter().map(command).collect();
+        self.update_agent(&mut state, id, |agent| {
+            agent.background = commands;
+            agent.waits = background.waiting;
+        });
+    }
+
     /// Stops the command of a tool call of an agent that runs it, and not the
     /// agent: the agent sees its command fail and goes on. Only the user can do
     /// it. `tool` None is the one command that runs.
@@ -393,19 +419,22 @@ impl Core {
             "the commands of a {} agent can't be stopped yet: stop the agent instead",
             record.backend
         );
-        let (process, since, entries) = {
+        let (process, since, text, alone, entries) = {
             let state = self.state();
             let Some(work) = state.work.get(agent) else { return Ok("the agent is not working".into()) };
-            let Some(call) = call_to_stop(&work.tools, tool)? else {
+            let live = state.snapshot.agent(agent).map(|agent| &agent.background[..]).unwrap_or_default();
+            let live: Vec<_> = live.iter().filter_map(|command| command.tool.as_deref()).collect();
+            let Some((call, alone)) = call_to_stop(&work.tools, &live, tool)? else {
                 return Ok("no such command is running: it already ended".into());
             };
             let Some(process) = work.process.clone() else { return Ok("the agent already ended".into()) };
-            (process, call.at, work.entries.clone())
+            (process, call.at, call.input.clone(), alone, work.entries.clone())
         };
-        match command::stop(&process, since, KILL_GRACE)? {
+        match command::stop(&process, since, &text, alone, KILL_GRACE)? {
             Stopped::Ended => Ok("the command already ended".into()),
             Stopped::Ambiguous(n) => bail!(
-                "{n} commands of the agent started at the same time, so it is not known which one this is: stop the agent instead"
+                "the agent runs {n} commands, and it is not known if one is this one: it may wait for its turn. \
+                 Wait for them, or stop the agent"
             ),
             Stopped::Killed(n) => {
                 // The user sees it in the transcript, where the command was.
@@ -509,8 +538,10 @@ impl Core {
                         recorder.record(&entry.what);
                         let _ = entries.send(shortened(entry));
                     }
+                    Event::Background(background) => self.track_background(id, background),
                     Event::Usage { usage, model } => self.agent_spent(&mut self.state(), id, usage, model),
                     Event::Ended => {
+                        self.track_background(id, Background::default());
                         self.close_questions(&mut self.state(), |q| q.agent.as_deref() == Some(id));
                     }
                 });
@@ -591,6 +622,8 @@ impl Core {
                         effort: choice.effort.clone(),
                         doing: None,
                         stalled_at: None,
+                        background: vec![],
+                        waits: false,
                         // What the run used is already shown: only its unknown cost is new.
                         usage: previous.usage + unknown_run(&row),
                         ..previous.clone()
@@ -698,6 +731,8 @@ impl Core {
             status,
             doing: None,
             stalled_at: None,
+            background: vec![],
+            waits: false,
             ended_at: Some(now()),
             // What the run used is already shown: only its unknown cost is new.
             usage: agent.usage + unknown_run(&row),
@@ -919,33 +954,39 @@ mod tests {
     use super::*;
 
     fn bash(id: &str, at: Millis, ended: Option<Millis>, background: bool) -> ToolCall {
-        ToolCall { id: id.into(), name: "Bash".into(), at, ended, background }
+        ToolCall { id: id.into(), name: "Bash".into(), input: format!("run {id}"), at, ended, background }
     }
 
     #[test]
-    fn the_command_to_stop_is_the_only_one_that_can_be() {
+    fn the_command_to_stop_is_one_that_runs() {
         let read = ToolCall { name: "Read".into(), ..bash("r", 100_000, None, false) };
         let tools = [bash("a", 90_000, Some(99_900), false), bash("b", 100_000, None, false), read];
         for tool in [None, Some("b")] {
-            let call = call_to_stop(&tools, tool).unwrap().expect("it runs, with a read beside it");
-            assert_eq!(call.id, "b");
+            let (call, alone) =
+                call_to_stop(&tools, &[], tool).unwrap().expect("it runs, with a read beside it");
+            assert_eq!((&*call.id, alone), ("b", true));
         }
-        assert!(call_to_stop(&tools, Some("a")).unwrap().is_none(), "it ended");
-        assert!(call_to_stop(&tools[..1], None).unwrap().is_none());
-        assert!(call_to_stop(&tools, Some("r")).is_err(), "it is not a command");
-        assert!(call_to_stop(&tools, Some("x")).is_err());
+        assert!(call_to_stop(&tools, &[], Some("a")).unwrap().is_none(), "it ended");
+        assert!(call_to_stop(&tools[..1], &[], None).unwrap().is_none());
+        assert!(call_to_stop(&tools, &[], Some("r")).is_err(), "it is not a command");
+        assert!(call_to_stop(&tools, &[], Some("x")).is_err());
+        // In the background, it runs after its answer.
+        let (call, alone) = call_to_stop(&tools[..1], &["a"], None).unwrap().unwrap();
+        assert_eq!((&*call.id, alone), ("a", true));
     }
 
     #[test]
-    fn a_command_that_could_be_another_one_is_not_stopped() {
-        // Made together: the second may wait for the first, which would be the one found.
+    fn a_command_beside_others_is_told_apart_only_by_its_text() {
         let both = [bash("a", 100_000, None, false), bash("b", 100_000, None, false)];
-        for tool in [None, Some("a"), Some("b")] {
-            assert!(call_to_stop(&both, tool).is_err());
-        }
-        let background = |ended| [bash("a", 90_000, Some(ended), true), bash("b", 100_000, None, false)];
-        assert!(call_to_stop(&background(99_000), Some("b")).is_err(), "a server that just started");
-        assert!(call_to_stop(&background(91_000), Some("b")).unwrap().is_some(), "an old one is told apart");
+        assert!(!call_to_stop(&both, &[], Some("b")).unwrap().unwrap().1);
+        let which = call_to_stop(&both, &[], None).err().unwrap().to_string();
+        assert!(which.contains("a  run a") && which.contains("b  run b"), "{which}");
+        let twins = [bash("a", 1, None, false), ToolCall { id: "c".into(), ..bash("a", 1, None, false) }];
+        assert!(call_to_stop(&twins, &[], Some("c")).is_err());
+        let left = |ended| [bash("a", 90_000, Some(ended), true), bash("b", 100_000, None, false)];
+        assert!(!call_to_stop(&left(99_000), &[], Some("b")).unwrap().unwrap().1, "it may still run");
+        assert!(call_to_stop(&left(91_000), &[], Some("b")).unwrap().unwrap().1, "an old one is told apart");
+        assert!(!call_to_stop(&left(91_000), &["a"], Some("b")).unwrap().unwrap().1);
     }
 
     #[test]
