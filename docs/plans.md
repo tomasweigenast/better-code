@@ -37,6 +37,12 @@ Stage keys: `id`, `title`, `kind` (`task` or `checkpoint`), `prompt`, `prompt_fi
 `on_done` (`auto` or `ask`; `auto` by default), `max_rounds`, `permission_mode`, `compact_above`,
 `tests_by`.
 
+`tests_by` says who writes the tests of a stage that has the `tests` check. The default, `check`, is
+the tests agent alone: the implementer is told not to write or change tests. `implementer` also has
+the implementer write them, and the tests agent adds what is missing; use it only when you ask for it.
+In the app, *About this plan* sets it for the plan, and the stage form for one stage, until the stage
+starts.
+
 Some keys from older versions are refused with a message that says what to do:
 `commit.files` (everything a stage changes is committed), `acp_policy`, `compact`,
 `role`.
