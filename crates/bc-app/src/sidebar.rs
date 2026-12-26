@@ -627,24 +627,35 @@ impl Render for Sidebar {
                 sidebar.child(motion::fade_in("release", bar, cx))
             })
             .when(stale, |sidebar| {
-                // Quiet: the sessions keep running until the user restarts the core.
-                let text = format!("Core runs {notice}");
-                let bar = h_flex()
-                    .min_h_8()
+                // Until then the sessions, the plans and the skills are the ones of the
+                // old version, so what is new seems to be missing.
+                let what = format!("The core still runs {notice}");
+                let why = format!("Restart it to use what is new in {}.", env!("CARGO_PKG_VERSION"));
+                let bar = v_flex()
                     .px_4()
-                    .py_1()
+                    .py_3()
                     .gap_2()
                     .border_t_1()
                     .border_color(theme.sidebar_border)
                     .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(Icon::new(IconName::RefreshCw).xsmall())
-                    .child(div().flex_1().min_w_0().truncate().child(text))
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .gap_2()
+                            .child(Icon::new(IconName::RefreshCw).xsmall().text_color(theme.warning).mt_0p5())
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().font_weight(FontWeight::MEDIUM).child(what))
+                                    .child(div().text_color(theme.muted_foreground).child(why)),
+                            ),
+                    )
                     .child(
                         Button::new("restart-notice")
-                            .ghost()
-                            .xsmall()
-                            .label("Restart…")
+                            .outline()
+                            .small()
+                            .label("Restart core…")
                             .on_click(|_, window, cx| Core::ask_restart(window, cx)),
                     );
                 sidebar.child(motion::fade_in("stale", bar, cx))

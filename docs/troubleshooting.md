@@ -21,8 +21,12 @@ bcode project add demo ~/work/web
 
 ## The app says the core is an old version
 
-The core, the background process, was started by an earlier version. Click **Restart…** in the app, or run
-`bcode core stop` and open the app again. It refuses while sessions or agents run; `--force` stops it anyway.
+The core, the background process, was started by an earlier version and keeps running after an update of the app.
+Until it restarts, the sessions, the plans and the skills that Claude reads are the ones of the old version: Claude
+does not know what is new, and `/reload-skills` reads the old ones again.
+
+Click **Restart core…** in the sidebar, or run `bcode core stop` and open the app again. `bcode core stop` refuses
+while sessions or agents run; `--force` stops it anyway. `bcode core status` says which version runs.
 
 Claude sessions start again after a restart. Shells and agents are listed as interrupted. Your tasks, plans and
 memories stay.
