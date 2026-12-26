@@ -165,12 +165,39 @@ fn decides_about_the_only_session_that_waits() {
     for request in &mut sent {
         request.as_object_mut().unwrap().remove("origin");
     }
-    let check = |run| json!({"op": "decide_checks", "flow": "k3f9", "revision": 5, "run": run});
+    let check = |how| json!({"op": "decide_checks", "flow": "k3f9", "revision": 5, "how": how});
     let reject = |text| json!({"op": "reject", "flow": "d4e5", "revision": 5, "feedback": text});
     let stop = json!({"op": "stop_flow", "flow": "k3f9"});
     let expected =
-        [check(true), check(false), reject("use a map"), reject("use a map"), reject("one\ntwo"), stop];
+        [check("run"), check("skip"), reject("use a map"), reject("use a map"), reject("one\ntwo"), stop];
     assert_eq!(sent, expected);
+}
+
+#[test]
+fn leaves_the_checks_of_what_changed_to_the_agent() {
+    let core = with(vec![flow("k3f9", Stage::AskChecks), flow("d4e5", Stage::Stopped)]);
+    assert_eq!(core.ok(&["wf", "check", "--agent"]), "k3f9 (fix login) decides whether the checks run\n");
+    core.ok(&["wf", "check", "k3f9"]);
+    core.ok(&["wf", "skip", "k3f9"]);
+    let sent = decisions(&core);
+    let how: Vec<_> = sent.iter().map(|request| request["how"].as_str().unwrap()).collect();
+    assert_eq!(how, ["agent", "run", "skip"]);
+    assert!(core.error(&["wf", "check", "--agent", "d4e5"]).contains("did not change after having finished"));
+    assert!(core.ok(&["wf", "status", "k3f9"]).contains("bcode workflow check --agent"));
+}
+
+#[test]
+fn a_session_says_what_happens_with_its_checks() {
+    let core = with(vec![flow("k3f9", Stage::Checking)]);
+    core.ok(&["checks", "run"]);
+    core.ok(&["checks", "keep"]);
+    assert!(core.ok(&["checks", "skip", "only", "a", "comment"]).contains("approval"));
+    let sent = decisions(&core);
+    let said: Vec<_> = sent.iter().map(|r| (r["op"].clone(), r["how"].clone(), r["why"].clone())).collect();
+    let says = |how, why| (json!("session_checks"), json!(how), why);
+    let expected =
+        [says("run", json!(null)), says("keep", json!(null)), says("skip", json!("only a comment"))];
+    assert_eq!(said, expected);
 }
 
 #[test]
@@ -180,7 +207,7 @@ fn runs_again_the_checks_that_could_not_run() {
     let core = with(vec![approval("k3f9"), broken]);
     assert_eq!(core.ok(&["wf", "check"]), "checking d4e5 (claude)\n");
     let sent = decisions(&core);
-    assert_eq!((&sent[0]["op"], &sent[0]["run"]), (&json!("decide_checks"), &json!(true)));
+    assert_eq!((&sent[0]["op"], &sent[0]["how"]), (&json!("decide_checks"), &json!("run")));
     assert_eq!(
         core.error(&["wf", "check", "k3f9"]),
         "k3f9 (fix login) has no checks to run; it is waiting for approval"

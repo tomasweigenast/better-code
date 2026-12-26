@@ -71,7 +71,7 @@ pub struct Flow {
 impl Flow {
     /// Whether it is stopped until the user does something.
     pub fn needs_user(&self) -> bool {
-        matches!(self.stage, Stage::Stopped | Stage::Approval)
+        matches!(self.stage, Stage::Stopped | Stage::AskChecks | Stage::Approval)
     }
 
     /// Whether it waits for the approval because a check could not run, so that
@@ -97,6 +97,10 @@ pub enum Stage {
     /// The session ended its turn, or its process, without saying that it
     /// finished. The user runs the checks, skips them, or talks to it.
     Stopped,
+    /// It had finished, and changed after the user wrote to it. The user runs
+    /// the checks, skips them, or leaves it to the session.
+    AskChecks,
+    /// The session may be answering the user meanwhile.
     Checking,
     /// An agent writes the commit messages.
     Drafting,
@@ -105,6 +109,27 @@ pub enum Stage {
     Committing,
     /// `/clear` was sent.
     Clearing,
+}
+
+/// What the user says about the checks of some work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksDecision {
+    Run,
+    /// The session says whether they are needed. Only in [`Stage::AskChecks`].
+    Agent,
+    Skip,
+}
+
+/// What a session does with its checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionChecks {
+    /// All of them, from the start, when its turn ends.
+    Run,
+    /// The ones that run go on, whatever it changed until now.
+    Keep,
+    Skip,
 }
 
 /// A risk that whoever does the work says is not real. It is only their word:

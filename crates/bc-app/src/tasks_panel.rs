@@ -20,7 +20,7 @@ use gpui_kit::*;
 use serde_json::json;
 
 use crate::core::{Core, show_error};
-use crate::flow_view::{approval_buttons, button, checks_row, go_to, stopped_buttons};
+use crate::flow_view::{approval_buttons, button, checks_buttons, checks_row, go_to};
 use crate::menus::{
     MoveTaskDown, MoveTaskUp, RemoveTask, TASK_CONTEXT, delete_task, flow_menu, start_menu, taker_menu,
     task_menu,
@@ -233,7 +233,7 @@ impl TasksPanel {
         };
         let actions = match flow.stage {
             bc_proto::Stage::Approval => approval_buttons(flow, &id, cx),
-            bc_proto::Stage::Stopped => stopped_buttons(flow, &id, cx).into(),
+            bc_proto::Stage::Stopped | bc_proto::Stage::AskChecks => checks_buttons(flow, &id, cx),
             _ => vec![],
         };
         let actions = actions.into_iter().map(|b| if leaving { b.disabled(true) } else { b });

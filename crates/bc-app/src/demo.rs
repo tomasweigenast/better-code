@@ -6,9 +6,9 @@ use anyhow::{Result, bail};
 use async_channel::Sender;
 use bc_client::Update;
 use bc_proto::{
-    Agent, AgentStatus, AgentUpdate, Change, Cleaned, Event, Flow, FlowStart, Kept, MemoryAction, Plan,
-    PlanStage, PlanStatus, Project, ProjectId, Reply, Request, Session, SessionStatus, Settings, Snapshot,
-    Stage, StageStatus, StepState, Task, now,
+    Agent, AgentStatus, AgentUpdate, Change, ChecksDecision, Cleaned, Event, Flow, FlowStart, Kept,
+    MemoryAction, Plan, PlanStage, PlanStatus, Project, ProjectId, Reply, Request, Session, SessionStatus,
+    Settings, Snapshot, Stage, StageStatus, StepState, Task, now,
 };
 use bc_term::GridSize;
 use parking_lot::Mutex;
@@ -285,9 +285,13 @@ impl Link for Demo {
                 self.emit(Change::FlowClosed(session.clone()));
                 Ok(Reply::Ok)
             }
-            Request::DecideChecks { flow: session, run, .. } => self.change_flow(session, |flow| {
-                flow.stage = if *run { Stage::Checking } else { Stage::Approval };
-                flow.reason = (!run).then(|| "The checks were skipped".into());
+            Request::DecideChecks { flow: session, how, .. } => self.change_flow(session, |flow| {
+                flow.stage = match how {
+                    ChecksDecision::Run => Stage::Checking,
+                    ChecksDecision::Agent => Stage::Continuing,
+                    ChecksDecision::Skip => Stage::Approval,
+                };
+                flow.reason = (*how == ChecksDecision::Skip).then(|| "The checks were skipped".into());
             }),
             Request::Approve { commits, .. } if commits.iter().any(|c| c.message.contains("Claude")) => {
                 bail!("The message of api says “Claude”: change it, or turn the guard off in the settings")

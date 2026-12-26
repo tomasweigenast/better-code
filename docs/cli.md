@@ -67,12 +67,13 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode workflow start [task]` | Give a session a task. Without one, the next task of the queue. |
 | `bcode workflow status` | How the tasks go. |
 | `bcode workflow diff` | The changes that wait for approval, as a patch. |
-| `bcode workflow check <session>` | Run the checks for a session that stopped without saying it finished, or run again the ones that could not run. `<session>` can also be a stage, `<plan>/<stage>`. |
-| `bcode workflow skip <session>` | Go on without the checks. |
+| `bcode workflow check <session> [--agent]` | Run the checks for a session that stopped without saying it finished, or that changed something after it had finished, or run again the ones that could not run. `--agent` lets the agent decide, for a session that had finished. `<session>` can also be a stage, `<plan>/<stage>`. |
+| `bcode workflow skip <session>` | Go on without the checks, to your approval. |
 | `bcode workflow approve <session>` | Commit and go on with the next task. |
 | `bcode workflow reject <session> [text]` | Send the work back to the session. |
 | `bcode workflow stop <session>` | Forget the task. The session and the files stay. |
 | `bcode ready [--review points] [summary]` | Say that the task of this session is done. `--review` goes before the summary and is what the reviewer has to look at: 3 to 5 short points, at most 600 characters; `-` reads them from the standard input. Run by Claude. |
+| `bcode checks run \| keep \| skip <why>` | Say what happens with the checks of the session's own work: all of them again when its turn ends, the ones that run go on, or none and why. Only while they run and you write to the session, or when you leave it to the agent. Run by Claude. |
 | `bcode propose [--repo name] [message]` | Propose the commit message for the user to approve. Run by an agent. |
 | `bcode diff [files] [--part n]` | See the changes, in parts when they are long. |
 

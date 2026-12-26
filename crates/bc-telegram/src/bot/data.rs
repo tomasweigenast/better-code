@@ -63,6 +63,7 @@ pub enum Verb {
     Approve,
     Reject,
     RunChecks,
+    AgentChecks,
     SkipChecks,
     StartPlan,
     /// The stage that failed, by its place among them.
@@ -84,6 +85,7 @@ pub fn shown(id: u64, verb: Verb) -> String {
         Verb::Approve => "approve".to_owned(),
         Verb::Reject => "reject".to_owned(),
         Verb::RunChecks => "check".to_owned(),
+        Verb::AgentChecks => "agent".to_owned(),
         Verb::SkipChecks => "skip".to_owned(),
         Verb::StartPlan => "start".to_owned(),
         Verb::Retry(index) => format!("retry{index}"),
@@ -99,6 +101,7 @@ fn verb(text: &str) -> Option<Verb> {
         "approve" => Verb::Approve,
         "reject" => Verb::Reject,
         "check" => Verb::RunChecks,
+        "agent" => Verb::AgentChecks,
         "skip" => Verb::SkipChecks,
         "start" => Verb::StartPlan,
         "stop" => Verb::StopAgent,
@@ -218,9 +221,10 @@ mod tests {
         assert_eq!(parse(&stop("k3f9", 123)), Some(Cmd::Stop { session: "k3f9".into(), since: 123 }));
         assert_eq!(parse(&select(3, "k3f9")), Some(Cmd::Select { project: 3, session: "k3f9".into() }));
         assert_eq!(parse(&stale(9, false)), Some(Cmd::Stale { id: 9, send: false }));
-        for verb in [Verb::Diff, Verb::Approve, Verb::Reject, Verb::RunChecks, Verb::SkipChecks]
-            .into_iter()
-            .chain([Verb::StartPlan, Verb::Retry(3), Verb::StopAgent, Verb::HandOver])
+        for verb in
+            [Verb::Diff, Verb::Approve, Verb::Reject, Verb::RunChecks, Verb::AgentChecks, Verb::SkipChecks]
+                .into_iter()
+                .chain([Verb::StartPlan, Verb::Retry(3), Verb::StopAgent, Verb::HandOver])
         {
             assert_eq!(parse(&shown(u64::MAX, verb)), Some(Cmd::Shown { id: u64::MAX, verb }));
         }

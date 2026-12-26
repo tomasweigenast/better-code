@@ -78,7 +78,7 @@ fn running(snapshot: &Snapshot, work: &PlanRef) -> State {
     let Some(flow) = snapshot.flow(&work.flow()) else { return State::new("running") };
     match flow.stage {
         Stage::Approval => State::waiting("waits for your approval", "your approval"),
-        Stage::Stopped => State::waiting(flow_stage(flow.stage), "a decision"),
+        Stage::Stopped | Stage::AskChecks => State::waiting(flow_stage(flow.stage), "a decision"),
         Stage::Checking => {
             let running = flow.checks.iter().filter(|check| check.state == CheckState::Running);
             let names: Vec<_> = running.map(|check| &*check.name).collect();
@@ -294,7 +294,7 @@ fn decide(out: &mut String, flow: &Flow, plan: &str, stage: &str) {
             );
             field(out, "  Next", &next);
         }
-        Stage::Stopped => field(out, "  Next", &after_stop(flow)),
+        Stage::Stopped | Stage::AskChecks => field(out, "  Next", &after_stop(flow)),
         _ => {}
     }
 }

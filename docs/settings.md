@@ -130,6 +130,28 @@ bcode config checks rm lint
 
 The default is a review, then the tests.
 
+### When you write to a session
+
+**While its checks run**, they go on, and what they find waits until the session has answered you. The agent decides what
+to do with them:
+
+- It only answers: they go on.
+- It changes files: it says whether they go on (`bcode checks keep`) or start again when its turn ends
+  (`bcode checks run`). If it says nothing, they stop and you are asked.
+- You ask it not to check the work: they stop (`bcode checks skip`), and the work goes to your approval.
+
+**When it had already finished**, and files changed since, the checks don't start by themselves. The Inbox, the session and
+Telegram ask you:
+
+- **Run checks**: all of them, from the start.
+- **Let agent decide**: the session looks at what changed, and runs them or says why they are not needed.
+- **Don't run**: the work goes to your approval as it is.
+
+The same happens when a session without a task says that it finished. If nothing changed, the work goes back to
+your approval. Work without its checks always waits for your approval, also with `auto-approve` on, and says why.
+
+You are not asked after **Send back**, nor when the agent corrects what the checks found: the checks run again.
+
 ## Prompts
 
 Every prompt that better-code sends to an agent can be changed. A prompt uses `{{ name }}`

@@ -37,7 +37,7 @@ impl Doing {
     /// Whether it does not go on without the user.
     pub fn needs_user(&self) -> bool {
         match self {
-            Doing::Working(stage) => matches!(stage, Stage::Stopped | Stage::Approval),
+            Doing::Working(stage) => matches!(stage, Stage::Stopped | Stage::AskChecks | Stage::Approval),
             Doing::Asking | Doing::Permission | Doing::Turn | Doing::Stalled => true,
             Doing::Interrupted | Doing::Failed => true,
             _ => false,

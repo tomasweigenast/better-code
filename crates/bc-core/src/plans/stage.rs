@@ -407,7 +407,7 @@ impl Core {
             true => self.wording(message)?,
             false => self.whole_wording(flow, of, message)?,
         };
-        self.say(id, at, &session, &text, None)?;
+        self.say(id, at, &session, &self.with_ready(message, &text)?, None)?;
         self.step_or_log(&mut self.state(), id, |flow, _| {
             if flow.flow().session.as_ref() == Some(&session) {
                 flow.told = Some(session.clone());
@@ -474,7 +474,7 @@ impl Core {
         choice: AgentChoice,
         message: &Message,
     ) -> Result<()> {
-        let brief = self.with_ready(&self.whole_wording(flow, of, message)?)?;
+        let brief = self.with_ready(message, &self.whole_wording(flow, of, message)?)?;
         let title = {
             let state = self.state();
             let plan = &state.plan(&of.plan)?.plan;
@@ -555,7 +555,7 @@ impl Core {
                 let variables = [("changes", &*files), ("summary", &summary), ("prompt", &prompt)];
                 prompts.render("plan.resume", &variables)
             }
-            Message::Fix { .. } | Message::Reject(_) => {
+            Message::Fix { .. } | Message::Reject(_) | Message::Decide => {
                 let text = self.wording(message)?;
                 prompts.render("plan.fix", &[("text", &text), ("summary", &summary), ("prompt", &prompt)])
             }

@@ -414,7 +414,7 @@ pub mod tests {
             let snapshot = Snapshot { sessions, flows: vec![flow("a", stage)], ..Snapshot::default() };
             inbox(&snapshot).iter().map(|wait| wait.key().0).collect()
         };
-        for stage in [Stage::Stopped, Stage::Approval] {
+        for stage in [Stage::Stopped, Stage::AskChecks, Stage::Approval] {
             assert_eq!(ids(Activity::Waiting, stage), ["flow-a"], "{stage:?}");
         }
         assert!(ids(Activity::Waiting, Stage::Checking).is_empty());

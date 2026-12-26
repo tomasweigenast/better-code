@@ -3,7 +3,7 @@
 
 use bc_domain::waits::plan::broken;
 use bc_domain::waits::{self, State, Wait};
-use bc_proto::{Answer, Millis, PlanStatus, ProjectId, Question, SessionId, Snapshot, Stage};
+use bc_proto::{Answer, ChecksDecision, Millis, PlanStatus, ProjectId, Question, SessionId, Snapshot, Stage};
 
 use super::asks::{Kind, card_of};
 use super::cards::answered_text;
@@ -371,10 +371,16 @@ impl Bot {
                 self.ack(out, query);
                 return self.ask(about, Kind::Reject, snap, now);
             }
-            (Subject::Flow { id: flow, revision }, Verb::RunChecks | Verb::SkipChecks) => {
-                let run = verb == Verb::RunChecks;
-                let how = if run { "Checks started here" } else { "Went on without checks, from here" };
-                (Action::DecideChecks { flow: flow.clone(), revision: *revision, run }, how)
+            (
+                Subject::Flow { id: flow, revision },
+                Verb::RunChecks | Verb::AgentChecks | Verb::SkipChecks,
+            ) => {
+                let (how, done) = match verb {
+                    Verb::RunChecks => (ChecksDecision::Run, "Checks started here"),
+                    Verb::AgentChecks => (ChecksDecision::Agent, "Left to the agent, from here"),
+                    _ => (ChecksDecision::Skip, "Went on without checks, from here"),
+                };
+                (Action::DecideChecks { flow: flow.clone(), revision: *revision, how }, done)
             }
             (Subject::Plan { id: plan, mark }, Verb::StartPlan) => {
                 (Action::StartPlan { plan: plan.clone(), mark: *mark }, "Started here")

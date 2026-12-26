@@ -68,7 +68,7 @@ async fn a_check_that_could_not_run_runs_again_from_where_it_waits(cx: &mut Test
     let again = |revision: u64| {
         json!({
             "op": "decide_checks", "origin": bc_proto::Origin::default(), "flow": "a",
-            "revision": revision, "run": true,
+            "revision": revision, "how": "run",
         })
     };
     ui.click("check-again-flow-a");
@@ -195,29 +195,56 @@ async fn a_session_that_stopped_waits_once_for_a_decision(cx: &mut TestAppContex
     assert!(ui.sees("wait-flow-a") && !ui.sees("wait-a"));
     assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
 
-    let decide = |revision: u64, run: bool| {
+    let decide = |revision: u64, how: &str| {
         json!({
             "op": "decide_checks", "origin": bc_proto::Origin::default(), "flow": "a",
-            "revision": revision, "run": run,
+            "revision": revision, "how": how,
         })
     };
     *ui.link.error.lock() = Some("Not now".into());
     ui.click("run-checks-flow-a");
-    assert_eq!(ui.link.asked(), [decide(7, true)]);
+    assert_eq!(ui.link.asked(), [decide(7, "run")]);
     assert!(!ui.disabled("run-checks-flow-a"), "it can be tried again");
     *ui.link.error.lock() = None;
     ui.click("skip-checks-flow-a");
-    assert_eq!(ui.link.asked(), [decide(7, false)]);
+    assert_eq!(ui.link.asked(), [decide(7, "skip")]);
     assert!(ui.disabled("run-checks-flow-a"), "one decision is enough");
 
     // The same from the session.
     ui.flow(Flow { revision: 9, ..flow("a", Stage::Stopped) });
     ui.click("open-flow-a");
     ui.click("run-checks-bar");
-    assert_eq!(ui.link.asked(), [decide(9, true)]);
+    assert_eq!(ui.link.asked(), [decide(9, "run")]);
     ui.flow(flow("a", Stage::Checking));
     assert!(!ui.sees("run-checks-bar"));
     assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 0 waiting"));
+}
+
+#[gpui_kit::test]
+async fn work_that_changed_after_it_finished_asks_about_its_checks(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, vec![session("a", 1, Activity::Waiting)]).await;
+    ui.click("inbox");
+    ui.flow(flow("a", Stage::Stopped));
+    assert!(!ui.sees("agent-checks-flow-a"), "it did not finish: there is nothing to decide");
+    for (revision, button, how) in [
+        (11, "run-checks-flow-a", "run"),
+        (12, "agent-checks-flow-a", "agent"),
+        (13, "skip-checks-flow-a", "skip"),
+    ] {
+        ui.flow(Flow { revision, ..flow("a", Stage::AskChecks) });
+        assert_eq!(ui.label("inbox").as_deref(), Some("Inbox, 1 waiting"));
+        ui.click(button);
+        let asked = json!({
+            "op": "decide_checks", "origin": bc_proto::Origin::default(), "flow": "a",
+            "revision": revision, "how": how,
+        });
+        assert_eq!(ui.link.asked(), [asked]);
+        assert!(ui.disabled("run-checks-flow-a") && ui.disabled("agent-checks-flow-a"));
+    }
+    // The same from the session.
+    ui.flow(Flow { revision: 14, ..flow("a", Stage::AskChecks) });
+    ui.click("open-flow-a");
+    assert!(ui.sees("run-checks-bar") && ui.sees("agent-checks-bar") && ui.sees("skip-checks-bar"));
 }
 
 #[gpui_kit::test]

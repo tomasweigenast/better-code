@@ -1,6 +1,6 @@
 //! Work that waits for a decision, the screen of a session and the commands.
 
-use bc_proto::{Agent, AgentStatus, Flow, Plan, StallReason};
+use bc_proto::{Agent, AgentStatus, ChecksDecision, Flow, Plan, StallReason};
 use serde_json::json;
 
 use super::super::data::{Choice, Verb};
@@ -312,11 +312,25 @@ fn the_changes_come_as_text_and_as_a_file() {
 
 #[test]
 fn a_session_that_stopped_runs_its_checks_or_goes_on() {
-    for (button, run) in [("Run checks", true), ("Skip checks", false)] {
+    for (button, how) in [("Run checks", ChecksDecision::Run), ("Skip checks", ChecksDecision::Skip)] {
         let mut d = started();
         d.flow(stopped(10));
         d.tap(button);
-        assert_eq!(d.acts, [Action::DecideChecks { flow: "aaa1".into(), revision: 10, run }]);
+        assert_eq!(d.acts, [Action::DecideChecks { flow: "aaa1".into(), revision: 10, how }]);
+    }
+}
+
+#[test]
+fn work_that_changed_after_it_finished_asks_about_its_checks() {
+    for (button, how) in [
+        ("Run checks", ChecksDecision::Run),
+        ("Let agent decide", ChecksDecision::Agent),
+        ("Don't run", ChecksDecision::Skip),
+    ] {
+        let mut d = started();
+        d.flow(Flow { stage: bc_proto::Stage::AskChecks, ..stopped(10) });
+        d.tap(button);
+        assert_eq!(d.acts, [Action::DecideChecks { flow: "aaa1".into(), revision: 10, how }]);
     }
 }
 

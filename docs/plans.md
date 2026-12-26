@@ -124,6 +124,9 @@ start despite the background work, which may be a dev server that never ends. Ot
 the session: the agent can then say that it is done. This needs Claude Code to send the list of background tasks
 with its Stop hook; without it, a turn that ends is judged as before.
 
+If you write to the session of a stage while its checks run, they go on. If it changes something after it had finished,
+the stage waits until you say whether they run again: see [When you write to a session](settings.md#when-you-write-to-a-session).
+
 The agents of the checks don't give their ok while a command of theirs still runs in the background: `bcode result ok`
 is refused until it ends or is stopped. Such an agent shows **Waiting for a background command** once its turn is over, and
 its panel lists each command, for how long it runs, and **Stop command**. This is only for Claude agents.
