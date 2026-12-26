@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use serde_json::json;
+
 use bc_proto::{
     Activity, Choices, Live, Permission, Project, ProjectConfig, Session, SessionKind, SessionStatus,
     Snapshot,
@@ -387,4 +389,20 @@ fn check_rejects_what_telegram_rejects() {
     assert!(check("<a href=\"javascript:x\">x</a>").is_err());
     assert!(check("<b>x</b>").is_ok());
     assert!(check("<pre><code class=\"language-rust\">x</code></pre>").is_ok());
+}
+
+#[test]
+fn the_approval_card_shows_the_points_to_look_at_instead_of_the_summary() {
+    let flow = |review: Option<&str>| -> bc_proto::Flow {
+        serde_json::from_value(json!({
+            "id": "k", "session": null, "project": 1, "task": null, "stage": "approval", "revision": 1,
+            "since": 0, "summary": "The whole long summary", "review": review, "round": 0, "max_rounds": 2,
+            "checks": [], "reason": null, "repos": [],
+        }))
+        .unwrap()
+    };
+    let with = work::approval("Title", &flow(Some("- Check the retry delay")));
+    assert!(with.contains("Check the retry delay") && !with.contains("whole long summary"), "{with}");
+    let without = work::approval("Title", &flow(None));
+    assert!(without.contains("The whole long summary"), "{without}");
 }

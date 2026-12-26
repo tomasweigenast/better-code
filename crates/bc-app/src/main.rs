@@ -26,6 +26,7 @@ mod plan_panel;
 mod project_dialog;
 mod prose;
 mod question_form;
+mod review_focus;
 mod review_panel;
 mod screen;
 mod session_panel;

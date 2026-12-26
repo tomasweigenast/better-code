@@ -31,6 +31,7 @@ use crate::model::{self, flow, plan};
 use crate::motion;
 use crate::names;
 use crate::prose::prose;
+use crate::review_focus;
 use crate::state_icon::stage_icon;
 use crate::workspace::Workspace;
 
@@ -606,7 +607,8 @@ impl ReviewPanel {
             Some(section(title, cx).child(div().text_sm().child(prose(id, text.clone()))))
         };
         let task = text("Task", "task-text", flow.task.as_ref());
-        let summary = text("What it did", "summary-text", flow.summary.as_ref());
+        let look_at = review_focus::look_at(flow, cx);
+        let summary = review_focus::summary(flow, cx);
         let checks = (!flow.checks.is_empty()).then(|| section("Checks", cx).child(self.checks.clone()));
         let repos: Vec<_> =
             flow.repos.iter().map(|repo| self.render_repo(repo, draft, commits, locked, cx)).collect();
@@ -624,6 +626,7 @@ impl ReviewPanel {
             .py_4()
             .gap_6()
             .children(reason)
+            .children(look_at)
             .children(task)
             .children(summary)
             .children(dismissed_section(flow, cx))
