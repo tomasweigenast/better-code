@@ -472,6 +472,9 @@ impl StageView {
             .when(!run.folders.is_empty(), |v| v.child(row("Works in", names(run.folders.join(", ")))))
             .when(!after.is_empty(), |v| v.child(row("After", text(after.join(", ")))))
             .child(row("At the end", text(done.into())))
+            .when(run.kind == StageKind::Task && plan::has_tests(&run.checks), |v| {
+                v.child(row("Tests", text(plan::tests_by_name(run.tests_by).into())))
+            })
             .child(row("Branch", names(stage.branch.clone())))
             .when(stage.attempt > 1, |v| v.child(row("Attempt", text(stage.attempt.to_string()))));
 
