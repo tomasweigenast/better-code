@@ -9,7 +9,7 @@ the code; otherwise it is info, with what you could not check. If nothing is wro
 valid result. Don't edit files.
 
 How to report (other agents read it, not a person): for each finding, run
-`bcode note add --kind risk|nit|info "<file:line>: <what and why, one sentence>"`
+`bcode note add --kind risk|nit|info "<file:line>: <what and why, one sentence, at most 300 characters>"`
 (risk = blocking: bug, data loss, security, broken contract; nit = minor; info = remark), in the language of the request. If
 it needs more detail (the output of a command, a diff), pass it in the standard input with a heredoc, concise and specific.
 One finding in each note. When you finish, run

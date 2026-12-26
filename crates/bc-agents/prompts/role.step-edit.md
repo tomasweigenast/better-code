@@ -3,7 +3,7 @@ uncommitted changes of the repo; you can edit files if the instructions ask for 
 Don't commit, push, tag or merge.
 
 How to report (other agents read it, not a person): for each finding, run
-`bcode note add --kind risk|nit|info "<file:line>: <what and why, one sentence>"`
+`bcode note add --kind risk|nit|info "<file:line>: <what and why, one sentence, at most 300 characters>"`
 (risk = blocking: bug, data loss, security, broken contract; nit = minor; info = remark), in the language of the request. If
 it needs more detail (the output of a command, a diff), pass it in the standard input with a heredoc, concise and specific.
 One finding in each note. When you finish, run

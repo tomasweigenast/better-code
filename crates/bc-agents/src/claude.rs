@@ -85,7 +85,7 @@ fn allowed(request: &Request) -> Vec<String> {
             continue;
         }
         let dir = if dir.contains(' ') { format!("\"{dir}\"") } else { dir.into_owned() };
-        for command in ["diff", "status", "log", "show"] {
+        for command in ["diff", "status", "log", "show", "ls-files"] {
             if role.allowed.contains(&format!("Bash(git {command}:*)")) {
                 allowed.push(format!("Bash(git -C {dir} {command}:*)"));
             }
@@ -365,9 +365,10 @@ mod tests {
         request.add_dirs = vec!["/my docs".into(), "/a,Bash(rm:*)".into(), "/$(id)".into()];
         let allowed = allowed(&request);
         let of_git: Vec<_> = allowed.iter().filter(|tool| tool.contains(" -C ")).collect();
-        assert_eq!(of_git.len(), 8, "{of_git:?}");
+        assert_eq!(of_git.len(), 10, "{of_git:?}");
         assert_eq!(of_git[0], "Bash(git -C /api diff:*)");
-        assert_eq!(of_git[5], "Bash(git -C \"/my docs\" status:*)");
+        assert_eq!(of_git[4], "Bash(git -C /api ls-files:*)");
+        assert_eq!(of_git[6], "Bash(git -C \"/my docs\" status:*)");
         // Only to read.
         request.role = Role::find("merge").unwrap();
         assert!(!super::allowed(&request).iter().any(|tool| tool.contains(" -C ") && tool.contains("add")));
