@@ -31,6 +31,7 @@ use crate::model::{self, flow, plan};
 use crate::motion;
 use crate::names;
 use crate::prose::prose;
+use crate::sizes;
 use crate::state_icon::stage_icon;
 use crate::workspace::Workspace;
 
@@ -817,9 +818,16 @@ impl Render for ReviewPanel {
             // Fails when the tab is closing.
             let body = panel.update(cx, |this, cx| this.render_body(&flow, &draft, cx)).ok();
             let decision = body.map(|body| decision(body, footer.into_any_element()));
+            let limits = rems(24.).to_pixels(rem)..Pixels::MAX;
+            let first = resizable_panel().size_range(limits.clone()).children(decision);
+            let first = match sizes::divider(sizes::REVIEW_DIFF, limits.clone(), cx) {
+                Some(size) => first.size(size),
+                None => first,
+            };
             h_resizable("review-diff")
-                .child(resizable_panel().size_range(rems(24.).to_pixels(rem)..Pixels::MAX).children(decision))
-                .child(resizable_panel().size_range(rems(24.).to_pixels(rem)..Pixels::MAX).child(diff))
+                .on_resize(|state, _, cx| sizes::resized(state, sizes::REVIEW_DIFF, cx))
+                .child(first)
+                .child(resizable_panel().size_range(limits).child(diff))
                 .into_any_element()
         });
         view.child(header).child(div().flex_1().min_h_0().child(beside))

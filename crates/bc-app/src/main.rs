@@ -31,6 +31,7 @@ mod screen;
 mod session_panel;
 mod settings_panel;
 mod sidebar;
+mod sizes;
 mod sound;
 mod state_icon;
 mod tasks_panel;
@@ -122,14 +123,42 @@ fn main() {
             cx.activate(true);
             Workspace::show_notified(response.tag.to_string(), cx);
         });
-        let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(640.), px(400.))),
-            ..TitleBar::window_options()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Workspace::new(window, cx)))
-            .detach_and_log_err(cx);
+        open_main(cx);
         cx.activate(true);
     });
+}
+
+/// How long the saved place of the main window may take to come from the core.
+const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// Opens the main window where it was left. When the core does not answer in
+/// time, it opens at the default place, and the saved place is then only kept.
+fn open_main(cx: &mut App) {
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (first, second) = (opened.clone(), opened);
+    let loaded = sizes::load_window(cx);
+    cx.spawn(async move |cx| {
+        let saved = loaded.await;
+        if !first.replace(true) {
+            let _ = cx.update(|cx| open_main_window(saved, cx));
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(WINDOW_WAIT).await;
+        if !second.replace(true) {
+            let _ = cx.update(|cx| open_main_window(None, cx));
+        }
+    })
+    .detach();
+}
+
+fn open_main_window(saved: Option<sizes::Saved>, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(sizes::main_window_bounds(saved, cx)),
+        window_min_size: Some(sizes::WINDOW_MIN),
+        ..TitleBar::window_options()
+    };
+    gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Workspace::new(window, cx)))
+        .detach_and_log_err(cx);
 }

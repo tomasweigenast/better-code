@@ -39,6 +39,7 @@ use crate::review_panel::{self, ReviewPanel};
 use crate::session_panel::{self, SessionPanel};
 use crate::settings_panel::{self, Page, SettingsPanel};
 use crate::sidebar::{Selected, Sidebar};
+use crate::sizes;
 use crate::sound;
 use crate::tasks_panel::{self, TasksPanel};
 use crate::usage_panel::{self, UsagePanel};
@@ -148,15 +149,21 @@ impl Workspace {
                 }
             }),
             cx.observe_window_activation(window, |this, _, cx| this.looked(cx)),
+            cx.observe_window_bounds(window, |_, window, cx| sizes::window_changed(window, cx)),
             cx.observe_window_appearance(window, |_, window, cx| {
                 appearance::system_changed(window.appearance(), cx);
             }),
             cx.on_app_quit(|this, cx| {
                 let saved = this.save.take().map(|_| Core::request(this.layout_request(cx), cx));
+                // The window is saved when it stops moving; this is for a move that did not stop yet.
+                let window = sizes::flush_window(cx);
                 async move {
+                    // The app ends anyway; the layout is only a comfort.
                     if let Some(saved) = saved {
-                        // The app ends anyway; the layout is only a comfort.
                         let _ = saved.await;
+                    }
+                    if let Some(window) = window {
+                        let _ = window.await;
                     }
                 }
             }),
