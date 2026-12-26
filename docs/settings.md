@@ -56,7 +56,7 @@ The editor is set in **Settings > General > Editor**, or with `bcode config gene
   system's handler for folders. VS Code is found by its command `code`, in PATH or inside the application, or by
   its application when there is no command. The same goes for the others: `cursor`, `zed` and `subl`.
 - A known editor, from the list in **Settings > General > Editor** (only those that are installed).
-- A command of your own, such as `code --new-window` or `"/Applications/My Editor.app/Contents/MacOS/cli" --wait`.
+- A command of your own, such as `code --new-window` or `"/Applications/My Editor.app/Contents/MacOS/cli" --new-window`.
   It is split into words the way a shell splits them, but nothing else is run by a shell: `$HOME`, `~`, pipes and
   `;` are just characters. Spaces separate words, quotes group them, and a backslash escapes the next character.
   The folder is added as the last argument, so a path with spaces is one argument.
