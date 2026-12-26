@@ -502,6 +502,7 @@ async fn an_approval_says_what_the_checks_left_out(cx: &mut TestAppContext) {
     ui.flow(flow);
     assert_eq!(ui.label("unread-review").as_deref(), Some("Did not look at: web/b"));
     assert_eq!(ui.label("denied-review").as_deref(), Some("Was not allowed to do: Bash: make"));
+    ui.scroll_until_drawn("review-body", "file-web-b");
     assert_eq!(ui.label("file-web-b").as_deref(), Some("b, Modified, not reviewed"));
     assert_eq!(ui.label("file-api-a").as_deref(), Some("a, Modified"));
 }

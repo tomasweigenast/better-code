@@ -4,8 +4,7 @@ pub use bc_domain::waits::flow::{
     changes, checks_result, count, leads, lines, risks, round, shown_stage, stage, stage_sentence, title,
 };
 use bc_proto::{
-    Activity, Before, ChangedFile, Check, CheckState, Note, NoteKind, ProjectId, RepoChanges, Session,
-    SessionKind, Snapshot, Task,
+    Activity, Check, CheckState, Note, NoteKind, ProjectId, Session, SessionKind, Snapshot, Task,
 };
 
 use super::{first_line, label, plain};
@@ -105,14 +104,9 @@ pub fn risk_place(title: &str) -> Option<&str> {
     place.contains(['.', '/']).then_some(place)
 }
 
-/// The files of the task, and the ones that already had their changes.
-pub fn files_by_age(repo: &RepoChanges) -> (Vec<&ChangedFile>, Vec<&ChangedFile>) {
-    repo.files.iter().partition(|file| file.before != Before::Yes)
-}
-
 #[cfg(test)]
 pub mod tests {
-    use bc_proto::{FileChange, Flow, LineCount, SessionStatus, Stage};
+    use bc_proto::{Before, ChangedFile, FileChange, Flow, LineCount, RepoChanges, SessionStatus, Stage};
 
     use super::super::tests::session;
     use super::*;
