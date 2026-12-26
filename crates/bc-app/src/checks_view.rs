@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use bc_proto::{Check, FlowId, Note, NoteKind};
+use bc_proto::{AgentId, Check, FlowId, Note, NoteKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
@@ -16,22 +16,42 @@ use crate::motion;
 use crate::prose::prose;
 use crate::state_icon::check_icon;
 
+/// A check, with the agent that did it if there is still one.
+type Shown = (Check, Option<AgentId>);
+
 pub struct ChecksView {
     flow: FlowId,
     core: Entity<Core>,
     /// The findings that show everything they have, by the id of their note.
     open: HashSet<i64>,
+    /// What it shows, as the core had it last. It is drawn again only when this changes.
+    shown: Vec<Shown>,
     _subscription: Subscription,
+}
+
+/// The checks of a flow, as the core has them now.
+fn read(flow: &FlowId, core: &Entity<Core>, cx: &App) -> Vec<Shown> {
+    let snapshot = &core.read(cx).snapshot;
+    let checks = snapshot.flow(flow).map(|flow| flow.checks.as_slice()).unwrap_or_default();
+    checks.iter().map(|check| (check.clone(), check_agent(check, cx))).collect()
 }
 
 impl ChecksView {
     pub fn new(flow: FlowId, cx: &mut Context<Self>) -> Self {
         let core = Core::global(cx);
-        let _subscription = cx.observe(&core, |_, _, cx| cx.notify());
-        Self { flow, core, open: HashSet::new(), _subscription }
+        let shown = read(&flow, &core, cx);
+        // A change of other things does not draw the checks, nor the panel that has them.
+        let _subscription = cx.observe(&core, |this, _, cx| {
+            let shown = read(&this.flow, &this.core, cx);
+            if shown != this.shown {
+                this.shown = shown;
+                cx.notify();
+            }
+        });
+        Self { flow, core, open: HashSet::new(), shown, _subscription }
     }
 
-    fn render_check(&self, check: &Check, cx: &mut Context<Self>) -> AnyElement {
+    fn render_check(&self, check: &Check, agent: Option<AgentId>, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let summary = check.summary.as_deref().filter(|text| !text.trim().is_empty()).map(|text| {
             let name = SharedString::from(format!("check-summary-{}", check.name));
@@ -51,7 +71,7 @@ impl ChecksView {
                     .child(check_icon(check, cx))
                     .child(div().font_weight(FontWeight::MEDIUM).child(check.name.clone()))
                     .child(div().flex_1().text_color(muted).child(flow::check_state(check.state)))
-                    .children(check_agent(check, cx).map(|agent| {
+                    .children(agent.map(|agent| {
                         button("transcript", &check.name, "See what it did")
                             .xsmall()
                             .ghost()
@@ -144,8 +164,12 @@ fn not_done(
 
 impl Render for ChecksView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let checks = self.core.read(cx).snapshot.flow(&self.flow).map(|flow| flow.checks.clone());
-        let checks = checks.unwrap_or_default();
-        boxed(cx).children(checks.iter().map(|check| self.render_check(check, cx)).collect::<Vec<_>>())
+        let shown = self.shown.clone();
+        boxed(cx).children(
+            shown
+                .iter()
+                .map(|(check, agent)| self.render_check(check, agent.clone(), cx))
+                .collect::<Vec<_>>(),
+        )
     }
 }

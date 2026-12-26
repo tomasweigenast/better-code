@@ -54,9 +54,20 @@ pub fn go_to_owner(
     plan: Option<&PlanRef>,
     cx: &App,
 ) -> Option<Button> {
-    let button = Button::new(id).small().ghost();
     let known = |plan: &&PlanRef| Core::global(cx).read(cx).snapshot.plan(&plan.plan).is_some();
-    match (plan.filter(known), session) {
+    go_to_owner_of(id, session, plan.filter(known))
+}
+
+/// Like [`go_to_owner`], for a plan that the caller already knows is there. It
+/// reads nothing of the core, so a view that draws it is not drawn again for
+/// what the core changes.
+pub fn go_to_owner_of(
+    id: impl Into<ElementId>,
+    session: Option<&SessionId>,
+    plan: Option<&PlanRef>,
+) -> Option<Button> {
+    let button = Button::new(id).small().ghost();
+    match (plan, session) {
         (Some(plan), _) => Some(button.label("Go to plan").on_click(go_to_stage(plan.clone()))),
         (None, Some(session)) => Some(button.label("Go to session").on_click(go_to(session.clone()))),
         (None, None) => None,
@@ -80,21 +91,29 @@ pub fn approval_buttons(flow: &Flow, id: &str, cx: &App) -> Vec<Button> {
 /// The button that runs the checks that could not run, if there are any. A core
 /// of another version may not know how.
 pub fn check_again_button(flow: &Flow, id: &str, cx: &App) -> Option<Button> {
-    let known = flow.can_check_again() && !Core::global(cx).read(cx).stale();
+    let core = Core::global(cx);
+    let core = core.read(cx);
+    check_again_as(flow, id, core.stale(), core.is_decided(flow))
+}
+
+/// The same button, for a core that the caller has asked already: `stale` is
+/// whether the core is of another version, `decided` whether the flow is.
+pub fn check_again_as(flow: &Flow, id: &str, stale: bool, decided: bool) -> Option<Button> {
+    let known = flow.can_check_again() && !stale;
     let button =
         || button("check-again", id, "Run checks again").tooltip("Runs the checks that could not run");
-    known.then(|| decide_checks(button(), flow, true, cx))
+    known.then(|| decide_checks(button(), flow, true, decided))
 }
 
 /// What the user can do with a session that stopped without finishing.
 pub fn stopped_buttons(flow: &Flow, id: &str, cx: &App) -> [Button; 2] {
     let run = button("run-checks", id, "Run checks").primary();
     let skip = button("skip-checks", id, "Skip checks").tooltip("Goes to your approval as it is");
-    [decide_checks(run, flow, true, cx), decide_checks(skip, flow, false, cx)]
+    let decided = Core::global(cx).read(cx).is_decided(flow);
+    [decide_checks(run, flow, true, decided), decide_checks(skip, flow, false, decided)]
 }
 
-fn decide_checks(button: Button, flow: &Flow, run: bool, cx: &App) -> Button {
-    let decided = Core::global(cx).read(cx).is_decided(flow);
+fn decide_checks(button: Button, flow: &Flow, run: bool, decided: bool) -> Button {
     let flow = flow.clone();
     button.disabled(decided).on_click(move |_, window, cx| {
         let (session, revision) = (flow.id.clone(), flow.revision);

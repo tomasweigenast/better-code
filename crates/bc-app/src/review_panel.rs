@@ -2,10 +2,11 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use bc_proto::{Before, ChangedFile, Flow, FlowId, Origin, RepoChanges, Request, Snapshot, Stage};
+use bc_proto::{Before, Flow, FlowId, Origin, RepoChanges, Request, Snapshot, Stage};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -23,7 +24,7 @@ use crate::checks_view::ChecksView;
 use crate::core::{Core, show_error};
 use crate::diff_pane::DiffPane;
 use crate::flow_view::{
-    boxed, button, change_look, check_again_button, dismissed_section, go_to_owner, lines_changed, section,
+    button, change_look, check_again_as, dismissed_section, go_to_owner_of, lines_changed, section,
 };
 use crate::menus::flow_menu;
 use crate::model::review::{self, Draft};
@@ -39,6 +40,8 @@ use crate::workspace::Workspace;
 pub const PANEL_NAME: &str = "review";
 /// With less, a diff covers the rest instead of being beside it.
 const BESIDE: f32 = 56.;
+/// The rows that are built beyond the ones in view, so that a scroll finds them built.
+const OVERDRAW: Pixels = px(400.);
 
 /// Whether there is something to review.
 pub fn shows(flow: &Flow) -> bool {
@@ -56,6 +59,178 @@ struct Anchor {
     moved: Rc<Cell<bool>>,
 }
 
+/// What the rows are worked out from: all that the render reads from the
+/// core and from the draft. A change of anything else does not draw the panel.
+#[derive(Clone, PartialEq)]
+struct Inputs {
+    flow: Flow,
+    draft: Draft,
+    title: String,
+    whose: String,
+    /// Whether the project commits at all.
+    commits: bool,
+    decided: bool,
+    stale: bool,
+    plan_known: bool,
+}
+
+/// What is shown, worked out from the inputs once for each change of them.
+struct Shown {
+    inputs: Inputs,
+    repos: Vec<RepoState>,
+    rows: Vec<Row>,
+}
+
+/// What the draft says about a repository, so that a row does not ask for it again.
+struct RepoState {
+    /// Whether something of it is committed.
+    chosen: bool,
+    /// Whether all that is listed is committed.
+    all: bool,
+    /// Whether each file is committed, by its place in the repository.
+    files: Vec<bool>,
+    editable: bool,
+    has_above: bool,
+}
+
+/// One row of the list. The rows are the parts of the column, in order.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Row {
+    /// The space above the first section.
+    Space,
+    Reason,
+    /// What a human has to look at.
+    LookAt,
+    Task,
+    Summary,
+    Dismissed,
+    Checks,
+    /// The title of the changes.
+    Changes,
+    NoChanges,
+    /// A part of the box of a repository.
+    Part(Part),
+    /// The space below a box, and at the end of the column.
+    Gap,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Part {
+    repo: usize,
+    kind: Kind,
+    /// Whether it is the first and the last of the box, which has its border.
+    top: bool,
+    bottom: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Head,
+    Above,
+    /// The space above and below the files.
+    Pad,
+    /// A file, by its place in the repository.
+    File(usize),
+    More,
+    Old,
+    Others,
+}
+
+impl Shown {
+    fn new(inputs: Inputs) -> Self {
+        let commits = inputs.commits;
+        let repos: Vec<RepoState> =
+            inputs.flow.repos.iter().map(|repo| RepoState::new(repo, &inputs.draft, commits)).collect();
+        let rows = rows(&inputs.flow, &repos);
+        Self { inputs, repos, rows }
+    }
+
+    fn locked(&self) -> bool {
+        self.inputs.flow.stage != Stage::Approval || self.inputs.decided
+    }
+}
+
+impl RepoState {
+    fn new(repo: &RepoChanges, draft: &Draft, commits: bool) -> Self {
+        let chosen = draft.has_repo(repo);
+        let editable = commits && repo.commit.is_none();
+        let files = repo.files.iter().map(|file| draft.has_file(&repo.root, file)).collect();
+        let has_above =
+            editable && chosen || !repo.made.is_empty() || review::branch_traces(repo).next().is_some();
+        Self { chosen, all: draft.has_all(repo), files, editable, has_above }
+    }
+}
+
+/// The rows of the column, in the order in which it shows them.
+fn rows(flow: &Flow, repos: &[RepoState]) -> Vec<Row> {
+    let has_text = |text: &Option<String>| text.as_ref().is_some_and(|text| !text.trim().is_empty());
+    let mut rows = vec![Row::Space];
+    if flow.reason.is_some() {
+        rows.push(Row::Reason);
+    }
+    if has_text(&flow.review) {
+        rows.push(Row::LookAt);
+    }
+    if has_text(&flow.task) {
+        rows.push(Row::Task);
+    }
+    if has_text(&flow.summary) {
+        rows.push(Row::Summary);
+    }
+    if !flow.dismissed.is_empty() {
+        rows.push(Row::Dismissed);
+    }
+    if !flow.checks.is_empty() {
+        rows.push(Row::Checks);
+    }
+    rows.push(Row::Changes);
+    if flow.repos.is_empty() {
+        rows.extend([Row::NoChanges, Row::Gap]);
+    }
+    for (index, (repo, state)) in flow.repos.iter().zip(repos).enumerate() {
+        let mut kinds = vec![Kind::Head];
+        if state.has_above {
+            kinds.push(Kind::Above);
+        }
+        if repo.commit.is_none() {
+            kinds.push(Kind::Pad);
+            let (new, old): (Vec<usize>, Vec<usize>) =
+                (0..repo.files.len()).partition(|&file| repo.files[file].before != Before::Yes);
+            kinds.extend(new.into_iter().map(Kind::File));
+            if repo.more_files > 0 {
+                kinds.push(Kind::More);
+            }
+            if !old.is_empty() {
+                kinds.push(Kind::Old);
+            }
+            kinds.extend(old.into_iter().map(Kind::File));
+            if review::other_traces(repo).next().is_some() {
+                kinds.push(Kind::Others);
+            }
+            kinds.push(Kind::Pad);
+        }
+        let last = kinds.len() - 1;
+        rows.extend(
+            kinds
+                .into_iter()
+                .enumerate()
+                .map(|(at, kind)| Row::Part(Part { repo: index, kind, top: at == 0, bottom: at == last })),
+        );
+        rows.push(Row::Gap);
+    }
+    rows
+}
+
+/// Which of the old rows are replaced, and by how many. Only those that differ:
+/// replacing the ones in view would scroll the list to its beginning.
+fn changed_rows(old: &[Row], new: &[Row]) -> Option<(Range<usize>, usize)> {
+    let same = |pair: &(&Row, &Row)| pair.0 == pair.1;
+    let start = old.iter().zip(new).take_while(same).count();
+    let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(same).count();
+    let (replaced, by) = (start..old.len() - end, new.len() - end - start);
+    (!replaced.is_empty() || by > 0).then_some((replaced, by))
+}
+
 pub struct ReviewPanel {
     id: FlowId,
     core: Entity<Core>,
@@ -71,8 +246,15 @@ pub struct ReviewPanel {
     /// The files that the review did not open.
     unread: HashSet<(PathBuf, String)>,
     diff: Option<Entity<DiffPane>>,
-    scroll: ScrollHandle,
     anchor: Option<Anchor>,
+    /// What is shown. None when the approval is not there.
+    shown: Option<Rc<Shown>>,
+    /// The rows of the changes that are built when they are in view.
+    list: ListState,
+    #[cfg(test)]
+    pub draws: usize,
+    #[cfg(test)]
+    pub rows_built: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,9 +266,11 @@ impl ReviewPanel {
             TextareaState::new(window, cx).placeholder("What should be different?").auto_grow(2, 8)
         });
         let subscriptions = vec![
+            // Only what is shown draws the panel again: most events of the core are about other work.
             cx.observe_in(&core, window, |this, _, window, cx| {
-                this.follow(window, cx);
-                cx.notify();
+                if this.follow(window, cx) {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&feedback, window, |this, text, event, window, cx| match event {
                 InputEvent::Change => {
@@ -117,8 +301,13 @@ impl ReviewPanel {
             checks,
             unread: HashSet::new(),
             diff: None,
-            scroll: ScrollHandle::new(),
             anchor: None,
+            shown: None,
+            list: ListState::new(0, ListAlignment::Top, OVERDRAW),
+            #[cfg(test)]
+            draws: 0,
+            #[cfg(test)]
+            rows_built: 0,
             _subscriptions: subscriptions,
         };
         this.follow(window, cx);
@@ -140,6 +329,18 @@ impl ReviewPanel {
         self.rejecting || self.diff.is_some()
     }
 
+    /// The first row in view.
+    #[cfg(test)]
+    pub fn first_row(&self) -> usize {
+        self.list.logical_scroll_top().item_ix
+    }
+
+    /// How many rows the changes have, in all.
+    #[cfg(test)]
+    pub fn rows_total(&self) -> usize {
+        self.shown.as_ref().map_or(0, |shown| shown.rows.len())
+    }
+
     fn flow(&self, cx: &App) -> Option<Flow> {
         self.core.read(cx).snapshot.flow(&self.id).filter(|flow| shows(flow)).cloned()
     }
@@ -154,35 +355,73 @@ impl ReviewPanel {
         self.core.read(cx).snapshot.project(flow.project).is_some_and(|project| project.config.commit)
     }
 
+    /// What the rows are worked out from now.
+    fn inputs(&self, cx: &mut App) -> Option<Inputs> {
+        let (flow, draft) = self.flow(cx).zip(self.draft(cx))?;
+        let core = self.core.read(cx);
+        let snapshot = &core.snapshot;
+        Some(Inputs {
+            title: title(snapshot, &flow),
+            whose: model::flow_whose(snapshot, &flow),
+            commits: snapshot.project(flow.project).is_some_and(|project| project.config.commit),
+            decided: core.is_decided(&flow),
+            stale: core.stale(),
+            plan_known: flow.plan.as_ref().is_some_and(|plan| snapshot.plan(&plan.plan).is_some()),
+            flow,
+            draft,
+        })
+    }
+
+    /// Works out what is shown again, if what it is worked out from changed.
+    /// Returns whether it did, which is when the panel is drawn again.
+    fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
+        let inputs = self.inputs(cx);
+        if self.shown.as_ref().map(|shown| &shown.inputs) == inputs.as_ref() {
+            return false;
+        }
+        let shown = inputs.map(|inputs| Rc::new(Shown::new(inputs)));
+        self.unread = shown.as_ref().map(|shown| review::unread(&shown.inputs.flow)).unwrap_or_default();
+        let before = std::mem::replace(&mut self.shown, shown);
+        let rows = |shown: &Option<Rc<Shown>>| shown.as_ref().map(|s| s.rows.clone()).unwrap_or_default();
+        if let Some((old, new)) = changed_rows(&rows(&before), &rows(&self.shown)) {
+            self.list.splice(old, new);
+        }
+        // Any row may have another height now.
+        self.list.remeasure();
+        true
+    }
+
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Draft)) {
         if let Some(flow) = self.flow(cx) {
             self.core.update(cx, |core, _| change(core.draft(&flow)));
+            self.refresh(cx);
             cx.notify();
         }
     }
 
     /// Brings what is shown up to date with the approval, which keeps what the
-    /// user wrote.
-    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((flow, draft)) = self.flow(cx).zip(self.draft(cx)) else { return };
-        self.unread = review::unread(&flow);
-        self.messages.retain(|root, _| flow.repos.iter().any(|repo| repo.root == *root));
-        for repo in &flow.repos {
-            let message = draft.message(&repo.root).to_owned();
-            match self.messages.get(&repo.root) {
-                Some((text, _)) if text.read(cx).value() != message => {
-                    text.clone().update(cx, |text, cx| text.set_value(message, window, cx));
+    /// user wrote. Returns whether what is shown changed.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((flow, draft)) = self.flow(cx).zip(self.draft(cx)) {
+            self.messages.retain(|root, _| flow.repos.iter().any(|repo| repo.root == *root));
+            for repo in &flow.repos {
+                let message = draft.message(&repo.root).to_owned();
+                match self.messages.get(&repo.root) {
+                    Some((text, _)) if text.read(cx).value() != message => {
+                        text.clone().update(cx, |text, cx| text.set_value(message, window, cx));
+                    }
+                    Some(_) => {}
+                    None => self.add_message(repo.root.clone(), message, window, cx),
                 }
-                Some(_) => {}
-                None => self.add_message(repo.root.clone(), message, window, cx),
+            }
+            if let Some(diff) = &self.diff {
+                diff.update(cx, |diff, cx| diff.follow(&flow, cx));
+                if !diff.read(cx).is_in(&flow) {
+                    self.diff = None;
+                }
             }
         }
-        if let Some(diff) = &self.diff {
-            diff.update(cx, |diff, cx| diff.follow(&flow, cx));
-            if !diff.read(cx).is_in(&flow) {
-                self.diff = None;
-            }
-        }
+        self.refresh(cx)
     }
 
     fn add_message(&mut self, root: PathBuf, message: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -278,15 +517,10 @@ impl ReviewPanel {
         cx.notify();
     }
 
-    fn render_header(&self, flow: &Flow, cx: &App) -> impl IntoElement + use<> {
-        let muted = cx.theme().muted_foreground;
-        let snapshot = &self.core.read(cx).snapshot;
-        let title = title(snapshot, flow);
-        let mut facts = vec![
-            model::flow_whose(snapshot, flow),
-            flow::changes(&flow.repos),
-            flow::checks_result(&flow.checks),
-        ];
+    fn render_header(&self, shown: &Shown, cx: &App) -> impl IntoElement + use<> {
+        let (flow, muted) = (&shown.inputs.flow, cx.theme().muted_foreground);
+        let mut facts =
+            vec![shown.inputs.whose.clone(), flow::changes(&flow.repos), flow::checks_result(&flow.checks)];
         facts.extend(flow::round(flow));
         let id = flow.id.clone();
         h_flex()
@@ -301,14 +535,24 @@ impl ReviewPanel {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(shown.inputs.title.clone()),
+                    )
                     .child(div().truncate().text_xs().text_color(muted).child(names::stand_out(
                         facts.join(" · "),
                         &names::of_changes(&flow.repos),
                         cx,
                     ))),
             )
-            .children(go_to_owner("review-open", flow.session.as_ref(), flow.plan.as_ref(), cx))
+            .children(go_to_owner_of(
+                "review-open",
+                flow.session.as_ref(),
+                flow.plan.as_ref().filter(|_| shown.inputs.plan_known),
+            ))
             .child(
                 Button::new("review-menu")
                     .ghost()
@@ -319,19 +563,13 @@ impl ReviewPanel {
             )
     }
 
-    fn render_repo(
-        &self,
-        repo: &RepoChanges,
-        draft: &Draft,
-        commits: bool,
-        locked: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The row of the box of a repository that has its name, its branch and its count.
+    fn render_head(&self, shown: &Shown, index: usize, cx: &mut Context<Self>) -> Div {
+        let (repo, state) = (&shown.inputs.flow.repos[index], &shown.repos[index]);
         let muted = cx.theme().muted_foreground;
-        let chosen = draft.has_repo(repo);
         let done = repo.commit.clone();
-        let editable = commits && done.is_none();
-        let head = h_flex()
+        let (editable, locked) = (state.editable, shown.locked());
+        h_flex()
             .gap_2()
             .px_3()
             .min_h_10()
@@ -348,8 +586,8 @@ impl ReviewPanel {
                 };
                 head.child(
                     Checkbox::new(SharedString::from(format!("repo-{}", repo.name)))
-                        .checked(draft.has_all(repo))
-                        .indeterminate(chosen && !draft.has_all(repo))
+                        .checked(state.all)
+                        .indeterminate(state.chosen && !state.all)
                         .accessibility_label(format!("Commit in {}", repo.name))
                         .disabled(locked)
                         .on_change(change),
@@ -373,7 +611,13 @@ impl ReviewPanel {
                 None => {
                     div().text_color(muted).child(flow::count(repo.files.len() + repo.more_files, "file"))
                 }
-            });
+            })
+    }
+
+    /// What is said above the files of a repository: its branch, its commits and its message.
+    fn render_above(&self, shown: &Shown, index: usize, cx: &mut Context<Self>) -> Div {
+        let (repo, state) = (&shown.inputs.flow.repos[index], &shown.repos[index]);
+        let (draft, locked, muted) = (&shown.inputs.draft, shown.locked(), cx.theme().muted_foreground);
         let branch =
             review::branch_traces(repo).map(|text| trace("The branch", text, cx)).collect::<Vec<_>>();
         let made = (!repo.made.is_empty()).then(|| {
@@ -391,15 +635,8 @@ impl ReviewPanel {
                         .child(div().min_w_0().truncate().child(made.clone()))
                 }))
         });
-        let message = (editable && chosen).then(|| self.render_message(repo, draft, locked, cx));
-        let above = v_flex().gap_3().children(branch).children(made).children(message);
-        let has_above =
-            editable && chosen || !repo.made.is_empty() || review::branch_traces(repo).count() > 0;
-        boxed(cx)
-            .child(head)
-            .when(has_above, |view| view.child(above.px_3().pt_3().pb_2()))
-            .when(done.is_none(), |view| view.child(self.render_files(repo, draft, editable, locked, cx)))
-            .into_any_element()
+        let message = (state.editable && state.chosen).then(|| self.render_message(repo, draft, locked, cx));
+        v_flex().gap_3().px_3().pt_3().pb_2().children(branch).children(made).children(message)
     }
 
     fn render_message(
@@ -455,89 +692,46 @@ impl ReviewPanel {
             .children(newer)
     }
 
-    fn render_files(
-        &self,
-        repo: &RepoChanges,
-        draft: &Draft,
-        editable: bool,
-        locked: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let muted = cx.theme().muted_foreground;
-        let (new, old) = flow::files_by_age(repo);
-        let mut rows = v_flex().py_1();
-        for file in &new {
-            rows = rows.child(self.render_file(repo, file, draft, editable, locked, cx));
-        }
-        if repo.more_files > 0 {
-            let text = match editable {
-                true => format!("And {} more, which are committed too", flow::count(repo.more_files, "file")),
-                false => format!("And {} more", flow::count(repo.more_files, "file")),
-            };
-            rows = rows.child(div().px_3().py_1().text_sm().text_color(muted).child(text));
-        }
-        if !old.is_empty() {
-            let text = match editable {
-                true => "Changed before this task. They stay out unless you choose them.",
-                false => "Changed before this task.",
-            };
-            rows = rows.child(div().px_3().pt_3().pb_1().text_xs().text_color(muted).child(text));
-        }
-        for file in &old {
-            rows = rows.child(self.render_file(repo, file, draft, editable, locked, cx));
-        }
-        let others: Vec<_> = review::other_traces(repo)
-            .map(|other| match &other.place {
-                bc_proto::TracePlace::File(path) => trace(path, &other.text, cx),
-                _ => trace("A file", &other.text, cx),
-            })
-            .collect();
-        rows.when(!others.is_empty(), |rows| rows.child(v_flex().gap_1().px_3().py_2().children(others)))
-    }
-
-    fn render_file(
-        &self,
-        repo: &RepoChanges,
-        file: &ChangedFile,
-        draft: &Draft,
-        editable: bool,
-        locked: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    /// One file of a repository: its row, and what tells of it.
+    fn render_file(&self, shown: &Shown, index: usize, file: usize, cx: &mut Context<Self>) -> AnyElement {
+        let (repo, file_change) =
+            (&shown.inputs.flow.repos[index], &shown.inputs.flow.repos[index].files[file]);
+        let state = &shown.repos[index];
+        let locked = shown.locked();
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let (letter, change, color) = change_look(file.change, cx);
-        let (root, path) = (repo.root.clone(), file.path.clone());
-        let shown = self.diff.as_ref().is_some_and(|diff| diff.read(cx).is_of(&root, &path));
+        let (letter, change, color) = change_look(file_change.change, cx);
+        let (root, path) = (repo.root.clone(), file_change.path.clone());
+        let shown_diff = self.diff.as_ref().is_some_and(|diff| diff.read(cx).is_of(&root, &path));
         let (folder, name) = match path.rsplit_once('/') {
             Some((folder, name)) => (Some(format!("{folder}/")), name.to_owned()),
             None => (None, path.clone()),
         };
         let id = format!("{}-{path}", repo.name);
         let traces: Vec<_> =
-            review::file_traces(repo, &file.path).map(|text| trace("The file", text, cx)).collect();
-        let checkbox = editable.then(|| {
+            review::file_traces(repo, &file_change.path).map(|text| trace("The file", text, cx)).collect();
+        let checkbox = state.editable.then(|| {
             let (repo_, path) = (repo.clone(), path.clone());
             Checkbox::new(SharedString::from(format!("commit-{id}")))
-                .checked(draft.has_repo(repo) && draft.has_file(&repo.root, file))
+                .checked(state.chosen && state.files[file])
                 .accessibility_label(format!("Commit {path}"))
                 .disabled(locked)
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
                     this.change(cx, |draft| draft.choose(&repo_, &path, *on));
                 }))
         });
-        let partly = (file.before == Before::Partly)
+        let partly = (file_change.before == Before::Partly)
             .then(|| div().flex_shrink_0().text_xs().text_color(theme.warning).child("Partly from before"));
-        let unread = self.unread.contains(&(repo.root.clone(), path.clone()));
+        let unread = self.unread.contains(&(repo.root.clone(), file_change.path.clone()));
         let unread =
             unread.then(|| div().flex_shrink_0().text_xs().text_color(theme.warning).child("Not reviewed"));
-        let lines = lines_changed(file, cx);
+        let lines = lines_changed(file_change, cx);
         let row = h_flex()
             .id(SharedString::from(format!("file-{id}")))
             .test_support()
             .role(Role::Button)
             .aria_label(format!("{path}, {change}{}", if unread.is_some() { ", not reviewed" } else { "" }))
-            .aria_selected(shown)
+            .aria_selected(shown_diff)
             .tab_index(0)
             .relative()
             .flex_1()
@@ -549,7 +743,7 @@ impl ReviewPanel {
             .border_1()
             .border_color(transparent_black())
             .focus_visible(|s| s.border_color(theme.ring))
-            .map(|row| match shown {
+            .map(|row| match shown_diff {
                 true => row.bg(theme.accent),
                 false => row.hover(|s| s.bg(theme.list_hover)),
             })
@@ -565,7 +759,7 @@ impl ReviewPanel {
             .children(unread)
             .children(partly)
             .children(lines)
-            .children(self.hold(&repo.root, &file.path))
+            .children(self.hold(&repo.root, &file_change.path))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.show_diff(&root, &path, event.position().y, cx);
             }));
@@ -574,17 +768,21 @@ impl ReviewPanel {
             .when(!traces.is_empty(), |view| {
                 view.child(v_flex().gap_1().pl_12().pr_3().pb_1().children(traces))
             })
+            .into_any_element()
     }
 
     /// Measures the row that has to stay where it was, and moves it back.
     fn hold(&self, root: &Path, path: &str) -> Option<impl IntoElement + use<>> {
         let anchor = self.anchor.as_ref().filter(|anchor| anchor.root == root && anchor.path == path)?;
-        let (at, moved, scroll) = (anchor.at.clone(), anchor.moved.clone(), self.scroll.clone());
+        let (at, moved, items) = (anchor.at.clone(), anchor.moved.clone(), self.list.clone());
         let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
             let (now, off) = (bounds.center().y, bounds.center().y - at.get());
             if moved.take() && off.abs() > bounds.size.height {
-                scroll.set_offset(scroll.offset() - point(px(0.), off));
-                window.on_next_frame(|window, _| window.refresh());
+                // The list is in the middle of drawing here: it moves in the next frame.
+                window.on_next_frame(move |window, _| {
+                    items.scroll_by(off);
+                    window.refresh();
+                });
             } else {
                 at.set(now);
             }
@@ -592,77 +790,103 @@ impl ReviewPanel {
         Some(canvas(measure, |_, _, _, _| {}).absolute().inset_0())
     }
 
-    fn render_body(&self, flow: &Flow, draft: &Draft, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let commits = self.commits(flow, cx);
-        let locked = flow.stage != Stage::Approval || self.core.read(cx).is_decided(flow);
-        let warning = theme.warning;
-        let reason = flow.reason.clone().map(|reason| {
-            h_flex()
-                .id("reason")
-                .test_support()
-                .aria_label(reason.clone())
-                .items_start()
-                .gap_2()
-                .p_3()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(warning.opacity(0.4))
-                .bg(warning.opacity(0.08))
-                .text_sm()
-                .child(Icon::new(IconName::TriangleAlert).small().text_color(warning).mt(rems(0.2)))
-                .child(div().flex_1().min_w_0().child(reason))
-        });
-        let text = |title: &'static str, id: &'static str, text: Option<&String>| {
-            let text = text.filter(|text| !text.trim().is_empty())?;
-            Some(section(title, cx).child(div().text_sm().child(prose(id, text.clone()))))
+    /// A part of the box of a repository, with its border.
+    fn render_part(&self, shown: &Shown, part: Part, cx: &mut Context<Self>) -> AnyElement {
+        let (repo, state) = (&shown.inputs.flow.repos[part.repo], &shown.repos[part.repo]);
+        let muted = cx.theme().muted_foreground;
+        let (border, radius) = (cx.theme().border, cx.theme().radius_lg);
+        let content = match part.kind {
+            Kind::Head => self.render_head(shown, part.repo, cx).into_any_element(),
+            Kind::Above => self.render_above(shown, part.repo, cx).into_any_element(),
+            Kind::Pad => div().h_1().into_any_element(),
+            Kind::File(file) => self.render_file(shown, part.repo, file, cx),
+            Kind::More => {
+                let text = match state.editable {
+                    true => {
+                        format!("And {} more, which are committed too", flow::count(repo.more_files, "file"))
+                    }
+                    false => format!("And {} more", flow::count(repo.more_files, "file")),
+                };
+                div().px_3().py_1().text_sm().text_color(muted).child(text).into_any_element()
+            }
+            Kind::Old => {
+                let text = match state.editable {
+                    true => "Changed before this task. They stay out unless you choose them.",
+                    false => "Changed before this task.",
+                };
+                div().px_3().pt_3().pb_1().text_xs().text_color(muted).child(text).into_any_element()
+            }
+            Kind::Others => {
+                let others: Vec<_> = review::other_traces(repo)
+                    .map(|other| match &other.place {
+                        bc_proto::TracePlace::File(path) => trace(path, &other.text, cx),
+                        _ => trace("A file", &other.text, cx),
+                    })
+                    .collect();
+                v_flex().gap_1().px_3().py_2().children(others).into_any_element()
+            }
         };
-        let task = text("Task", "task-text", flow.task.as_ref());
-        let look_at = review_focus::look_at(flow, cx);
-        let summary = review_focus::summary(flow, cx);
-        let checks = (!flow.checks.is_empty()).then(|| section("Checks", cx).child(self.checks.clone()));
-        let repos: Vec<_> =
-            flow.repos.iter().map(|repo| self.render_repo(repo, draft, commits, locked, cx)).collect();
-        let changes = section("Changes", cx);
-        let changes = match repos.is_empty() {
-            true => changes.child(
-                div().text_sm().text_color(cx.theme().muted_foreground).child("There is nothing to commit."),
-            ),
-            false => changes.child(v_flex().gap_4().children(repos)),
-        };
-        let column = v_flex()
-            .w_full()
-            .max_w(rems(56.))
-            .px_4()
-            .py_4()
-            .gap_6()
-            .children(reason)
-            .children(look_at)
-            .children(task)
-            .children(summary)
-            .children(dismissed_section(flow, cx))
-            .children(checks)
-            .child(changes);
+        let mut frame = v_flex().overflow_hidden().border_l_1().border_r_1().border_color(border);
+        if part.top {
+            frame = frame.border_t_1().rounded_t(radius);
+        }
+        if part.bottom {
+            frame = frame.border_b_1().rounded_b(radius);
+        }
+        div().w_full().max_w(rems(56.)).px_4().child(frame.child(content)).into_any_element()
+    }
+
+    /// The list of the changes, with a row for each part of the column.
+    fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows =
+            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.render_row(ix, window, cx)));
         div()
+            .id("review-body")
+            .test_support()
             .relative()
             .size_full()
-            .child(
-                v_flex()
-                    .id("review-body")
-                    .size_full()
-                    .track_scroll(&self.scroll)
-                    .overflow_y_scroll()
-                    .child(column.flex_shrink_0()),
-            )
-            .vertical_scrollbar(&self.scroll)
+            .child(rows.size_full())
+            .vertical_scrollbar(&self.list)
             .into_any_element()
     }
 
-    fn render_footer(&self, flow: &Flow, draft: &Draft, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_row(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        {
+            self.rows_built += 1;
+        }
+        let Some(shown) = self.shown.clone() else { return div().into_any_element() };
+        let Some(row) = shown.rows.get(ix).copied() else { return div().into_any_element() };
+        let column = || div().w_full().max_w(rems(56.)).px_4();
+        let muted = cx.theme().muted_foreground;
+        let flow = &shown.inputs.flow;
+        match row {
+            Row::Space | Row::Gap => div().h_4().into_any_element(),
+            Row::Reason => column().pb_6().children(reason_box(flow, cx)).into_any_element(),
+            Row::LookAt => column().pb_6().children(review_focus::look_at(flow, cx)).into_any_element(),
+            Row::Task => column()
+                .pb_6()
+                .children(text_section("Task", "task-text", flow.task.as_ref(), cx))
+                .into_any_element(),
+            Row::Summary => column().pb_6().children(review_focus::summary(flow, cx)).into_any_element(),
+            Row::Dismissed => column().pb_6().children(dismissed_section(flow, cx)).into_any_element(),
+            Row::Checks => {
+                column().pb_6().child(section("Checks", cx).child(self.checks.clone())).into_any_element()
+            }
+            Row::Changes => column().pb_2().child(section("Changes", cx)).into_any_element(),
+            Row::NoChanges => column()
+                .child(div().text_sm().text_color(muted).child("There is nothing to commit."))
+                .into_any_element(),
+            Row::Part(part) => self.render_part(&shown, part, cx),
+        }
+    }
+
+    fn render_footer(&self, shown: &Shown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let commits = self.commits(flow, cx);
+        let (flow, draft) = (&shown.inputs.flow, &shown.inputs.draft);
+        let commits = shown.inputs.commits;
         let busy = flow.stage == Stage::Committing;
-        let locked = busy || self.core.read(cx).is_decided(flow);
+        let locked = busy || shown.inputs.decided;
         let missing = draft.missing(flow).filter(|_| commits);
         let error = self.error.clone().map(|error| {
             let line = h_flex()
@@ -697,7 +921,10 @@ impl ReviewPanel {
                         .disabled(locked)
                         .on_click(cx.listener(|this, _, window, cx| this.set_rejecting(true, window, cx))),
                 )
-                .children(check_again_button(flow, "review", cx).filter(|_| !busy))
+                .children(
+                    check_again_as(flow, "review", shown.inputs.stale, shown.inputs.decided)
+                        .filter(|_| !busy),
+                )
                 .children(missing.map(|repo| {
                     let text = format!("The commit in {} has no message", repo.name);
                     div().text_xs().text_color(theme.muted_foreground).child(names::stand_out(
@@ -747,6 +974,35 @@ impl ReviewPanel {
             .children(feedback)
             .child(buttons)
     }
+}
+
+/// The reason why the work waits, in a box of its own.
+fn reason_box(flow: &Flow, cx: &App) -> Option<impl IntoElement + use<>> {
+    let reason = flow.reason.clone()?;
+    let theme = cx.theme();
+    let warning = theme.warning;
+    Some(
+        h_flex()
+            .id("reason")
+            .test_support()
+            .aria_label(reason.clone())
+            .items_start()
+            .gap_2()
+            .p_3()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(warning.opacity(0.4))
+            .bg(warning.opacity(0.08))
+            .text_sm()
+            .child(Icon::new(IconName::TriangleAlert).small().text_color(warning).mt(rems(0.2)))
+            .child(div().flex_1().min_w_0().child(reason)),
+    )
+}
+
+/// A section that is a text written by an agent, when there is one.
+fn text_section(title: &'static str, id: &'static str, text: Option<&String>, cx: &App) -> Option<Div> {
+    let text = text.filter(|text| !text.trim().is_empty())?;
+    Some(section(title, cx).child(div().text_sm().child(prose(id, text.clone()))))
 }
 
 /// Something that would tell others how the change was made.
@@ -810,29 +1066,30 @@ impl Focusable for ReviewPanel {
 
 impl Render for ReviewPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.draws += 1;
+        }
         let view = v_flex().size_full().track_focus(&self.focus).bg(cx.theme().background);
-        let Some((flow, draft)) = self.flow(cx).zip(self.draft(cx)) else { return view };
-        let (header, footer) = (self.render_header(&flow, cx), self.render_footer(&flow, &draft, cx));
+        let Some(shown) = self.shown.clone() else { return view };
+        let (header, footer) = (self.render_header(&shown, cx), self.render_footer(&shown, cx));
+        let body = self.render_changes(cx);
         let decision = |body: AnyElement, footer: AnyElement| {
             v_flex().size_full().child(div().flex_1().min_h_0().child(body)).child(footer)
         };
         let Some(diff) = self.diff.clone() else {
-            let body = self.render_body(&flow, &draft, cx);
             return view
                 .child(header)
                 .child(div().flex_1().min_h_0().child(decision(body, footer.into_any_element())));
         };
-        let panel = cx.entity().downgrade();
         let beside = container_query(move |size, window, cx| {
             let rem = window.rem_size();
             if size.width < rems(BESIDE).to_pixels(rem) {
                 return diff.into_any_element();
             }
-            // Fails when the tab is closing.
-            let body = panel.update(cx, |this, cx| this.render_body(&flow, &draft, cx)).ok();
-            let decision = body.map(|body| decision(body, footer.into_any_element()));
             let limits = rems(24.).to_pixels(rem)..Pixels::MAX;
-            let first = resizable_panel().size_range(limits.clone()).children(decision);
+            let first =
+                resizable_panel().size_range(limits.clone()).child(decision(body, footer.into_any_element()));
             // One that was left in a wider window leaves room for the diff.
             let fits = limits.start..size.width - limits.start;
             let first = match sizes::divider(sizes::REVIEW_DIFF, fits, cx) {
