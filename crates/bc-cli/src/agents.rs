@@ -67,6 +67,19 @@ pub fn run(command: args::Agents) -> Result<ExitCode> {
             let (mut client, Agent { id: agent, .. }) = find_agent(&agent)?;
             client.request(&Request::StopAgent { agent })?;
         }
+        args::Agents::StopCommand { agent } => {
+            ensure!(
+                input::agent().is_none(),
+                "an agent can't stop a command: only the user can, from the app or with bcode"
+            );
+            let (mut client, Agent { id: agent, .. }) = find_agent(&agent)?;
+            let origin = origin(None)?;
+            let Reply::Text(text) = client.request(&Request::StopCommand { origin, agent, tool: None })?
+            else {
+                bail!("unexpected reply")
+            };
+            say(&text);
+        }
         args::Agents::Switch { agent, choice: args } => {
             let (mut client, agent) = find_agent(&agent)?;
             let mut choice = choice(args);
