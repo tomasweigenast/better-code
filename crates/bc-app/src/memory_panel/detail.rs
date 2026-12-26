@@ -195,6 +195,14 @@ impl MemoryPanel {
                 .on_click(cx.listener(move |this, _, _, cx| this.approve(vec![id], Some(old), cx)));
             similar::said(("saved", old as u64), similar::saved_heading(memory, same), &memory.draft, cx)
                 .flex_none()
+                .children(similar::other_topic(&proposal.draft, &memory.draft).map(|text| {
+                    div()
+                        .id(SharedString::from(format!("other-topic-{old}")))
+                        .test_support()
+                        .text_xs()
+                        .text_color(cx.theme().warning)
+                        .child(text)
+                }))
                 .child(h_flex().pt_1().child(replace))
         });
         let alike = (!proposal.similar.is_empty()).then(|| {

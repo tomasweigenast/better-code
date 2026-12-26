@@ -423,7 +423,12 @@ fn pending(proposals: &[Proposal]) -> Result<()> {
         let mut whole = format!("{head}\n{title}\n{content}\n{}", keywords(&proposal.draft));
         for memory in &proposal.similar {
             let is_same = proposal.draft.topic.is_some() && proposal.draft.topic == memory.draft.topic;
-            let why = if is_same { "It will change the one with its topic" } else { "Like one saved" };
+            let other_topic = !is_same && proposal.draft.topic.is_some() && memory.draft.topic.is_some();
+            let why = match (is_same, other_topic) {
+                (true, _) => "It will change the one with its topic",
+                (_, true) => "Like one saved, with another topic",
+                _ => "Like one saved",
+            };
             whole += &format!("{why}: m{} · {}\n", memory.id, memory.draft.title);
         }
         whole

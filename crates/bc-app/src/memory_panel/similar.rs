@@ -42,6 +42,17 @@ pub fn said(id: impl Into<ElementId>, heading: String, draft: &MemoryDraft, cx: 
         .child(div().line_clamp(6).child(text("content", draft.content.clone())))
 }
 
+/// What to know before a proposal takes the place of a memory with another
+/// topic: they may only share words, and then the saved one is lost.
+pub fn other_topic(proposal: &MemoryDraft, saved: &MemoryDraft) -> Option<String> {
+    let (new, old) = (proposal.topic.as_ref()?, saved.topic.as_ref()?);
+    (new != old).then(|| {
+        format!(
+            "Their topics differ, {new} and {old}. Replace only if they are about the same: Save keeps both."
+        )
+    })
+}
+
 /// How a saved memory is called next to a proposal. `same` is whether it has
 /// its topic.
 pub fn saved_heading(memory: &Memory, same: bool) -> String {

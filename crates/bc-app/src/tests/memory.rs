@@ -212,6 +212,20 @@ async fn the_inbox_shows_a_proposal_next_to_the_memory_that_it_contradicts(cx: &
 }
 
 #[gpui_kit::test]
+async fn replacing_a_memory_with_another_topic_is_warned(cx: &mut TestAppContext) {
+    let mut ui = memory_ui(cx, true).await;
+    let topic = |topic: &str| MemoryEdit { topic: Some(topic.into()), ..MemoryEdit::default() };
+    ui.cli(MemoryAction::Edit { memory: 6, edit: topic("photos/hud") });
+    ui.click("inbox");
+    assert!(!ui.sees("other-topic-13"), "the proposal has no topic to compare");
+    ui.cli(MemoryAction::EditProposal { proposal: 13, edit: topic("photos/report") });
+    assert!(ui.sees("other-topic-13") && ui.sees("memory-save-13"));
+    ui.show_memory(1);
+    ui.click("proposal-row-13");
+    assert!(ui.sees("other-topic-6"), "the panel says it too");
+}
+
+#[gpui_kit::test]
 async fn a_proposal_takes_the_place_of_a_memory_from_the_panel(cx: &mut TestAppContext) {
     let mut ui = memory_ui(cx, true).await;
     ui.show_memory(1);

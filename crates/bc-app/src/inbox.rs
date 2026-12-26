@@ -618,9 +618,17 @@ impl InboxPanel {
         };
         let approve = |replace| MemoryAction::Approve { proposals: vec![id], replace };
         let name = id.to_string();
-        let replace = action(button("memory-replace", &name, "Replace").primary(), approve(Some(old)));
+        let other_topic = similar::other_topic(&proposal.draft, &memory.draft);
+        // With another topic, the one that loses nothing stands out.
+        let (replace, save) =
+            (button("memory-replace", &name, "Replace"), button("memory-save", &name, "Save"));
+        let (replace, save) = match other_topic {
+            Some(_) => (replace, save.primary()),
+            None => (replace.primary(), save),
+        };
+        let replace = action(replace, approve(Some(old)));
         // With the same topic, saving it is replacing the other one.
-        let save = (!same).then(|| action(button("memory-save", &name, "Save"), approve(None)));
+        let save = (!same).then(|| action(save, approve(None)));
         let reject = MemoryAction::Reject { proposals: vec![id], reason: String::new() };
         let discard = action(button("memory-discard", &name, "Discard").ghost(), reject);
         let others = match proposal.similar.len() {
@@ -673,6 +681,14 @@ impl InboxPanel {
                         .children(others.map(|text| {
                             let text = names::selectable("others", text, &[], cx);
                             div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+                        }))
+                        .children(other_topic.map(|text| {
+                            div()
+                                .id(SharedString::from(format!("other-topic-{id}")))
+                                .test_support()
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(names::selectable("other-topic", text, &[], cx))
                         }))
                         .child(h_flex().gap_2().child(replace).children(save).child(discard)),
                 )
