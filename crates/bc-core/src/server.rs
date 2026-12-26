@@ -191,6 +191,9 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             core.stop_agent(&agent)?;
             Reply::Ok
         }
+        Request::StopCommand { origin, agent, tool } => {
+            Reply::Text(core.stop_command(&origin, &agent, tool.as_deref())?)
+        }
         Request::SwitchAgent { agent, choice } => {
             core.switch_agent(&agent, choice, None)?;
             Reply::Ok

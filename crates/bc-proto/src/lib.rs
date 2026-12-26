@@ -390,6 +390,14 @@ pub enum Request {
     StopAgent {
         agent: AgentId,
     },
+    /// Stops the command that a headless agent runs, not the agent: the agent
+    /// sees it fail and goes on. `tool` is the id of its tool call, or None for
+    /// the one command that runs. Only for the user. → [`Reply::Text`]
+    StopCommand {
+        origin: Origin,
+        agent: AgentId,
+        tool: Option<String>,
+    },
     /// Hands the work of an agent, running or stalled, over to another one.
     SwitchAgent {
         agent: AgentId,
