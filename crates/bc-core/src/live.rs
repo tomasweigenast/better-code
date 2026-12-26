@@ -15,6 +15,24 @@ struct Payload {
     last_assistant_message: String,
 }
 
+/// Statuses that a task of the Stop input may still have after it ended.
+const ENDED: [&str; 6] = ["completed", "failed", "killed", "stopped", "cancelled", "canceled"];
+
+/// What background work of the session is still running, as the Stop hook
+/// lists it: the description of each task, or its id if it has none. Without
+/// the list (older Claude Code versions), it is empty.
+pub fn background_tasks(payload: &Value) -> Vec<String> {
+    let tasks = payload.get("background_tasks").and_then(Value::as_array);
+    let running = tasks.into_iter().flatten().filter(|task| {
+        !task["status"].as_str().is_some_and(|status| ENDED.contains(&status.to_ascii_lowercase().as_str()))
+    });
+    running
+        .filter_map(|task| task["description"].as_str().or(task["id"].as_str()))
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| clip(text.trim(), 120))
+        .collect()
+}
+
 /// Applies a hook event.
 pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
     let p = Payload::deserialize(payload).unwrap_or_default();
@@ -36,6 +54,8 @@ pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
         }
         "PostToolUse" => enter(live, Activity::Working, now),
         "Notification" => match p.notification_type.as_str() {
+            // The reminder of a turn that waits for background work says nothing new.
+            "idle_prompt" if live.state == Activity::Background => {}
             "idle_prompt" => {
                 // Keeps the answer of the turn that ended, if it is there, and
                 // that the user saw it: this only reminds of the same turn.
@@ -52,8 +72,15 @@ pub fn hook(live: &mut Live, event: &str, payload: &Value, now: Millis) {
         },
         "PreCompact" => enter(live, Activity::Compacting, now),
         "Stop" => {
-            wait(live, false, now);
-            live.message = some(clip(&p.last_assistant_message, 300));
+            let background = background_tasks(payload);
+            if background.is_empty() {
+                wait(live, false, now);
+                live.message = some(clip(&p.last_assistant_message, 300));
+            } else {
+                // Not a finished turn: what it waits for is what the user sees.
+                enter(live, Activity::Background, now);
+                live.message = some(clip(&format!("Waiting for: {}", background.join(", ")), 300));
+            }
         }
         _ => {}
     }
@@ -313,6 +340,40 @@ mod tests {
         assert!(!live.asks);
         let live = after(&[("PermissionRequest", json!({"tool_name": "AskUserQuestion"}))]);
         assert!(live.asks);
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_background_work_is_not_waiting_for_the_user() {
+        let shell = json!({"background_tasks": [{"id": "t1", "type": "shell", "status": "running", "description": "integration run"}]});
+        let mut events = vec![("UserPromptSubmit", json!({})), ("Stop", shell.clone())];
+        let live = after(&events);
+        assert_eq!(
+            (live.state, live.message.as_deref()),
+            (Activity::Background, Some("Waiting for: integration run"))
+        );
+        assert!(!live.asks && !live.seen, "nothing is asked of the user");
+        // The work ends and Claude Code starts a new turn, which ends normally.
+        events.push(("UserPromptSubmit", json!({})));
+        assert_eq!(after(&events).state, Activity::Working);
+        events.push(("Stop", json!({"background_tasks": []})));
+        assert_eq!(after(&events).state, Activity::Waiting);
+    }
+
+    #[test]
+    fn background_tasks_are_read_from_the_stop_input() {
+        let tasks = |list: Value| background_tasks(&json!({"background_tasks": list}));
+        assert_eq!(tasks(json!([])), Vec::<String>::new());
+        assert_eq!(background_tasks(&json!({})), Vec::<String>::new(), "older versions say nothing");
+        assert_eq!(background_tasks(&json!({"background_tasks": "x"})), Vec::<String>::new());
+        let mixed = json!([
+            {"id": "a", "status": "completed", "description": "done"},
+            {"id": "b", "status": "running", "description": "  "},
+            {"id": "c", "status": "running"},
+            {"id": "d", "status": "running", "description": "server"},
+        ]);
+        assert_eq!(tasks(mixed), ["c", "server"]);
+        let long = "x".repeat(500);
+        assert!(tasks(json!([{"id": "e", "description": long}]))[0].chars().count() <= 121);
     }
 
     #[test]

@@ -410,6 +410,14 @@ impl Machine {
         }
     }
 
+    /// Whether the turn that ended is not the end of the work: the session
+    /// still runs background work of its own, and Claude Code starts a new turn
+    /// when it ends. Nothing is judged, and no round is used, until then. A
+    /// session that said that it finished does not wait for it.
+    pub fn waits_on_background(&self) -> bool {
+        !self.ready && Self::is_turn(self.flow.stage)
+    }
+
     /// The turn of the session ended. `changed` is whether the files are not
     /// the ones of the last approval.
     pub fn turn_ended(&mut self, changed: bool, config: &ProjectConfig) -> Vec<Action> {

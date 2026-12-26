@@ -30,7 +30,7 @@ use crate::agents::NewAgent;
 use crate::changes::{Trail, label};
 use crate::core::State;
 use crate::git::{Base, Changes, Git, Repo, repos};
-use crate::live::clip;
+use crate::live::{self, clip};
 use crate::notes::Caller;
 use crate::usage::VERSION;
 use crate::{Core, log};
@@ -233,7 +233,7 @@ impl Core {
             FlowStart::Checks => {
                 let machine = Machine::adopt(session.to_owned(), project, "");
                 self.begin(&mut state, FlowState::new(machine, base), None)?;
-                self.turn_over(&mut state, session);
+                self.turn_over(&mut state, session, false);
                 return flow_of(&state, session);
             }
         };
@@ -285,7 +285,7 @@ impl Core {
         let mut state = self.state();
         if !is_busy(&state, id) {
             // The user said it, after the turn.
-            self.turn_over(&mut state, &flow);
+            self.turn_over(&mut state, &flow, false);
         }
         Ok((flow_of(&state, &flow)?, missing))
     }
@@ -558,9 +558,19 @@ impl Core {
                 let prompt = text("prompt");
                 self.step_or_log(state, id, |flow, _| flow.machine.prompted(prompt));
             }
-            "Stop" => self.turn_over(state, id),
+            "Stop" => {
+                let background = !live::background_tasks(payload).is_empty();
+                self.turn_over(state, id, background);
+            }
             // A turn that the user cut has no other end.
-            "Notification" if text("notification_type") == "idle_prompt" => self.turn_over(state, id),
+            // A reminder while background work runs is not the end of the turn.
+            "Notification" if text("notification_type") == "idle_prompt" => {
+                let background =
+                    state.snapshot.session(session).is_some_and(|s| s.live.state == Activity::Background);
+                if !background {
+                    self.turn_over(state, id, false);
+                }
+            }
             "SessionStart" if text("source") == "clear" => {
                 self.step_or_log(state, id, |flow, config| flow.machine.cleared(config));
             }
@@ -568,8 +578,12 @@ impl Core {
         }
     }
 
-    fn turn_over(self: &Arc<Self>, state: &mut State, id: &str) {
+    fn turn_over(self: &Arc<Self>, state: &mut State, id: &str, background: bool) {
         let Some(flow) = state.flows.get(id) else { return };
+        // Its background work ends first: then Claude Code starts a new turn.
+        if background && flow.machine.waits_on_background() {
+            return;
+        }
         if !flow.machine.is_question() {
             self.step_or_log(state, id, |flow, config| flow.machine.turn_ended(true, config));
             return;

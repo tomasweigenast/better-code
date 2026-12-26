@@ -110,6 +110,14 @@ risk that remains after the rounds, or that the agent dismissed because it says 
 is not real, always waits for you in the Inbox. `on_done: auto`, the default,
 moves on when the checks pass; `on_done: ask` waits for your approval.
 
+A turn that ends while the session still runs background work (a shell started with `run_in_background`)
+is not the end of the work: the stage stays on its task, no check starts and no round is used, and the session
+shows **Waiting for background work** with what it waits for. When that work ends, Claude Code starts a new turn,
+and the end of that turn is judged as usual. If the agent said that it is done with `bcode ready`, the checks
+start despite the background work, which may be a dev server that never ends. Otherwise, to go on by hand, write to
+the session: the agent can then say that it is done. This needs Claude Code to send the list of background tasks
+with its Stop hook; without it, a turn that ends is judged as before.
+
 A check that could not run (its agent failed, or ended without a result) also waits for you. **Run checks again**, in the
 stage, its review and the Inbox, or `bcode workflow check <plan>/<stage>`, runs only the checks that could not run:
 the round, the work and the other verdicts stay. If the files changed since they were shown to you, all the checks run.

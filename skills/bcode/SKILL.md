@@ -150,6 +150,10 @@ bcode ready "The login rejects expired tokens. New test for it; the rest pass."
 - It is the very last thing: when everything is done, say what changed in a few lines, and
   end your turn without doing anything else. The checks start then.
 - Don't run it if something is missing or you wait for an answer.
+- A background command (`run_in_background`) that still runs when you end your turn does not end the
+  task: better-code shows the session as waiting for it, and Claude Code starts a new turn when it ends.
+  Then judge its result, and end with `bcode ready` as usual. If you are done and do not need it to end
+  (a dev server, say), run `bcode ready` before you end your turn: the checks start despite it.
 - Don't commit, push, tag or merge meanwhile: better-code commits what the user approves.
 - If `bcode ready` answers that commit messages are missing, propose them before you end your
   turn: `bcode propose --repo <name> "<message>"`. Propose one again if it no longer fits.

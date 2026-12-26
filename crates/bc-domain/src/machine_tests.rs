@@ -905,3 +905,17 @@ fn the_answer_of_the_user_takes_the_place_of_a_dismissal() {
     assert!(m.answered(7, &[0], "leave it"));
     assert_eq!((m.settled().len(), m.flow().dismissed.len()), (1, 0));
 }
+
+#[test]
+fn a_turn_that_ends_with_background_work_is_not_the_end_of_the_work() {
+    let mut m = begin("add the endpoint");
+    assert!(m.waits_on_background(), "it works on its task");
+    // Said that it is done: nothing waits for the background work any more.
+    m.ready("did it").unwrap();
+    assert!(!m.waits_on_background());
+    // Checks are running: no turn of the session waits for them.
+    let mut m = begin("add the endpoint");
+    m.ready("did it").unwrap();
+    m.turn_ended(true, &config());
+    assert!(!m.waits_on_background());
+}

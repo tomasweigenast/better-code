@@ -133,6 +133,9 @@ pub enum Activity {
     Permission,
     /// Finished its turn, or asked something, and the user has not answered.
     Waiting,
+    /// Ended its turn, but background work of its own is still running: Claude
+    /// Code starts a new turn when that ends. Nobody is asked anything.
+    Background,
     Compacting,
 }
 

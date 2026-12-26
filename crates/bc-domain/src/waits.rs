@@ -17,6 +17,8 @@ use bc_proto::{
 pub enum State {
     Permission,
     Waiting,
+    /// Ended its turn, and background work of its own still runs.
+    Background,
     Working,
     Compacting,
     Idle,
@@ -35,6 +37,7 @@ pub fn state(session: &Session) -> State {
             // The user knows that it ended its turn: nothing is asked of them.
             Activity::Waiting if session.live.seen => State::Idle,
             Activity::Waiting => State::Waiting,
+            Activity::Background => State::Background,
             Activity::Compacting => State::Compacting,
         },
     }
@@ -45,6 +48,7 @@ impl State {
         match self {
             State::Permission => "Needs permission".into(),
             State::Waiting => "Waiting for you".into(),
+            State::Background => "Waiting for background work".into(),
             State::Working => "Working".into(),
             State::Compacting => "Compacting".into(),
             State::Idle => "Idle".into(),

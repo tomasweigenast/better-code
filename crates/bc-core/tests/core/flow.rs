@@ -1319,3 +1319,94 @@ fn how_the_checks_went_is_known_by_role_and_by_version() {
     assert_eq!(checks(UsageBy::Version, env!("CARGO_PKG_VERSION")), Some(went));
     assert_eq!(checks(UsageBy::Project, "1"), None);
 }
+
+/// A shell that the session started and that still runs when its turn ends.
+fn background(description: &str) -> Value {
+    json!({"background_tasks": [{"id": "t1", "type": "shell", "status": "running", "description": description}]})
+}
+
+/// The state of the session, and what the flow is at.
+fn live(w: &mut Work) -> Activity {
+    w.c.snapshot().session(&w.session).unwrap().live.state
+}
+
+#[test]
+fn a_turn_that_ends_with_background_work_waits_for_it() {
+    let mut w = Work::new();
+    w.write("api/src/new.txt", "new\n");
+    w.queue("task one");
+    w.start(FlowStart::Next);
+
+    // The turn ends while the integration run goes on: no error, no round.
+    let mut stop = background("integration run");
+    stop["last_assistant_message"] = json!("The run is missing; I close it when it finishes.");
+    w.hook("Stop", stop);
+    assert_eq!(live(&mut w), Activity::Background);
+    let flow = w.flow();
+    assert_eq!((flow.stage, flow.round, flow.checks.is_empty()), (Stage::Working, 0, true));
+    assert!(
+        w.c.snapshot()
+            .session(&w.session)
+            .unwrap()
+            .live
+            .message
+            .clone()
+            .unwrap_or_default()
+            .contains("integration run")
+    );
+
+    // The run ends and Claude Code starts a new turn, which ends normally.
+    w.hook("UserPromptSubmit", json!({"prompt": "the run passed"}));
+    assert_eq!(live(&mut w), Activity::Working);
+    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
+    w.ready("did one");
+    w.hook("Stop", json!({"last_assistant_message": "did one"}));
+    assert_eq!(live(&mut w), Activity::Waiting);
+    w.runs("review");
+}
+
+#[test]
+fn an_explicit_ready_goes_on_with_a_background_shell_still_running() {
+    let mut w = Work::new();
+    w.write("api/src/new.txt", "new\n");
+    w.queue("task one");
+    w.start(FlowStart::Next);
+    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
+    w.ready("did one");
+    // The dev server never ends, but the agent said that it is done.
+    w.hook("Stop", background("dev server"));
+    w.runs("review");
+}
+
+#[test]
+fn a_session_that_waits_for_background_work_can_be_talked_to_and_finish() {
+    let mut w = Work::new();
+    w.write("api/src/new.txt", "new\n");
+    w.queue("task one");
+    w.start(FlowStart::Next);
+    w.receives("task one");
+    w.hook("Stop", background("dev server"));
+    assert_eq!(live(&mut w), Activity::Background);
+    // The user writes to it: the turn goes on, and the agent can say that it is done.
+    w.hook("UserPromptSubmit", json!({"prompt": "where are we?"}));
+    assert_eq!((w.flow().stage, live(&mut w)), (Stage::Working, Activity::Working));
+    w.hook("Stop", background("dev server"));
+    assert_eq!(live(&mut w), Activity::Background);
+    w.hook("PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "bcode ready"}}));
+    w.ready("did one");
+    w.hook("Stop", background("dev server"));
+    w.runs("review");
+}
+
+#[test]
+fn a_stop_without_the_list_ends_the_turn_as_before() {
+    let mut w = Work::new();
+    w.write("api/src/new.txt", "new\n");
+    w.queue("task one");
+    w.start(FlowStart::Next);
+    w.receives("task one");
+    // Older Claude Code versions send no list: the turn ended without a word.
+    w.hook("Stop", json!({"last_assistant_message": "still working", "background_tasks": []}));
+    assert_eq!(live(&mut w), Activity::Waiting);
+    w.at(Stage::Stopped);
+}

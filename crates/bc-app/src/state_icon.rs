@@ -22,6 +22,7 @@ fn look(session: &Session, cx: &App) -> (IconName, Hsla) {
     match state(session) {
         State::Permission => (IconName::ShieldAlert, theme.warning),
         State::Waiting => (IconName::MessageCircle, theme.warning),
+        State::Background => (IconName::CirclePause, theme.info),
         State::Working => (IconName::LoaderCircle, theme.info),
         State::Compacting => (IconName::FoldVertical, theme.info),
         State::Idle => (kind_icon(session.kind), theme.muted_foreground),

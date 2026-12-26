@@ -548,7 +548,7 @@ impl Core {
             "session {id} has not started yet: answer what Claude Code asks in the app first"
         );
         ensure!(
-            matches!(session.live.state, Activity::Idle | Activity::Waiting),
+            matches!(session.live.state, Activity::Idle | Activity::Waiting | Activity::Background),
             "session {id} is working: wait until it ends, or stop it first"
         );
         ensure!(
@@ -656,7 +656,7 @@ impl Core {
         let is_claude = find(&state, id)?.kind == SessionKind::Claude;
         let waiting = matches!(
             state.snapshot.session(id).map(|s| s.live.state),
-            Some(Activity::Idle | Activity::Waiting)
+            Some(Activity::Idle | Activity::Waiting | Activity::Background)
         );
         let process = state.processes.get(id).context("the session has no terminal")?;
         let (run, taken) = (process.run, process.taken);
@@ -838,7 +838,15 @@ impl Core {
         });
         // After the change to waiting that the update published, so that a
         // listener finds the session waiting when it gets the turn.
-        if event == "Stop" {
+        // A turn that waits for its background work is not over: nothing is
+        // published for it, and its prompt stays for the turn that ends.
+        let waiting = event == "Stop"
+            && !live::background_tasks(payload).is_empty()
+            && !state
+                .session_flow(id)
+                .and_then(|flow| state.flows.get(&flow))
+                .is_some_and(|f| f.machine.is_ready());
+        if event == "Stop" && !waiting {
             let prompt = state.processes.get_mut(id).and_then(|p| p.prompt.take());
             let text = payload["last_assistant_message"].as_str().unwrap_or_default().to_owned();
             publish_turn(&mut state, EndedTurn { session: id.to_owned(), prompt, text });
@@ -1309,6 +1317,21 @@ mod remote_tests {
         // The prompt belongs to one turn only.
         f.hook(&s.id, "Stop", json!({"last_assistant_message": "otra"}));
         assert_eq!(turns.recv_timeout(Duration::from_secs(5)).unwrap().prompt, None);
+    }
+
+    #[test]
+    fn a_turn_with_background_work_is_published_when_it_really_ends() {
+        let f = Fixture::new();
+        let s = f.claude();
+        let turns = f.core.turns();
+        f.hook(&s.id, "UserPromptSubmit", json!({"prompt": "run the tests"}));
+        let background = json!([{"id": "t1", "status": "running", "description": "tests"}]);
+        f.hook(&s.id, "Stop", json!({"last_assistant_message": "wait", "background_tasks": background}));
+        assert!(turns.recv_timeout(Duration::from_millis(300)).is_err(), "nothing is over yet");
+        assert_eq!(f.live(&s.id).state, Activity::Background);
+        f.hook(&s.id, "Stop", json!({"last_assistant_message": "done", "background_tasks": []}));
+        let turn = turns.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((turn.prompt.as_deref(), turn.text.as_str()), (Some("run the tests"), "done"));
     }
 
     #[test]
