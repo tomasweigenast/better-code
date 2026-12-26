@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bc_proto::{Agent, AgentId, AgentStatus, AgentUpdate, Request, now};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -21,7 +21,7 @@ use crate::model;
 use crate::motion;
 use crate::prose::prose;
 use crate::state_icon::agent_icon;
-use crate::transcript::{Effect, Item, Tool, Transcript};
+use crate::transcript::{Effect, Item, Tool, Transcript, stop_request};
 use crate::workspace::Workspace;
 
 pub const PANEL_NAME: &str = "agent";
@@ -295,7 +295,24 @@ impl AgentPanel {
                 .children(tool.output.as_deref().filter(|o| !o.is_empty()).map(|output| block(output, cx)))
                 .into_any_element()
         });
-        self.render_line(ix, icon, color, tool.name.clone(), tool.summary.clone(), body, cx)
+        let line = self.render_line(ix, icon, color, tool.name.clone(), tool.summary.clone(), body, cx);
+        // Only while its command runs: the Bash tool of Claude Code, which the core can find.
+        let backend = self.agent(cx).map(|agent| agent.backend.clone()).unwrap_or_default();
+        let stop = tool.stoppable(&backend, !self.complete).then(|| {
+            let (agent, call) = (self.agent_id().clone(), tool.clone());
+            Button::new(("stop-command", ix))
+                .ghost()
+                .xsmall()
+                .label("Stop command")
+                .on_click(move |_, window, cx| Core::send(stop_request(&agent, &call), window, cx))
+        });
+        h_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().min_w_0().child(line))
+            .children(stop)
+            .into_any_element()
     }
 
     /// One line that opens to show the rest.
