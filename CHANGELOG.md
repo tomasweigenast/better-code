@@ -5,6 +5,14 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.5.0](https://github.com/tomasweigenast/better-code/compare/v1.4.0...v1.5.0) (2026-12-26)
+
+
+### Features
+
+* **workflow:** checks go on while the session answers, and ask before they run again ([127647b](https://github.com/tomasweigenast/better-code/commit/127647b1f81dfde8c6928b83836eecb21a627777))
+* **workflow:** checks go on while you talk to the session, and ask before they run again ([e4fd5a3](https://github.com/tomasweigenast/better-code/commit/e4fd5a369c48e4a96c033dba8597b929c15b1708))
+
 ## [1.4.0](https://github.com/tomasweigenast/better-code/compare/v1.3.0...v1.4.0) (2026-12-26)
 
 
