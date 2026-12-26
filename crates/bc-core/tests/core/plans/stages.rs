@@ -573,8 +573,8 @@ stages:
     w.change("both", &[("web/new.txt", "new\n")]);
     w.ends_turn(&session, "did both");
     w.is_done();
-    let ended = w.c.snapshot().session(&session.id).cloned().unwrap();
-    assert!(!ended.running(), "{ended:?}");
+    // The stage is done a moment before its session ends.
+    w.c.wait_session(&session.id, |s| !s.running());
     let shell_now = w.c.snapshot().session(&shell.id).cloned().unwrap();
     assert!(shell_now.running(), "the shell ends with its stage: {shell_now:?}");
 }
