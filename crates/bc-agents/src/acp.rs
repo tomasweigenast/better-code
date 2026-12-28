@@ -41,6 +41,7 @@ pub(crate) fn run(spec: &ExecSpec, run: &mut Run) -> Result<String, RunError> {
         client.send(json!({"method": "session/cancel", "params": {"sessionId": client.session}}));
     }
     let Client { answer, stderr, .. } = client;
+    process.remember_tree();
     process.close_stdin();
     process.wait(GOODBYE);
     let _ = process.end();

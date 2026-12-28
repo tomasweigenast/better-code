@@ -283,6 +283,9 @@ stages:
     assert!(w.brief(&again).contains("api/new.txt"), "with what there was");
     // Only that one now.
     w.c.ok(w.cancel(Some("endpoint")));
+    // It takes a moment to end, and it would pass for the one of the retry.
+    let id = again.id.clone();
+    w.until(|s| s.agent(&id).filter(|a| !a.active()).cloned());
     let page = w.worker("page", "implement");
     w.c.ok(w.retry(Some("endpoint")));
     w.change("page", &[("web/new.txt", "new\n")]);

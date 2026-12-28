@@ -1,6 +1,7 @@
 //! Claude Code without a terminal, `claude -p`.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use bc_proto::{Tokens, Usage, Usd, What};
 use serde_json::{Value, json};
@@ -136,11 +137,15 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
         match message {
             Message::Stdout(line) => {
                 let mut unseen = None;
-                let mut background = json(&line).and_then(|event| tracker.saw(&event));
+                let event = json(&line);
+                let mut background = event.as_ref().and_then(|event| tracker.saw(event));
                 for what in stream.line(&line) {
                     unseen = unseen.or(hook.unseen(&what));
                     background = tracker.result(&what).or(background);
                     run.emit(what);
+                }
+                for (id, limit) in event.iter().flat_map(timeouts) {
+                    run.watch.allow(id, limit);
                 }
                 if let Some(background) = background {
                     run.background(background);
@@ -180,6 +185,15 @@ pub(crate) fn run(command: &[String], run: &mut Run) -> Result<String, RunError>
         return Err(run.failed(format!("it ended without an answer. {stderr}").trim_end(), ""));
     }
     Ok(answer)
+}
+
+/// The commands of an event that say how long they may take, by their call.
+fn timeouts(event: &Value) -> impl Iterator<Item = (&str, Duration)> {
+    let blocks = event.pointer("/message/content").and_then(Value::as_array).into_iter().flatten();
+    blocks.filter_map(|block| {
+        let limit = block.pointer("/input/timeout")?.as_u64()?;
+        (text(block, "/name") == "Bash").then(|| (text(block, "/id"), Duration::from_millis(limit)))
+    })
 }
 
 /// Reads `--output-format stream-json`.

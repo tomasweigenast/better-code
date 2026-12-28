@@ -1,5 +1,6 @@
 //! Notices when an agent hangs or runs out of usage.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,11 @@ use crate::transcript::head;
 const GRACE: Duration = Duration::from_secs(45);
 /// What comes this close to the message is part of it.
 const SAME_MESSAGE: Duration = Duration::from_secs(2);
+/// A tool call that runs says nothing. This long more than the idle time, if it
+/// does not say how long it may take.
+const CALL: Duration = Duration::from_secs(10 * 60);
+/// No call gets more, whatever it says.
+const CALL_MAX: Duration = Duration::from_secs(2 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
@@ -46,17 +52,29 @@ pub(crate) struct Watch {
     pub waiting: usize,
     /// Whether it waits for something that it left running, which has a limit of its own.
     held: bool,
+    /// The tool calls without a result, with how long each one may take.
+    calls: HashMap<String, Duration>,
 }
 
 impl Watch {
     pub fn new(idle: Option<Duration>, now: Instant) -> Self {
         let grace = idle.map_or(GRACE, |idle| idle.min(GRACE));
-        Self { idle, grace, last: now, limit: None, waiting: 0, held: false }
+        Self { idle, grace, last: now, limit: None, waiting: 0, held: false, calls: HashMap::new() }
     }
 
     /// The agent did something.
     pub fn saw(&mut self, what: &What, now: Instant) {
         self.last = now;
+        match what {
+            // Without an id, its end can't be told.
+            What::Tool { id, .. } if !id.is_empty() => {
+                self.calls.insert(id.clone(), CALL);
+            }
+            What::ToolResult { id, .. } => {
+                self.calls.remove(id);
+            }
+            _ => {}
+        }
         // The limits that agents talk about or find in files are not theirs.
         let limit = match what {
             What::Output { text } => usage_limit(text),
@@ -66,6 +84,13 @@ impl Watch {
             self.limit = Some((line, now));
         } else if self.limit.as_ref().is_some_and(|(_, at)| now > *at + SAME_MESSAGE) {
             self.limit = None;
+        }
+    }
+
+    /// How long the call `id` may take, as it says itself.
+    pub fn allow(&mut self, id: &str, limit: Duration) {
+        if let Some(call) = self.calls.get_mut(id) {
+            *call = limit.min(CALL_MAX);
         }
     }
 
@@ -87,7 +112,10 @@ impl Watch {
 
     /// When to ask for the [`Watch::verdict`], if nothing happens.
     pub fn deadline(&self) -> Option<Instant> {
-        let silence = if self.limit.is_some() { Some(self.grace) } else { self.idle };
+        // A call that hangs does not keep it for ever: it has a limit too.
+        let call = self.calls.values().max().copied().unwrap_or_default();
+        let idle = self.idle.map(|idle| idle.saturating_add(call));
+        let silence = if self.limit.is_some() { Some(self.grace) } else { idle };
         silence.filter(|_| self.waiting == 0 && !self.held).and_then(|silence| self.last.checked_add(silence))
     }
 
@@ -98,7 +126,10 @@ impl Watch {
         }
         Some(match &self.limit {
             Some((line, _)) => (Reason::UsageLimit, line.clone()),
-            None => (Reason::Stalled, format!("no output for {}", human(now - self.last))),
+            None => {
+                let running = if self.calls.is_empty() { "" } else { ", with a tool call running" };
+                (Reason::Stalled, format!("no output for {}{running}", human(now - self.last)))
+            }
         })
     }
 }
@@ -192,6 +223,39 @@ mod tests {
         watch.hold(false, start + s(100));
         assert_eq!(watch.verdict(start + s(105)), None, "it counts from there");
         assert!(watch.verdict(start + s(110)).is_some());
+    }
+
+    #[test]
+    fn a_tool_call_that_runs_is_not_silence() {
+        let start = Instant::now();
+        let call = |id: &str| What::Tool {
+            id: id.into(),
+            name: "Bash".into(),
+            summary: String::new(),
+            input: String::new(),
+        };
+        let result = |id: &str| What::ToolResult { id: id.into(), output: String::new(), error: false };
+        let mut watch = Watch::new(Some(s(600)), start);
+        watch.saw(&call("a"), start);
+        assert_eq!(watch.verdict(start + s(1199)), None);
+        let detail = "no output for 20 min, with a tool call running";
+        assert_eq!(watch.verdict(start + s(1200)), Some((Reason::Stalled, detail.into())));
+        // As long as it says, and the longest of those that run.
+        watch.allow("a", s(30));
+        assert_eq!(watch.deadline(), Some(start + s(630)));
+        watch.saw(&call("b"), start);
+        assert_eq!(watch.deadline(), Some(start + s(1200)));
+        watch.allow("b", Duration::MAX);
+        assert_eq!(watch.deadline(), Some(start + CALL_MAX + s(600)));
+        watch.saw(&result("b"), start);
+        watch.saw(&result("a"), start + s(100));
+        assert_eq!(watch.deadline(), Some(start + s(700)), "the idle time alone again");
+        // One whose end can't be told changes nothing.
+        watch.saw(&call(""), start + s(100));
+        assert_eq!(watch.deadline(), Some(start + s(700)));
+        let mut never = Watch::new(None, start);
+        never.saw(&call("a"), start);
+        assert_eq!(never.deadline(), None);
     }
 
     #[test]

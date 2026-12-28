@@ -1,6 +1,8 @@
 //! A child process with a group of its own. Whatever it does, reading it never
-//! blocks for longer than asked, and nothing of its group outlives it.
+//! blocks for longer than asked, and when it is ended nothing of
+//! its group, nor anything that descends from it, outlives it.
 
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, Write};
 use std::mem;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -11,6 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+use crate::command::Tree;
 use crate::guardian;
 
 /// Lines may carry whole images; beyond this they are skipped.
@@ -75,6 +78,8 @@ pub(crate) struct Process {
     status: Option<ExitStatus>,
     /// From asking it to end to killing it.
     grace: Duration,
+    /// What descends from it, taken while it ran.
+    tree: Option<Tree>,
 }
 
 impl Process {
@@ -108,7 +113,17 @@ impl Process {
             thread::spawn(move || read_text(pipe, Message::Stderr, &sender));
         }
         watch_exit(&child, sender.clone());
-        Ok(Self { child, signals, sender, stdin: Some(stdin), open: 2, exited: None, status: None, grace })
+        Ok(Self {
+            child,
+            signals,
+            sender,
+            stdin: Some(stdin),
+            open: 2,
+            exited: None,
+            status: None,
+            grace,
+            tree: None,
+        })
     }
 
     pub fn pid(&self) -> u32 {
@@ -173,16 +188,33 @@ impl Process {
         true
     }
 
+    /// Remembers what descends from it, to end it with it. To be called before
+    /// anything that may make it exit.
+    pub fn remember_tree(&mut self) {
+        if self.exited.is_none() {
+            self.tree = Some(Tree::of(self.pid()));
+        }
+    }
+
     /// Ends it if it still runs, and everything it left behind.
     pub fn end(&mut self) -> Result<ExitStatus> {
         if let Some(status) = self.status {
             return Ok(status);
         }
+        if self.tree.is_none() {
+            self.remember_tree();
+        }
+        let mut tree = self.tree.take().unwrap_or_default();
         self.close_stdin();
+        let until = Instant::now() + self.grace;
         if self.exited.is_none() {
             self.signal(false);
-            self.wait(self.grace);
         }
+        tree.terminate();
+        self.wait(self.grace);
+        // What it left in other groups. Without `ps` only its group is ended.
+        let _ = tree.settle(until);
+        let _ = tree.kill(&mut BTreeSet::new());
         self.signal(true);
         guardian::ended(self.pid());
         let status = self.child.wait()?;
@@ -413,6 +445,36 @@ mod tests {
         for input in [&b"\xff\xfe\x80\x80\x80\x80"[..], b"a\xf0\x9f"] {
             let chunks = collect(|to| read_text(Slow(input, 1), Message::Stdout, to));
             assert_eq!(chunks.into_iter().flatten().flatten().collect::<Vec<_>>(), input);
+        }
+    }
+
+    /// A shell with a job in a process group of its own, whose pid it prints.
+    #[test]
+    #[cfg(unix)]
+    fn ending_it_ends_what_left_its_group() {
+        for remember in [false, true] {
+            let mut command = Command::new("sh");
+            command.args(["-c", "set -m; sleep 300 & echo $!; read _"]);
+            let mut process = Process::spawn(&mut command, Framing::Lines, Duration::from_secs(1)).unwrap();
+            let Received::Message(Message::Stdout(line)) =
+                process.recv(Some(Instant::now() + Duration::from_secs(5)))
+            else {
+                panic!("no pid")
+            };
+            let job: u32 = String::from_utf8(line).unwrap().parse().unwrap();
+            let identity = crate::command::identity(job).expect("the job runs");
+            if remember {
+                // Then it exits by itself, and the link to the job is gone.
+                process.remember_tree();
+                process.close_stdin();
+                assert!(process.wait(Duration::from_secs(5)));
+            }
+            process.end().unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            while crate::command::identity(job).as_ref() == Some(&identity) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_ne!(crate::command::identity(job), Some(identity), "remembered: {remember}");
         }
     }
 

@@ -353,8 +353,11 @@ impl AgentPanel {
         });
         let line = self.render_line(ix, icon, color, tool.name.clone(), tool.summary.clone(), body, cx);
         // Only while its command runs: the Bash tool of Claude Code, which the core can find.
-        let backend = self.agent(cx).map(|agent| agent.backend.clone()).unwrap_or_default();
-        let stop = tool.stoppable(&backend, !self.complete).then(|| {
+        let agent = self.agent(cx);
+        let backend = agent.map(|agent| agent.backend.clone()).unwrap_or_default();
+        // A stalled one was stopped, with its commands.
+        let at_work = !self.complete && agent.is_some_and(|agent| agent.status == AgentStatus::Running);
+        let stop = tool.stoppable(&backend, at_work).then(|| {
             let (agent, call) = (self.agent_id().clone(), tool.id.clone());
             Button::new(("stop-command", ix))
                 .ghost()

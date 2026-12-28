@@ -171,7 +171,12 @@ fn the_user_replaces_an_agent_that_hangs() {
     core.idle_timeout = Duration::from_millis(1500);
     core.start(Duration::from_secs(3600));
     core.project();
-    core.script("headless", "cat > /dev/null; tool 'make world'; exec sleep 1000");
+    core.script(
+        "headless",
+        r#"cat > /dev/null
+line '{"type":"tool_use","id":"t","name":"Bash","input":{"command":"make world","timeout":100}}'
+exec sleep 1000"#,
+    );
     let mut c = core.connect();
     let mut other = core.script("other", r#"cat > "$BC_HOME/handoff"; echo done"#);
     other["args"].as_array_mut().unwrap().push("{effort}".into());
@@ -182,6 +187,10 @@ fn the_user_replaces_an_agent_that_hangs() {
     assert!(
         matches!(&hung.status, AgentStatus::Stalled { reason: StallReason::Silent, detail } if detail.contains("no output"))
     );
+    // Its command never got a result, but nothing of it runs: there is nothing to stop.
+    let stop = Request::StopCommand { origin: Origin::default(), agent: agent.id.clone(), tool: None };
+    let Reply::Text(text) = c.ask(stop) else { panic!() };
+    assert!(text.starts_with("the agent stalled"), "{text}");
     // It waits, and a wrong choice changes nothing.
     assert!(c.error(switch(&agent, "nope")).contains("unknown backend \"nope\""));
     let choice = AgentChoice { backend: Some("other".into()), effort: Some("slow".into()), model: None };

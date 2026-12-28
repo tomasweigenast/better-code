@@ -122,6 +122,15 @@ fn call_to_stop<'a>(
     Ok(Some((call, running.len() == 1 && !hidden)))
 }
 
+/// Makes the request of a run that stopped into the one of the agent that goes
+/// on, with the idle time as it is set now.
+fn take_over(request: &mut bc_agents::Request, choice: AgentChoice, idle: Option<Duration>) {
+    request.backend = choice.backend;
+    request.model = choice.model;
+    request.effort = choice.effort;
+    request.idle_timeout = idle;
+}
+
 /// Of a command in the background, how many characters are shown.
 const COMMAND_MAX: usize = 300;
 /// How long a command has to end after SIGTERM, before SIGKILL.
@@ -442,6 +451,13 @@ impl Core {
         let (process, since, text, alone, entries) = {
             let state = self.state();
             let Some(work) = state.work.get(agent) else { return Ok("the agent is not working".into()) };
+            // Its process is gone, though its last calls never got a result.
+            if let Some(AgentStatus::Stalled { .. }) = state.snapshot.agent(agent).map(|agent| &agent.status)
+            {
+                return Ok(
+                    "the agent stalled and was stopped: hand its work over to another one, or stop it".into(),
+                );
+            }
             let live = state.snapshot.agent(agent).map(|agent| &agent.background[..]).unwrap_or_default();
             let live: Vec<_> = live.iter().filter_map(|command| command.tool.as_deref()).collect();
             let Some((call, alone)) = call_to_stop(&work.tools, &live, tool)? else {
@@ -611,9 +627,7 @@ impl Core {
                 Ok(brief) => brief,
                 Err(e) => return (AgentStatus::Failed { error: format!("{e:#}") }, None),
             };
-            job.request.backend = choice.backend;
-            job.request.model = choice.model;
-            job.request.effort = choice.effort;
+            take_over(&mut job.request, choice, self.idle_timeout());
         }
     }
 
@@ -994,6 +1008,15 @@ mod tests {
 
     fn bash(id: &str, at: Millis, ended: Option<Millis>, background: bool) -> ToolCall {
         ToolCall { id: id.into(), name: "Bash".into(), input: format!("run {id}"), at, ended, background }
+    }
+
+    #[test]
+    fn who_takes_over_waits_as_it_is_set_now() {
+        let mut request = bc_agents::Request::new(Role::default(), "B", "/");
+        request.idle_timeout = Some(Duration::from_secs(60));
+        let choice = AgentChoice { backend: Some("other".into()), ..AgentChoice::default() };
+        take_over(&mut request, choice, None);
+        assert_eq!((request.backend.as_deref(), request.idle_timeout), (Some("other"), None));
     }
 
     #[test]

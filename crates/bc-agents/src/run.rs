@@ -184,7 +184,8 @@ impl From<anyhow::Error> for RunError {
 }
 
 /// Runs an agent until it answers, on this thread. When it returns, however
-/// it does, nothing that the agent started in its process group is left.
+/// it does, nothing that the agent started in its process group is left. One that was
+/// stopped leaves nothing that still descends from it either.
 ///
 /// If its backend fails, the fallbacks try; if it hangs or runs out of usage,
 /// that depends on [`Request::on_stall`].

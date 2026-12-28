@@ -38,11 +38,12 @@ An ended session comes back with `bcode resume <session>`.
 
 ## An agent stopped
 
-It was silent for `agent-idle-minutes` (10 by default), or it printed a usage limit.
+It was silent for `agent-idle-minutes` (10 by default), or it printed a usage limit. While a tool call
+runs it gets [more time](settings.md#stalled-agents).
 
 - If its backend has a `fallback`, the next backend takes the work by itself. Check with `bcode agents ls`.
 - If no fallback is left, the agent waits as stalled. `bcode agents switch <agent> --backend <name>` gives the work to another backend, and `bcode agents stop <agent>` ends it.
-- To change the wait, use `bcode config general set agent-idle-minutes <n>`. `0` waits for ever.
+- To change the wait, use `bcode config general set agent-idle-minutes <n>`. `0` waits for ever. The new wait counts for new agents, and for one that you `switch`.
 
 ## An agent does not see an MCP server or a skill
 

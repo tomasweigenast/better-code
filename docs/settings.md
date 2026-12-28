@@ -20,7 +20,7 @@ bcode config general reset telemetry
 | Key | Default | Meaning |
 |---|---|---|
 | `telemetry` | on | Get the cost and tokens of sessions from Claude Code. |
-| `agent-idle-minutes` | 10 | How long an agent may be silent before it is stopped as stalled. |
+| `agent-idle-minutes` | 10 | How long an agent may be silent before it is stopped as stalled. A tool call that runs gets [more](#stalled-agents). |
 | `log-days` | 90 | How long the activity log is kept. |
 | `transcript-days` | 30 | How long the ended agents and what they did are kept. Plans that go on keep theirs. |
 | `memory` | off | Remember things of each project. |
@@ -206,7 +206,17 @@ Choose the backend of the checks with `bcode config checks`, and of a delegation
 ## Stalled agents
 
 An agent that writes nothing for `agent-idle-minutes` is stopped as stalled. The same
-happens when it prints a usage or rate limit and goes quiet. What happens next:
+happens when it prints a usage or rate limit and goes quiet.
+
+A tool call that runs, such as a long command, is not silence by itself. While it runs, the
+agent gets that much more: the `timeout` that its command asks for, or 10 minutes if it asks for
+none, up to 2 hours. With the default of 10, a command with a timeout of 10 minutes can keep the
+agent quiet for 20.
+
+Stopping an agent ends its commands too, also those that opened a process group of their own.
+What it left running and no longer descends from it, such as a daemon, is not ended.
+
+What happens next:
 
 - If its backend has `fallback` entries, the next one takes the work over by itself. It gets
   the original task, why the first one stopped, and what that one did.

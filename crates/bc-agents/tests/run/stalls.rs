@@ -28,6 +28,35 @@ fn stops_a_silent_agent() {
     }
 }
 
+/// A fake `claude` that runs a command which may take `timeout` ms, and then `rest`.
+fn running(timeout: u64, rest: &str) -> Fake {
+    let call = format!(
+        r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"Bash","input":{{"command":"make","timeout":{timeout}}}}}]}}}}"#
+    );
+    Fake::claude(&format!("cat >/dev/null\necho '{call}'\n{rest}"))
+}
+
+#[test]
+fn a_command_that_runs_is_not_a_stall() {
+    // Silent for longer than the idle time, and within what the command may take.
+    let rest = r#"sleep 3; echo '{"type":"result","result":"built"}'"#;
+    let mut fake = running(60_000, rest);
+    fake.request.idle_timeout = Some(IDLE);
+    assert_eq!(fake.run().text(), "built");
+}
+
+#[test]
+fn a_command_that_hangs_is_a_stall() {
+    let mut fake = running(1_000, "exec sleep 60");
+    fake.request.idle_timeout = Some(IDLE);
+    let start = Instant::now();
+    let done = fake.run();
+    let (reason, _, detail) = unavailable(&done);
+    assert_eq!(reason, Reason::Stalled);
+    assert!(detail.ends_with("with a tool call running"), "{detail}");
+    assert!(start.elapsed() >= IDLE + Duration::from_secs(1) && start.elapsed() < Duration::from_secs(20));
+}
+
 #[test]
 fn stops_an_agent_without_usage() {
     let mut fake = Fake::text(r#"echo "Claude AI usage limit reached, resets at 5pm" >&2; exec sleep 60"#);
@@ -106,6 +135,7 @@ fn who_decides_when_it_stalls() {
 fn the_next_one_knows_what_was_done() {
     let script = r#"cat >/dev/null
 echo '{"type":"item.started","item":{"id":"1","type":"command_execution","command":"go build"}}'
+echo '{"type":"item.completed","item":{"id":"1","type":"command_execution","exit_code":0}}'
 echo '{"type":"item.completed","item":{"id":"2","type":"agent_message","text":"It builds"}}'
 exec sleep 60"#;
     let codex = json!({"response": {"format": "jsonl", "pointer": "/item/text"}, "fallback": ["last"]});

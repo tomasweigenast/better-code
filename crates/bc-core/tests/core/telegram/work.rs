@@ -287,7 +287,13 @@ fn an_agent_that_stalled_is_stopped_after_a_confirmation() {
     p.core.idle_timeout = Duration::from_millis(400);
     p.core.start(Duration::from_secs(3600));
     p.c = p.core.connect();
-    p.core.script("headless", "cat > /dev/null; tool 'make world'; exec sleep 1000");
+    // Its command says how long it may take: its silence counts past that.
+    p.core.script(
+        "headless",
+        r#"cat > /dev/null
+line '{"type":"tool_use","id":"t","name":"Bash","input":{"command":"make world","timeout":100}}'
+exec sleep 1000"#,
+    );
     let (origin, role, brief) = (user(&p.core), "implement".into(), "build".into());
     let start =
         StartAgent { origin, role, brief, files: vec![], choice: AgentChoice::default(), notify: false };

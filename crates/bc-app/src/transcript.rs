@@ -36,7 +36,7 @@ pub struct Tool {
 
 impl Tool {
     /// Whether the button that stops its command is shown: only for the Bash
-    /// call of a Claude Code agent, while the call runs and the agent is not over.
+    /// call of a Claude Code agent, while the call runs and the agent is at work.
     pub fn stoppable(&self, backend: &str, agent_running: bool) -> bool {
         self.output.is_none() && agent_running && self.name == "Bash" && backend == "claude"
     }
