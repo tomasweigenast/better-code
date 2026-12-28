@@ -1,8 +1,8 @@
 name: ci
 
+# Not on a push to main: what is merged was checked in its pull request, and the merge of a
+# release is checked by release.yml if it has to.
 on:
-  push:
-    branches: [main]
   pull_request:
   # Called by release.yml, so a release runs the same checks.
   workflow_call:
@@ -19,7 +19,7 @@ concurrency:
   # "ci-" first: when release.yml calls this one, github.workflow is "release", and
   # sharing its group would make them wait for each other.
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # Only the last push matters, also on main. The checks of a release are never cut.
+  # Only the last push matters. The checks of a release are never cut.
   cancel-in-progress: ${{ github.workflow == 'ci' }}
 
 env:
@@ -30,19 +30,12 @@ env:
 
 jobs:
   # Which checks the changes need (scripts/ci-scope.sh). A release gets all of them.
-  # The merge of a release is left to release.yml, which checks it if it has to. The other
-  # jobs need this one: when it is skipped, so are they.
   scope:
     name: Scope
-    if: >-
-      github.workflow == 'release' || github.event_name != 'push' ||
-      !(contains(github.event.head_commit.message, 'release-please--branches--main') ||
-      startsWith(github.event.head_commit.message, 'chore(main): release'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read # the changed files
-      actions: read # the last commit of main that passed
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       tests: ${{ steps.scope.outputs.tests }}
@@ -56,23 +49,14 @@ jobs:
           persist-credentials: false
       - id: scope
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           WORKFLOW: ${{ github.workflow }}
         run: |
           base=
           if [ "$WORKFLOW" = ci ]; then
-            case $GITHUB_EVENT_NAME in
-              pull_request)
-                # The commit is the merge with the target branch: its first parent is the target.
-                case $GITHUB_HEAD_REF in
-                  release-please--*) ;;
-                  *) base=$(git rev-parse HEAD^1) ;;
-                esac ;;
-              push)
-                # Not the previous push: its run may have failed, or been cancelled by this one.
-                base=$(gh run list --workflow ci.yml --branch main --event push --status success \
-                  --limit 1 --json headSha --jq '.[0].headSha // ""') ;;
+            # The commit is the merge with the target branch: its first parent is the target.
+            case $GITHUB_HEAD_REF in
+              release-please--*) ;;
+              *) base=$(git rev-parse HEAD^1) ;;
             esac
           fi
           if [ -n "$base" ] && git cat-file -e "$base^{commit}"; then

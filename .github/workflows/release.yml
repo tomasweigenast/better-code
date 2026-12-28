@@ -55,8 +55,8 @@ jobs:
           fi
           echo "passed=$passed" | tee -a "$GITHUB_OUTPUT"
 
-  # The other pushes are checked by ci.yml. A release is checked here, unless its pull
-  # request already was. If that could not be known, it is checked.
+  # The other pushes were checked in their pull request. A release is checked here, unless its
+  # pull request already was. If that could not be known, it is checked.
   checks:
     name: Checks
     needs: tested
@@ -66,7 +66,6 @@ jobs:
     permissions:
       # The same checks as ci.yml, reading only.
       contents: read # the repository
-      actions: read # the runs of ci.yml
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     with:
       # The job below builds it, signed.
