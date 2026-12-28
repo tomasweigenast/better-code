@@ -5,6 +5,17 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.6.2](https://github.com/tomasweigenast/better-code/compare/v1.6.1...v1.6.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **agents:** don't count a running tool call as silence ([0337191](https://github.com/tomasweigenast/better-code/commit/0337191ed07ad7eb8e72a944f8676ef2f26115b0))
+* **agents:** end what a stopped agent left in other process groups ([108fe0f](https://github.com/tomasweigenast/better-code/commit/108fe0fb21ec831d10d43f6d21f1bc004b3b0b8c))
+* **agents:** freeze the agents of a dead core before ending them ([7e71acf](https://github.com/tomasweigenast/better-code/commit/7e71acf5d97da70c582a40fae5abb640fbf2fdfc))
+* **agents:** stop headless agents cleanly, and not while a command runs ([e643963](https://github.com/tomasweigenast/better-code/commit/e643963ca72e95990805e9186a30abfa9722a39c))
+* **core:** don't offer to stop commands of a stalled agent, and reread the idle time on switch ([15fd4dd](https://github.com/tomasweigenast/better-code/commit/15fd4dd0efc1ed7a612663d18409a25949cee6be))
+
 ## [1.6.1](https://github.com/tomasweigenast/better-code/compare/v1.6.0...v1.6.1) (2026-12-28)
 
 
