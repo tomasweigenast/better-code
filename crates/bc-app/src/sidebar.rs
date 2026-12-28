@@ -48,6 +48,24 @@ pub enum Selected {
     Settings,
 }
 
+/// How far below its project an agent is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Depth {
+    /// Below a session or a plan of the project.
+    One,
+    /// Below a session of a plan, which is below the plan.
+    Two,
+}
+
+impl Depth {
+    fn indent<E: Styled>(self, row: E) -> E {
+        match self {
+            Self::One => row.ml_6(),
+            Self::Two => row.ml_12(),
+        }
+    }
+}
+
 /// A line under a project.
 #[derive(Clone)]
 enum Line {
@@ -60,11 +78,15 @@ enum Line {
     PastPlans(Vec<Plan>),
     Session(Box<Session>),
     /// It works, under the session or the plan that started it.
-    Agent(Box<Agent>),
+    Agent {
+        agent: Box<Agent>,
+        depth: Depth,
+    },
     /// The agents of a session, or of none, whose work is over.
     Finished {
         session: Option<SessionId>,
         agents: Vec<Agent>,
+        depth: Depth,
     },
 }
 
@@ -76,7 +98,7 @@ impl Line {
             Line::Plan(plan) => format!("plan-{}", plan.id),
             Line::PastPlans(_) => "past-plans".into(),
             Line::Session(session) => format!("session-{}", session.id),
-            Line::Agent(agent) => format!("agent-{}", agent.id),
+            Line::Agent { agent, .. } => format!("agent-{}", agent.id),
             Line::Finished { session: Some(session), .. } => format!("finished-{session}"),
             Line::Finished { session: None, .. } => "finished".into(),
         }
@@ -86,9 +108,7 @@ impl Line {
     fn under(snapshot: &Snapshot, project: ProjectId) -> Vec<Self> {
         let agents = |session: Option<&SessionId>| {
             let all = model::agents(snapshot, project, session.map(String::as_str));
-            let (active, over): (Vec<_>, Vec<_>) = all.into_iter().cloned().partition(Agent::active);
-            let finished = Self::Finished { session: session.cloned(), agents: over.clone() };
-            active.into_iter().map(|a| Self::Agent(a.into())).chain((!over.is_empty()).then_some(finished))
+            Self::agents(all, session, Depth::One)
         };
         let sessions = model::project_sessions(snapshot, project);
         let with_agents = sessions
@@ -105,21 +125,46 @@ impl Line {
             .collect()
     }
 
-    /// The plans of a project, each one with what works for it.
+    /// The ones that work, and then a line for those that ended.
+    fn agents(all: Vec<&Agent>, session: Option<&SessionId>, depth: Depth) -> Vec<Self> {
+        let (active, over): (Vec<_>, Vec<_>) = all.into_iter().cloned().partition(Agent::active);
+        let mut lines: Vec<_> =
+            active.into_iter().map(|agent| Self::Agent { agent: agent.into(), depth }).collect();
+        if !over.is_empty() {
+            lines.push(Self::Finished { session: session.cloned(), agents: over, depth });
+        }
+        lines
+    }
+
+    /// The plans of a project, each one with what works for it. The agents of
+    /// a session go below it.
     fn plans(snapshot: &Snapshot, project: ProjectId) -> Vec<Self> {
         let all = snapshot.plans.iter().filter(|plan| plan.project == project).cloned();
-        let (mut ended, open): (Vec<_>, Vec<_>) = all.partition(|plan| plan.status == PlanStatus::Done);
+        let of = |work: &Option<PlanRef>, plan: &Plan| work.as_ref().is_some_and(|of| of.plan == plan.id);
+        // Something may still work for one that ended.
+        let is_over = |plan: &Plan| {
+            plan.status == PlanStatus::Done
+                && !snapshot.sessions.iter().any(|s| s.running() && of(&s.plan, plan))
+                && !snapshot.agents.iter().any(|a| a.active() && of(&a.plan, plan))
+        };
+        let (mut ended, open): (Vec<_>, Vec<_>) = all.partition(is_over);
         ended.sort_by_key(|plan| plan.ended_at);
         let last = ended.pop();
         let mut lines = vec![];
         for plan in open.into_iter().chain(last) {
-            let of = |work: &Option<PlanRef>| work.as_ref().is_some_and(|work| work.plan == plan.id);
-            let sessions = snapshot.sessions.iter().filter(|s| s.running() && of(&s.plan)).cloned();
-            let agents = snapshot.agents.iter().filter(|a| a.active() && of(&a.plan)).cloned();
-            let sessions: Vec<_> = sessions.map(|s| Self::Session(s.into())).collect();
-            let agents: Vec<_> = agents.map(|a| Self::Agent(a.into())).collect();
-            lines.push(Self::Plan(plan.into()));
-            lines.extend(sessions.into_iter().chain(agents));
+            let sessions = snapshot.sessions.iter().filter(|s| s.running() && of(&s.plan, &plan));
+            let sessions: Vec<_> = sessions.collect();
+            let is_below = |agent: &Agent| sessions.iter().any(|s| agent.session.as_ref() == Some(&s.id));
+            let agents = snapshot.agents.iter().filter(|a| a.active() && of(&a.plan, &plan) && !is_below(a));
+            let agents: Vec<_> =
+                agents.map(|a| Self::Agent { agent: a.clone().into(), depth: Depth::One }).collect();
+            lines.push(Self::Plan(plan.clone().into()));
+            for session in &sessions {
+                lines.push(Self::Session((*session).clone().into()));
+                let all = model::agents_of_session(snapshot, &session.id);
+                lines.extend(Self::agents(all, Some(&session.id), Depth::Two));
+            }
+            lines.extend(agents);
         }
         if !ended.is_empty() {
             lines.push(Self::PastPlans(ended));
@@ -332,8 +377,8 @@ impl Sidebar {
                 Line::Plan(plan) => self.render_plan(plan, window, cx),
                 Line::PastPlans(plans) => self.render_past_plans(id, plans, cx),
                 Line::Session(session) => self.render_session(session, project, window, cx),
-                Line::Agent(agent) => self.render_agent(agent, window, cx),
-                Line::Finished { agents, .. } => self.render_finished(line.id(), agents, cx),
+                Line::Agent { agent, depth } => self.render_agent(agent, *depth, window, cx),
+                Line::Finished { agents, depth, .. } => self.render_finished(line.id(), agents, *depth, cx),
             };
             // One that leaves is gone already, whatever is clicked.
             let row = div()
@@ -507,7 +552,7 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn render_agent(&self, agent: &Agent, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn render_agent(&self, agent: &Agent, depth: Depth, window: &mut Window, cx: &mut App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let (id, menu_id) = (agent.id.clone(), agent.id.clone());
         let selected = self.selected == Some(Selected::Agent(agent.id.clone()));
@@ -518,10 +563,11 @@ impl Sidebar {
             self.core.read(cx).snapshot.questions.iter().any(|q| q.agent.as_ref() == Some(&agent.id));
         let state = if asking { asks.label() } else { model::agent_state(agent).into() };
         let doing = doing.filter(|_| !asking).unwrap_or_else(|| state.clone());
-        self.row(SharedString::from(format!("agent-{id}")), selected, window, cx)
+        let row = self.row(SharedString::from(format!("agent-{id}")), selected, window, cx);
+        depth
+            .indent(row)
             .test_support()
             .aria_label(format!("{label}, {state}"))
-            .ml_6()
             .h_6()
             .text_xs()
             .child(match asking {
@@ -542,14 +588,14 @@ impl Sidebar {
     }
 
     /// One line for all of them, or they would fill the list.
-    fn render_finished(&self, id: SharedString, agents: &[Agent], cx: &App) -> AnyElement {
+    fn render_finished(&self, id: SharedString, agents: &[Agent], depth: Depth, cx: &App) -> AnyElement {
         let label = match agents.len() {
             1 => "1 finished agent".into(),
             n => format!("{n} finished agents"),
         };
         let agents = agents.to_vec();
-        h_flex()
-            .ml_6()
+        depth
+            .indent(h_flex())
             .pl_2()
             .child(
                 Button::new(id)
@@ -697,5 +743,64 @@ impl Render for Sidebar {
                     );
                 sidebar.child(motion::fade_in("stale", bar, cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not all of it: GPUI has a `test` of its own.
+    use super::{Depth, Line};
+    use crate::model::plan::tests::plan;
+    use crate::model::tests::{agent, session};
+    use bc_proto::{
+        Activity, Agent, AgentStatus, Plan, PlanRef, PlanStatus, Session, SessionStatus, Snapshot,
+    };
+
+    fn ids(snapshot: &Snapshot) -> Vec<String> {
+        let depth = |line: &Line| match line {
+            Line::Agent { depth, .. } | Line::Finished { depth, .. } => match depth {
+                Depth::One => "- ",
+                Depth::Two => "-- ",
+            },
+            _ => "",
+        };
+        Line::plans(snapshot, 1).iter().map(|line| format!("{}{}", depth(line), line.id())).collect()
+    }
+
+    #[test]
+    fn what_a_session_of_a_plan_delegates_is_below_it() {
+        let of = Some(PlanRef::stage("m", "a"));
+        let own = |agent: Agent| Agent { plan: of.clone(), ..agent };
+        let mut snapshot = Snapshot {
+            plans: vec![plan("m", PlanStatus::Running)],
+            sessions: vec![Session { plan: of.clone(), ..session("s", 1, Activity::Working) }],
+            agents: vec![
+                own(agent("done", Some("s"), AgentStatus::Done)),
+                own(agent("helper", Some("s"), AgentStatus::Running)),
+                own(agent("headless", None, AgentStatus::Running)),
+            ],
+            ..Snapshot::default()
+        };
+        assert_eq!(
+            ids(&snapshot),
+            ["plan-m", "session-s", "-- agent-helper", "-- finished-s", "- agent-headless"]
+        );
+        snapshot.sessions[0].status = SessionStatus::Ended { code: 0 };
+        assert_eq!(ids(&snapshot), ["plan-m", "- agent-helper", "- agent-headless"], "its session is gone");
+    }
+
+    #[test]
+    fn a_plan_that_ended_is_seen_while_something_works_for_it() {
+        let ended = |id: &str, at| Plan { ended_at: Some(at), ..plan(id, PlanStatus::Done) };
+        let working =
+            Agent { plan: Some(PlanRef::stage("old", "a")), ..agent("x", None, AgentStatus::Running) };
+        let mut snapshot = Snapshot {
+            plans: vec![ended("old", 1), ended("new", 2)],
+            agents: vec![working],
+            ..Snapshot::default()
+        };
+        assert_eq!(ids(&snapshot), ["plan-old", "- agent-x", "plan-new"]);
+        snapshot.agents.clear();
+        assert_eq!(ids(&snapshot), ["plan-new", "past-plans"]);
     }
 }

@@ -247,9 +247,16 @@ impl Core {
             files => with_files(&self.prompts(), &brief, &cwd, files)?,
         };
         let copy = if name == "analyze" { Some(snapshot(&cwd, self.session_env())?) } else { None };
+        // Of whoever asked, not of where they are: the user can be in a worktree too.
+        let plan = session.as_ref().and_then(|s| s.plan.clone());
+        let plan = plan.filter(|of| self.state().plan(&of.plan).is_ok());
+        let others = match &plan {
+            Some(of) => Some(self.state().folders(of, &project)?.besides(&cwd)),
+            None => None,
+        };
         let session = session.map(|s| s.id);
         let new = NewAgent::new(project, role, title, brief, cwd);
-        self.launch_agent(NewAgent { session, input, copy, choice, ..new })
+        self.launch_agent(NewAgent { session, plan, others, input, copy, choice, ..new })
     }
 
     /// Starts any agent, also the ones that nobody can ask for.
