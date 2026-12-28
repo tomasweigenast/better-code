@@ -30,7 +30,7 @@ Rules that hold across the crates:
 
 - The core decides. Clients send requests and show what the core says.
 - `bc-domain` does not touch files, sockets or processes. That keeps its rules testable.
-- Agents are separate processes. A stalled one is stopped by its process group.
+- Agents are separate processes. A stalled one is stopped with its process group and what descends from it.
 - `bc-telegram` cannot reach the core's state or its sessions. It only asks for the actions of its closed `Action` enum
   (such as say, answer, approve or interrupt), and the core checks each one again.
 

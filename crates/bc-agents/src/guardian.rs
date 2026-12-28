@@ -8,6 +8,8 @@ use std::process::{ChildStdin, Command, Stdio};
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
 
+use crate::command::Tree;
+
 /// Its input, which closes with us.
 static GUARDIAN: Mutex<Option<ChildStdin>> = Mutex::new(None);
 
@@ -43,6 +45,9 @@ fn tell(what: char, pid: u32) {
 /// What the guardian does until its input ends.
 pub fn guard(input: impl BufRead) {
     for pid in left(input) {
+        // Before its group: what left it is found through its parent. If it
+        // fails, the group is still ended.
+        let _ = Tree::of(pid.unsigned_abs()).kill(&mut BTreeSet::new());
         #[cfg(unix)]
         // SAFETY: a plain system call. The group is of an agent that nobody
         // waited for, or its pid would have been taken out.
@@ -87,5 +92,28 @@ mod tests {
         let mut child = command.args(["-c", "sleep 60 & wait"]).spawn().unwrap();
         guard(format!("+{}\n", child.id()).as_bytes());
         assert!(!child.wait().unwrap().success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ends_what_left_the_group_of_an_agent() {
+        use std::io::BufReader;
+        use std::time::{Duration, Instant};
+
+        let mut command = Command::new("sh");
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.args(["-c", "set -m; sleep 300 & echo $!; wait"]).stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let job = line.trim().parse().unwrap();
+        let identity = crate::command::identity(job).expect("the job runs");
+        guard(format!("+{}\n", child.id()).as_bytes());
+        assert!(!child.wait().unwrap().success());
+        let until = Instant::now() + Duration::from_secs(5);
+        while crate::command::identity(job).as_ref() == Some(&identity) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_ne!(crate::command::identity(job), Some(identity));
     }
 }

@@ -102,33 +102,91 @@ pub fn stop(agent: &Ident, since: Millis, command: &str, alone: bool, grace: Dur
         ([root], []) if alone => root.ident.clone(),
         (many, _) => return Ok(Stopped::Ambiguous(many.len())),
     };
-    let mut set = vec![root];
-    grow(&table, &mut set, since);
+    let mut tree = Tree { since, members: vec![root] };
+    grow(&table, &mut tree.members, since);
 
     // Of the processes that were signaled: the count is of pids, once each.
     let mut hit = BTreeSet::new();
-    for ident in &set {
-        if signal(ident, libc::SIGTERM) {
-            hit.insert(ident.pid);
-        }
-    }
-    let deadline = Instant::now() + grace;
-    loop {
-        let table = snapshot()?;
-        if !set.iter().any(|ident| table.iter().any(|proc| is(proc, ident))) || Instant::now() >= deadline {
-            break;
-        }
-        thread::sleep(POLL);
-    }
-    // What the command started while it ended is its own too.
-    let table = snapshot()?;
-    grow(&table, &mut set, since);
-    for ident in &set {
-        if signal(ident, libc::SIGKILL) {
-            hit.insert(ident.pid);
-        }
-    }
+    tree.signal(libc::SIGTERM, &mut hit);
+    tree.settle(Instant::now() + grace)?;
+    tree.kill(&mut hit)?;
     Ok(if hit.is_empty() { Stopped::Ended } else { Stopped::Killed(hit.len()) })
+}
+
+/// A process and those that descend from it, also the ones that left its group.
+/// The link is lost when a parent ends, so it is taken while they run.
+#[derive(Default)]
+pub(crate) struct Tree {
+    /// Nothing that started before its root is of it.
+    since: Millis,
+    members: Vec<Ident>,
+}
+
+#[cfg(unix)]
+impl Tree {
+    /// Empty if the process does not run, or `ps` can't be asked.
+    pub fn of(pid: u32) -> Self {
+        let table = snapshot().unwrap_or_default();
+        let Some(root) = table.iter().find(|proc| proc.ident.pid == pid && !proc.zombie) else {
+            return Self::default();
+        };
+        let mut tree = Self { since: root.started_ms, members: vec![root.ident.clone()] };
+        grow(&table, &mut tree.members, tree.since);
+        tree
+    }
+
+    /// Adds to `hit` the pids that got the signal.
+    fn signal(&self, sig: libc::c_int, hit: &mut BTreeSet<u32>) {
+        for ident in &self.members {
+            if signal(ident, sig) {
+                hit.insert(ident.pid);
+            }
+        }
+    }
+
+    /// Asks them to end.
+    pub fn terminate(&self) {
+        self.signal(libc::SIGTERM, &mut BTreeSet::new());
+    }
+
+    /// Until they are gone, or it is that late.
+    pub fn settle(&self, deadline: Instant) -> Result<()> {
+        while !self.members.is_empty() && Instant::now() < deadline {
+            let table = snapshot()?;
+            if !self.members.iter().any(|ident| table.iter().any(|proc| is(proc, ident))) {
+                break;
+            }
+            thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
+    /// Kills those that are left, and what they started meanwhile.
+    pub fn kill(&mut self, hit: &mut BTreeSet<u32>) -> Result<()> {
+        if !self.members.is_empty() {
+            grow(&snapshot()?, &mut self.members, self.since);
+            self.signal(libc::SIGKILL, hit);
+        }
+        Ok(())
+    }
+}
+
+/// Elsewhere `taskkill` ends the whole tree.
+#[cfg(not(unix))]
+impl Tree {
+    pub fn of(_pid: u32) -> Self {
+        Self::default()
+    }
+
+    pub fn terminate(&self) {}
+
+    pub fn settle(&self, _deadline: Instant) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn kill(&mut self, _hit: &mut BTreeSet<u32>) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(not(unix))]
