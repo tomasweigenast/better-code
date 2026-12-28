@@ -124,6 +124,14 @@ pub fn agents<'a>(snapshot: &'a Snapshot, project: ProjectId, session: Option<&s
     agents
 }
 
+/// The agents that a session of a plan started, in the same order.
+pub fn agents_of_session<'a>(snapshot: &'a Snapshot, session: &str) -> Vec<&'a Agent> {
+    let of = |a: &&Agent| !is_memory_work(a) && a.session.as_deref() == Some(session);
+    let mut agents: Vec<_> = snapshot.agents.iter().filter(of).collect();
+    agents.sort_by_key(|a| !a.active());
+    agents
+}
+
 /// One word for the state of an agent.
 pub fn agent_state(agent: &Agent) -> &'static str {
     match agent.status {
@@ -301,6 +309,7 @@ pub mod tests {
             stalled_at: None,
             background: vec![],
             waits: false,
+            delegated: Default::default(),
         }
     }
 

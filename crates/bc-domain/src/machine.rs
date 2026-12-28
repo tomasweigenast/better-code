@@ -456,6 +456,15 @@ impl Machine {
         self.flow.stage == Stage::Checking && self.talk.is_some()
     }
 
+    /// An agent wrote to the session. It is not a request of the user, and
+    /// changes nothing by itself; but what the session edits for it while the
+    /// checks run is not what they looked at.
+    pub fn mailed(&mut self) {
+        if self.flow.stage == Stage::Checking {
+            self.talk.get_or_insert_default();
+        }
+    }
+
     /// The session changed a file.
     pub fn edited(&mut self) {
         if let Some(talk) = &mut self.talk {

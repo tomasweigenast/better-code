@@ -289,7 +289,8 @@ fn an_agent_that_stalled_is_stopped_after_a_confirmation() {
     p.c = p.core.connect();
     p.core.script("headless", "cat > /dev/null; tool 'make world'; exec sleep 1000");
     let (origin, role, brief) = (user(&p.core), "implement".into(), "build".into());
-    let start = StartAgent { origin, role, brief, files: vec![], choice: AgentChoice::default() };
+    let start =
+        StartAgent { origin, role, brief, files: vec![], choice: AgentChoice::default(), notify: false };
     let agent = p.c.agent(Request::StartAgent(start));
     // Not what it did last: a slow machine may stop it before it says it.
     p.message("claude went silent");

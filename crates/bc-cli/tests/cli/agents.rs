@@ -68,7 +68,7 @@ fn delegates_and_prints_only_the_answer() {
     let expected = json!({
         "op": "start_agent", "role": "review", "brief": "- Check it", "files": ["a.rs", "b.rs"],
         "origin": {"session": "k3f9", "agent": null, "directory": directory, "project": "shop"},
-        "choice": {"backend": "codex", "model": "m", "effort": "high"},
+        "choice": {"backend": "codex", "model": "m", "effort": "high"}, "notify": false,
     });
     assert_eq!(core.requests()[0], expected);
 }
@@ -85,6 +85,7 @@ fn reads_the_brief_from_a_file_or_the_input() {
     }
     let briefs: Vec<_> = core.requests().into_iter().map(|r| r["brief"].clone()).collect();
     assert_eq!(briefs, ["from a file", "from the input", "from the input"]);
+    assert!(core.requests().iter().all(|r| r["notify"] == true));
 }
 
 #[test]
@@ -167,6 +168,28 @@ fn the_agent_goes_on_when_the_time_is_over() {
     assert!((Duration::from_secs(1)..Duration::from_secs(4)).contains(&started.elapsed()));
     assert_eq!((output.status.code(), stdout(&output)), (Some(3), GO_ON));
     assert!(core.requests().iter().all(|r| r["op"] != "stop_agent"));
+}
+
+#[test]
+fn a_session_that_stops_waiting_is_told_when_it_ends() {
+    let core = Core::with(Hello::new(), |_| None, |_, _| thread::sleep(FOREVER));
+    let args = ["delegate", "review", "--brief", "x", "--timeout", "1s"];
+    let output = bc(core.home.path(), &args).env("BC_SESSION", "k3f9").output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let said = stdout(&output);
+    assert!(said.starts_with("Agent a1b2 is still working. Don't wait for it"), "{said}");
+    let left = core.requests().into_iter().find(|r| r["op"] == "notify_end").unwrap();
+    assert_eq!((&left["agent"], &left["origin"]["session"]), (&json!("a1b2"), &json!("k3f9")));
+}
+
+#[test]
+fn a_session_that_got_the_answer_takes_the_news() {
+    let core = Core::new();
+    let args = ["agents", "wait", "a1b2"];
+    let output = bc(core.home.path(), &args).env("BC_SESSION", "k3f9").output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let taken = core.requests().into_iter().find(|r| r["op"] == "messages").unwrap();
+    assert_eq!((&taken["agent"], &taken["unread"]), (&json!("a1b2"), &json!(true)));
 }
 
 /// Runs it and returns when it printed its first progress.

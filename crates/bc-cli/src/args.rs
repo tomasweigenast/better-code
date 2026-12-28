@@ -104,6 +104,12 @@ pub enum Command {
         #[arg(value_parser = question_id)]
         question: i64,
     },
+    /// Write to an agent that this session delegated to, or from one to its session
+    ///
+    /// Nobody has to look for messages: they reach a session by themselves, and
+    /// also an agent of Claude.
+    #[command(subcommand)]
+    Message(Message),
     /// Leave and read short notes for the other agents of the project
     #[command(subcommand)]
     Note(Note),
@@ -269,6 +275,35 @@ pub struct Ask {
 }
 
 #[derive(Subcommand)]
+pub enum Message {
+    /// Send a message to an agent that is working or, from an agent, to `parent`
+    Send {
+        /// The id of the agent, or `parent`: the session that gave the work to this agent
+        to: String,
+        /// The message; without it or with -, the standard input
+        text: Vec<String>,
+        /// Wait for the next message and print it. Only for an agent
+        #[arg(short, long)]
+        wait: bool,
+        /// Stop waiting after this long, with code 3, e.g. 90s or 1h30m
+        #[arg(long, value_parser = duration, default_value = "9m")]
+        timeout: Duration,
+    },
+    /// Wait for the next message and print it. Only for an agent
+    Wait {
+        /// Stop waiting after this long, with code 3, e.g. 90s or 1h30m
+        #[arg(long, value_parser = duration, default_value = "9m")]
+        timeout: Duration,
+    },
+    /// List the last messages received, which are read from then on
+    Ls {
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum Note {
     /// Leave a note and print its id
     Add {
@@ -367,7 +402,7 @@ pub struct Delegate {
     pub paths: Vec<PathBuf>,
     #[command(flatten)]
     pub choice: Choice,
-    /// Print the id of the agent and don't wait for it
+    /// Print the id of the agent and don't wait for it: better-code tells the session when it ends
     #[arg(short, long)]
     pub detach: bool,
     /// Stop waiting after this long, e.g. 90s or 1h30m; the agent goes on

@@ -124,6 +124,9 @@ start despite the background work, which may be a dev server that never ends. Ot
 the session: the agent can then say that it is done. This needs Claude Code to send the list of background tasks
 with its Stop hook; without it, a turn that ends is judged as before.
 
+An agent that the session delegated with `bcode delegate --detach` is background work too: the stage waits for it, and better-code
+starts a new turn of the session when it ends. It shows below the session, and it can only change the folders of the stage.
+
 If you write to the session of a stage while its checks run, they go on. If it changes something after it had finished,
 the stage waits until you say whether they run again: see [When you write to a session](settings.md#when-you-write-to-a-session).
 

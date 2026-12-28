@@ -14,6 +14,7 @@ mod home;
 mod live;
 mod log;
 mod memory;
+mod messages;
 mod notes;
 mod otel;
 mod permission;

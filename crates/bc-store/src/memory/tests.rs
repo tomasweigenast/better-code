@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use bc_domain::memory::{clean_draft, phrases};
 use bc_proto::{
-    Agent, AgentStatus, Live, MemoryKind, MemorySource, PlanRef, Proposed, Session, SessionKind,
-    SessionStatus, Usage,
+    Live, MemoryKind, MemorySource, PlanRef, Proposed, Session, SessionKind, SessionStatus, Usage,
 };
 use rusqlite::Connection;
 use serde_json::json;
@@ -551,31 +550,15 @@ fn a_version_four_database_keeps_every_row() {
         live: Live::default(),
     };
     old.save_session(&session).unwrap();
-    old.add_agent(
-        &Agent {
-            id: "run".into(),
-            project: p.id,
-            session: Some("s1".into()),
-            plan: None,
-            role: "review".into(),
-            title: "look".into(),
-            cwd: "/a".into(),
-            backend: "codex".into(),
-            model: Some("m".into()),
-            effort: None,
-            status: AgentStatus::Running,
-            doing: None,
-            used_model: None,
-            usage: Usage::default(),
-            started_at: 1,
-            ended_at: None,
-            stalled_at: None,
-            background: vec![],
-            waits: false,
-        },
-        "brief",
-    )
-    .unwrap();
+    // As that version wrote it: this one saves more.
+    old.conn
+        .lock()
+        .execute(
+            "INSERT INTO agents (id, project, session, role, title, brief, cwd, backend, model, status, started_at)
+             VALUES ('run', ?1, 's1', 'review', 'look', 'brief', '/a', 'codex', 'm', '\"running\"', 1)",
+            [p.id],
+        )
+        .unwrap();
     old.add_event(Some(p.id), Some("s1"), "tick", &json!(1)).unwrap();
     old.set_setting("k", Some(&json!(2))).unwrap();
     let tables = user_tables(&old.conn.lock());

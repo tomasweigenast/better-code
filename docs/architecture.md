@@ -59,8 +59,8 @@ thread of their own.
 - Data: `BC_HOME` if set, else `~/.bc`. Everything the core writes goes there: the database,
   the socket, the worktrees of plans, the prompts and backends that the user changed, and the
   Telegram token (`telegram.token`, mode `0600`).
-- Skills: the core gives Claude Code a plugin with the `bcode`, `bcode-plan` and `bcode-memory`
-  skills. Nothing is written into your repositories.
+- Skills: the core gives Claude Code a plugin with the `bcode`, `bcode-messages`, `bcode-plan` and
+  `bcode-memory` skills. Nothing is written into your repositories.
 - Hooks: each session gets its hooks on the command line (`--settings`). The `Stop` hook tells whether
   background work of the session still runs (`background_tasks` of its input): then the turn is not over
   (see [Plans](plans.md)). They refuse Claude's questions
@@ -68,6 +68,11 @@ thread of their own.
   `Workflow`), writes of `plan.yml` files
   anywhere and of anything in the data folder, big reads (the read guard), and commits that name better-code
   or an AI.
+- Messages: a session and the agents that it delegated to write to each other with `bcode message`, and the core tells the
+  session when one ends (`bc-core/src/messages.rs`). They are kept in the database until they are read. Whoever works gets
+  them from its hooks: `PostToolUse`, and for an agent also `Stop`, which does not let it end with one that it did not read. A
+  session that does nothing gets them typed in its terminal, never over a dialog. They are not requests of the user: the
+  task of the session does not change. An agent of another backend has no hooks, and is told to run `bcode message ls`.
 - What an agent of Claude Code starts with depends on its role:
 
   | | Agents that read | Agents that edit |

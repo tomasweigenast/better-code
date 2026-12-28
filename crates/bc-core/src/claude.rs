@@ -23,16 +23,17 @@ const HOOKS: [(&str, bool); 9] = [
 
 /// The skills that better-code gives its sessions: their directories in `skills/`.
 /// Every directory there must be one of them.
-pub const SKILLS: [&str; 3] = ["bcode", "bcode-plan", "bcode-memory"];
+pub const SKILLS: [&str; 4] = ["bcode", "bcode-messages", "bcode-plan", "bcode-memory"];
 /// Only while there is a memory.
 const MEMORY_SKILL: &str = "bcode-memory";
 const MANIFEST: &str = ".claude-plugin/plugin.json";
-const DESCRIPTION: &str = "How to work inside a better-code session: ask the user, leave notes, delegate, plan work in stages, and remember what matters of each project";
+const DESCRIPTION: &str = "How to work inside a better-code session: ask the user, leave notes, delegate, write to agents, plan work in stages, and remember what matters of each project";
 
 /// The text of a skill, compiled in: it is always the one of this version.
 fn skill_text(name: &str) -> &'static str {
     match name {
         "bcode" => include_str!("../../../skills/bcode/SKILL.md"),
+        "bcode-messages" => include_str!("../../../skills/bcode-messages/SKILL.md"),
         "bcode-plan" => include_str!("../../../skills/bcode-plan/SKILL.md"),
         "bcode-memory" => include_str!("../../../skills/bcode-memory/SKILL.md"),
         other => panic!("{other} is not a skill that better-code gives"),
@@ -68,7 +69,7 @@ pub fn write_plugin(home: &Path, memory: bool) -> std::io::Result<()> {
 /// What sessions run without asking: it only talks to the user, to other
 /// agents or reads. An agent that changes files needs the user's permission,
 /// or it would be a way around the one of the session.
-pub const ALLOWED: [&str; 36] = [
+pub const ALLOWED: [&str; 37] = [
     "bcode ask",
     "bcode ready",
     "bcode checks",
@@ -88,6 +89,7 @@ pub const ALLOWED: [&str; 36] = [
     "bcode workflow status",
     "bcode questions",
     "bcode note",
+    "bcode message",
     "bcode result",
     "bcode agents ls",
     "bcode agents log",
@@ -135,18 +137,24 @@ fn settings(bc: &Path) -> Value {
     })
 }
 
-/// The hook of an agent that can only change some folders.
-pub fn write_hook(bc: &Path) -> serde_json::Map<String, Value> {
+/// The hooks of an agent: `guarded` is one that can only change some folders,
+/// and `gets_mail` one that a session can write to.
+pub fn agent_hooks(bc: &Path, guarded: bool, gets_mail: bool) -> serde_json::Map<String, Value> {
     let bc = quote(&bc.to_string_lossy());
     let hook = |event: &str, tools: &str| {
         let command = format!("{bc} hook {event}");
         json!([{"matcher": tools, "hooks": [{"type": "command", "command": command}]}])
     };
-    let hooks = json!({
-        "PreToolUse": hook("PreToolUse", &HOOKED_TOOLS.join("|")),
-        "PostToolUse": hook("PostToolUse", "Bash"),
-    });
-    [("hooks".to_owned(), hooks)].into_iter().collect()
+    let mut hooks = serde_json::Map::new();
+    if guarded {
+        hooks.insert("PreToolUse".into(), hook("PreToolUse", &HOOKED_TOOLS.join("|")));
+        hooks.insert("PostToolUse".into(), hook("PostToolUse", "Bash"));
+    }
+    if gets_mail {
+        hooks.insert("PostToolUse".into(), hook("PostToolUse", "*"));
+        hooks.insert("Stop".into(), hook("Stop", "*"));
+    }
+    if hooks.is_empty() { hooks } else { [("hooks".to_owned(), hooks.into())].into_iter().collect() }
 }
 
 fn quote(s: &str) -> String {
@@ -269,9 +277,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plugin = plugin_dir(dir.path());
         // An old one is replaced.
-        for (memory, expected) in
-            [(true, vec!["bcode", "bcode-plan", "bcode-memory"]), (false, vec!["bcode", "bcode-plan"])]
-        {
+        for (memory, expected) in [
+            (true, vec!["bcode", "bcode-messages", "bcode-plan", "bcode-memory"]),
+            (false, vec!["bcode", "bcode-messages", "bcode-plan"]),
+        ] {
             write_plugin(dir.path(), memory).unwrap();
             let manifest = std::fs::read(plugin.join(MANIFEST)).unwrap();
             let manifest: Value = serde_json::from_slice(&manifest).unwrap();

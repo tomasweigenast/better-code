@@ -438,6 +438,70 @@ fn the_session_of_a_stage_cannot_use_subagents() {
     }
 }
 
+/// What the session of a stage asks an agent for.
+fn delegated(w: &Work, session: &Session, role: &str, notify: bool) -> Request {
+    let session = Some(session.id.clone());
+    let origin = Origin { session, directory: w.tree("endpoint", "api"), ..Origin::default() };
+    let choice = AgentChoice::default();
+    Request::StartAgent(StartAgent {
+        origin,
+        role: role.into(),
+        brief: "help".into(),
+        files: vec![],
+        choice,
+        notify,
+    })
+}
+
+#[test]
+fn what_the_session_of_a_stage_delegates_is_of_the_stage() {
+    let mut w = Work::new();
+    w.start(&format!("name: orders\ndefaults: {{executor: session, checks: []}}\nfinish: [commit]\n{ONE}"));
+    let session = w.session("endpoint");
+    let helper = w.c.agent(delegated(&w, &session, "implement", false));
+    assert_eq!(helper.plan, Some(PlanRef::stage(&w.plan, "endpoint")));
+    assert_eq!(helper.session.as_ref(), Some(&session.id));
+    let listed = |w: &mut Work| {
+        let request = Request::PlanAgents { plan: w.plan.clone(), stage: Some("endpoint".into()) };
+        let Reply::Agents(agents) = w.c.ask(request) else { panic!() };
+        agents.into_iter().map(|agent| (agent.id.clone(), agent.active())).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&mut w), [(helper.id.clone(), true)]);
+
+    // It works where the stage does, and nowhere else.
+    let file = |path: PathBuf| json!({"file_path": path});
+    let inside = file(w.tree("endpoint", "api/new.txt"));
+    assert_eq!(w.hook(&helper, "PreToolUse", "Write", inside), None);
+    let outside = file(w.core.path("api/old.txt"));
+    assert!(w.hook(&helper, "PreToolUse", "Write", outside).is_some_and(|out| out.contains("deny")));
+
+    w.ends(&helper);
+    let id = helper.id.clone();
+    w.until(|s| s.agent(&id).filter(|agent| !agent.active()).cloned());
+    assert_eq!(listed(&mut w), [(helper.id, false)]);
+}
+
+#[test]
+fn a_stage_waits_for_the_agents_that_tell_its_session() {
+    let mut w = Work::new();
+    w.start(&format!("name: orders\ndefaults: {{executor: session, checks: []}}\nfinish: [commit]\n{ONE}"));
+    let session = w.session("endpoint");
+    w.receives(&session, "do the endpoint");
+    let helper = w.c.agent(delegated(&w, &session, "implement", true));
+    // It ends its turn without saying that it is ready.
+    w.c.hook(&session.id, "Stop", json!({}));
+    let waits = w.c.wait_session(&session.id, |s| s.live.state == Activity::Background);
+    assert!(waits.live.message.is_some_and(|told| told.contains(&helper.id)));
+    w.stage("endpoint", StageStatus::Running);
+
+    w.ends(&helper);
+    w.typed(&format!("Agent {} (implement", helper.id));
+    w.stage("endpoint", StageStatus::Running);
+    w.change("endpoint", &[("api/new.txt", "new\n")]);
+    w.ends_turn(&session, "did it");
+    w.is_done();
+}
+
 #[test]
 fn an_agent_writes_the_messages_that_the_plan_does_not_say() {
     let mut w = Work::new();

@@ -191,7 +191,7 @@ pub fn problems_in_commands() -> Vec<String> {
 pub fn skills_named(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == ':' || c == '_')) {
-        if let Some(name) = word.strip_prefix("better-code:") {
+        if let Some(name) = word.strip_prefix("better-code:").filter(|name| !name.is_empty()) {
             out.push(name.to_owned());
         } else if word.starts_with("bc-") && word.len() > 3 {
             out.push(word.to_owned());
@@ -299,7 +299,9 @@ mod tests {
             "plan.conflict" => vec!["merge"],
             "memory.extract" => vec!["memory"],
             "memory.scan" => vec!["memory-scan"],
-            "agent.handoff" => vec!["review", "tests", "read", "analyze", "implement", "explore"],
+            "agent.handoff" | "agent.messages" => {
+                vec!["review", "tests", "read", "analyze", "implement", "explore"]
+            }
             other => {
                 assert!(!other.ends_with("_brief"), "say which role is told {other}");
                 vec![]

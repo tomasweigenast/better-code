@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::agents::Work;
 use crate::core::{EndedTurn, Process, State, publish_turn};
 use crate::memory::starting_work;
+use crate::messages::Reader;
 use crate::permission::Queue;
 use crate::{Core, claude, env, live, log};
 
@@ -286,6 +287,7 @@ impl Core {
             told_to_end: false,
             prompt: None,
             cwd: None,
+            typed: None,
         };
         state.processes.insert(session.id.clone(), process);
         if session.kind == SessionKind::Claude {
@@ -652,7 +654,12 @@ impl Core {
     /// Presses Enter after a paste of `length` bytes, and maybe again. Only
     /// the first Enter comes if Claude Code is working: it takes a prompt
     /// that comes meanwhile later, and no hook says so.
-    fn submit(self: &Arc<Self>, state: MutexGuard<'_, State>, id: &str, length: usize) -> Result<()> {
+    pub(crate) fn submit(
+        self: &Arc<Self>,
+        state: MutexGuard<'_, State>,
+        id: &str,
+        length: usize,
+    ) -> Result<()> {
         let is_claude = find(&state, id)?.kind == SessionKind::Claude;
         let waiting = matches!(
             state.snapshot.session(id).map(|s| s.live.state),
@@ -807,7 +814,11 @@ impl Core {
                     process.prompt = payload["prompt"].as_str().map(str::to_owned);
                     queue.clear();
                 }
-                "SessionStart" | "SessionEnd" | "Stop" => queue.clear(),
+                "SessionStart" | "SessionEnd" | "Stop" => {
+                    queue.clear();
+                    // If it did not arrive by now, it is typed again.
+                    process.typed = None;
+                }
                 _ => {}
             }
             dialog = process.permissions.current().cloned();
@@ -816,17 +827,23 @@ impl Core {
                 process.remembered.clear();
             }
         }
+        let mailed = event == "UserPromptSubmit"
+            && self.mail_arrived(&mut state, id, payload["prompt"].as_str().unwrap_or_default());
         // Before the flow goes on: what it says now is about this moment.
         let work = match event {
             // One that is resumed knows it already.
             "SessionStart" if payload["source"] != "resume" => starting_work(&state, id),
-            "UserPromptSubmit" => state.flows.get(id).and_then(|flow| flow.arriving_task(payload)),
+            "UserPromptSubmit" if !mailed => state.flows.get(id).and_then(|flow| flow.arriving_task(payload)),
             _ => None,
         };
         // Only a task waits for its background work. Any other session is the
         // user's, who has to know that it answered, also with a server running.
         let background = match event {
-            "Stop" if state.waits_on_background(id) => live::background_tasks(payload),
+            "Stop" if state.waits_on_background(id) => {
+                let mut waits = live::background_tasks(payload);
+                waits.extend(state.awaited(id));
+                waits
+            }
             _ => vec![],
         };
         self.update(&mut state, id, |s| {
@@ -852,7 +869,16 @@ impl Core {
             let text = payload["last_assistant_message"].as_str().unwrap_or_default().to_owned();
             publish_turn(&mut state, EndedTurn { session: id.to_owned(), prompt, text });
         }
-        self.flow_hook(&mut state, id, event, payload);
+        if mailed {
+            self.flow_mailed(&mut state, id);
+        } else {
+            self.flow_hook(&mut state, id, event, payload);
+        }
+        let mail = match event {
+            "PostToolUse" => self.mail_for(&mut state, Reader::Session(id, None)),
+            _ => None,
+        };
+        self.deliver(&mut state, id);
         let checks = if event == "UserPromptSubmit" { self.checks_hint(&state, id) } else { None };
         drop(state);
         if event == "SessionEnd" && payload["reason"] == "clear" {
@@ -865,6 +891,9 @@ impl Core {
         }
         if let Some(checks) = checks {
             return Ok(tell(event, &checks));
+        }
+        if let Some(mail) = mail {
+            return Ok(tell(event, &mail));
         }
         Ok(answer.and_then(|a| a.recv().ok()).unwrap_or_default())
     }
@@ -917,7 +946,7 @@ impl Core {
 }
 
 /// What Claude knows from this event on.
-fn tell(event: &str, context: &str) -> HookOutput {
+pub(crate) fn tell(event: &str, context: &str) -> HookOutput {
     let output = json!({"hookEventName": event, "additionalContext": context});
     HookOutput { stdout: Some(json!({ "hookSpecificOutput": output })) }
 }
@@ -933,7 +962,7 @@ pub(crate) fn deny(reason: &str) -> HookOutput {
 }
 
 /// Whether a permission dialog is on the screen, which Enter would answer.
-fn dialog_open(state: &State, id: &str) -> bool {
+pub(crate) fn dialog_open(state: &State, id: &str) -> bool {
     state.snapshot.session(id).is_some_and(|s| s.live.state == Activity::Permission)
         || state.processes.get(id).is_some_and(|p| p.permissions.current().is_some())
 }

@@ -7,11 +7,12 @@ use std::sync::Arc;
 use bc_domain::write_guard::{Verdict, target, verdict};
 use bc_domain::{command_guard, guard};
 use bc_proto::{HookOutput, PlanRef, Project};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Core;
 use crate::git::{Base, repos};
-use crate::sessions::deny;
+use crate::messages::Reader;
+use crate::sessions::{deny, tell};
 
 use super::Folders;
 use super::stage::named;
@@ -144,7 +145,10 @@ impl Core {
         event: &str,
         payload: &Value,
     ) -> anyhow::Result<HookOutput> {
-        if let Some(work) = self.state().work.get_mut(id) {
+        // Only this one keeps it in its folders: the others are for its messages.
+        if event == "PreToolUse"
+            && let Some(work) = self.state().work.get_mut(id)
+        {
             work.hooked = true;
         }
         let agent = self.existing_agent(id)?;
@@ -164,7 +168,17 @@ impl Core {
         if let Some(of) = &agent.plan {
             self.stage_hook(&project, of, id, event, payload);
         }
-        Ok(HookOutput::default())
+        if !matches!(event, "PostToolUse" | "Stop") {
+            return Ok(HookOutput::default());
+        }
+        let Some(mail) = self.mail_for(&mut self.state(), Reader::Agent(id)) else {
+            return Ok(HookOutput::default());
+        };
+        Ok(match event {
+            // It would end without reading it.
+            "Stop" => HookOutput { stdout: Some(json!({"decision": "block", "reason": mail})) },
+            _ => tell(event, &mail),
+        })
     }
 }
 

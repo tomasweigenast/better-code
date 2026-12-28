@@ -7,6 +7,7 @@ mod agents;
 mod config;
 mod db;
 mod memory;
+mod messages;
 mod plans;
 mod projects;
 mod questions;

@@ -28,9 +28,10 @@ use serde_json::{Value, json};
 
 use crate::agents::NewAgent;
 use crate::changes::{Trail, label};
-use crate::core::State;
+use crate::core::{Process, State};
 use crate::git::{Base, Changes, Git, Repo, repos};
 use crate::live::{self, clip};
+use crate::messages::Typed;
 use crate::notes::Caller;
 use crate::usage::VERSION;
 use crate::{Core, log};
@@ -628,7 +629,8 @@ impl Core {
                 });
             }
             "Stop" => {
-                let background = !live::background_tasks(payload).is_empty();
+                let background =
+                    !live::background_tasks(payload).is_empty() || !state.awaited(session).is_empty();
                 self.turn_over(state, id, background);
             }
             // A turn that the user cut has no other end.
@@ -644,6 +646,17 @@ impl Core {
                 self.step_or_log(state, id, |flow, config| flow.machine.cleared(config));
             }
             _ => {}
+        }
+    }
+
+    /// Agents wrote to the session, not the user.
+    pub(crate) fn flow_mailed(self: &Arc<Self>, state: &mut State, session: &str) {
+        let Some(id) = state.session_flow(session) else { return };
+        if !self.is_paused(state, &id) {
+            self.step_or_log(state, &id, |flow, _| {
+                flow.machine.mailed();
+                vec![]
+            });
         }
     }
 
@@ -938,8 +951,10 @@ impl Core {
             let running = state.snapshot.session(session).is_some_and(|session| session.running());
             ensure!(running, "The session ended before it finished.");
             // Until it says something, it may be asking whether to trust the folder.
-            if state.processes.get(session).is_some_and(|process| process.hooked) && !is_busy(&state, session)
-            {
+            // Nor while a message of an agent is on its way: they would be one.
+            let is_free =
+                |process: &Process| process.hooked && !process.typed.as_ref().is_some_and(Typed::is_arriving);
+            if state.processes.get(session).is_some_and(is_free) && !is_busy(&state, session) {
                 break;
             }
             self.changed.wait(&mut state);
