@@ -10,6 +10,7 @@ mod config;
 mod fake;
 mod hook;
 mod memory;
+mod message;
 mod notes;
 mod plan;
 mod plan_run;

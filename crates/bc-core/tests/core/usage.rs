@@ -50,6 +50,7 @@ fn agent_run(core: &Core, c: &mut Client, backend: Option<&str>) {
         brief: "do it".into(),
         files: vec![],
         choice: AgentChoice { backend: backend.map(str::to_owned), ..AgentChoice::default() },
+        notify: false,
     };
     let agent = c.agent(Request::StartAgent(request));
     let end = Instant::now() + WAIT;
@@ -320,6 +321,7 @@ fn a_run_stopped_by_a_restart_is_counted_once_and_not_twice_after_more_restarts(
         brief: "wait".into(),
         files: vec![],
         choice: AgentChoice { backend: Some("slow".into()), ..AgentChoice::default() },
+        notify: false,
     }));
     c.wait(|s| s.agent(&agent.id).is_some_and(|a| a.active()));
     drop(c);

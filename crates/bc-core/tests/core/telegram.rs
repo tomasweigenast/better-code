@@ -378,6 +378,7 @@ request; expect '"optionId":"once"'"#;
         brief: "build".into(),
         files: vec![],
         choice: AgentChoice { backend: Some("acp".into()), ..AgentChoice::default() },
+        notify: false,
     };
     c.agent(Request::StartAgent(start));
     let question = c.wait(|s| s.questions.iter().any(|q| q.text.contains("make"))).questions.remove(0);

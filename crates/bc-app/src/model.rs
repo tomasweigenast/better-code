@@ -309,6 +309,7 @@ pub mod tests {
             stalled_at: None,
             background: vec![],
             waits: false,
+            delegated: Default::default(),
         }
     }
 

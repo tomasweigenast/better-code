@@ -14,6 +14,7 @@ mod docs;
 mod hook;
 mod input;
 mod memory;
+mod message;
 mod notes;
 mod output;
 mod plan;
@@ -63,6 +64,7 @@ fn run(command: Command) -> Result<ExitCode> {
         Command::Result { verdict, summary, project } => notes::result(verdict, &summary, project)?,
         Command::Delegate(args) => return agents::delegate(args),
         Command::Agents(command) => return agents::run(command),
+        Command::Message(command) => return message::run(command),
         Command::Backends(command) => backends::run(command)?,
         Command::Queue(args) => queue::run(args)?,
         Command::Workflow(args) => workflow::run(args)?,

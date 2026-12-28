@@ -16,8 +16,8 @@ use bc_agents::{
     RunError, Stopped, Task, handoff, presets, snapshot, validate_name, with_files,
 };
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, BackendInfo, BackgroundCommand, Change, Entry, Millis, Origin, PlanRef,
-    Project, SessionId, Settings, StallReason, StartAgent, Usage, What, now,
+    Agent, AgentChoice, AgentStatus, BackendInfo, BackgroundCommand, Change, Delegated, Entry, Millis,
+    Origin, PlanRef, Project, SessionId, SessionKind, Settings, StallReason, StartAgent, Usage, What, now,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -65,7 +65,9 @@ pub(crate) struct Work {
     /// Its tool calls of the run, in order, so that a command can be found.
     tools: Vec<ToolCall>,
     /// Writes to its transcript while it runs, for what the user did to it.
-    entries: Option<SyncSender<Entry>>,
+    pub entries: Option<SyncSender<Entry>>,
+    /// When it last asked for its messages, while it waits for one.
+    pub listened: Option<Instant>,
 }
 
 /// A tool call of an agent.
@@ -151,6 +153,8 @@ pub(crate) struct NewAgent {
     /// What it looks at for memories. Nobody waits for such an agent: if it
     /// can't go on, it fails instead of asking the user.
     pub job: Option<i64>,
+    /// Whether a session asked for it.
+    pub delegated: Delegated,
 }
 
 impl NewAgent {
@@ -170,6 +174,7 @@ impl NewAgent {
             trail: Arc::default(),
             limit: None,
             job: None,
+            delegated: Delegated::No,
         }
     }
 }
@@ -221,7 +226,7 @@ impl Core {
     }
 
     pub(crate) fn start_agent(self: &Arc<Self>, start: StartAgent) -> Result<Agent> {
-        let StartAgent { origin, role: name, brief, files, choice } = start;
+        let StartAgent { origin, role: name, brief, files, choice, notify } = start;
         ensure!(origin.agent.is_none(), "delegated agents cannot delegate further");
         let mut roles = Role::all();
         roles.retain(|role| !role.internal);
@@ -254,9 +259,15 @@ impl Core {
             Some(of) => Some(self.state().folders(of, &project)?.besides(&cwd)),
             None => None,
         };
+        // A shell can't be told anything.
+        let delegated = match &session {
+            Some(session) if session.kind == SessionKind::Claude && notify => Delegated::Notify,
+            Some(session) if session.kind == SessionKind::Claude => Delegated::Yes,
+            _ => Delegated::No,
+        };
         let session = session.map(|s| s.id);
         let new = NewAgent::new(project, role, title, brief, cwd);
-        self.launch_agent(NewAgent { session, plan, others, input, copy, choice, ..new })
+        self.launch_agent(NewAgent { session, plan, others, input, copy, choice, delegated, ..new })
     }
 
     /// Starts any agent, also the ones that nobody can ask for.
@@ -276,6 +287,7 @@ impl Core {
             trail,
             limit,
             job: memory_job,
+            delegated,
         } = new;
         let choice = clean(choice);
         let backend = choice.backend.unwrap_or_else(|| CLAUDE.into());
@@ -286,9 +298,8 @@ impl Core {
         let mut request = bc_agents::Request::new(role, input, place);
         request.add_dirs =
             others.unwrap_or_else(|| claude::other_folders(&project, &cwd).into_iter().cloned().collect());
-        if plan.is_some() && request.role.edits {
-            request.claude_settings = claude::write_hook(&self.config.bc);
-        }
+        let guarded = plan.is_some() && request.role.edits;
+        request.claude_settings = claude::agent_hooks(&self.config.bc, guarded, delegated != Delegated::No);
         request.backend = Some(backend.clone());
         request.model = choice.model.clone();
         request.effort = choice.effort.clone();
@@ -319,6 +330,7 @@ impl Core {
             stalled_at: None,
             background: vec![],
             waits: false,
+            delegated,
         };
         self.store.add_agent(&agent, &brief)?;
         let stint = Stint { task, ..Stint::default() };
@@ -333,6 +345,7 @@ impl Core {
             process: None,
             tools: vec![],
             entries: None,
+            listened: None,
         };
         state.work.insert(agent.id.clone(), work);
         self.publish(&mut state, Change::Agent(Box::new(agent.clone())));
@@ -502,7 +515,12 @@ impl Core {
         let mut recorder = Recorder::default();
         if let Ok(Some(agent)) = self.agent(id) {
             // Here, and not when it is asked for: a model may be asked.
-            job.request.context = self.agent_memory(&agent, &brief);
+            let how = match agent.delegated {
+                Delegated::No => None,
+                _ => prompts.render("agent.messages", &[]).inspect_err(|e| log!("{e:#}")).ok(),
+            };
+            let parts = how.into_iter().chain(Some(self.agent_memory(&agent, &brief)));
+            job.request.context = parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
         }
         job.request.env = self.agent_env();
         job.request.vars = vec![
@@ -515,9 +533,10 @@ impl Core {
         job.request.waited = Some(Arc::new(move || {
             let state = core.state();
             let asking = state.snapshot.questions.iter().any(|q| q.agent.as_deref() == Some(&asker));
-            if asking { Some(Instant::now()) } else { state.work.get(&asker)?.answered }
+            let work = state.work.get(&asker)?;
+            if asking { Some(Instant::now()) } else { work.answered.max(work.listened) }
         }));
-        if job.request.claude_settings.contains_key("hooks") {
+        if job.request.claude_settings.get("hooks").is_some_and(|hooks| hooks.get("PreToolUse").is_some()) {
             let (core, id) = (Arc::clone(self), id.to_owned());
             job.request.hooked =
                 Some(Arc::new(move || core.state().work.get(&id).is_none_or(|work| work.hooked)));
@@ -602,13 +621,14 @@ impl Core {
     /// place of the agent that is returned, or end. Waits for the user if it
     /// is up to them.
     fn next_order(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         error: RunError,
     ) -> Result<(Agent, AgentChoice, Registry, Cancel), AgentStatus> {
         let mut state = self.state();
         // Once: it wakes up here for whatever changes, and that is not another stall.
         let stalled_at = now();
+        let mut told = false;
         loop {
             let closing = state.closing;
             let work = state.work.get_mut(id).ok_or(AgentStatus::Stopped)?;
@@ -658,6 +678,11 @@ impl Core {
                 agent.status = AgentStatus::Stalled { reason, detail: detail.clone() };
                 agent.stalled_at = Some(stalled_at);
             });
+            if !std::mem::replace(&mut told, true)
+                && let Some(agent) = state.snapshot.agent(id).cloned()
+            {
+                self.tell_stalled(&mut state, &agent, detail);
+            }
             self.changed.wait(&mut state);
         }
     }
@@ -730,7 +755,13 @@ impl Core {
     }
 
     /// The end of its work.
-    fn finish_agent(&self, state: &mut State, id: &str, status: AgentStatus, answer: Option<&str>) {
+    fn finish_agent(
+        self: &Arc<Self>,
+        state: &mut State,
+        id: &str,
+        status: AgentStatus,
+        answer: Option<&str>,
+    ) {
         let Some(agent) = state.snapshot.agent(id) else { return };
         let stint = state.work.get_mut(id).map(Work::take_stint).unwrap_or_default();
         let row = self.run_row(agent, stint);
@@ -752,7 +783,8 @@ impl Core {
         self.record(agent.project, agent.session.as_deref(), "agent.end", data);
         state.work.remove(id);
         self.close_questions(state, |q| q.agent.as_deref() == Some(id));
-        self.publish(state, Change::Agent(Box::new(agent)));
+        self.publish(state, Change::Agent(Box::new(agent.clone())));
+        self.tell_end(state, &agent, answer);
 
         let agents = &state.snapshot.agents;
         let mut ended: Vec<_> = agents.iter().filter_map(|a| Some((a.ended_at?, a.id.clone()))).collect();
@@ -763,7 +795,7 @@ impl Core {
     }
 
     /// Those that worked when the last core stopped without ending them.
-    pub(crate) fn interrupt_agents(&self) {
+    pub(crate) fn interrupt_agents(self: &Arc<Self>) {
         let mut state = self.state();
         let active: Vec<_> =
             state.snapshot.agents.iter().filter(|a| a.active()).map(|a| a.id.clone()).collect();

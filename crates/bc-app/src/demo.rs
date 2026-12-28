@@ -893,9 +893,9 @@ fn snapshot() -> serde_json::Value {
         agent["plan"] = json!({ "plan": "cart-totals", "stage": stage });
         agent
     };
-    let of_stage = |mut session: serde_json::Value| {
-        session["plan"] = json!({ "plan": "cart-totals", "stage": "totals-web" });
-        session
+    let of_stage = |mut work: serde_json::Value| {
+        work["plan"] = json!({ "plan": "cart-totals", "stage": "totals-web" });
+        work
     };
     let running = || json!("running");
     let task = |id: i64, session, text: &str| json!({ "id": id, "project": 1, "session": session, "text": text, "created_at": ago(50) });
@@ -930,6 +930,9 @@ fn snapshot() -> serde_json::Value {
             plan_agent("p1", "endpoint", "implement", "codex", json!("done"), json!(null)),
             plan_agent("p2", "endpoint", "review", "claude", json!("running"), json!("Read: src/quote.rs")),
             plan_agent("p3", "model", "implement", "claude", json!("done"), json!(null)),
+            // The session of a stage delegated it.
+            of_stage(agent("p4", 1, "stage", "tests", "Write the cases of the totals", "claude",
+                json!("running"), json!("Edit: src/totals.test.ts"))),
             agent("a3", 2, "idle", "docs", "Describe the new settings", "opencode", json!("done"), json!(null)),
         ],
         "questions": [

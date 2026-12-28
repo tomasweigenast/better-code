@@ -9,12 +9,13 @@ use anyhow::{Context, Result, bail, ensure};
 use bc_agents::plain;
 use bc_client::{Client, Refused, Update};
 use bc_proto::{
-    Agent, AgentChoice, AgentStatus, AgentUpdate, BackgroundCommand, Change, Entry, Millis, Reply, Request,
-    Snapshot, StartAgent, What, now,
+    Agent, AgentChoice, AgentStatus, AgentUpdate, BackgroundCommand, Change, Delegated, Entry, Millis, Reply,
+    Request, Snapshot, StartAgent, What, now,
 };
 
 use crate::args;
 use crate::input::{self, origin, piped};
+use crate::message;
 use crate::output::{
     Cell, NOT_YET, Style, age, print, print_json, print_more, print_table, print_text, say, visible,
 };
@@ -43,11 +44,15 @@ pub fn delegate(args: args::Delegate) -> Result<ExitCode> {
         brief,
         files: args.paths,
         choice: choice(args.choice),
+        notify: args.detach,
     };
     let mut client = Client::connect_or_start()?;
     let Reply::Agent(agent) = client.request(&Request::StartAgent(start))? else { bail!("unexpected reply") };
     if args.detach {
         print(&format!("{}\n", agent.id))?;
+        if agent.delegated == Delegated::Notify {
+            say("better-code tells you when it ends: go on with something else, or end your turn");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     say(&format!("agent {} started: {} with {}", agent.id, agent.role, runner(&agent)));
@@ -157,7 +162,7 @@ fn row(snapshot: &Snapshot, agent: &Agent) -> [Cell; 8] {
     ]
 }
 
-fn find_agent(wanted: &str) -> Result<(Client, Agent)> {
+pub fn find_agent(wanted: &str) -> Result<(Client, Agent)> {
     let mut client = Client::connect_or_start()?;
     if let Some(agent) = find(&snapshot(&mut client)?.agents, wanted)? {
         return Ok((client, agent.clone()));
@@ -280,7 +285,11 @@ pub fn wait(client: Client, id: &str, since: Millis, timeout: Duration) -> Resul
             Event::Update(AgentUpdate::Entries(entries)) => {
                 entries.iter().filter(|e| e.at >= since).filter_map(progress).for_each(|line| say(&line));
             }
-            Event::Update(AgentUpdate::End { agent, answer }) => return finish(&agent, answer),
+            Event::Update(AgentUpdate::End { agent, answer }) => {
+                let code = finish(&agent, answer);
+                message::answered(id);
+                return code;
+            }
             Event::Agent(agent) => {
                 let detail = match &agent.status {
                     AgentStatus::Stalled { detail, .. } => Some(detail.clone()),
@@ -302,7 +311,13 @@ pub fn wait(client: Client, id: &str, since: Millis, timeout: Duration) -> Resul
         }
     }
     let state = if stalled.is_some() { "is stalled until the user decides" } else { "is still working" };
-    print(&format!("Agent {id} {state}. Go on waiting with: bcode agents wait {id}\n"))?;
+    let next = if message::left(id) {
+        "Don't wait for it: better-code tells you when it ends. Go on with something else, or end your turn"
+            .to_owned()
+    } else {
+        format!("Go on waiting with: bcode agents wait {id}")
+    };
+    print(&format!("Agent {id} {state}. {next}\n"))?;
     Ok(ExitCode::from(NOT_YET))
 }
 
@@ -422,6 +437,7 @@ mod tests {
             stalled_at: None,
             background: vec![],
             waits: false,
+            delegated: Default::default(),
         }
     }
 

@@ -37,6 +37,8 @@ const PROMPTS: &[Prompt] = prompts! {
         "Brief of the read agent: the question and the selected files.",
     "agent.handoff" ("brief", "from", "reason", "changes", "tools", "messages")
         "Brief of an agent that takes over the work of another one that hung, hit a usage limit or was switched by the user.",
+    "agent.messages" ()
+        "Goes before the brief of an agent that a session delegated to: how they write to each other.",
     "hooks.checks_running" ("checks")
         "Told to Claude when the user writes to a session while the checks of its work run.",
     "hooks.commit_guard" ("place", "text")
@@ -63,6 +65,10 @@ const PROMPTS: &[Prompt] = prompts! {
         "System prompt of the model that turns a search into keywords, for a project with too many memories. It answers JSON: {\"keywords\": [...]}.",
     "memory.scan" ("focus", "folders", "existing", "max")
         "Brief of the agent that looks for memories to propose in the files of a project.",
+    "messages.to_agent" ("text")
+        "Wraps what a session writes to an agent that it delegated to.",
+    "messages.to_session" ("text")
+        "Wraps what agents write to the session that delegated to them, and the news that they ended.",
     "plan.checkpoint" ("prompt", "stages")
         "What the checks of a checkpoint stage are told that was asked.",
     "plan.conflict" ("title", "files", "left", "instructions", "prompt")
@@ -359,6 +365,7 @@ mod tests {
         ("agent.acp_permissions", 600),
         ("agent.files", 200),
         ("agent.handoff", 500),
+        ("agent.messages", 900),
         ("hooks.checks_running", 1100),
         ("hooks.commit_guard", 400),
         ("hooks.deny_agent", 500),
@@ -372,6 +379,8 @@ mod tests {
         ("memory.pick_user", 200),
         ("memory.rewrite", 400),
         ("memory.scan", 2500),
+        ("messages.to_agent", 200),
+        ("messages.to_session", 200),
         ("plan.checkpoint", 400),
         ("plan.conflict", 1100),
         ("plan.fix", 300),

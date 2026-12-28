@@ -15,6 +15,7 @@ fn start(core: &Core, brief: &str, backend: Option<&str>) -> StartAgent {
         brief: brief.into(),
         files: vec![],
         choice: AgentChoice { backend: backend.map(str::to_owned), ..AgentChoice::default() },
+        notify: false,
     }
 }
 
@@ -347,6 +348,7 @@ fn what_a_core_that_was_killed_leaves() {
         stalled_at: None,
         background: vec![],
         waits: false,
+        delegated: Default::default(),
     };
     for i in 0..60 {
         store

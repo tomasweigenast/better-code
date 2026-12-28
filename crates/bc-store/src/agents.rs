@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, bail};
 use bc_domain::redact::redact;
-use bc_proto::{Agent, AgentStatus, Entry, Millis, Usage, What};
+use bc_proto::{Agent, AgentStatus, Delegated, Entry, Millis, Usage, What};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
 use crate::plans::read_plan_ref;
 use crate::{Store, json, path_text, removed};
 
-pub(crate) const COLUMNS: &str = "id, project, session, role, title, cwd, backend, model, effort, status, started_at, ended_at, plan, stage";
+pub(crate) const COLUMNS: &str = "id, project, session, role, title, cwd, backend, model, effort, status, started_at, ended_at, plan, stage, delegated";
 
 impl Store {
     /// Those that work and the last `ended` that did, oldest first. All
@@ -49,7 +49,7 @@ impl Store {
         let added = self.conn.lock().execute(
             &format!(
                 "INSERT INTO agents ({COLUMNS}, brief)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
             ),
             params![
                 a.id,
@@ -66,6 +66,7 @@ impl Store {
                 a.ended_at,
                 a.plan.as_ref().map(|p| &p.plan),
                 a.plan.as_ref().map(|p| &p.stage),
+                delegated(a.delegated),
                 redact(brief)
             ],
         );
@@ -195,6 +196,14 @@ fn status(a: &Agent) -> Result<String> {
     Ok(serde_json::to_string(&status)?)
 }
 
+fn delegated(delegated: Delegated) -> &'static str {
+    match delegated {
+        Delegated::No => "no",
+        Delegated::Yes => "yes",
+        Delegated::Notify => "notify",
+    }
+}
+
 fn without_secrets(what: &What) -> What {
     match what {
         What::Note { text } => What::Note { text: redact(text) },
@@ -214,10 +223,19 @@ fn without_secrets(what: &What) -> What {
 pub(crate) fn save_agent_in(db: &Connection, a: &Agent, answer: Option<&str>) -> Result<()> {
     db.prepare_cached(
         "UPDATE agents SET backend = ?2, model = ?3, effort = ?4, status = ?5, ended_at = ?6,
-             answer = coalesce(?7, answer)
+             answer = coalesce(?7, answer), delegated = ?8
          WHERE id = ?1",
     )?
-    .execute(params![a.id, a.backend, a.model, a.effort, status(a)?, a.ended_at, answer.map(redact)])?;
+    .execute(params![
+        a.id,
+        a.backend,
+        a.model,
+        a.effort,
+        status(a)?,
+        a.ended_at,
+        answer.map(redact),
+        delegated(a.delegated)
+    ])?;
     Ok(())
 }
 
@@ -244,5 +262,10 @@ pub(crate) fn read_agent(r: &Row) -> Result<Agent> {
         stalled_at: None,
         background: vec![],
         waits: false,
+        delegated: match r.get::<_, String>(14)?.as_str() {
+            "yes" => Delegated::Yes,
+            "notify" => Delegated::Notify,
+            _ => Delegated::No,
+        },
     })
 }

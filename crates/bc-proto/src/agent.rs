@@ -53,6 +53,47 @@ pub struct Agent {
     /// Whether it ended its turn and only waits for them: then it goes on.
     #[serde(default)]
     pub waits: bool,
+    #[serde(default)]
+    pub delegated: Delegated,
+}
+
+/// Whether a session asked for an agent: then they can write to each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delegated {
+    /// The user or a workflow did.
+    #[default]
+    No,
+    /// It waits for the answer.
+    Yes,
+    /// It does something else, and is told when the agent ends.
+    Notify,
+}
+
+/// What a session and an agent that it delegated to say to each other. Shown
+/// as `m12`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentMessage {
+    pub id: i64,
+    pub agent: AgentId,
+    pub session: SessionId,
+    /// For the agent, or else for the session.
+    pub to_agent: bool,
+    pub kind: MessageKind,
+    pub text: String,
+    pub at: Millis,
+    pub read: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    /// What one of them wrote.
+    Text,
+    /// better-code says that the agent ended, and how.
+    End,
+    /// better-code says that the agent can't go on without the user.
+    Stalled,
 }
 
 /// A command that an agent left running in the background.

@@ -71,6 +71,7 @@ fn agent(stalled_at: Millis) -> Agent {
         stalled_at: Some(stalled_at),
         background: vec![],
         waits: false,
+        delegated: Default::default(),
     }
 }
 

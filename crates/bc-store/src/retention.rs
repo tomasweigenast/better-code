@@ -34,6 +34,7 @@ fn agent(id: &str, plan: Option<&str>, ended_at: i64) -> Agent {
         stalled_at: None,
         background: vec![],
         waits: false,
+        delegated: Default::default(),
     }
 }
 

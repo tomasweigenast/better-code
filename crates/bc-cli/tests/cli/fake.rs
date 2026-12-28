@@ -192,6 +192,7 @@ fn default_answer(request: &Request) -> Reply {
         Request::Hook { .. } => Reply::Hook(HookOutput { stdout: Some(json!({"decision": "block"})) }),
         Request::Ask { .. } => Reply::Question(snapshot().questions.remove(0)),
         Request::WaitAnswer { .. } => Reply::Answer(Some("Answer: Postgres (the recommended one)".into())),
+        Request::SendMessage { .. } | Request::Messages { .. } => Reply::Messages(vec![]),
         Request::StartAgent(_) => Reply::Agent(agent("a1b2").into()),
         Request::WatchAgent { agent: id } => Reply::Agent(agent(id).into()),
         Request::AddNote { .. } => Reply::Notes(vec![note(14, NoteKind::Info)]),
@@ -455,6 +456,7 @@ pub fn agent(id: &str) -> Agent {
         stalled_at: None,
         background: vec![],
         waits: false,
+        delegated: Default::default(),
     }
 }
 

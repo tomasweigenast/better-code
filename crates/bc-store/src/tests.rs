@@ -73,6 +73,7 @@ fn agent(id: &str, p: &Project, status: AgentStatus, ended_at: Option<i64>) -> A
         stalled_at: None,
         background: vec![],
         waits: false,
+        delegated: Default::default(),
     }
 }
 

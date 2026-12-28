@@ -49,6 +49,11 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | Command | What it does |
 |---|---|
 | `bcode delegate <role> [--brief text \| -f file] [--path file]... [--backend b] [--model m] [--effort e] [--timeout 9m] [-d]` | Run a headless agent and print its answer. Roles: `review`, `tests`, `explore`, `read`, `analyze`, `implement`. |
+| `bcode delegate <role> ... --detach` | The same, without waiting: it prints the id of the agent, and better-code writes to the session when it ends. |
+| `bcode message send <agent> "text"` | From a session, write to an agent that it delegated to and that is working. `-` reads the text from the standard input. |
+| `bcode message send parent "text" [--wait] [--timeout 9m]` | From an agent, write to the session that gave it the work. `--wait` prints the reply; without one in time, exit code 3. |
+| `bcode message wait [--timeout 9m]` | From an agent, wait for the next message. |
+| `bcode message ls [--json]` | The last messages that this session or agent received. |
 | `bcode agents ls` | List the agents that are working. |
 | `bcode agents wait <agent>` | Wait for an agent and print its answer. |
 | `bcode agents log <agent>` | Print what an agent did. |
@@ -58,6 +63,10 @@ button. **Dismiss** closes it, and the agent goes on without an answer.
 | `bcode agents switch <agent> --backend b [--model m] [--effort e]` | Give the work to another backend, under the same id. |
 | `bcode agents rm <agent>` | Forget an agent whose work is over. |
 | `bcode backends ls \| presets \| show <name> \| add <name> [--preset p] \| rm <name>` | The programs that run agents, besides Claude. |
+
+In the app, an agent is under the session that delegated to it, also in a plan. When it ends, fails or gets stuck, better-code
+tells that session, unless it waited for the answer: with the next tool call if it works, or as a new message in its terminal if it
+does not. It waits while a dialog is open.
 
 ## Tasks and the workflow
 

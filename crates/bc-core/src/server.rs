@@ -187,6 +187,16 @@ fn handle(core: &Arc<Core>, request: Request) -> Result<Reply> {
             Reply::Ok
         }
         Request::StartAgent(start) => Reply::Agent(Box::new(core.start_agent(start)?)),
+        Request::SendMessage { origin, to, text } => {
+            Reply::Messages(vec![core.send_message(&origin, &to, &text)?])
+        }
+        Request::Messages { origin, agent, unread, waits } => {
+            Reply::Messages(core.messages(&origin, agent.as_deref(), unread, waits)?)
+        }
+        Request::NotifyEnd { origin, agent } => {
+            core.notify_end(&origin, &agent)?;
+            Reply::Ok
+        }
         Request::StopAgent { agent } => {
             core.stop_agent(&agent)?;
             Reply::Ok

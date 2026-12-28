@@ -118,6 +118,7 @@ impl Work {
             brief: brief.into(),
             files: vec![],
             choice: AgentChoice::default(),
+            notify: false,
         }))
     }
 

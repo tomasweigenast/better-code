@@ -211,6 +211,9 @@ pub struct StartAgent {
     pub files: Vec<PathBuf>,
     #[serde(default)]
     pub choice: AgentChoice,
+    /// Whether the session of `origin` does not wait, and is told when it ends.
+    #[serde(default)]
+    pub notify: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,6 +388,30 @@ pub enum Request {
     /// Turns the connection into the transcript of an agent: [`Reply::Agent`],
     /// then [`AgentUpdate`]s until its work is over.
     WatchAgent {
+        agent: AgentId,
+    },
+    /// From a session to an agent that it delegated to, or from such an agent
+    /// to its session, which is `parent`. → [`Reply::Messages`], with the new one.
+    SendMessage {
+        origin: Origin,
+        to: String,
+        text: String,
+    },
+    /// What whoever asks was told, which is read from then on.
+    /// → [`Reply::Messages`]
+    Messages {
+        origin: Origin,
+        /// Only from this agent, for a session.
+        agent: Option<AgentId>,
+        /// Only what was not read yet, or else the last ones.
+        unread: bool,
+        /// It asks until something comes: its silence is not a hang.
+        waits: bool,
+    },
+    /// The session of `origin` stopped waiting for an agent that it delegated
+    /// to: it is told when it ends.
+    NotifyEnd {
+        origin: Origin,
         agent: AgentId,
     },
     StopAgent {
@@ -777,6 +804,7 @@ pub enum Reply {
     MemoryLog(Vec<MemoryEvent>),
     Usage(UsageReport),
     Notes(Vec<Note>),
+    Messages(Vec<AgentMessage>),
     Task(Task),
     Flow(Box<Flow>),
     Ready {

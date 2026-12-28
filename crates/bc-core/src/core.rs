@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bc_proto::{
-    Agent, AgentId, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session, SessionId,
-    Snapshot, Stage, UnixStream, now,
+    Agent, AgentId, AgentMessage, Change, Event, FlowId, PlanId, Project, ProjectId, QuestionId, Session,
+    SessionId, Snapshot, Stage, UnixStream, now,
 };
 use bc_store::Store;
 use bc_term::{Palette, Terminal};
@@ -19,6 +19,7 @@ use crate::agents::{KEPT_AGENTS, Work};
 use crate::flow::FlowState;
 use crate::git::Base;
 use crate::memory::{Answers, Extractions};
+use crate::messages::Typed;
 use crate::permission::Queue;
 use crate::plans::PlanState;
 use crate::{Config, env, log};
@@ -105,6 +106,10 @@ pub(crate) struct State {
     pub flows: BTreeMap<FlowId, FlowState>,
     /// The same with the plans.
     pub plans: BTreeMap<PlanId, PlanState>,
+    /// The messages between sessions and agents that nobody read, oldest first.
+    pub mail: Vec<AgentMessage>,
+    /// The sessions with a thread that types their messages.
+    pub delivering: HashSet<SessionId>,
     /// What only one thread does at a time.
     pub busy: HashSet<String>,
     /// The user's repositories that a command of a stage mentions, as they
@@ -143,6 +148,8 @@ impl State {
             work: HashMap::new(),
             flows,
             plans,
+            mail: vec![],
+            delivering: HashSet::new(),
             busy: HashSet::new(),
             outside: HashMap::new(),
             approvals: HashMap::new(),
@@ -199,6 +206,8 @@ pub(crate) struct Process {
     /// The directory that the last hook said. Not kept anywhere else: a
     /// session that moved into a worktree is opened beside there.
     pub cwd: Option<PathBuf>,
+    /// Messages of agents that were typed in it and did not arrive yet.
+    pub typed: Option<Typed>,
 }
 
 /// Counts as a client while it exists.
@@ -240,10 +249,12 @@ impl Core {
         };
         Self::restore_usage(&store, &mut snapshot)?;
         let palette = if store.setting(LIGHT)? == Some(true.into()) { Palette::LIGHT } else { Palette::DARK };
+        let mut state = State::new(snapshot, flows, plans, palette);
+        state.mail = store.unread_messages()?;
         let core = Arc::new(Self {
             config,
             store,
-            state: Mutex::new(State::new(snapshot, flows, plans, palette)),
+            state: Mutex::new(state),
             changed: Condvar::new(),
             committing: Mutex::new(()),
             env: OnceLock::new(),

@@ -16,6 +16,9 @@ use crate::output::print;
 
 /// For what runs on every tool call and refresh.
 pub const FAST: Duration = Duration::from_millis(300);
+/// For what runs on every tool call too, and may bring a message that the core
+/// does not repeat.
+const MAIL: Duration = Duration::from_secs(1);
 /// For events that happen once per turn, whose output Claude may use.
 const SLOW: Duration = Duration::from_secs(5);
 
@@ -64,7 +67,8 @@ fn limit(request: &Request) -> Option<Duration> {
         "PreToolUse" if payload["tool_name"].as_str().is_some_and(|tool| GUARDED.contains(&tool)) => {
             Some(SLOW)
         }
-        "PreToolUse" | "PostToolUse" => Some(FAST),
+        "PreToolUse" => Some(FAST),
+        "PostToolUse" => Some(MAIL),
         _ => Some(SLOW),
     }
 }
@@ -160,10 +164,10 @@ mod tests {
         assert_eq!(limit("PreToolUse", "AskUserQuestion"), Some(SLOW));
         for tool in ["Agent", "Bash", "Edit", "Read", "Task", "Workflow", "Write"] {
             assert_eq!(limit("PreToolUse", tool), Some(SLOW), "{tool}");
-            assert_eq!(limit("PostToolUse", tool), Some(FAST), "{tool}");
+            assert_eq!(limit("PostToolUse", tool), Some(MAIL), "{tool}");
         }
         assert_eq!(limit("PreToolUse", "Grep"), Some(FAST));
-        assert_eq!(limit("PostToolUse", "AskUserQuestion"), Some(FAST));
+        assert_eq!(limit("PostToolUse", "AskUserQuestion"), Some(MAIL));
         assert_eq!(limit("Stop", ""), Some(SLOW));
         assert_eq!(limit("PermissionRequest", "Bash"), None);
     }

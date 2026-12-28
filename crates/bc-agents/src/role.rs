@@ -25,6 +25,7 @@ const READ: &[&str] = &[
     "Bash(ls:*)",
     "Bash(bcode diff:*)",
     "Bash(bcode note:*)",
+    "Bash(bcode message:*)",
     "Bash(bcode result:*)",
     "Bash(bcode memory search:*)",
     "Bash(bcode memory get:*)",

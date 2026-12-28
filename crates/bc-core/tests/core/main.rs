@@ -9,6 +9,7 @@ mod fake;
 mod flow;
 mod harness;
 mod memory;
+mod messages;
 mod plans;
 mod questions;
 mod sessions;

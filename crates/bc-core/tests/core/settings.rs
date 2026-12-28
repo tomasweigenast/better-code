@@ -159,6 +159,7 @@ fn a_backend_that_a_running_agent_uses_is_not_dropped_by_an_import() {
         brief: "wait".into(),
         files: vec![],
         choice: AgentChoice { backend: Some("slow".into()), ..AgentChoice::default() },
+        notify: false,
     }));
     let refused = import_backends_none(&mut c);
     assert!(refused.contains(&format!("agent {} runs with slow", agent.id)), "{refused}");
@@ -277,6 +278,7 @@ fn a_change_of_retention_keeps_the_money_and_what_is_recent() {
         brief: "do it".into(),
         files: vec![],
         choice: AgentChoice::default(),
+        notify: false,
     }));
     c.wait(|s| s.agent(&agent.id).is_some_and(|a| !a.active()));
     // The days are the least the user may say: nothing of today goes.
