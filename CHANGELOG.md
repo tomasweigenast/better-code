@@ -5,6 +5,19 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.6.0](https://github.com/tomasweigenast/better-code/compare/v1.5.0...v1.6.0) (2026-12-28)
+
+
+### Features
+
+* **agents:** see delegated agents under their session, and let them write to each other ([2dde2ab](https://github.com/tomasweigenast/better-code/commit/2dde2ab8a20811ea4e29ffabd3a5f3159ced1383))
+* **agents:** sessions and their agents write to each other, and a session is told when an agent ends ([daa2f8d](https://github.com/tomasweigenast/better-code/commit/daa2f8d31fe0153e55bf9e9b516a6667994bb916))
+
+
+### Bug Fixes
+
+* **plans:** agents that the session of a stage delegates are seen, below it ([c699394](https://github.com/tomasweigenast/better-code/commit/c699394e48542828fcb88a0fe123df11cc549d2b))
+
 ## [1.5.0](https://github.com/tomasweigenast/better-code/compare/v1.4.0...v1.5.0) (2026-12-26)
 
 
