@@ -44,7 +44,16 @@ fn tell(what: char, pid: u32) {
 
 /// What the guardian does until its input ends.
 pub fn guard(input: impl BufRead) {
-    for pid in left(input) {
+    let left = left(input);
+    // Listing what descends from them takes a while, and nobody reads them any
+    // more: they are frozen first, so that they do nothing meanwhile.
+    #[cfg(unix)]
+    for pid in &left {
+        // SAFETY: a plain system call, on the group of an agent that nobody
+        // waited for.
+        unsafe { libc::killpg(*pid, libc::SIGSTOP) };
+    }
+    for pid in left {
         // Before its group: what left it is found through its parent. If it
         // fails, the group is still ended.
         let _ = Tree::of(pid.unsigned_abs()).kill(&mut BTreeSet::new());

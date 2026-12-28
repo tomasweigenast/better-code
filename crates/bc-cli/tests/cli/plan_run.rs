@@ -28,6 +28,8 @@ crash() {
 /// What each agent does, told by its role and its brief.
 const CLAUDE: &str = r#"
 brief=$(cat)
+# The core was killed before it sent it: this one is not an agent of anybody.
+[ -n "$brief" ] || exit 1
 exec 2>> HOME/errors
 case "$BC_ROLE" in
 implement)
