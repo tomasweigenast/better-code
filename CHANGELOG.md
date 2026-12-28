@@ -5,6 +5,14 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.6.1](https://github.com/tomasweigenast/better-code/compare/v1.6.0...v1.6.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** update zbus to fix RUSTSEC-2026-0724 ([791b2ef](https://github.com/tomasweigenast/better-code/commit/791b2ef7359c6deb58d8016011fcf1bca6ff0882))
+* **deps:** update zbus to fix RUSTSEC-2026-0724 ([4573c4d](https://github.com/tomasweigenast/better-code/commit/4573c4d44e4e6e3d2ec29f236dcf32b9b4964ead))
+
 ## [1.6.0](https://github.com/tomasweigenast/better-code/compare/v1.5.0...v1.6.0) (2026-12-28)
 
 
