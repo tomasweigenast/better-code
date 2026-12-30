@@ -1,11 +1,13 @@
-//! What agents are not let do: write out of their folders, or tell in a commit
-//! or a pull request that they were there.
+//! Guards for large reads, writes outside working folders, and commit and PR text.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bc_agents::HOOKED_TOOLS;
 use bc_domain::write_guard::{Verdict, target, verdict};
-use bc_domain::{command_guard, guard};
+use bc_domain::{command_guard, guard, read_guard};
 use bc_proto::{HookOutput, PlanRef, Project};
 use serde_json::{Value, json};
 
@@ -25,6 +27,38 @@ fn real(path: &Path) -> PathBuf {
 }
 
 impl Core {
+    pub(crate) fn denies_read(
+        &self,
+        project: &Project,
+        of: Option<&PlanRef>,
+        extra_root: Option<&Path>,
+        payload: &Value,
+    ) -> Option<String> {
+        let max = project.config.read_guard?;
+        let tool = payload["tool_name"].as_str()?;
+        if !matches!(tool, "Read" | "Bash") {
+            return None;
+        }
+        let cwd = Path::new(payload["cwd"].as_str().unwrap_or_default());
+        let folders = of.and_then(|of| self.state().folders(of, project).ok());
+        let mut roots: Vec<_> = match folders {
+            Some(folders) => folders.own.into_iter().chain(folders.others).map(|(_, path)| path).collect(),
+            None => project.folders.iter().map(|folder| folder.path.clone()).collect(),
+        };
+        roots.extend(extra_root.map(Path::to_path_buf));
+        // Claude can report the real path of a folder registered by its symlink.
+        let real: Vec<_> = roots.iter().filter_map(|root| root.canonicalize().ok()).collect();
+        roots.extend(real);
+        let roots: Vec<_> = roots.iter().map(PathBuf::as_path).collect();
+        let files = read_guard::files(tool, &payload["tool_input"], cwd, &roots, max);
+        let file = files.into_iter().find(|file| {
+            file.is_file()
+                && File::open(file).is_ok_and(|text| read_guard::is_long(BufReader::new(text), max))
+        })?;
+        let name = file.strip_prefix(cwd).unwrap_or(&file).to_string_lossy();
+        self.prompts().render("hooks.read_guard", &[("file", &name), ("min_lines", &max.to_string())]).ok()
+    }
+
     /// Why a tool cannot be used so, if it cannot. `of` is the part of a plan
     /// that whoever uses it works for.
     pub(crate) fn forbids(&self, project: &Project, of: Option<&PlanRef>, payload: &Value) -> Option<String> {
@@ -145,25 +179,39 @@ impl Core {
         event: &str,
         payload: &Value,
     ) -> anyhow::Result<HookOutput> {
-        // Only this one keeps it in its folders: the others are for its messages.
-        if event == "PreToolUse"
-            && let Some(work) = self.state().work.get_mut(id)
-        {
-            work.hooked = true;
-        }
         let agent = self.existing_agent(id)?;
         let project = self.store.project(agent.project)?;
-        let folders = || match &agent.plan {
-            // A conflict can be anywhere in the repository.
-            Some(_) if agent.role == "merge" => {
-                Some(Folders { own: vec![(agent.title.clone(), agent.cwd.clone())], others: vec![] })
+        if event == "PreToolUse" {
+            let (guards_writes, copy) = self
+                .state()
+                .work
+                .get_mut(id)
+                .map(|work| {
+                    let tool = payload["tool_name"].as_str().unwrap_or_default();
+                    work.hooked |= work.guards_writes && HOOKED_TOOLS.contains(&tool);
+                    (work.guards_writes, work.read_copy.clone())
+                })
+                .unwrap_or_default();
+            let merge = agent.role == "merge";
+            let folders = || {
+                if merge {
+                    // A conflict can be anywhere in the repository.
+                    Some(Folders { own: vec![(agent.title.clone(), agent.cwd.clone())], others: vec![] })
+                } else {
+                    self.folders_of(&project, agent.plan.as_ref())
+                }
+            };
+            if guards_writes && let Some(reason) = self.forbids_in(&project, folders, payload) {
+                return Ok(deny(&reason));
             }
-            of => self.folders_of(&project, of.as_ref()),
-        };
-        if event == "PreToolUse"
-            && let Some(reason) = self.forbids_in(&project, folders, payload)
-        {
-            return Ok(deny(&reason));
+            let extra_root = copy.as_deref().or_else(|| merge.then_some(agent.cwd.as_path()));
+            if let Some(reason) = self.denies_read(&project, agent.plan.as_ref(), extra_root, payload) {
+                return Ok(deny(&reason));
+            }
+            if guards_writes && let Some(of) = &agent.plan {
+                self.stage_hook(&project, of, id, event, payload);
+            }
+            return Ok(HookOutput::default());
         }
         if let Some(of) = &agent.plan {
             self.stage_hook(&project, of, id, event, payload);

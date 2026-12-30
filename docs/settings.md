@@ -107,9 +107,10 @@ With `auto-approve` on, better-code still asks you when something is not clear: 
 the agent dismissed a risk (it says that it is not real, and why), or a check did not open every file or could not do
 all that it tried.
 
-`read-guard` refuses to read a whole file with more lines than that, also with `cat`, `less`, `more`, `head` or `tail`.
-Claude is told to search and read a part, or to delegate the question to a read agent. Commands with pipes or other
-shell syntax are not checked.
+`read-guard` limits large reads in Claude Code sessions and agents, including review, tests, and custom checks.
+It covers `Read` and simple `cat`, `less`, `more`, `head`, or `tail` commands. When a read exceeds the limit,
+Claude is told to search and read a part, or to ask a read agent. Commands with pipes or other shell syntax and
+agents on other backends are outside the read guard.
 
 `compact-above` is looked at when the checks start, and at no other moment: a session in the middle of a task is
 not compacted by better-code. The percentage is of the limit where Claude Code compacts by itself, not of the whole

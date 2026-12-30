@@ -72,7 +72,8 @@ bcode config set guard off
 
 ## Reading a big file is refused
 
-The read guard stops a whole read of a file longer than `read-guard` lines (350 by default).
+The read guard stops a whole read of a file longer than `read-guard` lines (350 by default) in Claude Code
+sessions and agents.
 Read it in parts, or ask a read agent: `bcode delegate read --path big.rs --brief "..."`. To turn
 the guard off for a project, `bcode config set read-guard off`.
 

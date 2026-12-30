@@ -19,6 +19,16 @@ const CLAUDE: &str = r#"#!/bin/sh
 if [ "$1" = -p ]; then
   # A question to a model does not know where the core is.
   export BC_HOME="${BC_HOME-${0%/bin/claude}}"
+  if [ -n "$BC_AGENT_ID" ]; then
+    previous=
+    for arg; do
+      if [ "$previous" = --settings ]; then
+        printf '%s\n' "$arg" > "$BC_HOME/settings-$BC_AGENT_ID"
+        break
+      fi
+      previous=$arg
+    done
+  fi
   exec sh "$BC_HOME/bin/headless" "$@"
 fi
 echo "$BC_RUN" >> "$BC_HOME/runs"
@@ -206,6 +216,10 @@ impl Core {
     pub fn claude_runs(&self) -> Vec<String> {
         let args = std::fs::read_to_string(self.path("args")).unwrap_or_default();
         args.lines().map(str::to_owned).collect()
+    }
+
+    pub fn agent_settings(&self, id: &str) -> Value {
+        serde_json::from_str(&self.read(&format!("settings-{id}"))).unwrap()
     }
 }
 

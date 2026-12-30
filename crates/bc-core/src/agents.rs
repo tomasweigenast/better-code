@@ -60,6 +60,10 @@ pub(crate) struct Work {
     pub trail: Arc<Mutex<Trail>>,
     /// Whether its hook told anything.
     pub hooked: bool,
+    /// Whether the plan restricts this agent's writes.
+    pub guards_writes: bool,
+    /// Where a read agent works when it uses a temporary project copy.
+    pub read_copy: Option<PathBuf>,
     /// The process of the agent that runs now, to find its commands.
     process: Option<Ident>,
     /// Its tool calls of the run, in order, so that a command can be found.
@@ -342,6 +346,11 @@ impl Core {
             delegated,
         };
         self.store.add_agent(&agent, &brief)?;
+        if guarded {
+            let (core, id) = (Arc::clone(self), agent.id.clone());
+            request.hooked =
+                Some(Arc::new(move || core.state().work.get(&id).is_none_or(|work| work.hooked)));
+        }
         let stint = Stint { task, ..Stint::default() };
         let work = Work {
             cancel: cancel.clone(),
@@ -351,6 +360,8 @@ impl Core {
             trail,
             stint,
             hooked: false,
+            guards_writes: guarded,
+            read_copy: copy.as_ref().map(|_| request.cwd.clone()),
             process: None,
             tools: vec![],
             entries: None,
@@ -552,11 +563,6 @@ impl Core {
             let work = state.work.get(&asker)?;
             if asking { Some(Instant::now()) } else { work.answered.max(work.listened) }
         }));
-        if job.request.claude_settings.get("hooks").is_some_and(|hooks| hooks.get("PreToolUse").is_some()) {
-            let (core, id) = (Arc::clone(self), id.to_owned());
-            job.request.hooked =
-                Some(Arc::new(move || core.state().work.get(&id).is_none_or(|work| work.hooked)));
-        }
         // If the writer is gone, so is what this is for.
         let note = |text| drop(entries.send(Entry { at: now(), what: What::Note { text } }));
         loop {

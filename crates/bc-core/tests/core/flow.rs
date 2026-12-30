@@ -930,6 +930,57 @@ fn work_that_was_not_a_task() {
 }
 
 #[test]
+fn every_claude_check_rejects_whole_reads_of_long_files() {
+    let mut w = Work::with(ProjectConfig {
+        checks: vec![vec![
+            Step::new(StepKind::Review),
+            Step::new(StepKind::Tests),
+            Step { name: "lint".into(), prompt: "run the linter".into(), ..Step::new(StepKind::Custom) },
+        ]],
+        ..Default::default()
+    });
+    w.start(FlowStart::Text("do X".into()));
+    w.receives("do X");
+    w.write("api/long.txt", &format!("{}x", "x\n".repeat(350)));
+    w.write("api/short.txt", &"x\n".repeat(350));
+    w.finishes("did X");
+    let mut agents = Vec::new();
+    for name in ["review", "tests", "lint"] {
+        let agent = w.runs(name);
+        let settings = w.core.agent_settings(&agent);
+        assert_eq!(settings.pointer("/hooks/PreToolUse/0/matcher").unwrap(), "Read|Bash");
+        agents.push(agent);
+    }
+
+    let cwd = w.core.path("api");
+    let before = |c: &mut Client, agent: &str, tool, input| {
+        let payload = json!({"tool_name": tool, "tool_input": input, "cwd": cwd});
+        match c.ask(Request::AgentHook { agent: agent.into(), event: "PreToolUse".into(), payload }) {
+            Reply::Hook(output) => output.stdout,
+            other => panic!("{other:?}"),
+        }
+    };
+    for agent in &agents {
+        for (tool, input) in
+            [("Read", json!({"file_path": "long.txt"})), ("Bash", json!({"command": "cat long.txt"}))]
+        {
+            let output = before(&mut w.c, agent, tool, input).unwrap();
+            assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
+            let reason = output["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+            assert!(reason.contains("long.txt, more than 350 lines"), "{reason}");
+        }
+        assert_eq!(before(&mut w.c, agent, "Bash", json!({"command": "cat short.txt"})), None);
+        assert_eq!(before(&mut w.c, agent, "Read", json!({"file_path": "long.txt", "limit": 100})), None);
+    }
+
+    w.config(ProjectConfig { read_guard: None, ..w.project.config.clone() });
+    for agent in &agents {
+        assert_eq!(before(&mut w.c, agent, "Bash", json!({"command": "cat long.txt"})), None);
+        w.ends(agent);
+    }
+}
+
+#[test]
 fn every_check_runs_as_the_project_says() {
     let mut w = Work::new();
     let spec = w.core.script(

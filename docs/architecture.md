@@ -82,7 +82,7 @@ thread of their own.
   | Your MCP servers and skills | No | Yes |
   | Claude Code's own automatic memory | Off | As you have it |
 
-  `CLAUDE.md` is loaded in both.
+  `CLAUDE.md` is loaded in both. Their `PreToolUse` hook applies the project's read guard to `Read` and `Bash`.
 - An agent of a plan that edits gets a hook that keeps it in the folders of its stage. If it uses `Edit`, `Write`,
   `MultiEdit`, `NotebookEdit` or `Bash` and the hook told the core nothing, it is stopped.
 

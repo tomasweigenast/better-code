@@ -1,13 +1,10 @@
 use std::collections::BTreeSet;
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use bc_domain::read_guard;
 use bc_domain::remote::{self, Line};
 use bc_proto::{
     Activity, Agent, Change, FolderId, HookOutput, Live, Millis, Permission, PermissionAnswer, Place,
@@ -913,26 +910,7 @@ impl Core {
         if let Some(reason) = self.forbids(&project, session.plan.as_ref(), payload) {
             return Some(reason);
         }
-        let max = project.config.read_guard?;
-        let cwd = Path::new(payload["cwd"].as_str().unwrap_or_default());
-        let folders = session.plan.as_ref().and_then(|of| self.state().folders(of, &project).ok());
-        let mut roots: Vec<_> = match folders {
-            Some(folders) => folders.own.into_iter().chain(folders.others).map(|(_, path)| path).collect(),
-            None => project.folders.into_iter().map(|folder| folder.path).collect(),
-        };
-        // Claude names them by their real path, although we know them by a link.
-        let real: Vec<_> = roots.iter().filter_map(|root| root.canonicalize().ok()).collect();
-        roots.extend(real);
-        let roots: Vec<_> = roots.iter().map(PathBuf::as_path).collect();
-        let files = read_guard::files(tool, &payload["tool_input"], cwd, &roots, max);
-        let is_long = |file: &PathBuf| {
-            let is_file = file.metadata().is_ok_and(|file| file.is_file());
-            is_file && File::open(file).is_ok_and(|text| read_guard::is_long(BufReader::new(text), max))
-        };
-        let file = files.into_iter().find(is_long)?;
-        let name = file.strip_prefix(cwd).unwrap_or(&file).to_string_lossy().into_owned();
-        let variables = [("file", name.as_str()), ("min_lines", &max.to_string())];
-        self.prompts().render("hooks.read_guard", &variables).ok()
+        self.denies_read(&project, session.plan.as_ref(), None, payload)
     }
 
     pub(crate) fn status_line(&self, id: &str, run: Option<u64>, payload: &Value) {

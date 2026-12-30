@@ -29,15 +29,19 @@ pub fn files(tool: &str, input: &Value, cwd: &Path, roots: &[&Path], max: usize)
 /// Whether there are more than `max` lines.
 pub fn is_long(mut text: impl BufRead, max: usize) -> bool {
     let mut lines = 0;
+    let mut unterminated = false;
     loop {
-        let (length, found) = match text.fill_buf() {
-            Ok([]) | Err(_) => return false,
-            Ok(bytes) => (bytes.len(), bytes.iter().filter(|b| **b == b'\n').count()),
+        let bytes = match text.fill_buf() {
+            Ok([]) => return unterminated && lines == max,
+            Ok(bytes) => bytes,
+            Err(_) => return false,
         };
-        lines += found;
+        lines += bytes.iter().filter(|b| **b == b'\n').count();
         if lines > max {
             return true;
         }
+        unterminated = bytes.last() != Some(&b'\n');
+        let length = bytes.len();
         text.consume(length);
     }
 }
@@ -192,7 +196,8 @@ mod tests {
     #[test]
     fn counts_lines() {
         assert!(!is_long("a\nb\n".as_bytes(), 2));
-        assert!(!is_long("a\nb\nc".as_bytes(), 2));
+        assert!(!is_long("a\nb".as_bytes(), 2));
+        assert!(is_long("a\nb\nc".as_bytes(), 2));
         assert!(is_long("a\nb\nc\n".as_bytes(), 2));
         assert!(!is_long("".as_bytes(), 0));
         assert!(is_long(std::io::BufReader::with_capacity(3, "x\n".repeat(50).as_bytes()), 49));

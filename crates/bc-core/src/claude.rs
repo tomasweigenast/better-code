@@ -146,15 +146,16 @@ pub fn agent_hooks(bc: &Path, guarded: bool, gets_mail: bool) -> serde_json::Map
         json!([{"matcher": tools, "hooks": [{"type": "command", "command": command}]}])
     };
     let mut hooks = serde_json::Map::new();
+    let reads = if guarded { format!("Read|{}", HOOKED_TOOLS.join("|")) } else { "Read|Bash".into() };
+    hooks.insert("PreToolUse".into(), hook("PreToolUse", &reads));
     if guarded {
-        hooks.insert("PreToolUse".into(), hook("PreToolUse", &HOOKED_TOOLS.join("|")));
         hooks.insert("PostToolUse".into(), hook("PostToolUse", "Bash"));
     }
     if gets_mail {
         hooks.insert("PostToolUse".into(), hook("PostToolUse", "*"));
         hooks.insert("Stop".into(), hook("Stop", "*"));
     }
-    if hooks.is_empty() { hooks } else { [("hooks".to_owned(), hooks.into())].into_iter().collect() }
+    [("hooks".to_owned(), hooks.into())].into_iter().collect()
 }
 
 fn quote(s: &str) -> String {
