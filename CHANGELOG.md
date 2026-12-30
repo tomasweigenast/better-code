@@ -5,6 +5,14 @@ All notable changes to better-code are documented in this file.
 The project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). release-please writes the
 section of each version from the commits.
 
+## [1.6.3](https://github.com/tomasweigenast/better-code/compare/v1.6.2...v1.6.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **core:** apply the read guard to Claude agents ([ba4317d](https://github.com/tomasweigenast/better-code/commit/ba4317d2294ab53443ab257956bc07b3b402d21b))
+* **core:** apply the read guard to Claude agents ([0dbca16](https://github.com/tomasweigenast/better-code/commit/0dbca1639d1d4a0fbc174519639cfd8278965439))
+
 ## [1.6.2](https://github.com/tomasweigenast/better-code/compare/v1.6.1...v1.6.2) (2026-12-28)
 
 
