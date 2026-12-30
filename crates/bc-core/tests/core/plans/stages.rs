@@ -383,11 +383,35 @@ echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"
 wait_for "go-$BC_AGENT_ID"; answer done"#;
 
 #[test]
+fn a_plan_check_rejects_whole_reads_in_its_worktree() {
+    let mut w = Work::new();
+    w.start(&format!(
+        "name: orders\ndefaults: {{executor: headless, checks: [tests]}}\nfinish: [commit]\n{ONE}"
+    ));
+    let implementer = w.worker("endpoint", "implement");
+    w.change("endpoint", &[("api/long.txt", &"x\n".repeat(351))]);
+    w.finishes(&implementer, "added the endpoint");
+
+    let tests = w.worker("endpoint", "tests");
+    let settings = w.core.agent_settings(&tests.id);
+    let matcher = settings.pointer("/hooks/PreToolUse/0/matcher").unwrap().as_str().unwrap();
+    for tool in ["Read", "Bash", "Write"] {
+        assert!(matcher.split('|').any(|part| part == tool), "{matcher}");
+    }
+    let command = json!({"command": "cat long.txt"});
+    let denied = w.hook(&tests, "PreToolUse", "Bash", command).unwrap();
+    assert!(denied.contains("long.txt, more than 350 lines"), "{denied}");
+    w.ends(&tests);
+}
+
+#[test]
 fn an_agent_whose_hook_does_not_run_is_stopped() {
     let mut w = Work::new();
     w.core.script("headless", EDITS);
     w.start(&format!("name: orders\nfinish: [commit]\n{ONE}"));
     let agent = w.worker("endpoint", "implement");
+    let read = json!({"file_path": "old.txt"});
+    assert_eq!(w.hook(&agent, "PreToolUse", "Read", read), None);
     w.core.touch(&format!("edit-{}", agent.id));
     let stage = w.stage("endpoint", StageStatus::Failed);
     assert!(stage.error.as_ref().is_some_and(|e| e.contains("did not run the hook")), "{stage:?}");

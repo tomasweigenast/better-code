@@ -47,6 +47,7 @@ bcode ask "What do we call the command?"
 ## Read without filling the context
 
 Every line you read stays in the context for the rest of the session.
+The project's read guard applies in Claude Code sessions and agents.
 
 1. **Locate before reading**: `rg -n '<pattern>' <dir>`, `fd <name>`, `git log -L` for history.
 2. **Read bounded slices**: `sed -n '120,180p' <file>`, `rg -n -C 5 '<pattern>' <file>`, or Read
