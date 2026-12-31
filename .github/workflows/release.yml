@@ -131,7 +131,7 @@ jobs:
       - name: Check the tag against Cargo.toml and CHANGELOG.md
         run: scripts/release-notes.sh "$TAG" target/release-notes.md
       - run: rustup target add x86_64-apple-darwin
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-about@0.9.3
       - name: Import the Developer ID certificate
